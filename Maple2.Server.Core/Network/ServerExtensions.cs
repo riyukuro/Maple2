@@ -15,10 +15,23 @@ public enum ServerExtension {
     // connection the character stays in its field for that time, and the client comes back into it with the
     // original's reconnect packets and the token of the extension command SessionResume (Network/Session.Resume.cs).
     SessionResume = 5,
+    // Smaller packets (game connections only, offered with Target.PacketCompression): once the client logged in, the
+    // server's packets go out as one compressed stream (extension command Compressed, Network/PacketCompressor.cs).
+    // The client's own packets stay as they are.
+    PacketCompression = 6,
+    // A channel change on the same map without a loading screen (game connections only): the client asks for it with
+    // extension command SeamlessChannel right before its Channel request, and keeps its field loaded only when the
+    // server it leaves and the one it comes to both say so with the same command. Every other answer, or none, is the
+    // original's channel change.
+    SeamlessChannel = 7,
     // Web login (login connections only, offered when Target.LoginTicketUrl is set): extension command WebLogin gives
     // the HTTPS address where the client trades id and password for a one-use ticket, and the client logs in with the
     // ticket instead of the password (ResponseLoginData's ticket form).
     WebLogin = 8,
+    // The numbers this server uses that the client also shows from its own files (game connections only): the server
+    // names its set by hash at the entry, and gives it to a client that has no copy of it (extension command
+    // BalanceTables).
+    BalanceTables = 9,
     // Design lab scripts (game connections only): extension command DesignLabScript gives the owner the stored script of
     // the project its room holds, and an empty script in a Ugd Save is a wanted erase (DesignLabProjects.Save).
     DesignLabScript = 10,

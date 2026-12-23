@@ -7,6 +7,7 @@ using Maple2.Server.Core.Formulas;
 using Maple2.Server.Game.LuaFunctions;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Maple2.Server.Game.Util;
 using Serilog;
 
 namespace Maple2.Server.Game.Manager;
@@ -26,10 +27,9 @@ public sealed class ItemMergeManager {
     private Item? upgradeItem;
     private Item? catalystItem;
 
-    // A result rolled for an item that already had a merge option, until the player picks one of the two.
-    // It lives with the session: after a relog the item keeps its old option.
-    private sealed record PendingMerge(long ItemUid, int ItemId, int CrystalId, MergeRoll Roll);
-    private PendingMerge? pending;
+    // A result rolled for an item that already had a merge option, until the player picks one of the two. It is stored
+    // (PendingItemManager): the dialog asks for it each time it opens (Info), also after a relog or on another channel.
+    private PendingItemResult? Pending => session.PendingItem.Get(PendingItemKind.Merge);
 
     public ItemMergeManager(GameSession session) {
         this.session = session;
@@ -46,18 +46,30 @@ public sealed class ItemMergeManager {
 
     // The answer to the dialog's request on load.
     public void Info() {
-        if (pending == null) {
+        if (Pending is not { } pending) {
             session.Send(ItemMergePacket.NoPendingChoice());
             return;
         }
 
-        if (Find(pending.ItemUid) == null) {
+        // The notice says the result is deleted if the player goes on: the next merge replaces it (Empower). Until then
+        // the item may come back (from the storage, a trade, a buyback) and the choice with it.
+        if (session.PendingItem.Held(pending) == null) {
             session.Send(ItemMergePacket.PendingItemMissing(pending.ItemId));
-            pending = null;
             return;
         }
 
         session.Send(ItemMergePacket.PendingChoice(pending.ItemId, pending.ItemUid, pending.Roll));
+    }
+
+    // Refuses a merge or a choice. The client keeps its dialog waiting for the answer from the request on (its phases 4
+    // and 5, in which neither Escape nor the button closes it), and the error is only a notice
+    // (UIItemMergeOptionDialog::ShowMergeError, uiitemmergeoptiondialog.cpp:931). The answer of its open follows
+    // (FUN_1419d0ef0, :799), which ends the wait: the choice again when one waits, else the start.
+    private void Refuse(ItemMergeError error) {
+        session.Send(ItemMergePacket.Error(error));
+        session.Send(Pending is { } pending && session.PendingItem.Held(pending) != null
+            ? ItemMergePacket.PendingChoice(pending.ItemId, pending.ItemUid, pending.Roll)
+            : ItemMergePacket.NoPendingChoice());
     }
 
     public void Stage(long itemUid) {
@@ -138,132 +150,129 @@ public sealed class ItemMergeManager {
         session.Send(ItemMergePacket.Select(mergeSlot, ItemMerge.CostMultiplier(upgradeItem.Rarity)));
     }
 
-    // The checks and the takes are one step under the inventory lock, so a take on another thread cannot leave a
-    // material taken and the merge refused.
+    // The price, the crystal and materials used up and what they bought (the item's new option, or the result that
+    // waits for the choice) are stored in one transaction (ItemChange), or none of them. Before, all of it waited for
+    // the next session save, and a result that waited was gone with the session.
     public void Empower(long itemUid, long catalystUid) {
+        Item item;
+        ItemMergeTable.Entry mergeSlot;
+        long price;
+        IReadOnlyList<(long Uid, int Amount)> take;
+        int crystalId;
         lock (session.Item) {
-            EmpowerLocked(itemUid, catalystUid);
+            if (PlanMerge(itemUid, catalystUid) is not { } plan) {
+                return;
+            }
+            (item, mergeSlot, price, take, crystalId) = plan;
         }
+        // The price is taken in one step where it was checked, before the store that takes the materials: a take on
+        // another thread could leave too little for a take after them. A refused store gives it back unseen (no balance
+        // was sent); the balance goes out where the take used to.
+        long sends = session.Currency.MesoSends;
+        if (!session.Currency.TryTakeMeso(price, notify: false)) {
+            Refuse(ItemMergeError.s_item_merge_option_error_lack_meso);
+            return;
+        }
+
+        PendingItemResult result = PendingItemResult.Merge(item, Roll(mergeSlot, Random.Shared), crystalId);
+        // An item that already has a merge option keeps it until the player has seen the new one and
+        // picked (the client dialog waits in its choice phase after mode 4).
+        bool choice = item.Stats is { HasMergeOption: true };
+        // A merge that leaves no choice still ends the one of an item that is gone (Info told the player so).
+        if (!ItemChange.Store(session, item, choice ? null : result.PutOn(item), take,
+                waiting: (PendingItemKind.Merge, choice ? result : null),
+                undo: () => session.Currency.ReturnHeldMeso(price, sends))) {
+            Refuse(ItemMergeError.s_item_merge_option_error_unknown);
+            return;
+        }
+        session.Currency.NotifyMeso();
+
+        if (choice) {
+            session.Send(ItemMergePacket.Choice(result.Roll));
+        } else {
+            // KMS2 order: the result, the smith's line, then the trophy update.
+            SendMerged(item);
+        }
+        session.ConditionUpdate(ConditionType.item_merge_success);
     }
 
-    private void EmpowerLocked(long itemUid, long catalystUid) {
-        // The error codes are the ones the client's own check gives (UIItemMergeOptionDialog::CheckMerge).
-        if (pending != null) {
-            session.Send(ItemMergePacket.Error(ItemMergeError.s_item_merge_option_error_unknown));
-            return;
+    // The checks of a merge, and what it takes; null when it is refused (answered here). Under the bag lock.
+    private (Item Item, ItemMergeTable.Entry Slot, long Price, IReadOnlyList<(long Uid, int Amount)> Take, int CrystalId)? PlanMerge(
+            long itemUid, long catalystUid) {
+        // The error codes are the ones the client's own check gives (UIItemMergeOptionDialog::CheckMerge). A result
+        // whose item is gone does not stand in the way: the player went on after the dialog's notice.
+        if (Pending is { } pending && session.PendingItem.Held(pending) != null) {
+            Refuse(ItemMergeError.s_item_merge_option_error_unknown);
+            return null;
         }
 
-        if (upgradeItem?.Uid != itemUid || Find(itemUid) == null || !IsFusionable(upgradeItem)) {
-            session.Send(ItemMergePacket.Error(ItemMergeError.s_item_merge_option_error_invalid_mergeitem));
-            return;
+        Item? item = Find(itemUid);
+        if (upgradeItem?.Uid != itemUid || item == null || !IsFusionable(item)) {
+            Refuse(ItemMergeError.s_item_merge_option_error_invalid_mergeitem);
+            return null;
         }
 
         if (catalystItem?.Uid != catalystUid) {
-            session.Send(ItemMergePacket.Error(ItemMergeError.s_item_merge_option_error_invalid_material));
-            return;
+            Refuse(ItemMergeError.s_item_merge_option_error_invalid_material);
+            return null;
         }
         // The crystal picked can be gone by now (the last one was used by the request before this one), or locked
         // since it was picked: refuse before the materials are taken.
         Item? heldCatalyst = session.Item.Inventory.Get(catalystUid);
         if (heldCatalyst == null || heldCatalyst.Amount < 1 || !heldCatalyst.IsSpendable()) {
-            session.Send(ItemMergePacket.Error(ItemMergeError.s_item_merge_option_error_invalid_material));
-            return;
+            Refuse(ItemMergeError.s_item_merge_option_error_invalid_material);
+            return null;
         }
 
-        ItemMergeTable.Entry? mergeSlot = MergeSlot(session.ServerTableMetadata.ItemMergeTable, upgradeItem.Metadata, catalystItem.Metadata);
+        ItemMergeTable.Entry? mergeSlot = MergeSlot(session.ServerTableMetadata.ItemMergeTable, item.Metadata, heldCatalyst.Metadata);
         if (mergeSlot == null || mergeSlot.BasicOptions.Count + mergeSlot.SpecialOptions.Count == 0) {
-            session.Send(ItemMergePacket.Error(ItemMergeError.s_item_merge_option_error_invalid_material));
-            return;
+            Refuse(ItemMergeError.s_item_merge_option_error_invalid_material);
+            return null;
         }
 
-        int multiplier = ItemMerge.CostMultiplier(upgradeItem.Rarity);
+        int multiplier = ItemMerge.CostMultiplier(item.Rarity);
         long totalMesoCost = mergeSlot.MesoCost * multiplier;
         List<IngredientInfo> ingredients = [];
         foreach (ItemComponent component in mergeSlot.Materials) {
             ingredients.Add(new IngredientInfo(component.Tag, component.Amount * multiplier));
         }
-        // The materials are counted before anything is taken (locked and expired stacks do not count, nor the
-        // crystal itself if it has a material's tag), then the crystal is taken before them: no material is gone
-        // with the crystal refused. Rows naming one tag add up, as Consume takes them: a count per row passed two
-        // rows that together need more than is held, and Consume then refused after the crystal was taken.
-        ItemTag crystalTag = heldCatalyst.Metadata.Property.Tag;
-        if (ingredients.GroupBy(ingredient => ingredient.Tag).Any(tag => session.Item.Inventory.SpendableCount(tag.Key) - (tag.Key == crystalTag ? 1 : 0)
-                < tag.Sum(ingredient => (long) Math.Max(ingredient.Amount, 0)))) {
-            session.Send(ItemMergePacket.Error(ItemMergeError.s_item_merge_option_error_lack_material));
-            return;
+        // The crystal, then the materials beside it (locked and expired stacks do not count, nor the crystal itself if
+        // it has a material's tag). Rows naming one tag add up.
+        IReadOnlyList<(long Uid, int Amount)> crystal = [(heldCatalyst.Uid, 1)];
+        if (session.Item.Inventory.PlanConsume(ingredients, beside: crystal) is not { } materials) {
+            Refuse(ItemMergeError.s_item_merge_option_error_lack_material);
+            return null;
         }
-        // The price is taken in one step where it was checked, before the materials: a take on another thread
-        // could leave too little for a take after them, and the materials were gone with no merge. A refused
-        // material gives it back unseen (no balance was sent); the balance goes out where the take used to.
-        if (!session.Currency.TryTakeMeso(totalMesoCost, notify: false)) {
-            session.Send(ItemMergePacket.Error(ItemMergeError.s_item_merge_option_error_lack_meso));
-            return;
-        }
-
-        int crystalId = catalystItem.Id;
-        if (!session.Item.Inventory.Consume(catalystItem.Uid, 1)) {
-            session.Currency.ReturnMeso(totalMesoCost, notify: false);
-            session.Send(ItemMergePacket.Error(ItemMergeError.s_item_merge_option_error_invalid_merge_scroll));
-            return;
-        }
-
-        if (!session.Item.Inventory.Consume(ingredients)) {
-            logger.Error("Failed to consume merge materials of {CharacterId} after counting them", session.CharacterId);
-            session.Currency.ReturnMeso(totalMesoCost, notify: false);
-            session.Send(ItemMergePacket.Error(ItemMergeError.s_item_merge_option_error_lack_material));
-            return;
-        }
-
-        session.Currency.NotifyMeso();
-
-        MergeRoll roll = Roll(mergeSlot, Random.Shared);
-
-        // An item that already has a merge option keeps it until the player has seen the new one and
-        // picked (the client dialog waits in its choice phase after mode 4).
-        if (upgradeItem.Stats is { HasMergeOption: true }) {
-            pending = new PendingMerge(upgradeItem.Uid, upgradeItem.Id, crystalId, roll);
-            session.Send(ItemMergePacket.Choice(roll));
-            session.ConditionUpdate(ConditionType.item_merge_success);
-            return;
-        }
-
-        // KMS2 order: the result, the smith's line, then the trophy update.
-        Apply(upgradeItem, roll, crystalId);
-        session.ConditionUpdate(ConditionType.item_merge_success);
+        return (item, mergeSlot, totalMesoCost, [.. crystal, .. materials], heldCatalyst.Id);
     }
 
     // The player's pick between the old option and the pending one. Either way the client waits for the
     // result (mode 5) with the item as it is now.
     public void Choose(bool keepNew) {
-        if (pending == null) {
-            session.Send(ItemMergePacket.Error(ItemMergeError.s_item_merge_option_error_unknown));
+        if (Pending is not { } pending) {
+            Refuse(ItemMergeError.s_item_merge_option_error_unknown);
             return;
         }
 
-        PendingMerge result = pending;
-        pending = null;
-        Item? item = Find(result.ItemUid);
-        if (item == null) {
-            session.Send(ItemMergePacket.Error(ItemMergeError.s_item_merge_option_error_invalid_mergeitem));
+        if (session.PendingItem.Held(pending) is not { } item) {
+            Refuse(ItemMergeError.s_item_merge_option_error_invalid_mergeitem);
             return;
         }
 
-        if (keepNew) {
-            Apply(item, result.Roll, result.CrystalId);
+        if (!keepNew) {
+            session.PendingItem.Drop(PendingItemKind.Merge);
+        } else if (!ItemChange.Store(session, item, pending.PutOn(item), waiting: (PendingItemKind.Merge, null))) {
+            // The item's new option and the end of the choice are one store: refused, the choice still waits.
+            Refuse(ItemMergeError.s_item_merge_option_error_unknown);
             return;
         }
-
-        session.Send(ItemMergePacket.Empower(item));
-        SmithTalk(ResultTalk);
+        SendMerged(item, changed: keepNew);
     }
 
-    private void Apply(Item item, MergeRoll roll, int crystalId) {
-        item.Stats ??= new ItemStats();
-        item.Stats.SetMergeOption(roll, crystalId);
-
+    private void SendMerged(Item item, bool changed = true) {
         session.Send(ItemMergePacket.Empower(item));
         SmithTalk(ResultTalk);
-        if (session.Item.Equips.Get(item.Uid) != null) {
+        if (changed && session.Item.Equips.Get(item.Uid) != null) {
             session.Stats.Refresh();
         }
     }
@@ -274,46 +283,45 @@ public sealed class ItemMergeManager {
     // The dialog takes the item from the inventory only (FindItemByUid of the inventory in onOk and in
     // OnItemDropped, uiitemmergerevertdialog.cpp:150 and :234), and the client's mode 6 reader updates
     // the inventory's item only (scenestategame.cpp, OnItemFusion), so an equipped item is no target.
+    // Like a merge, its price, the revert item and the item without its option are one store.
     public void Revert(long revertItemUid, long itemUid) {
+        Item item;
         lock (session.Item) {
-            RevertLocked(revertItemUid, itemUid);
-        }
-    }
+            if (Pending is { } pending && session.PendingItem.Held(pending) != null) {
+                session.Send(ItemMergePacket.Error(ItemMergeError.s_item_merge_option_error_unknown));
+                return;
+            }
 
-    private void RevertLocked(long revertItemUid, long itemUid) {
-        if (pending != null) {
-            session.Send(ItemMergePacket.Error(ItemMergeError.s_item_merge_option_error_unknown));
-            return;
-        }
-
-        Item? revertItem = session.Item.Inventory.Get(revertItemUid);
-        Item? item = RevertTarget(itemUid, uid => session.Item.Inventory.Get(uid));
-        ItemMergeError error = CheckRevert(revertItem, item);
-        // A locked or expired revert item is not taken.
-        if (error == ItemMergeError.ok && revertItem?.IsSpendable() != true) {
-            error = ItemMergeError.s_item_merge_option_error_invalid_merge_scroll;
-        }
-        if (error != ItemMergeError.ok || revertItem == null || item?.Stats == null) {
-            session.Send(ItemMergePacket.Error(error == ItemMergeError.ok ? ItemMergeError.s_item_merge_option_error_unknown : error));
-            return;
+            Item? revertItem = session.Item.Inventory.Get(revertItemUid);
+            Item? target = RevertTarget(itemUid, uid => session.Item.Inventory.Get(uid));
+            ItemMergeError error = CheckRevert(revertItem, target);
+            // A locked or expired revert item is not taken.
+            if (error == ItemMergeError.ok && revertItem?.IsSpendable() != true) {
+                error = ItemMergeError.s_item_merge_option_error_invalid_merge_scroll;
+            }
+            if (error != ItemMergeError.ok || revertItem == null || target?.Stats == null) {
+                session.Send(ItemMergePacket.Error(error == ItemMergeError.ok ? ItemMergeError.s_item_merge_option_error_unknown : error));
+                return;
+            }
+            item = target;
         }
 
         long price = RevertPrice(item);
         // Taken before the revert item, as the merge's price (see Empower).
+        long sends = session.Currency.MesoSends;
         if (!session.Currency.TryTakeMeso(price, notify: false)) {
             session.Send(ItemMergePacket.Error(ItemMergeError.s_item_merge_option_error_lack_meso));
             return;
         }
 
-        if (!session.Item.Inventory.Consume(revertItem.Uid, 1)) {
-            session.Currency.ReturnMeso(price, notify: false);
-            session.Send(ItemMergePacket.Error(ItemMergeError.s_item_merge_option_error_invalid_merge_scroll));
+        Item reverted = item.Clone();
+        reverted.Stats!.ClearMergeOption();
+        if (!ItemChange.Store(session, item, reverted, [(revertItemUid, 1)], undo: () => session.Currency.ReturnHeldMeso(price, sends))) {
+            session.Send(ItemMergePacket.Error(ItemMergeError.s_item_merge_option_error_unknown));
             return;
         }
 
         session.Currency.NotifyMeso();
-        item.Stats.ClearMergeOption();
-
         session.Send(ItemMergePacket.Remove(item));
     }
 

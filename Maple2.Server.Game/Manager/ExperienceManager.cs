@@ -339,28 +339,50 @@ public sealed class ExperienceManager {
         Exp = exp;
         gained?.Invoke();
         if (Level > startLevel) {
-            session.Player.RaiseFlag(PlayerObjectFlag.Level);
-            session.PlayerInfo.SendUpdateAsync(new PlayerUpdateRequest {
-                AccountId = session.AccountId,
-                CharacterId = session.CharacterId,
-                Level = Level,
-                Async = false,
-            });
-            session.Dungeon.UpdateDungeonEnterLimit();
-            // KMS2 order: the death penalty cleared, the level up, the skill tree (Job 1), the stat block, the hot bars
-            // (KeyTable 7), then the trophies.
-            session.Config.UpdateDeathPenalty(0);
-            session.Field?.Broadcast(LevelUpPacket.LevelUp(session.Player));
-            session.Field?.Broadcast(JobPacket.Basic(session.Player, session.Config.Skill.SkillInfo));
-            session.Stats.Refresh(levelUp: true);
-            session.Config.RecountPrestigeStatPoints();
-            session.Config.LoadHotBars();
-            session.AdventureProtect.Update();
-            session.ConditionUpdate(ConditionType.level_up, codeLong: (int) session.Player.Value.Character.Job.Code(), targetLong: Level);
-            session.ConditionUpdate(ConditionType.level, targetLong: Level);
-            session.GameEvent.BurningLevelupReach(startLevel, Level);
+            LevelReached(startLevel);
         }
         return startLevel != Level;
+    }
+
+    // A level that is set and not earned by exp: a level potion or the GM command, which may also set a lower one. KMS2
+    // answers a potion as a level up whose gain is an empty ExpUp of its command reason with a total of 0: the exp held
+    // for the old level is gone, the rest exp stays. The picked burning levelup character lands where a level up by exp
+    // would (GetBonusLevel of the level).
+    // reached: what the level brings besides, before the trophies (the potion's quests). storeFlags false: the caller
+    // stores the burning levelup's flags with the level in a save of its own.
+    public void SetLevel(int level, Action? reached = null, bool storeFlags = true) {
+        int startLevel = Level;
+        Level = (short) session.GameEvent.BurningLevelupLanding(level);
+        Exp = 0;
+        session.Send(ExperienceUpPacket.Add(0, Exp, RestExp, ExpMessageCode.userCommand));
+        LevelReached(startLevel, reached, storeFlags);
+    }
+
+    // Everything a new level does, whatever way it came. A level up of several levels at once is one level up.
+    private void LevelReached(int startLevel, Action? reached = null, bool storeFlags = true) {
+        session.Player.RaiseFlag(PlayerObjectFlag.Level);
+        session.PlayerInfo.SendUpdateAsync(new PlayerUpdateRequest {
+            AccountId = session.AccountId,
+            CharacterId = session.CharacterId,
+            Level = Level,
+            Async = false,
+        });
+        session.Dungeon.UpdateDungeonEnterLimit();
+        // KMS2 order: the death penalty cleared, the level up, the skill tree (Job 1), the stat block, the hot bars
+        // (KeyTable 7), a potion's quests, then the trophies.
+        session.Config.UpdateDeathPenalty(0);
+        session.Field?.Broadcast(LevelUpPacket.LevelUp(session.Player));
+        session.Field?.Broadcast(JobPacket.Basic(session.Player, session.Config.Skill.SkillInfo));
+        session.Stats.Refresh(levelUp: true);
+        session.Config.RecountPrestigeStatPoints();
+        session.Config.LoadHotBars();
+        session.AdventureProtect.Update();
+        reached?.Invoke();
+        if (Level > startLevel) {
+            session.ConditionUpdate(ConditionType.level_up, codeLong: (int) session.Player.Value.Character.Job.Code(), targetLong: Level);
+            session.ConditionUpdate(ConditionType.level, counter: Level, targetLong: Level);
+        }
+        session.GameEvent.BurningLevelupReach(startLevel, Level, storeFlags);
     }
 
     private void AddPrestigeExp(ExpType expType, decimal rate) {

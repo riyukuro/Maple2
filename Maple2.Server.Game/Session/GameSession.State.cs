@@ -49,9 +49,9 @@ public partial class GameSession {
     public Item? StagedScoreItem = null;
     public bool EnsembleReady = false;
 
-    // The result to keep of the item dialog (ChangeAttributes) and of the remake scroll dialog (ChangeAttributesScroll):
-    // each dialog keeps or resumes only its own.
-    public Item? ChangeAttributesItem = null;
+    // The result to keep of the remake scroll dialog (ChangeAttributesScroll). It lives with the session: the client's
+    // scroll dialog never asks for a waiting result, so it could not show one again. The item dialog's result
+    // (ChangeAttributes) is stored (PendingItemManager).
     public Item? ChangeAttributesScrollItem = null;
 
     public TradeManager? Trade;

@@ -483,27 +483,78 @@ public class ItemBoxHandlerTests {
         });
     }
 
-    // RewardA x3 at SlotMax 1 drops as three items of one (ItemDropTable::DropIndividualGroup splits a count by
-    // slotMax); with the second one's write failing it is mailed, two are in the bag, and the gacha script still
-    // shows all three beside RewardB.
-    [Test]
-    public void OpenGachaBox_Use_FailedWriteMidwayShowsWhatTheCapsuleGave() {
-        GameSession session = Login(ItemFunction.OpenGachaBox, $"{GachaInfoId}", amount: 2, rewardSlotMax: 1);
-        int writes = 0;
-        test.FailSave = context => context.ChangeTracker.Entries().Any(entry => entry.State == Microsoft.EntityFrameworkCore.EntityState.Added
-                                                                               && entry.Entity.GetType().Name == "Item") && ++writes == 2;
+    // The box and what it gives are stored together: with one of its items not writable the box is kept and nothing is
+    // given. Before, the box was stored as used first and each item written after it, so a crash or a failed write in
+    // between lost them.
+    [TestCase(ItemFunction.OpenItemBox, false)]
+    [TestCase(ItemFunction.OpenItemBox, true)]
+    [TestCase(ItemFunction.OpenGachaBox, false)]
+    public void AnOpenWhoseItemsAreNotStored_KeepsTheBox(ItemFunction function, bool multi) {
+        GameSession session = Login(function, function == ItemFunction.OpenGachaBox ? $"{GachaInfoId}" : $"0,0,0,{DropBoxId}", amount: 2);
+        test.FailSave = TestGameSession.NewItem(RewardB);
 
-        Use(session, "");
+        if (multi) {
+            MultiOpen(session, 1);
+        } else {
+            Use(session, "");
+        }
         test.FailSave = null;
 
-        byte[] script = test.TakeSent().Last();
         Assert.Multiple(() => {
-            Assert.That(TestGameSession.Op(script), Is.EqualTo(SendOp.ItemScript));
-            Assert.That(BitConverter.ToInt32(script, 3), Is.EqualTo(4));
-            Assert.That(BitConverter.ToInt32(script, 7), Is.EqualTo(RewardA));
-            Assert.That(BitConverter.ToInt32(script, 11), Is.EqualTo(1));
-            Assert.That(Held(session, RewardA), Is.EqualTo(2));
-            Assert.That(Mails(), Is.EqualTo(1));
+            Assert.That(Held(session, BoxId), Is.EqualTo(2));
+            Assert.That(test.Row(box.Uid)!.Amount, Is.EqualTo(2));
+            Assert.That(Held(session, RewardA) + Held(session, RewardB), Is.Zero);
+            // The capsule machine waits for its answer, here an empty one; no other box has the packet.
+            Assert.That(test.TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.ItemScript).Select(Convert.ToHexString),
+                Is.EqualTo(function == ItemFunction.OpenGachaBox ? new[] { Hex(ItemScriptPacket.Gacha([])) } : []));
+        });
+    }
+
+    // An open that throws on its second box: the first one is opened, stored and counted, and the dialog gets its
+    // answer. Before, no answer went out, and the next open's count held the first box too.
+    [Test]
+    public void AnOpenThatThrows_IsAnsweredWithTheBoxesOpened() {
+        GameSession session = Login(ItemFunction.OpenItemBox, $"0,0,0,{DropBoxId}", amount: 4);
+        int given = 0;
+        test.OnSend = packet => {
+            if (TestGameSession.Op(packet) == SendOp.ItemInventory && Held(session, RewardA) == 3 && given++ == 0) {
+                test.SetServerTable(new IndividualDropItemTable(null!));
+            }
+        };
+
+        Assert.DoesNotThrow(() => MultiOpen(session, 3));
+        test.OnSend = null;
+
+        Assert.Multiple(() => {
+            Assert.That(test.TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.ItemBox).Select(Convert.ToHexString),
+                Is.EqualTo(new[] { Hex(ItemBoxPacket.Open(BoxId, 1, ItemBoxError.s_err_cannot_open_multi_itembox_inventory_fail)) }));
+            Assert.That(Held(session, BoxId), Is.EqualTo(3));
+            Assert.That(session.ItemBox.BoxCount, Is.Zero);
+        });
+    }
+
+    // A box that gives mesos: the box taken and the wallet with them are one store, and no item row is made for them.
+    // Before, the mesos came in memory after the store, so a crash before the next session save lost them.
+    [TestCase(false)]
+    [TestCase(true)]
+    public void ABoxOfMesos_IsStoredWithTheWallet(bool fails) {
+        const int mesos = 90000001;
+        GameSession session = Login(ItemFunction.OpenItemBox, $"0,0,0,{DropBoxId}", amount: 2, rewardA: mesos);
+        long before = session.Currency.Meso;
+        if (fails) {
+            test.FailSave = TestGameSession.NewItem(RewardB);
+        }
+
+        Use(session);
+        test.FailSave = null;
+
+        int gained = fails ? 0 : 3;
+        using var context = new Ms2Context(test.Options);
+        Assert.Multiple(() => {
+            Assert.That(session.Currency.Meso, Is.EqualTo(before + gained));
+            Assert.That(test.StoredMeso(), Is.EqualTo(before + gained), "stored with the box");
+            Assert.That(context.Item.Count(row => row.ItemId == mesos), Is.Zero);
+            Assert.That(Held(session, BoxId), Is.EqualTo(fails ? 2 : 1));
         });
     }
 
@@ -522,7 +573,7 @@ public class ItemBoxHandlerTests {
             Assert.That(Held(session, BoxId), Is.EqualTo(held + locked - opened));
             Assert.That(Held(session, RewardA), Is.EqualTo(3 * opened));
             if (opened == 0) {
-                Assert.That(test.TakeSent(), Is.Empty);
+                Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(new[] { Hex(ItemScriptPacket.Gacha([])) }));
             }
         });
     }
@@ -533,7 +584,7 @@ public class ItemBoxHandlerTests {
 
         Use(session, "");
 
-        Assert.That(test.TakeSent(), Is.Empty);
+        Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(new[] { Hex(ItemScriptPacket.Gacha([])) }));
         Assert.That(Held(session, BoxId), Is.EqualTo(1));
     }
 
@@ -650,7 +701,7 @@ public class ItemBoxHandlerTests {
     }
 
     // A simple Lulu box (OpenItemBoxLulluSimple) and a pet box (OpenPetBox) take one item of their tag per open and
-    // store the take before the box's items are given (ConsumeNow).
+    // store the take with the box's items (StoredGift).
     [TestCase(ItemFunction.OpenItemBoxLulluSimple, "keyItemTag")]
     [TestCase(ItemFunction.OpenPetBox, "itemTag")]
     public void TaggedBox_StoresTheTakeAtTheOpen(ItemFunction function, string tagParameter) {

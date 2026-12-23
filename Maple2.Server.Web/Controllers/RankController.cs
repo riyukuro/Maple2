@@ -50,8 +50,9 @@ public class RankController : ControllerBase {
 
     [HttpGet("GuildPVP")]
     public IResult GetGuildPvp() {
-        string page = GuildPvpPage(gameStorage, tableMetadata.SeasonDataTable.GuildPvp, DateTime.Now);
-        return Html(page);
+        IReadOnlyDictionary<int, SeasonDataTable.Entry> seasons = tableMetadata.SeasonDataTable.GuildPvp;
+        DateTime now = DateTime.Now;
+        return Html(Cached($"GuildPVP_{GuildPvp.CurrentSeason(seasons, now)?.Id ?? 0}", () => GuildPvpPage(gameStorage, seasons, now)));
     }
 
     [HttpGet("Guild")]
@@ -114,7 +115,7 @@ public class RankController : ControllerBase {
         }
     }
 
-    // One lock per page key; the keys are the five boards with their season or month, so few.
+    // One lock per page key; the keys are the six boards with their season or month, so few.
     private static readonly ConcurrentDictionary<string, object> PageLocks = new();
 
     public const string NoTrophy = "No one has a trophy yet.";

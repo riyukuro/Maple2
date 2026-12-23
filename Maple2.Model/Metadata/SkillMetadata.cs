@@ -179,7 +179,11 @@ public record SkillMetadataMotionProperty(
     // loopCount: how many more times the motion plays its sequence from loopstart to loopend, its attacks there again
     // each time, before it goes on to its end (StateSkill m_nRepeat, stateskill.cpp:2232 and :878). A sequence without
     // both keys plays once.
-    int LoopCount = 0);
+    int LoopCount = 0,
+    // pushCylinderVelH and pushCylinderOuter: how fast, in units a second, the motion pushes the players within so far of
+    // it away or pulls them in, for as long as it runs. The client moves its own player by them; no hit says so.
+    float PushSpeed = 0,
+    float PushReach = 0);
 
 public record SkillMetadataAttack(
     string Point,

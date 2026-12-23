@@ -71,6 +71,12 @@ public class DotDamageRecord {
             // A tick on a holder of an invincible buff (or a refused one) is sent as Normal with amount 0.
             hpAmount = 0;
             Invincible = true;
+        } else if (dotDamage.IsConstDamage && hpAmount > 0) {
+            // A constant tick goes through the holder's shields too, as the rolled part does (CalculateDamage): the only
+            // dots that may hit the boss shields 50004546, 62100016 and 62100024 (the lapenshards' 120020093, 120030007
+            // and 120010006) are constant. In retail play of Ishura each tick of 13346 took 13346 off the 266000 shield
+            // and sent no damage, and the last one, with 6179 left, took 7167 off the boss.
+            hpAmount = (long) DamageCalculator.ThroughShields(target, hpAmount);
         }
         if (dotDamage.NotKill) {
             // Never below 0: a target at 0 health is not healed by 1.

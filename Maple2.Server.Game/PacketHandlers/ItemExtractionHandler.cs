@@ -7,6 +7,7 @@ using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Maple2.Server.Game.Util;
 
 namespace Maple2.Server.Game.PacketHandlers;
 
@@ -30,9 +31,12 @@ public class ItemExtractionHandler : FieldPacketHandler {
             return;
         }
 
+        Item? sourceItem;
+        Item? resultItem;
+        IReadOnlyList<(long Uid, int Amount)>? anvils;
         lock (session.Item) {
             Item? anvil = session.Item.Inventory.Get(anvilItemUid);
-            Item? sourceItem = session.Item.Inventory.Get(sourceItemUid);
+            sourceItem = session.Item.Inventory.Get(sourceItemUid);
 
             // Every refusal is answered: the dialog leaves its waiting state on any reply (vfunc_79 calls vfunc_67
             // after the result, uiitemextractionscrolldialog.cpp:273). A missing anvil gets the lack-of-anvils notice.
@@ -46,7 +50,7 @@ public class ItemExtractionHandler : FieldPacketHandler {
                 return;
             }
 
-            Item? resultItem = session.Field?.ItemDrop.CreateItem(entry.ResultItemId);
+            resultItem = session.Field?.ItemDrop.CreateItem(entry.ResultItemId);
             if (resultItem == null) {
                 session.Send(ItemExtractionPacket.Refused());
                 return;
@@ -60,32 +64,42 @@ public class ItemExtractionHandler : FieldPacketHandler {
                 return;
             }
 
-            // The result's row is written before the anvils are spent: a row that failed after the spend threw with
-            // the anvils gone and no result. The bag lock is held, so the anvils counted here are the ones spent.
-            var anvils = new IngredientInfo(ItemTag.ItemExtraction, entry.ScrollCount);
-            if (session.Item.Inventory.PlanConsume([anvils]) == null) {
+            anvils = session.Item.Inventory.PlanConsume([new IngredientInfo(ItemTag.ItemExtraction, entry.ScrollCount)]);
+            if (anvils == null) {
                 session.Send(ItemExtractionPacket.InsufficientAnvils());
                 return;
             }
+        }
 
-            using (GameStorage.Request db = session.GameStorage.Context()) {
-                resultItem = db.CreateItem(0, resultItem);
+        // The anvils, the source's lowered forge count and the result's row are stored in one transaction (StoredGift),
+        // or nothing is spent. Before, the result's row was written first at no owner and the rest waited for the
+        // next session save.
+        StoredGift? gift = StoredGift.Store(session, [resultItem], anvils,
+            alsoSave: db => SaveForged(session, db, sourceItem),
+            afterCommit: () => sourceItem.GlamorForges--);
+        if (gift == null) {
+            Logger.Error("Extraction result {ItemId} not stored for {CharacterId}, nothing spent", resultItem.Id, session.CharacterId);
+            session.Send(ItemExtractionPacket.Refused());
+            return;
+        }
+
+        Item result = gift.Row(resultItem);
+        gift.Hand(holder => result = holder);
+        session.Send(ItemExtractionPacket.Extract(sourceItem.Uid, sourceItem.GlamorForges, result));
+    }
+
+    // Writes the source as the extraction leaves it; memory follows at the commit.
+    private static bool SaveForged(GameSession session, GameStorage.Request db, Item source) {
+        lock (session.Item) {
+            if (source.GlamorForges <= 0 || session.Item.Inventory.Get(source.Uid) != source) {
+                return false;
             }
-            if (resultItem == null) {
-                Logger.Error("Extraction result {ItemId} not stored for {CharacterId}, nothing spent", entry.ResultItemId, session.CharacterId);
-                session.Send(ItemExtractionPacket.Refused());
-                return;
+            source.GlamorForges--;
+            try {
+                return db.SaveItems(session.CharacterId, source);
+            } finally {
+                source.GlamorForges++;
             }
-
-            if (!session.Item.Inventory.Consume([anvils])) {
-                session.Send(ItemExtractionPacket.InsufficientAnvils());
-                return;
-            }
-
-            session.Item.Inventory.Add(resultItem, true);
-            sourceItem.GlamorForges--;
-
-            session.Send(ItemExtractionPacket.Extract(sourceItem.Uid, sourceItem.GlamorForges, resultItem));
         }
     }
 

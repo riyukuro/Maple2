@@ -37,7 +37,7 @@ public class CcCommand : GameCommand {
         }
 
         PlayerControlRules.Held held = PlayerControlRules.Of(player.Buffs.EnumerateBuffs());
-        foreach (string line in PlayerControlRules.Describe(player.Value.Character.Name, player.State, player.SubState, held, PlayerControlRules.Refuse)) {
+        foreach (string line in PlayerControlRules.Describe(player.Value.Character.Name, player.State, player.SubState, held, PlayerControlRules.Mode)) {
             ctx.Console.Out.WriteLine(line);
             Logger.Information("cc {Line}", line);
         }

@@ -28,6 +28,9 @@ public class SpectateMushtopiaHandler : FieldPacketHandler {
         }
         long wanted = packet.ReadLong();
         long pick = session.Field?.Survival?.WatchTarget(session.CharacterId, wanted) ?? 0;
+        if (pick != 0) {
+            session.Player.Watches = pick;
+        }
         long answer = Answer(mode == Switch, wanted, pick);
         if (answer != 0) {
             session.Send(MapleSurvivalPacket.Spectate(answer));

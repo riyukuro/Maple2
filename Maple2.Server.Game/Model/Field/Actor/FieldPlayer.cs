@@ -41,8 +41,12 @@ public class FieldPlayer : Actor<Player> {
     // Sent back to LastGroundPosition and not yet seen inside the bounding box: a sync still out of the box is from
     // before the move, not a new fall.
     public bool FallReturnSent;
-    public readonly MoveWindow Moves = new(); // the positions the client synced in the last second
-    public readonly MoveWindow RideMoves = new(); // the same for its RideSync positions, by the ride's speed
+    // The positions the client synced in the last second, on foot and on a mount: one window, so that the first
+    // positions of either are measured from the last ones of the other.
+    public readonly MoveWindow Moves = new();
+    public readonly ClimbWatch Climb = new(); // how much they rise
+    public readonly MoveLog MoveLog = new();
+    public readonly LogGate StunLog = new(); // its requests while stunned (PlayerControlRules)
     public readonly TrophyMoveBudget TrophyMoves = new(); // how much of the synced moves counts for movement trophies
 
     public override StatsManager Stats => Session.Stats;
@@ -689,6 +693,11 @@ public class FieldPlayer : Actor<Player> {
         }
         long healthBefore = Stats.Values[BasicAttribute.Health].Current;
         base.ApplyDamage(caster, damage, attack);
+        // The client moves the player by the hit's push (PC::vfunc_107), whatever it does with it: known to the move check.
+        if (SuperArmorRules.PushOn(attack.Damage.Push, Field.Metadata.Property.Type) is { } push) {
+            float toHitPoint = Vector3.Distance(Position, damage.Position);
+            Moves.Allow(MoveRules.PushDistance(push.Type, push.Distance, toHitPoint), Environment.TickCount64, (long) (push.Duration * 1000));
+        }
         // One line per hit between rank duelists: what each hit did (the damage type shows a miss, a block or an
         // invincible hit) and the health it took.
         if (caster is FieldPlayer duelist && Field.RankDuel != null && damage.Targets.TryGetValue(ObjectId, out DamageRecordTarget? hit)) {
@@ -1119,17 +1128,47 @@ public class FieldPlayer : Actor<Player> {
 
     public override void KeyframeEvent(string keyName) { }
 
+    // How far the player may go in MoveRules.WindowMs: on foot, or as fast as the mount it is on. A passenger goes at the
+    // mount's speed too.
+    public float MoveBound() {
+        float foot = MoveRules.FootMaxDistance(Stats.Values[BasicAttribute.MovementSpeed].Total);
+        return Session.Ride?.Ride is not { } ride ? foot : Math.Max(foot, RideSpeed.MaxDistance(ride.Metadata.Speed,
+            Stats.Values[SpecialAttribute.RidingSpeed].Multiplier(), Stats.Values[SpecialAttribute.RidingRunSpeed].Multiplier()));
+    }
+
+    // The way the budget of the move check gets back in a second (MoveWindow): the player's in the state it synced, or the
+    // mount's.
+    public float MovePerSecond(StateSync sync) {
+        float foot = MoveRules.FootPerSecond(sync.State, Stats.Values[BasicAttribute.MovementSpeed].Total, Stats.Values[SpecialAttribute.SwimSpeed].Multiplier());
+        return Session.Ride?.Ride is not { } ride ? foot : Math.Max(foot, RideSpeed.MaxPerSecond(ride.Metadata.Speed,
+            Stats.Values[SpecialAttribute.RidingSpeed].Multiplier(), Stats.Values[SpecialAttribute.RidingRunSpeed].Multiplier()));
+    }
+
     // How often the server moved the player itself, or had it walk a path, on this field (NpcPlace).
     public int ServerMoves { get; private set; }
 
-    // The server has the player walk behind an npc (FollowNpc). The client walks there itself, so its moves are checked on.
-    public void ServerLeads() => ServerMoves++;
+    // The server has the player walk with an npc of its own (FollowNpc): the client puts the player at the npc in each frame
+    // (stateemotionidle.cpp:497) and names the state in its positions.
+    public void ServerLeads(FieldNpc npc) {
+        ServerMoves++;
+        leader = npc;
+    }
+
+    private FieldNpc? leader;
+    // The player the server had a fallen player of a survival game watch: its client keeps it there (stateobserver.cpp:475).
+    public long Watches;
+
+    // The actor the server has the player go with in this state.
+    public IActor? Followed(ActorState state) => state switch {
+        ActorState.TriggerFollowNpc => Field.LivingNpc(leader?.ObjectId ?? 0),
+        ActorState.Observer when Watches != 0 && Field.TryGetPlayerById(Watches, out FieldPlayer? watched) => watched,
+        _ => null,
+    };
 
     // The server moves the player itself (PortalPacket.MoveByPortal): the moves it checks start again.
-    public void ServerMoved(long now) {
+    public void ServerMoved(long now, Vector3? to = null) {
         ServerMoves++;
-        Moves.ServerMoved(now);
-        RideMoves.ServerMoved(now);
+        Moves.ServerMoved(now, to);
         TrophyMoves.ServerMoved(now);
     }
 
@@ -1231,6 +1270,8 @@ public class FieldPlayer : Actor<Player> {
             return false;
         }
         PayCastStats(spiritCost, staminaCost);
+        // The way the cast moves its caster: known to the move check.
+        Moves.Allow(MoveRules.CastDistance(metadata.Data), Environment.TickCount64);
         if (hpToConsume > 0) {
             ConsumeHp(hpToConsume);
         }

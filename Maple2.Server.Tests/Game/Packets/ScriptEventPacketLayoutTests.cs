@@ -11,7 +11,8 @@ namespace Maple2.Server.Tests.Game.Packets;
 
 // Layouts against the client's readers:
 // NpcTalk: UITalkManager::OnTalkPacket (uitalkcinematic.cpp:1018). Mode 3 carries a sub mode byte: 3 (move the player)
-// reads an int, 7 (meso reward) an int64, 10 (cutscene) an int and a unicode string; mode 9 (alliance talk) reads the
+// reads an int, 6 (exp reward) and 7 (meso reward) an int64, 8 (the maid's mood) an int, 9 (the maid's closeness) an
+// int and a bool, 10 (cutscene) an int and a unicode string; mode 9 (alliance talk) reads the
 // flag byte then three ints (the dialogue's id, index and button).
 // SystemShop: CSceneStateGame::OnSystemShop (scenestategame.cpp:7928), a kind byte and a bool.
 // MassiveEvent: UIMassiveEvent::FUN_1419f5e90 (uimassiveevent.cpp:183), a kind byte then per kind: 0 four ints; 1 a
@@ -34,6 +35,9 @@ public class ScriptEventPacketLayoutTests {
         var dialogue = new NpcDialogue(7, 8, (NpcTalkButton) 9);
         Assert.Multiple(() => {
             Assert.That(Hex(NpcTalkPacket.MovePlayer(5)), Is.EqualTo(Op(SendOp.NpcTalk) + "03" + "03" + Int(5)));
+            Assert.That(Hex(NpcTalkPacket.RewardExp(300)), Is.EqualTo(Op(SendOp.NpcTalk) + "03" + "06" + Long(300)));
+            Assert.That(Hex(NpcTalkPacket.MaidMood(-10)), Is.EqualTo(Op(SendOp.NpcTalk) + "03" + "08" + Int(-10)));
+            Assert.That(Hex(NpcTalkPacket.MaidAffinity(5, true)), Is.EqualTo(Op(SendOp.NpcTalk) + "03" + "09" + Int(5) + "01"));
             Assert.That(Hex(NpcTalkPacket.RewardMeso(300)), Is.EqualTo(Op(SendOp.NpcTalk) + "03" + "07" + Long(300)));
             Assert.That(Hex(NpcTalkPacket.Cutscene("M", 2000001)),
                 Is.EqualTo(Op(SendOp.NpcTalk) + "03" + "0A" + Int(2000001) + "0100" + "4D00"));

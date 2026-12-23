@@ -88,7 +88,7 @@ public class RechargeGiveBackTests {
         typeof(AdditionalEffectMapper).GetField("specialEffects", Any)!.SetValue(mapper, specials);
         typeof(AdditionalEffectMapper).GetField("keepEffects", Any)!.SetValue(mapper, new MotionKeepEffects());
         MethodInfo build = typeof(AdditionalEffectMapper).GetMethod("Build", Any)!;
-        var metadata = (AdditionalEffectMetadata) build.Invoke(mapper, [10600280, AdditionalEffectMapper.PlayedOnly(played[10600280]).Single(), 0, null])!;
+        var metadata = (AdditionalEffectMetadata) build.Invoke(mapper, [10600280, AdditionalEffectMapper.PlayedOnly(played[10600280]).Single(), 0, false, null])!;
         Assert.Multiple(() => {
             Assert.That(metadata.Level, Is.EqualTo(1));
             Assert.That(metadata.Property.DurationTick, Is.EqualTo(10000));

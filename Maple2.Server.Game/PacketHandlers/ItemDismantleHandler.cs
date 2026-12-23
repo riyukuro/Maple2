@@ -12,6 +12,7 @@ using Maple2.Server.Game.Manager.Items;
 using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Maple2.Server.Game.Util;
 
 namespace Maple2.Server.Game.PacketHandlers;
 
@@ -197,12 +198,10 @@ public class ItemDismantleHandler : FieldPacketHandler {
             item.Metadata.Property.Type, item.Metadata.Property.SkinType);
     }
 
-    // The staged items are taken in one transaction before any reward is given (TrySavePurchase: their bag rows as
-    // the take leaves them, SaveConsumed; memory at the commit, under the account lock), so a crash between the two
-    // loses the rewards at worst. Before, the items were taken in memory only, left to the next session save, while
-    // each reward was a new row at once: a crash in between kept the rewards and the items, which could be broken
-    // again. The rewards are added under the bag lock after the commit; the transaction runs outside it, since a
-    // session save takes the account lock and then the bag lock.
+    // The staged items and the rows of their rewards are stored in one transaction (StoredGift), or nothing is broken.
+    // Before, the items had a store of their own and the rewards got their rows after it, so a crash or a failed write
+    // in between lost the rewards with the items. The transaction runs outside the bag lock, since a session save
+    // takes the account lock and then the bag lock.
     private void HandleConfirm(GameSession session) {
         if (!session.DismantleOpened) {
             return;
@@ -255,72 +254,52 @@ public class ItemDismantleHandler : FieldPacketHandler {
             }
         }
 
+        var rewards = new Dictionary<int, (int Min, int Max)>();
+        foreach ((_, _, List<(int Id, int Min, int Max)> reward) in staged) {
+            foreach ((int id, int min, int max) in reward) {
+                (int Min, int Max) prev = rewards.GetValueOrDefault(id, (0, 0));
+                rewards[id] = (prev.Min + min, prev.Max + max);
+            }
+        }
+
+        var result = new Dictionary<int, int>();
+        var items = new List<Item>();
+        foreach ((int id, (int min, int max)) in rewards) {
+            int total = DismantleRules.Roll(min, max, Random.Shared);
+            result[id] = total;
+            // An unknown reward id gives nothing (the loop used to spin on it forever).
+            if (!ItemMetadata.TryGet(id, out ItemMetadata? rewardMetadata)) {
+                continue;
+            }
+            // One item per stack: the whole remainder was given on every pass, so a reward above
+            // the stack size was paid more than once.
+            foreach (int stack in DismantleRules.Stacks(total, rewardMetadata.Property.SlotMax)) {
+                Item? item = session.Field?.ItemDrop.CreateItem(id, amount: stack);
+                if (item == null) {
+                    break;
+                }
+                items.Add(item);
+            }
+        }
+
         // All staged items are taken or none: a bag row that no longer holds its staged amount (changed on another
         // thread since the check) refuses the whole transaction. Refused, nothing is taken or given, the staged items
         // stay and result 4 (no notice; 5 would say nothing is staged) resets the dialog's pending break.
-        var taken = new List<(long Uid, int Amount, List<(int Id, int Min, int Max)> Reward)>();
-        if (!session.TrySavePurchase(db => {
-                foreach ((long uid, int amount, _) in staged) {
-                    if (!session.Item.Inventory.SaveConsumed(db, uid, amount)) {
-                        return false;
-                    }
-                }
-                db.AfterCommit(() => {
-                    foreach ((long Uid, int Amount, List<(int Id, int Min, int Max)> Reward) entry in staged) {
-                        if (session.Item.Inventory.ConsumeStored(entry.Uid, entry.Amount)) {
-                            taken.Add(entry);
-                        } else {
-                            // The row is stored as broken, but the item left the bag between its save and the commit (the
-                            // bag lock is not held across the transaction): where it went keeps its amount in memory, so
-                            // that place's next save writes it back. Its reward is not given; logged so it is seen.
-                            Logger.Error("Dismantle {ItemUid} x{Amount}: stored as broken but not taken from the bag of {CharacterId}",
-                                entry.Uid, entry.Amount, session.CharacterId);
-                        }
-                    }
-                });
-                return true;
-            })) {
+        StoredGift? gift = StoredGift.Store(session, items, staged.Select(entry => (entry.Uid, entry.Amount)).ToList());
+        if (gift == null) {
             session.Send(ItemDismantlePacket.Error(4));
             return;
         }
 
+        // The room check counts each stack on its own, so a stack it misjudged goes by mail.
+        gift.Hand();
         lock (session.Item) {
             Array.Clear(session.DismantleStaging);
-
-            var rewards = new Dictionary<int, (int Min, int Max)>();
-            foreach ((_, _, List<(int Id, int Min, int Max)> reward) in taken) {
-                foreach ((int id, int min, int max) in reward) {
-                    (int Min, int Max) prev = rewards.GetValueOrDefault(id, (0, 0));
-                    rewards[id] = (prev.Min + min, prev.Max + max);
-                }
-            }
-
-            var result = new Dictionary<int, int>();
-            foreach ((int id, (int min, int max)) in rewards) {
-                int total = DismantleRules.Roll(min, max, Random.Shared);
-                result[id] = total;
-                // An unknown reward id gives nothing (the loop used to spin on it forever).
-                if (!ItemMetadata.TryGet(id, out ItemMetadata? rewardMetadata)) {
-                    continue;
-                }
-                // One item per stack: the whole remainder was given on every pass, so a reward above
-                // the stack size was paid more than once.
-                foreach (int stack in DismantleRules.Stacks(total, rewardMetadata.Property.SlotMax)) {
-                    Item? item = session.Field?.ItemDrop.CreateItem(id, amount: stack);
-                    if (item == null) {
-                        break;
-                    }
-                    // The room check counts each stack on its own, so a stack it misjudged goes by mail.
-                    if (!session.Item.Inventory.Add(item, true)) {
-                        session.Item.MailOrKeep(item);
-                    }
-                }
-            }
 
             session.Send(ItemDismantlePacket.Result(session.DismantleType, result));
             // Each item broken counts for item_break (74000011 "Dismantle 1 item", 10002700 dismantles 10).
             // KMS2 order: the items taken, the rewards, the result, then the trophy updates.
-            foreach ((_, int amount, _) in taken) {
+            foreach ((_, int amount, _) in staged) {
                 session.ConditionUpdate(ConditionType.item_break, counter: amount);
             }
         }

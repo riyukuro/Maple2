@@ -2,6 +2,8 @@ using System;
 using System.Linq;
 using System.Numerics;
 using System.Reflection;
+using Maple2.Database.Context;
+using Maple2.Database.Storage;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
@@ -397,5 +399,43 @@ public class MicrogameRpsTests {
         Send(a, 0x30);
 
         Assert.That(Games(a), Is.Empty);
+    }
+    // The invitee's ticket is gone when it is taken (here at the packet that takes the inviter's): the game does not
+    // count and the inviter's ticket comes back as the same item with its one row. With the bag full by then, a new one
+    // comes by mail.
+    [TestCase(false)]
+    [TestCase(true)]
+    public void InviteeTicketGone_GivesTheInvitersBack(bool bagFull) {
+        Start();
+        Item ticket = a.Session.Item.Inventory.Find(Ticket).Single();
+        bool done = false;
+        a.OnSend = packet => {
+            if (done || TestGameSession.Op(packet) != SendOp.ItemInventory) {
+                return;
+            }
+            done = true;
+            b.Session.Item.Inventory.Consume(b.Session.Item.Inventory.Find(Ticket).Single().Uid, 1);
+            if (bagFull) {
+                Manager.BagSplitTests.Bag(a.Session, a.Session.Field!.ItemDrop.CreateItem(Prize)!, 1, locked: 1);
+            }
+        };
+
+        Play(a, 0);
+        Play(b, 1);
+        a.OnSend = null;
+        using (GameStorage.Request db = a.Storage.Context()) {
+            a.Session.Item.Save(db);
+        }
+
+        using var context = new Ms2Context(a.Options);
+        // By its id: a mailed ticket's row has the mail's id as its owner, which may be the character's too here.
+        long[] own = context.Item.Where(row => row.Id == ticket.Uid && row.OwnerId == aId).Select(row => row.Id).ToArray();
+        Assert.Multiple(() => {
+            Assert.That(done, Is.True);
+            Assert.That(Games(a), Is.EqualTo(new[] { MicrogamePacket.Failed(bId, RpsRules.ReasonFailed).ToArray() }));
+            Assert.That(own, Is.EqualTo(bagFull ? [] : new[] { ticket.Uid }));
+            Assert.That(a.Session.Item.Inventory.Find(Ticket).Select(item => item.Uid), Is.EqualTo(own));
+            Assert.That(a.Mailed(Ticket), Is.EqualTo(bagFull ? 1 : 0));
+        });
     }
 }

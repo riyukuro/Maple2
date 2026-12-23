@@ -27,11 +27,12 @@ public class BuffManager : IUpdatable {
     #endregion
     public IActor Actor { get; private set; }
     private readonly ConcurrentDictionary<int, List<Buff>> buffs = [];
-    public ConcurrentDictionary<int, long> CooldownTimes { get; } = new(); // TODO: Cache this
+    // The end of the cooldown of each effect a proc gave the actor (AddBuff with an event type), by effect id. The World
+    // keeps it with the skill cooldowns over a channel change, a dungeon entry and a relog (SetCacheCooldowns).
+    public ConcurrentDictionary<int, long> CooldownTimes { get; } = new();
     // The end of the cooldown of each effect a caster's hits gave the actor (AddBuff's onHit), by effect id and caster.
     private readonly ConcurrentDictionary<(int Id, int CasterId), long> hitCooldownTimes = new();
-    // The town effect cooldowns a PvP-zone entry ended, put back on the way out (kept in the session only, as
-    // CooldownTimes is).
+    // The town effect cooldowns a PvP-zone entry ended, put back on the way out (kept as CooldownTimes is).
     public PvpCooldownHold<long> PvpHold { get; } = new((endTick, _) => endTick);
     public ReflectRecord? Reflect;
     // The field tick a buff of each id was last lost (removed, or its begin condition turned it off), and the one a
@@ -106,7 +107,8 @@ public class BuffManager : IUpdatable {
     /// (coolDownTime), counted for each caster. In the original's packets no hit renews 10200235 (0.5 s), 10100272 (3 s) or
     /// 50000087 (1.9 s) on its target sooner, while 10200032 (0.8 s), which a skill gives its own caster, comes with every
     /// use. Chosen here: per caster, as those packets show one caster for each target.</param>
-    public bool AddBuff(IActor caster, IActor owner, int id, short level, long startTick, int stacks = 0, int durationMs = -1, bool notifyField = true, EventConditionType type = EventConditionType.Activate, bool restored = false, bool onHit = false) {
+    /// <param name="shieldHealth">What the shield of a saved buff had left; null gives it the whole.</param>
+    public bool AddBuff(IActor caster, IActor owner, int id, short level, long startTick, int stacks = 0, int durationMs = -1, bool notifyField = true, EventConditionType type = EventConditionType.Activate, bool restored = false, bool onHit = false, long? shieldHealth = null) {
         if (!owner.Field.SkillMetadata.TryGetEffect(id, level, out AdditionalEffectMetadata? additionalEffect)) {
             logger.Error("Invalid buff: {SkillId},{Level}", id, level);
             return false;
@@ -220,6 +222,7 @@ public class BuffManager : IUpdatable {
                 if (timeChanged | stacked) {
                     if (notifyField) {
                         owner.Field.Broadcast(BuffPacket.Update(existing));
+                        NoteStun(existing);
                     }
                     GiveBackRecharge(existing);
                     TriggerEvent(Actor, Actor, Actor, EventConditionType.OnEffectApplied, skillId: existing.Id);
@@ -235,7 +238,9 @@ public class BuffManager : IUpdatable {
             }
         }
 
-        var buff = new Buff(additionalEffect, replacedObjectId > 0 ? replacedObjectId : NextLocalId(), caster, owner, startTick, endTick, stacks);
+        var buff = new Buff(additionalEffect, replacedObjectId > 0 ? replacedObjectId : NextLocalId(), caster, owner, startTick, endTick, stacks) {
+            ShieldHealth = additionalEffect.Shield == null ? 0 : shieldHealth ?? FullShield(additionalEffect.Shield),
+        };
 
         if (!TryAdd(buff)) {
             logger.Error("Could not add buff {Id} to {Object}", buff.Id, Actor.ObjectId);
@@ -289,6 +294,7 @@ public class BuffManager : IUpdatable {
         }
         if (notifyField) {
             owner.Field.Broadcast(replacedObjectId > 0 ? BuffPacket.Update(buff) : BuffPacket.Add(buff));
+            NoteStun(buff);
         }
         SetMount(buff);
         return true;
@@ -391,8 +397,9 @@ public class BuffManager : IUpdatable {
         InvalidateSums();
         if (enabledMoved && buff.Enabled) {
             NoteGained(buff);
+            NoteStun(buff);
         } else if (enabledMoved) {
-            lostTicks[buff.Id] = Actor.Field.FieldTick;
+            NoteLost(buff);
         }
         if (HasStatus(buff.Metadata)) {
             Actor.Stats.Refresh();
@@ -437,9 +444,91 @@ public class BuffManager : IUpdatable {
     }
 
     // The shields that take a hit, in the order held: an enabled buff's only, as the client's shield total
-    // (AdditionalCliList::GetTotalShieldValue) skips a buff without m_bEnabled.
+    // (AdditionalCliList::GetTotalShieldValue) skips a buff without m_bEnabled. One that ended is about to go: no hit is
+    // for it any more.
     public static IEnumerable<Buff> Shields(IEnumerable<Buff> held) {
-        return held.Where(buff => buff.Enabled && buff.Metadata.Shield != null);
+        return held.Where(buff => buff.Enabled && buff.Metadata.Shield != null && !buff.ShieldEnded);
+    }
+
+    // The players' hits come on their packet handlers' threads, the dots and the end of a shield's time on the field's.
+    private List<Buff> HeldShields() => Shields(CopyFromHandler(EnumerateBuffs)).ToList();
+
+    public bool HoldsShield => HeldShields().Count > 0;
+
+    // Held while a shield is put on, takes a hit or ends, with the values below: two hits at once each take their part, and
+    // a shield ends once, by a hit or by its time. Nothing that takes another lock of an actor runs under it.
+    private readonly object shieldLock = new();
+
+    // The values an npc's AI and the trigger scripts read about its shields (the KR boss AI files explain the first
+    // three in their comments): the health of the shields held, whether the last one was broken or ran out, and the ms
+    // it had left when it broke (the scripts of 02020101, 02020111, 02020120 and 02020130 want 8000 or 6000 of 15000).
+    // The result stays until the next shield: Ishura reads it after the cast it is in (0.3 and 1 s after the break in
+    // retail play), and the scripts read the time together with an effect put on later. A shield taken off in another
+    // way (a cancel, death) has neither result, and with two shields held only the end of the last one has one. Chosen here.
+    // They are left as they are when a fight is given up, as the values the AI sets itself are: the next pull runs the
+    // node that raises the shield again (AiState.ResetBattleCooltimes), and that starts over.
+    public const string RemainShieldHp = "remainShieldHP";
+    public const string BrokenShieldSuccess = "brokenShieldSuccess";
+    public const string BrokenShieldFail = "brokenShieldFail";
+    public const string BrokenShieldRemainTick = "brokenShieldRemainTick";
+
+    // A shield held lost health, was put on or was taken off: the npc's AI reads what is left. Under shieldLock.
+    private void WriteShieldHealth() {
+        if (Actor is FieldNpc npc) {
+            npc.AiExtraData[RemainShieldHp] = (int) Math.Min(int.MaxValue, HeldShields().Sum(buff => buff.ShieldHealth));
+        }
+    }
+
+    // The shields held take the damage, in the order held: what is left of it goes on to the health (0 when they took it
+    // all). Each one that takes a part shows its new value, a broken one 0 before it goes.
+    internal double ThroughShields(double damage) {
+        if (!HoldsShield) {
+            return damage;
+        }
+        var broken = new List<Buff>();
+        lock (shieldLock) {
+            foreach (Buff shield in HeldShields()) {
+                if (!(damage > 0)) {
+                    damage = 0;
+                    break;
+                }
+                (shield.ShieldHealth, damage, bool breaks) = DamageCalculator.AbsorbShield(shield.ShieldHealth, damage);
+                // The client reads the shield value only with the shield flag set.
+                Actor.Field.Broadcast(BuffPacket.Update(shield, BuffFlag.UpdateBuff | BuffFlag.UpdateShield));
+                if (breaks) {
+                    WriteShieldEnd(shield, broken: true);
+                    broken.Add(shield);
+                }
+            }
+            WriteShieldHealth();
+        }
+        foreach (Buff shield in broken) {
+            Remove(shield.Id, shield.Caster.ObjectId);
+        }
+        return damage;
+    }
+
+    // The time of a shield is over.
+    internal void ExpireShield(Buff shield) {
+        lock (shieldLock) {
+            WriteShieldEnd(shield, broken: false);
+        }
+        Remove(shield.Id, shield.Caster.ObjectId);
+    }
+
+    // A shield is broken by damage, or its time is over, whichever comes first. The result is set before the health left goes
+    // to 0, so an AI that reads between the two finds one or the other, and never both results. Under shieldLock.
+    private void WriteShieldEnd(Buff shield, bool broken) {
+        if (shield.ShieldEnded) {
+            return;
+        }
+        shield.ShieldEnded = true;
+        if (Actor is not FieldNpc npc || !shield.Enabled || HeldShields().Count > 0) {
+            return;
+        }
+        npc.AiExtraData[BrokenShieldRemainTick] = broken ? (int) Math.Clamp(shield.EndTick - Actor.Field.FieldTick, 0, int.MaxValue) : 0;
+        npc.AiExtraData[BrokenShieldSuccess] = broken ? 1 : 0;
+        npc.AiExtraData[BrokenShieldFail] = broken ? 0 : 1;
     }
 
     // The sums are taken from the buffs held on the first read after a change (BuffSums). The version keeps a sum
@@ -484,6 +573,53 @@ public class BuffManager : IUpdatable {
         }
         return CopyFromHandler(EnumerateBuffs).Any(buff => buff.Enabled && buff.Metadata.Property.Group == group);
     }
+    // The enabled buffs that cut cooldowns and were lost within the slack, with no other of their id held since: the
+    // client started a cast's cooldown with them when it sent the cast before it heard of the loss (or the cast itself
+    // took the buff off).
+    private readonly List<(Buff Buff, long Tick)> lostCooldownBuffs = [];
+
+    // The client was just sent a stun that runs (its add, a restart, its enabled flip): it is asked to answer, so the
+    // cast check knows when it has heard of it (StunWatch).
+    internal void NoteStun(Buff buff) {
+        if (buff.Enabled && buff.Metadata.Property.Stun != 0 && Actor is FieldPlayer player) {
+            buff.StunSince = Actor.Field.FieldTick;
+            player.Session.Send(RequestPacket.TickSync(player.Session.Config.StunWatch.Began(buff.StunSince)));
+        }
+    }
+
+    private void NoteLost(Buff buff, bool enabled = true) {
+        long tick = Actor.Field.FieldTick;
+        lostTicks[buff.Id] = tick;
+        if (enabled && buff.Metadata.Property.Stun != 0 && Actor is FieldPlayer stunned) {
+            stunned.Session.Config.StunWatch.Ended(tick);
+        }
+        if (!enabled || Actor is not FieldPlayer || buff.Metadata.InvokeEffect == null && buff.Metadata.Property.CooldownGroupRates is not { Length: > 0 }) {
+            return;
+        }
+        lock (lostCooldownBuffs) {
+            lostCooldownBuffs.RemoveAll(lost => !SkillCastRules.ChangedWithinSlack(lost.Tick, tick - SkillCastRules.HeldUpMs));
+            lostCooldownBuffs.Add((buff, tick));
+        }
+    }
+
+    // What the buffs held, and those just lost, cut from a skill's cooldown: flat seconds and rate of the cooldown
+    // invokes, and the cooldown group's rate (SkillCastRules.CooldownMs).
+    public (int InvokeSeconds, float InvokeRate, float GroupRate) RecentCooldownCuts(int skillId, int skillGroup, int cooldownGroup, long tick) {
+        (int seconds, float rate) = GetInvokeValues(InvokeEffectType.ReduceCooldown, skillId, skillGroup);
+        float groupRate = CooldownGroupRate(cooldownGroup);
+        List<Buff> lost;
+        lock (lostCooldownBuffs) {
+            if (lostCooldownBuffs.Count == 0) {
+                return (seconds, rate, groupRate);
+            }
+            lost = lostCooldownBuffs.Where(entry => SkillCastRules.ChangedWithinSlack(entry.Tick, tick)).Select(entry => entry.Buff)
+                .DistinctBy(buff => (buff.Id, buff.Caster.ObjectId)).ToList();
+        }
+        lost.RemoveAll(buff => HoldsEnabled(buff.Id));
+        (int lostSeconds, float lostRate) = SumInvokes(lost.Select(buff => (buff.Metadata.InvokeEffect, buff.Stacks)), InvokeEffectType.ReduceCooldown, skillId, skillGroup);
+        return (seconds + lostSeconds, rate + lostRate, groupRate + SkillCastRules.GroupReduceRate(lost.Select(buff => buff.Metadata.Property.CooldownGroupRates), cooldownGroup));
+    }
+
     private void NoteGained(Buff buff) {
         if (buff.Metadata.Property.Group > 0) {
             groupGainTicks[buff.Metadata.Property.Group] = Actor.Field.FieldTick;
@@ -723,15 +859,26 @@ public class BuffManager : IUpdatable {
         return ((int) value, rate);
     }
 
+    // The health a shield starts with, set before it is held: a hit that finds a shield of 0 breaks it.
+    private long FullShield(AdditionalEffectMetadataShield shield) => shield switch {
+        { HpValue: > 0 } => shield.HpValue,
+        { HpByTargetMaxHp: > 0f } => (long) (Actor.Stats.Values[BasicAttribute.Health].Total * shield.HpByTargetMaxHp),
+        _ => 0,
+    };
+
+    // An npc's new shield starts over: the results of the one before are gone. A hit may have broken it already.
     private void SetShield(Buff buff) {
-        if (buff.Metadata.Shield == null) {
+        if (buff.Metadata.Shield == null || Actor is not FieldNpc npc) {
             return;
         }
 
-        if (buff.Metadata.Shield.HpValue > 0) {
-            buff.ShieldHealth = buff.Metadata.Shield.HpValue;
-        } else if (buff.Metadata.Shield.HpByTargetMaxHp > 0f) {
-            buff.ShieldHealth = (long) (Actor.Stats.Values[BasicAttribute.Health].Total * buff.Metadata.Shield.HpByTargetMaxHp);
+        lock (shieldLock) {
+            if (!buff.ShieldEnded) {
+                npc.AiExtraData[BrokenShieldSuccess] = 0;
+                npc.AiExtraData[BrokenShieldFail] = 0;
+                npc.AiExtraData[BrokenShieldRemainTick] = 0;
+            }
+            WriteShieldHealth();
         }
     }
 
@@ -1009,6 +1156,26 @@ public class BuffManager : IUpdatable {
         Remove(ItemEffectIds(item).Select(id => (id, Actor.ObjectId)).ToArray());
     }
 
+    // The proc cooldowns still running and the ones held for the way out of a PvP zone, as the World keeps them.
+    public List<EffectCooldownInfo> GetSaveCacheCooldowns(long currentTick, long stopTime) {
+        return CooldownTimes.Select(cooldown => (cooldown.Key, cooldown.Value, false))
+            .Concat(PvpHold.Snapshot().Held.Select(cooldown => (cooldown.Key, cooldown.Value, true)))
+            .Where(cooldown => cooldown.Item2 > currentTick)
+            .Select(cooldown => new EffectCooldownInfo {
+                EffectId = cooldown.Item1,
+                MsRemaining = (int) Math.Min(cooldown.Item2 - currentTick, int.MaxValue),
+                StopTime = stopTime,
+                PvpHeld = cooldown.Item3,
+            }).ToList();
+    }
+
+    public void SetCacheCooldowns(IList<EffectCooldownInfo> cooldowns, bool pvpStay, long currentTick) {
+        foreach (EffectCooldownInfo info in cooldowns.Where(info => !info.PvpHeld)) {
+            CooldownTimes[info.EffectId] = currentTick + info.MsRemaining;
+        }
+        PvpHold.Load(cooldowns.Where(info => info.PvpHeld).Select(info => KeyValuePair.Create(info.EffectId, currentTick + info.MsRemaining)), pvpStay);
+    }
+
     public void SetCacheBuffs(IList<BuffInfo> cacheBuffs, long currentTick) {
         if (Actor is not FieldPlayer player) {
             return;
@@ -1021,7 +1188,7 @@ public class BuffManager : IUpdatable {
             }
 
             if (additionalEffect.Property.UseInGameTime || info.MsRemaining > 0) {
-                AddBuff(Actor, Actor, info.Id, (short) info.Level, currentTick, info.Stacks, info.MsRemaining, restored: true);
+                AddBuff(Actor, Actor, info.Id, (short) info.Level, currentTick, info.Stacks, info.MsRemaining, restored: true, shieldHealth: info.HasShieldHealth ? info.ShieldHealth : null);
             }
         }
     }
@@ -1068,7 +1235,7 @@ public class BuffManager : IUpdatable {
             if (Actor is FieldPlayer setHolder) {
                 setHolder.Session.SkillSets.Remove(buff.Metadata.Property.SkillSetId);
             }
-            lostTicks[buff.Id] = Actor.Field.FieldTick;
+            NoteLost(buff, buff.Enabled);
             if (broadcast) {
                 Actor.Field.Broadcast(BuffPacket.Remove(buff));
             }
@@ -1082,6 +1249,11 @@ public class BuffManager : IUpdatable {
         }
         if (refreshStats) {
             Actor.Stats.Refresh();
+        }
+        if (buffsToRemove.Any(buff => buff.Metadata.Shield != null)) {
+            lock (shieldLock) {
+                WriteShieldHealth();
+            }
         }
         if (Actor is FieldPlayer fishing && buffsToRemove.Any(buff => buff.Metadata.Property.EventType == BuffEventType.AutoFish)) {
             fishing.Session.Fishing.AutoFishRemoved(HasBuff(BuffEventType.AutoFish));

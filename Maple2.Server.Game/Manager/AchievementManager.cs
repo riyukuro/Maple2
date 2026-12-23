@@ -95,8 +95,33 @@ public sealed class AchievementManager {
     /// <param name="codeString">Trophy grade condition code parameter in string.</param>
     /// <param name="codeLong">Trophy grade condition code parameter in long.</param>
     public void Update(ConditionType conditionType, long count = 1, string targetString = "", long targetLong = 0, string codeString = "", long codeLong = 0) {
+        Update(conditionType, null, count, targetString, targetLong, codeString, codeLong);
+    }
+
+    // The level trophies at a login: an account trophy holds the highest level of the account's characters, a character
+    // trophy the character's own. The rows from before the count was the level can be behind it, and so can a character
+    // whose level was not reached in play (made at a higher level). The grades up to it are earned here as a level up
+    // earns them, and are stored with their rewards in the session's save, so a crash before it only repeats this.
+    // The grades and the counts are never lowered: a deleted character's level stays reached.
+    public void CatchUpLevel() {
+        long level = session.Player.Value.Character.Level;
+        long highest;
+        using (GameStorage.Request db = session.GameStorage.Context()) {
+            highest = Math.Max(level, db.GetHighestLevel(session.AccountId));
+        }
+        // Level 1 is no level reached: KMS2 makes the row at level 2.
+        if (highest > 1) {
+            Update(ConditionType.level, accountWide: true, highest, targetLong: highest);
+        }
+        if (level > 1) {
+            Update(ConditionType.level, accountWide: false, level, targetLong: level);
+        }
+    }
+
+    // accountWide: only the account's or only the character's trophies; null for both.
+    private void Update(ConditionType conditionType, bool? accountWide, long count, string targetString = "", long targetLong = 0, string codeString = "", long codeLong = 0) {
         foreach (AchievementMetadata metadata in session.AchievementMetadata.GetType(conditionType)) {
-            if (!TrophyReportRules.Counts(metadata)) {
+            if (!TrophyReportRules.Counts(metadata) || (accountWide != null && metadata.AccountWide != accountWide)) {
                 continue;
             }
             IDictionary<int, Achievement> achievements = metadata.AccountWide ? accountValues : characterValues;
@@ -224,11 +249,12 @@ public sealed class AchievementManager {
     // pet_remake_option_record count the changes of a single item ("Change the bonus attributes on a single item {0}
     // time(s)"): each change reports that item's change count. maid_affinity reports the closeness level a maid
     // reached (23500014 "Raise an assistant's closeness to level {0}"), adventure_level the prestige rank reached (21100052). set_mastery_grade reports the mastery grade
-    // reached (23100330: grades 14 and 15 of mining).
+    // reached (23100330: grades 14 and 15 of mining). level reports the character level reached (21100051 "reach level
+    // {0}"), so an account trophy holds the account's highest one: a lower character's level ups do not move it.
     public static bool KeepsHighest(ConditionType conditionType) {
         return conditionType is ConditionType.item_gear_score or ConditionType.killcount or ConditionType.interior_level or ConditionType.fame_grade
             or ConditionType.item_remake_option_record or ConditionType.pet_remake_option_record or ConditionType.maid_affinity
-            or ConditionType.set_mastery_grade or ConditionType.adventure_level;
+            or ConditionType.set_mastery_grade or ConditionType.adventure_level or ConditionType.level;
     }
 
     /// <summary>

@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Maple2.Database.Storage;
@@ -36,7 +37,7 @@ public class CheckDeleteAccountHandler : PacketHandler<LoginSession> {
                 Guild: db.GetGuildId(character.Id) != 0,
                 UgcMarket: db.GetUgcListingsByCharacterId(character.Id).Any(),
                 Married: db.GetMarriageInfo(character.Id).Status != MaritalStatus.Single,
-                UnreadMail: db.GetAllMail(character.Id).Any(mail => mail.ReadTime == 0),
+                UnreadMail: db.HasUnreadMail(character.Id, DateTimeOffset.UtcNow.ToUnixTimeSeconds()),
                 MesoMarket: db.GetMyMesoListingsByCharacterId(character.Id).Any()));
             if (block != DeleteAccountRules.Ok) {
                 session.Send(DeleteAccountPacket.Check(block, character.Id));

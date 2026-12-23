@@ -580,6 +580,8 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
                 MoveDistance: motion.motionProperty.movedistance,
                 MoveAngle: motion.motionProperty.moveangle,
                 LoopCount: motion.motionProperty.loopCount,
+                PushSpeed: Math.Abs(motion.motionProperty.pushCylinderVelH),
+                PushReach: motion.motionProperty.pushCylinderOuter,
                 FaceTarget: motion.motionProperty.faceTarget,
                 MoveType: moveTypes.Get(id, level, motionIndex),
                 SplashLifeTick: motion.motionProperty.splashLifeTick,
@@ -827,6 +829,8 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
             LoopCount = played.LoopCount,
             SplashLifeTick = played.SplashLifeTick,
             KeyMove = played.KeyMove,
+            PushSpeed = played.PushSpeed,
+            PushReach = played.PushReach,
         };
         if (taken != pack) {
             clientMotionsTaken++;

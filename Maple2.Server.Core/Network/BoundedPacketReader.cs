@@ -26,6 +26,7 @@ public sealed class BoundedPacketReader : IByteReader {
     }
 
     public int Available => left;
+    public IByteReader Inner => inner; // the reader below, for what it tells of the packet and not for its bytes
 
     private void Take(int count) {
         if (count < 0 || count > left) {

@@ -134,7 +134,7 @@ public class AbuseLimitsTests {
         Assert.That(CastCheckSetting.Parse("cooldown"), Is.EqualTo(CastCheckMode.Cooldown));
         Assert.That(CastCheckSetting.Parse(" Cooldown "), Is.EqualTo(CastCheckMode.Cooldown));
         Assert.That(CastCheckSetting.Parse("enforce"), Is.EqualTo(CastCheckMode.Enforce));
-        Assert.That(CastCheckSetting.Parse("cool"), Is.EqualTo(CastCheckMode.LogOnly));
+        Assert.That(CastCheckSetting.Parse("cool"), Is.EqualTo(CastCheckSetting.Default));
 
         const string cooldown = "cooldown 3000 ms, 1200 ms since the last cast";
         const string recharge = "recharge, no use ready";
@@ -147,11 +147,12 @@ public class AbuseLimitsTests {
     }
 
     [Test]
-    public void MoveSettingIsEnforceOnlyWhenNamed() {
-        Assert.That(MoveCheckSetting.Parse(null), Is.EqualTo(MoveCheckMode.LogOnly));
-        Assert.That(MoveCheckSetting.Parse("1"), Is.EqualTo(MoveCheckMode.LogOnly));
+    public void MoveSettingRefusesUnlessSetToLog() {
+        Assert.That(MoveCheckSetting.Parse(null), Is.EqualTo(MoveCheckMode.Enforce));
+        Assert.That(MoveCheckSetting.Parse(" Log "), Is.EqualTo(MoveCheckMode.LogOnly));
+        Assert.That(MoveCheckSetting.Parse("off"), Is.EqualTo(MoveCheckMode.LogOnly));
         Assert.That(MoveCheckSetting.Parse(" Enforce "), Is.EqualTo(MoveCheckMode.Enforce));
-        Assert.That(MoveCheckSetting.Mode, Is.EqualTo(MoveCheckMode.LogOnly), "unset: log only");
+        Assert.That(MoveCheckSetting.Mode, Is.EqualTo(MoveCheckMode.Enforce), "unset: refuses");
     }
 
     [Test]

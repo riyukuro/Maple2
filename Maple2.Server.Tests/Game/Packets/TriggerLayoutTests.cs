@@ -16,11 +16,11 @@ namespace Maple2.Server.Tests.Game.Packets;
 public class TriggerLayoutTests {
     private static byte[] Body(ByteWriter writer) => writer.Buffer.AsSpan(2, writer.Length - 2).ToArray();
 
-    // Mesh: int, bool visible, bool minimap, int fade, unicode, float scale. Ladder (the client's rope class, model
+    // Mesh: int, bool visible, bool animate, int fade, unicode, float scale. Ladder (the client's rope class, model
     // 0xc680f858): int, bool, bool animate, int delay. Agent (the base class): int only. Actor: int, bool, unicode.
     [Test]
     public void LoadAndUpdate() {
-        var mesh = new TriggerObjectMesh(new Ms2TriggerMesh(1.5f, 0x11, true, true)) { Fade = 0x21 };
+        var mesh = new TriggerObjectMesh(new Ms2TriggerMesh(1.5f, 0x11, true, false)) { Animate = true, Fade = 0x21 };
         var ladder = new TriggerObjectLadder(new Ms2TriggerLadder(0x12, true)) { Visible = true, Animate = true, Delay = 0x22 };
         var agent = new TriggerObjectAgent(new Ms2TriggerAgent(0x13, true));
         var expected = new ByteWriter();

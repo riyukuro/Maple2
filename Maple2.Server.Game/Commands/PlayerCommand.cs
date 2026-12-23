@@ -140,29 +140,9 @@ public class PlayerCommand : GameCommand {
                     return;
                 }
 
-                // The picked burning levelup character lands where a level up by exp would (GetBonusLevel of the level).
-                short oldLevel = session.Player.Value.Character.Level;
-                level = (short) session.GameEvent.BurningLevelupLanding(level);
-                session.Player.Value.Character.Level = level;
-                session.Player.RaiseFlag(PlayerObjectFlag.Level);
-                session.PlayerInfo.SendUpdateAsync(new PlayerUpdateRequest {
-                    AccountId = session.AccountId,
-                    CharacterId = session.CharacterId,
-                    Level = level,
-                    Async = false,
-                });
-                session.Field?.Broadcast(LevelUpPacket.LevelUp(session.Player));
-                session.Stats.Refresh(levelUp: true);
-                session.Dungeon.UpdateDungeonEnterLimit();
-                // The prestige stat points are held below AdventureLevelStartLevel (uiadventureleveldialog.cpp:483),
-                // so a level set across it counts them again, as a level up does.
-                session.Config.RecountPrestigeStatPoints();
+                session.Exp.SetLevel(level);
 
-                session.ConditionUpdate(ConditionType.level, targetLong: level);
-                session.ConditionUpdate(ConditionType.level_up, codeLong: (int) session.Player.Value.Character.Job.Code(), targetLong: level);
-                session.GameEvent.BurningLevelupReach(oldLevel, level);
-
-                ctx.Console.Out.WriteLine($"Level set to {level}.");
+                ctx.Console.Out.WriteLine($"Level set to {session.Player.Value.Character.Level}.");
                 ctx.ExitCode = 0;
             } catch (SystemException ex) {
                 ctx.Console.Error.WriteLine(ex.Message);

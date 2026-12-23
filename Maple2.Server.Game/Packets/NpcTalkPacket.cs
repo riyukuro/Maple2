@@ -85,8 +85,31 @@ public static class NpcTalkPacket {
         var pWriter = Packet.Of(SendOp.NpcTalk);
         pWriter.Write<Command>(Command.Action);
         pWriter.Write<NpcTalkAction>(NpcTalkAction.RewardExp);
-        // The client reads an int and adds it to an int total (uitalkcinematic.cpp:1300-1304).
-        pWriter.WriteInt((int) Math.Clamp(exp, 0, int.MaxValue));
+        // An int64, shown as the "exp" line of the page's reward box and in the reward notice (uitalkcinematic.cpp:1280,
+        // cinematiccomponent.cpp:361-364). The notice comes from here only: ExpUp with message 0 writes the chat line.
+        pWriter.WriteLong(exp);
+
+        return pWriter;
+    }
+
+    // The mood line of a maid's talk page: "mood rose (or fell) by n" (uitalkcinematic.cpp:1300, cinematiccomponent.cpp:370-381).
+    public static ByteWriter MaidMood(int change) {
+        var pWriter = Packet.Of(SendOp.NpcTalk);
+        pWriter.Write<Command>(Command.Action);
+        pWriter.Write<NpcTalkAction>(NpcTalkAction.MaidMood);
+        pWriter.WriteInt(change);
+
+        return pWriter;
+    }
+
+    // The closeness line of a maid's talk page: "closeness rose by n", and with gradeUp the rank the field's maid has
+    // now (uitalkcinematic.cpp:1307, cinematiccomponent.cpp:383-401).
+    public static ByteWriter MaidAffinity(int exp, bool gradeUp) {
+        var pWriter = Packet.Of(SendOp.NpcTalk);
+        pWriter.Write<Command>(Command.Action);
+        pWriter.Write<NpcTalkAction>(NpcTalkAction.MaidAffinity);
+        pWriter.WriteInt(exp);
+        pWriter.WriteBool(gradeUp);
 
         return pWriter;
     }

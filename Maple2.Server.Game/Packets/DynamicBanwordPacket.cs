@@ -9,9 +9,15 @@ namespace Maple2.Server.Game.Packets;
 
 // The live ban-word list (CDynamicBanWordManager::Read, 0x14034a2c0; DynamicBanWordRules): a byte mode, a long version.
 public static class DynamicBanwordPacket {
-    // Held from reading the list to sending it, by the entry reply and the GM broadcast, so a channel never sends an
-    // older list after a newer one.
+    // Held by the GM broadcast from reading the list to sending it, and by the entry reply while it sends. The reply reads
+    // before, and again when Changes moved meanwhile, so a channel never sends an older list after a newer one.
     public static readonly object Gate = new();
+
+    // The broadcasts so far. Moved under Gate, before the broadcast reads the list.
+    public static int Changes => Volatile.Read(ref changes);
+    private static int changes;
+
+    public static void Changed() => Interlocked.Increment(ref changes);
 
     // Mode 0: the client drops its list (its version is 0 again).
     public static ByteWriter Clear() {

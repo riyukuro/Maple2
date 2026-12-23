@@ -184,6 +184,25 @@ public class EnchantScrollHandlerTests {
         Assert.That(Sent(), Is.EqualTo(new[] { Convert.ToHexString(EnchantScrollPacket.Enchant(Held()).ToArray()) }));
     }
 
+    // The scroll and the grade are stored together, at once; a store that fails takes no scroll and keeps the grade.
+    [TestCase(false)]
+    [TestCase(true)]
+    public void Enchant_IsStoredWithItsScroll(bool fails) {
+        Start(Row());
+        test.FailSave = fails ? _ => true : null;
+
+        Send(2, scroll.Uid, gear.Uid);
+        test.FailSave = null;
+
+        using Maple2.Database.Storage.GameStorage.Request db = test.Storage.Context();
+        Assert.Multiple(() => {
+            Assert.That(Held().Enchant?.Enchants ?? 0, Is.EqualTo(fails ? 0 : 3));
+            Assert.That(db.GetItem(gear.Uid)!.Enchant?.Enchants ?? 0, Is.EqualTo(fails ? 0 : 3));
+            Assert.That(session.Item.Inventory.Get(scroll.Uid)!.Amount, Is.EqualTo(fails ? 3 : 2));
+            Assert.That(test.Row(scroll.Uid)!.Amount, Is.EqualTo(fails ? 3 : 2));
+        });
+    }
+
     // A raised grade drops the Peachy exp toward the next grade, as the client's level change does
     // (CItemEnchantInfo::IncreaseLevel clears the charge); a roll that keeps the grade keeps the exp.
     [TestCase(1, 3, 0)]
@@ -218,5 +237,30 @@ public class EnchantScrollHandlerTests {
 
         Assert.That(test.TakeSent(), Is.Empty);
         Assert.That(session.Item.Inventory.Get(scroll.Uid)!.Amount, Is.EqualTo(3));
+    }
+
+    // EnchantScroll 4, a magic scroll recipe of 100 mesos with two rewards: the price is for both, so one without data
+    // takes nothing. The other one was given for it.
+    [TestCase(20291003, 900, 1)]
+    [TestCase(20299999, 1000, 0)]
+    public void Manufacture_ARewardThatCannotBeMade_TakesNothing(int second, long meso, int given) {
+        const int first = 20291002;
+        test = new TestGameSession();
+        test.Register(TestGameSession.Metadata(first));
+        test.Register(TestGameSession.Metadata(20291003));
+        test.SetTable(new EnchantScrollRecipeTable(new Dictionary<int, EnchantScrollRecipeTable.Entry> {
+            [5] = new(5, 1, 1, null, 100, [], [new ItemComponent(first, 1, 1, ItemTag.None), new ItemComponent(second, 1, 1, ItemTag.None)]),
+        }));
+        session = test.Start();
+        test.EnterMap(TestGameSession.Map(2000001));
+        session.Currency.Meso = 1000;
+
+        new EnchantScrollHandler { TableMetadata = test.TableMetadata }.Handle(session, TestGameSession.Packet(writer => {
+            writer.WriteByte(4);
+            writer.WriteInt(5);
+        }));
+
+        Assert.That(session.Currency.Meso, Is.EqualTo(meso));
+        Assert.That(session.Item.Inventory.Find(first).Sum(item => item.Amount), Is.EqualTo(given));
     }
 }

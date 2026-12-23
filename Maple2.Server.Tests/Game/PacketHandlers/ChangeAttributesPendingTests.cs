@@ -89,7 +89,8 @@ public class ChangeAttributesPendingTests {
     [Test]
     public void ItemDialogResult_IsNotKeptByTheScrollDialog() {
         (GameSession session, Item item, Item result) = Start();
-        session.ChangeAttributesItem = result;
+        var waiting = PendingItemResult.Change(result);
+        session.PendingItem.Set(waiting.Kind, waiting);
 
         new ChangeAttributesScrollHandler { TableMetadata = null!, ItemStatsCalc = null! }.Handle(session, TestGameSession.Packet(writer => {
             writer.WriteByte(3); // Select
@@ -101,7 +102,7 @@ public class ChangeAttributesPendingTests {
                 Hex(ChangeAttributesScrollPacket.Error(ChangeAttributesScrollError.s_itemremake_scroll_error_server_fail_apply_before_option)),
             }));
             Assert.That(item.Stats![ItemStats.Type.Random].Basic[BasicAttribute.Strength].Value, Is.EqualTo(1));
-            Assert.That(session.ChangeAttributesItem, Is.SameAs(result));
+            Assert.That(session.PendingItem.Get(waiting.Kind), Is.SameAs(waiting));
         });
     }
 }

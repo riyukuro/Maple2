@@ -14,6 +14,7 @@ using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Server.World.Service;
 using Maple2.Server.Game.Util;
+using Maple2.Tools.Extensions;
 
 namespace Maple2.Server.Game.Manager;
 
@@ -45,8 +46,10 @@ public class ConfigManager {
     public readonly PvpCooldownHold<SkillCooldown> PvpHold = NewPvpHold();
     private readonly IDictionary<int, SkillCastRules.LastCast> lastCasts;
     // The last town casts of those skills, put back with them: a job skill's cooldown is checked on its last cast
-    // (CastTimingRefusal). Not kept over a session move, like lastCasts.
+    // (CastTimingRefusal). Over a session move both are made again from the cooldowns kept (LastCastOf).
     private readonly PvpCooldownHold<SkillCastRules.LastCast> pvpCastHold = new(CastHoldEnd);
+    // When the server last ended a skill's cooldown or gave it uses back (ResendCooldownAfterReset).
+    private Dictionary<int, long>? resetTicks;
     // The recharge uses a held repeat took at a tick sync (TakeSyncRechargeUse): the cast tick and server tick of
     // the last one of each skill, for the skill's gap. Cleared with lastCasts; made at the first such use.
     private Dictionary<int, (int CastTick, long ServerTick)>? syncUses;
@@ -55,20 +58,29 @@ public class ConfigManager {
     public readonly LagBudget MoveLag = new(); // position syncs that arrive early
     public readonly LagBudget ItemCooldownLag = new(); // item skill uses that arrive early by a held earlier use
     public readonly ClockRate CastClock = new(ClockRate.CastBoundMs, ClockRate.CastBackMs);
+    private StunWatch? stunWatch;
+    public StunWatch StunWatch => LazyInitializer.EnsureInitialized(ref stunWatch)!; // which of its stuns the client has heard of
     public readonly ClockRate SyncClock = new(ClockRate.SyncBoundMs);
-    // The log-only lines of the cast checks and of the attack point checks; the lines of the target packet hits skipped;
-    // the log-only lines of the arrow step checks.
+    // The log-only lines of the cast checks and the lines of the casts their timing refused; the log-only lines of the
+    // attack point checks and the lines of the points dropped; the lines of the target packet hits skipped; the arrow hits further than the arrow flew, and
+    // those behind a wall.
     public readonly LogGate CastLog = new();
+    public readonly LogGate CastRefusedLog = new();
     public readonly LogGate PointLog = new();
+    public readonly LogGate PointDroppedLog = new();
     public readonly LogGate HitLog = new();
     public readonly LogGate StepLog = new();
+    public readonly LogGate WallLog = new();
     // Region target packets whose owner position lies past SkillHitRules.RegionOwnerTrust (the server position stands in).
     public readonly LogGate RegionLog = new();
-    // Region hits past a box collider in the line of sight the client tests (SkillHitRules.SightBlocker), logged only.
+    // Region hits past a box collider in the line of sight the client tests (SkillHitRules.SightBlocker), refused.
     public readonly LogGate SightLog = new();
-    // InteractObject ends sooner than the object's cast after the start (InteractRules.EndTiming), logged only.
+    public readonly ArrowLag ArrowLag = new(); // arrow packets that arrive closer together than the arrow flew
+    // InteractObject ends and StateReact packets that arrive early.
+    public readonly LagBudget InteractLag = new();
+    // InteractObject ends sooner than the object's cast after the start (InteractRules.EndTiming).
     public readonly LogGate InteractLog = new();
-    // StateReact packets sooner than the reactor's cast after the last one (ReactorRules.ReactTooSoon), logged only.
+    // StateReact packets sooner than the reactor's cast after the last one (ReactorRules.ReactEarlyBy).
     public readonly LogGate ReactLog = new();
     // StateFallDamage heights above the z range of the records since the last one (FallHeightWatch), logged only.
     public readonly FallHeightWatch FallWatch = new();
@@ -253,7 +265,12 @@ public class ConfigManager {
     public void SetCacheSkillCooldowns(IList<SkillCooldownInfo> cooldowns, long currentTick) {
         lock (skillCooldowns) {
             foreach (SkillCooldownInfo cooldown in cooldowns) {
-                skillCooldowns[cooldown.SkillId] = FromCache(cooldown, currentTick, CooldownGroupOf);
+                SkillCooldown kept = FromCache(cooldown, currentTick, CooldownGroupOf);
+                skillCooldowns[cooldown.SkillId] = kept;
+                // The client gets the same end (LoadSkillCooldowns), so its next cast of the skill waits for it too.
+                if (LastCastOf(kept, currentTick) is { } cast) {
+                    lastCasts[kept.SkillId] = cast;
+                }
             }
         }
     }
@@ -261,8 +278,16 @@ public class ConfigManager {
     // The PvP-zone hold the cache kept; none after a World restart (an empty list, no stay).
     public void SetCachePvpHold(IList<SkillCooldownInfo> held, bool stay, long currentTick) {
         PvpHold.Load(held.Select(cooldown => FromCache(cooldown, currentTick, CooldownGroupOf)), cooldown => cooldown.SkillId, stay);
-        pvpCastHold.Load([], cast => cast.SkillId, stay);
+        pvpCastHold.Load(held.Select(cooldown => LastCastOf(FromCache(cooldown, currentTick, CooldownGroupOf), currentTick)).OfType<SkillCastRules.LastCast>(),
+            cast => cast.SkillId, stay);
     }
+
+    // A cooldown that ran when the player left the last session (a relog, another channel, a dungeon's server), as a cast
+    // now with the time that is left; null when none is left, or for recharge uses (their record is checked itself).
+    // Without it the first cast of each skill in a new session was checked against nothing.
+    public static SkillCastRules.LastCast? LastCastOf(SkillCooldown cooldown, long tick) =>
+        cooldown.RechargeMs > 0 || cooldown.EndTick <= tick ? null
+            : new SkillCastRules.LastCast(cooldown.SkillId, cooldown.GroupId, cooldown.EndTick - tick, tick, tick.Truncate32());
 
     // The hold of the town cooldowns: a skill with recharge uses compares its uses out first.
     public static PvpCooldownHold<SkillCooldown> NewPvpHold() =>
@@ -306,11 +331,12 @@ public class ConfigManager {
         }
         return cooldown.EndTick;
     }
-    public void SaveSkillCooldown(SkillMetadata skill, long startTick) {
+    // castTick: the tick the client sent with the cast, null for a use that carries none.
+    public void SaveSkillCooldown(SkillMetadata skill, long startTick, int? castTick = null) {
         lock (skillCooldowns) {
             // An accepted cast always starts its cooldown again (it may come up to the slack early); a skill with
             // recharge uses keeps the one that runs while uses are still out (SkillCastRules.SettleRecharge).
-            long lengthMs = CooldownMs(skill);
+            long lengthMs = CooldownMs(skill, castTick is { } sent ? SentTick(sent, startTick) : startTick);
             bool recharge = skill.State.RechargeMaxCount > 0 && !skill.Data.Consume.UseItem;
             skillCooldowns.TryGetValue(skill.Id, out SkillCooldown? cooldown);
             if (recharge && cooldown != null) {
@@ -332,11 +358,13 @@ public class ConfigManager {
     }
 
     // The cooldown the client starts for a cast of the skill now (SkillCastRules.CooldownMs).
-    private long CooldownMs(SkillMetadata skill) {
-        (int invokeSeconds, float invokeRate) = session.Player.Buffs.GetInvokeValues(InvokeEffectType.ReduceCooldown, skill.Id, skill.Property.SkillGroup);
-        return SkillCastRules.CooldownMs(skill.Data.Condition.CooldownTime, skill.State.IgnoreReduceCooldown,
-            session.Player.Buffs.CooldownGroupRate(skill.State.CooldownGroupId),
-            session.Player.Stats.Values[SpecialAttribute.ReduceCooldown].Multiplier(), invokeSeconds, invokeRate);
+    // A reduction the player lost a moment ago counts too: the client may not have known when it sent the cast.
+    // tick: when it sent it (SentTick).
+    private long CooldownMs(SkillMetadata skill, long tick) {
+        (int invokeSeconds, float invokeRate, float groupRate) =
+            session.Player.Buffs.RecentCooldownCuts(skill.Id, skill.Property.SkillGroup, skill.State.CooldownGroupId, tick);
+        return SkillCastRules.CooldownMs(skill.Data.Condition.CooldownTime, skill.State.IgnoreReduceCooldown, groupRate,
+            session.Player.Stats.RecentReduceCooldown(tick) / 1000.0, invokeSeconds, invokeRate);
     }
 
     // Takes the length the client would start a recharge cooldown at now when it is shorter than the kept one
@@ -373,10 +401,12 @@ public class ConfigManager {
     public string? CastTimingRefusal(SkillMetadata skill, bool cooldown, int castTick, long tick, out bool clockTurnedFast) {
         lock (skillCooldowns) {
             clockTurnedFast = CastClock.Add(castTick, tick);
+            bool ticksCount = CastClock.Holds(castTick, tick, SkillCastRules.HeldUpMs);
+            long attackSpeed = AttackSpeedAt(SentTick(castTick, tick));
             long motionMs = lastMotion is { } last
-                ? SkillCastRules.MotionShortfall(last, skill.Id, skill.Property.ImmediateActive, AttackSpeed, castTick, tick) : 0;
+                ? SkillCastRules.MotionShortfall(last, skill.Id, skill.Property.ImmediateActive, attackSpeed, castTick, tick, ticksCount) : 0;
             long cooldownMs = cooldown && skill.State.RechargeMaxCount <= 0
-                ? SkillCastRules.CooldownShortfall(lastCasts.Values, skill.Id, skill.State.CooldownGroupId, castTick, tick, AttackSpeed) : 0;
+                ? SkillCastRules.CooldownShortfall(lastCasts.Values, skill.Id, skill.State.CooldownGroupId, castTick, tick, attackSpeed, ticksCount) : 0;
             long rechargeMs = RechargeShortfall(skill, castTick, tick);
             cooldownMs = Math.Max(cooldownMs, rechargeMs);
             string? reason = SkillCastRules.TimingRefusal(Math.Max(motionMs, cooldownMs), CastClock.IsFast(tick), Lag, tick);
@@ -394,15 +424,16 @@ public class ConfigManager {
         if (!skillCooldowns.TryGetValue(skill.Id, out SkillCooldown? cooldown) || cooldown.RechargeMs <= 0) {
             return 0;
         }
-        ShortenRecharge(cooldown, CooldownMs(skill));
+        ShortenRecharge(cooldown, CooldownMs(skill, SentTick(castTick, tick)));
         (long endTick, int usesOut) = SkillCastRules.SettleRecharge(cooldown.EndTick, cooldown.Charges, cooldown.RechargeMs, tick);
         if (usesOut <= 0) {
             return 0;
         }
+        bool ticksCount = CastClock.Holds(castTick, tick, SkillCastRules.HeldUpMs);
         long gapMs = lastCasts.TryGetValue(skill.Id, out SkillCastRules.LastCast last)
-            ? SkillCastRules.RechargeGapShortfall(skill.Data.Condition.RechargeGap, castTick, last.CastTick, tick, last.ServerTick) : 0;
+            ? SkillCastRules.RechargeGapShortfall(skill.Data.Condition.RechargeGap, castTick, last.CastTick, tick, last.ServerTick, ticksCount, last.CountedTick) : 0;
         if (syncUses != null && syncUses.TryGetValue(skill.Id, out (int CastTick, long ServerTick) use)) {
-            gapMs = Math.Max(gapMs, SkillCastRules.RechargeGapShortfall(skill.Data.Condition.RechargeGap, castTick, use.CastTick, tick, use.ServerTick));
+            gapMs = Math.Max(gapMs, SkillCastRules.RechargeGapShortfall(skill.Data.Condition.RechargeGap, castTick, use.CastTick, tick, use.ServerTick, ticksCount));
         }
         return Math.Max(gapMs, SkillCastRules.RechargeEmptyShortfall(usesOut, skill.State.RechargeMaxCount, endTick, tick));
     }
@@ -421,7 +452,7 @@ public class ConfigManager {
         bool waits = SkillCastRules.SyncWaitsForCooldown(skill.Property.ContinueSkill, skill.State.ChargingSkill);
         lock (skillCooldowns) {
             long cooldownMs = waits && jobSkill && skill.State.RechargeMaxCount <= 0
-                ? SkillCastRules.CooldownShortfall(lastCasts.Values, skill.Id, skill.State.CooldownGroupId, syncTick, tick, AttackSpeed) : 0;
+                ? SkillCastRules.CooldownShortfall(lastCasts.Values, skill.Id, skill.State.CooldownGroupId, syncTick, tick, AttackSpeed, CastClock.Holds(syncTick, tick, SkillCastRules.HeldUpMs)) : 0;
             long rechargeMs = waits ? RechargeShortfall(skill, syncTick, tick) : 0;
             long timingMs = Math.Max(cooldownMs, rechargeMs);
             string? reason = SkillCastRules.TimingRefusal(Math.Max(timingMs, intervalEarlyMs), timingMs > 0 && CastClock.IsFast(tick), Lag, tick);
@@ -448,18 +479,60 @@ public class ConfigManager {
     public void SaveCastTime(SkillMetadata skill, SkillMetadataMotionProperty motion, int castTick, long tick) {
         lock (skillCooldowns) {
             // A cooldown under 1 s is not reduced (SkillCastRules.RequiredGap); one that a reduction brings under 1 s
-            // is not checked. The check holds the cast to the length the client starts (CooldownMs); a share of the
-            // caster's rate the server does not count (the game rule's, CEquipment::GetAbilityTotal) is not allowed for.
+            // is not checked. The check holds the cast to the length the client starts (CooldownMs), by the
+            // same shares of the caster's rate (CEquipment::GetAbilityTotal: items, buffs, set items, SAHotTime events).
             long fullMs = (long) (skill.Data.Condition.CooldownTime * TimeSpan.FromSeconds(1).TotalMilliseconds);
-            long cooldownMs = fullMs < 1000 ? fullMs : CooldownMs(skill);
+            long cooldownMs = fullMs < 1000 ? fullMs : CooldownMs(skill, SentTick(castTick, tick));
             if (fullMs >= 1000 && cooldownMs < 1000) {
                 cooldownMs = 0;
             }
-            lastCasts[skill.Id] = new SkillCastRules.LastCast(skill.Id, skill.State.CooldownGroupId, cooldownMs, tick, castTick, AttackSpeed, motion.SequenceSpeed, motion.MoveType);
+            // The client starts a cooldown that is not shown at the motion's speed and reduces it by nothing
+            // (SkillCastRules.RequiredGap), so nothing lengthens it either.
+            bool shown = skill.Data.Condition.CooldownShownInUi;
+            if (!shown) {
+                cooldownMs = Math.Min(cooldownMs, fullMs);
+            }
+            long attackSpeed = AttackSpeedAt(SentTick(castTick, tick));
+            long gapMs = skill.State.RechargeMaxCount > 0 ? SkillCastRules.RechargeGapMs(skill.Data.Condition.RechargeGap) : 0;
+            int countedTick = SkillCastRules.CountedTick(castTick, CastClock.Late(), SkillCastRules.WaitedFor(lastCasts.Values, skill.Id, skill.State.CooldownGroupId)
+                .Select(last => (last.CountedTick ?? last.CastTick, skill.State.RechargeMaxCount > 0 ? gapMs : last.RequiredMs(attackSpeed))));
+            lastCasts[skill.Id] = new SkillCastRules.LastCast(skill.Id, skill.State.CooldownGroupId, cooldownMs, tick, castTick, attackSpeed, motion.SequenceSpeed, motion.MoveType, shown,
+                countedTick);
         }
     }
 
-    private long AttackSpeed => session.Player.Stats.Values[BasicAttribute.AttackSpeed].Total;
+    // Tells the client the cooldown of a cast that came just after the server ended the skill's last one or gave it uses
+    // back: a cast sent before that answer arrived has its cooldown in the client ended by it, while it runs here, and the
+    // client's next cast would be refused. The end is given by the cast's own tick, so a client that started it after
+    // the answer sees no change. Not for a cooldown under 1 s.
+    public void ResendCooldownAfterReset(int skillId, int castTick, long tick) {
+        SkillCooldown sent;
+        lock (skillCooldowns) {
+            if (resetTicks == null || !resetTicks.TryGetValue(skillId, out long resetTick) || !SkillCastRules.ChangedWithinSlack(resetTick, SentTick(castTick, tick))) {
+                return;
+            }
+            if (!skillCooldowns.TryGetValue(skillId, out SkillCooldown? cooldown) || !lastCasts.TryGetValue(skillId, out SkillCastRules.LastCast last)
+                || cooldown.RechargeMs <= 0 && last.CooldownMs < 1000) {
+                return;
+            }
+            long leftMs = cooldown.RechargeMs > 0 ? cooldown.EndTick - tick : last.RequiredMs(last.AttackSpeed) + SkillCastRules.JobCooldownSlackMs;
+            sent = new SkillCooldown(skillId, cooldown.Level) {
+                GroupId = cooldown.GroupId,
+                EndTick = castTick + leftMs,
+                Charges = cooldown.Charges,
+            };
+        }
+        session.Send(SkillPacket.Cooldown(sent));
+    }
+
+    // When a cast that arrives now was sent, by the server's clock: earlier than now only by the time the line held it
+    // up, HeldUpMs at most (ClockRate.HeldUp). A cooldown cut or an attack speed the player lost since then, or shortly
+    // before it, was still the client's.
+    private long SentTick(int castTick, long tick) => tick - CastClock.HeldUp(castTick, tick, SkillCastRules.HeldUpMs);
+
+    private long AttackSpeedAt(long tick) => session.Player.Stats.RecentAttackSpeed(tick);
+
+    private long AttackSpeed => session.Player.Stats.RecentAttackSpeed(session.Field?.FieldTick ?? Environment.TickCount64);
 
     // Keeps an accepted cast's motion for the next cast. A cast whose motion has no sequence on the player's rig
     // leaves the last kept motion as it is.
@@ -469,7 +542,10 @@ public class ConfigManager {
         if (sequence == null || SkillCastRules.MotionKeys(sequence.Keys) is not { } keys) {
             return;
         }
-        lastMotion = new SkillCastRules.LastMotion(skillId, keys.Next, keys.Self, motion.SequenceSpeed, AttackSpeed, tick, castTick, motion.MoveType);
+        long attackSpeed = AttackSpeedAt(SentTick(castTick, tick));
+        int countedTick = SkillCastRules.CountedTick(castTick, CastClock.Late(),
+            lastMotion is { } last ? [(last.CountedTick ?? last.CastTick, SkillCastRules.MotionRequiredMs(last, skillId, attackSpeed))] : []);
+        lastMotion = new SkillCastRules.LastMotion(skillId, keys.Next, keys.Self, motion.SequenceSpeed, attackSpeed, tick, castTick, motion.MoveType, countedTick);
     }
 
     // A cancelled cast's motion ends there: the next cast is not measured against it.
@@ -527,6 +603,7 @@ public class ConfigManager {
     // cooldown.
     public void GiveBackRecharge(int skillId, int count) {
         lock (skillCooldowns) {
+            (resetTicks ??= [])[skillId] = Environment.TickCount64;
             if (skillCooldowns.TryGetValue(skillId, out SkillCooldown? cooldown) && cooldown.RechargeMs > 0) {
                 (cooldown.EndTick, cooldown.Charges) = SkillCastRules.GiveBackRecharge(cooldown.EndTick, cooldown.Charges, cooldown.RechargeMs,
                     Environment.TickCount64, count);
@@ -546,6 +623,9 @@ public class ConfigManager {
         int count;
         lock (skillCooldowns) {
             count = skillCooldowns.Count;
+            foreach (int skillId in skillCooldowns.Keys) {
+                (resetTicks ??= [])[skillId] = Environment.TickCount64;
+            }
             skillCooldowns.Clear();
             lastCasts.Clear();
             syncUses?.Clear();
@@ -556,10 +636,15 @@ public class ConfigManager {
 
     public void SetSkillCooldown(int skillId, short level = 1, int endTick = 0) {
         lock (skillCooldowns) {
+            // The client keeps a cooldown under its group and its skill (the first 8 bytes sent, CSceneStateGame::
+            // OnSkillCooldown): with another group it ends nothing.
+            int groupId = skillCooldowns.TryGetValue(skillId, out SkillCooldown? held) && held.GroupId != 0 ? held.GroupId : CooldownGroupOf(skillId, level) ?? 0;
             var cooldown = new SkillCooldown(skillId, level) {
                 EndTick = endTick,
+                GroupId = groupId,
             };
             skillCooldowns[skillId] = cooldown;
+            (resetTicks ??= [])[skillId] = Environment.TickCount64;
             // A reset cooldown lets the next cast come at once.
             lastCasts.Remove(skillId);
             syncUses?.Remove(skillId);

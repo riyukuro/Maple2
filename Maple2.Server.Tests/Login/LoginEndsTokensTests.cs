@@ -1,5 +1,8 @@
+using System;
 using System.Linq;
 using Grpc.Core;
+using Maple2.Database.Storage;
+using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Global.Service;
 using Maple2.Server.Login.PacketHandlers;
@@ -55,6 +58,20 @@ public class LoginEndsTokensTests {
 
         Assert.That(test.World.EndedTokens, Is.EqualTo(new[] { test.AccountId }));
         Assert.That(test.TakeSentOps(), Does.Contain(SendOp.CharacterList));
+    }
+
+    // The login's upload address carries a token of its own, the one stored for the account.
+    [Test]
+    public void ALogin_SendsAnUploadAddressWithItsToken() {
+        Login(2);
+
+        byte[] sent = test.TakeSent().Single(packet => BitConverter.ToUInt16(packet) == (ushort) SendOp.Ugc);
+        var reader = new ByteReader(sent);
+        reader.ReadShort();
+        reader.ReadByte();
+        string token = reader.ReadUnicodeString().Split('/')[^2];
+        using GameStorage.Request db = test.Storage.Context();
+        Assert.That(db.IsUploadToken(test.AccountId, token), Is.True);
     }
 
     // The account is in game: the login kicks it, and the tokens end before the kick.

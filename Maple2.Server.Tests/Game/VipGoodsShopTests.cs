@@ -222,6 +222,23 @@ public class VipGoodsShopTests {
         });
     }
 
+    // The item cannot be written: the benefit stays unclaimed, and the next try gives it. Before, the claim had a store
+    // of its own first, so the item was lost.
+    [Test]
+    public void ClaimWhoseItemIsNotStored_StaysUnclaimed() {
+        SetMember();
+        test.FailSave = TestGameSession.NewItem(BonusItemId);
+
+        Claim(BenefitId);
+        test.FailSave = null;
+        Assert.That(BagAmount(), Is.EqualTo(0));
+        Assert.That(session.Player.Value.Account.PremiumRewardsClaimed, Is.Empty);
+        Assert.That(StoredAccount().PremiumRewardsClaimed, Is.Empty);
+
+        Claim(BenefitId);
+        Assert.That(BagAmount(), Is.EqualTo(2));
+    }
+
     // A claim the database refuses gives nothing and stays unclaimed: s_item_err_code with the item id.
     [Test]
     public void ClaimStoreRefused_GivesNothing() {

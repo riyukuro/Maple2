@@ -51,6 +51,7 @@ public sealed class Ms2Context(DbContextOptions options) : DbContext(options) {
     internal DbSet<Nurturing> Nurturing { get; set; } = null!;
     internal DbSet<DungeonRecord> DungeonRecord { get; set; } = null!;
     internal DbSet<DungeonAccountRecord> DungeonAccountRecord { get; set; } = null!;
+    internal DbSet<PendingItemResult> PendingItemResult { get; set; } = null!;
     internal DbSet<DarkStreamRecord> DarkStreamRecord { get; set; } = null!;
     internal DbSet<ArcadeRecord> ArcadeRecord { get; set; } = null!;
     internal DbSet<SurvivalRecord> SurvivalRecord { get; set; } = null!;
@@ -73,6 +74,7 @@ public sealed class Ms2Context(DbContextOptions options) : DbContext(options) {
     internal DbSet<NurturingDaily> NurturingDaily { get; set; } = null!;
     internal DbSet<PromotionCount> PromotionCount { get; set; } = null!;
     internal DbSet<StoreMark> StoreMark { get; set; } = null!;
+    internal DbSet<UploadToken> UploadToken { get; set; } = null!;
     internal DbSet<CashInventoryItem> CashInventory { get; set; } = null!;
     internal DbSet<CashBuyLimitHistory> CashBuyLimitHistory { get; set; } = null!;
     internal DbSet<UgdProject> UgdProject { get; set; } = null!;
@@ -134,6 +136,7 @@ public sealed class Ms2Context(DbContextOptions options) : DbContext(options) {
 
         modelBuilder.Entity<DungeonRecord>(Maple2.Database.Model.DungeonRecord.Configure);
         modelBuilder.Entity<DungeonAccountRecord>(Maple2.Database.Model.DungeonAccountRecord.Configure);
+        modelBuilder.Entity<PendingItemResult>(Maple2.Database.Model.PendingItemResult.Configure);
         modelBuilder.Entity<DarkStreamRecord>(Maple2.Database.Model.DarkStreamRecord.Configure);
         modelBuilder.Entity<ArcadeRecord>(Maple2.Database.Model.ArcadeRecord.Configure);
         modelBuilder.Entity<SurvivalRecord>(Maple2.Database.Model.SurvivalRecord.Configure);
@@ -154,6 +157,7 @@ public sealed class Ms2Context(DbContextOptions options) : DbContext(options) {
         modelBuilder.Entity<NurturingDaily>(Maple2.Database.Model.NurturingDaily.Configure);
         modelBuilder.Entity<PromotionCount>(Maple2.Database.Model.PromotionCount.Configure);
         modelBuilder.Entity<StoreMark>(Maple2.Database.Model.StoreMark.Configure);
+        modelBuilder.Entity<UploadToken>(Maple2.Database.Model.UploadToken.Configure);
         modelBuilder.Entity<CashInventoryItem>(Maple2.Database.Model.CashInventoryItem.Configure);
         modelBuilder.Entity<CashBuyLimitHistory>(Maple2.Database.Model.CashBuyLimitHistory.Configure);
         modelBuilder.Entity<UgdProject>(Maple2.Database.Model.UgdProject.Configure);

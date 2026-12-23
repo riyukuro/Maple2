@@ -171,8 +171,8 @@ public partial class FieldManager {
     public IEnumerable<FieldSkill> DebugFieldSkills => fieldSkills.Values;
 
     // Whether a region skill the caster placed, of this skill and level, is still in the field.
-    // A region removed within the hit window (SkillHitRules.HitWindowMs) still counts: nearly every region is
-    // removed on the first tick after its last fire, before the client's tags of that fire have met anything.
+    // A region removed within the hit window (SkillHitRules.HitWindowMs) still counts: a region is
+    // removed soon after its last fire (SplashTiming.Linger), before the client's tags of that fire have met anything.
     public bool HasFieldSkill(IActor caster, int skillId, short level) => FieldSkillsOf(caster, skillId, level).Any();
 
     // Whether any region of the caster is in the field or was removed within the hit window.
@@ -260,6 +260,7 @@ public partial class FieldManager {
         session.Stats.ResetActor(fieldPlayer);
         session.Buffs.ResetActor(fieldPlayer);
         session.Animation.ResetActor(fieldPlayer);
+        fieldPlayer.Moves.Entered(Environment.TickCount64);
 
         // Use Portal if needed. Portal id 0 is no portal (a portal or a move without a target portal): the xblock's
         // portals without an id are read as id 0, such as the hidden marker outside Blaknov No. 1: Cabin (2000336), and
@@ -1405,6 +1406,7 @@ public partial class FieldManager {
         };
 
         fieldSkills[fieldSkill.ObjectId] = fieldSkill;
+        Forces(fieldSkill);
         Broadcast(RegionSkillPacket.Add(fieldSkill));
     }
 
@@ -1416,6 +1418,7 @@ public partial class FieldManager {
         };
 
         fieldSkills[fieldSkill.ObjectId] = fieldSkill;
+        Forces(fieldSkill);
         Broadcast(RegionSkillPacket.Add(fieldSkill));
     }
 
@@ -1432,7 +1435,7 @@ public partial class FieldManager {
             }
 
             if (metadata.State is { SplashMaxCount: > 0 } state) {
-                foreach (int objectId in RegionsOverLimit(fieldSkills.Values.Select(held => (held.ObjectId, held.Caster.ObjectId, held.Value.Id)),
+                foreach (int objectId in RegionsOverLimit(fieldSkills.Values.Where(held => !held.Spent).Select(held => (held.ObjectId, held.Caster.ObjectId, held.Value.Id)),
                              caster.ObjectId, metadata.Id, state.SplashMaxCount)) {
                     RemoveSkill(objectId);
                 }
@@ -1444,6 +1447,7 @@ public partial class FieldManager {
             };
 
             fieldSkills[fieldSkill.ObjectId] = fieldSkill;
+            Forces(fieldSkill);
             Broadcast(RegionSkillPacket.Add(fieldSkill));
         }
     }
@@ -1540,7 +1544,7 @@ public partial class FieldManager {
     // The players a skill can reach: every player but a rank duel's onlookers.
     private IEnumerable<FieldPlayer> TargetPlayers => Players.Values.Where(player => !IsOnlooker(player));
 
-    private bool IsOnlooker(FieldPlayer player) => RankDuel?.IsOnlooker(player.Value.Character.Id) == true;
+    internal bool IsOnlooker(FieldPlayer player) => RankDuel?.IsOnlooker(player.Value.Character.Id) == true;
 
     // The living actors on the center's hostile or friendly side (as its skills pick them, GetTargetPool) whose
     // position lies between minRange and maxRange of its own; the center itself is not counted, nor the npcs on a
@@ -1809,6 +1813,7 @@ public partial class FieldManager {
 
     public void RemoveSkill(int objectId) {
         if (fieldSkills.Remove(objectId, out FieldSkill? removed)) {
+            ForceZones.End(objectId, Environment.TickCount64);
             // drop the ones past the hit window here too, so a field nobody breaks anything in keeps only 5 s of them
             foreach ((int oldId, (_, long removedTick)) in removedSkills) {
                 if (SkillHitRules.TooLate(FieldTick, removedTick)) {
@@ -1823,7 +1828,15 @@ public partial class FieldManager {
     public void RemoveSkillByTriggerId(int triggerId) {
         foreach (FieldSkill fieldSkill in fieldSkills.Values.Where(skill => skill.TriggerId == triggerId)) {
             fieldSkills.Remove(fieldSkill.ObjectId, out _);
+            ForceZones.End(fieldSkill.ObjectId, Environment.TickCount64);
             Broadcast(RegionSkillPacket.Remove(fieldSkill.ObjectId));
+        }
+    }
+
+    // The client takes a region skill's push from its first motion.
+    private void Forces(FieldSkill skill) {
+        if (skill.Value.Data.Motions is [{ MotionProperty.PushSpeed: > 0 } first, ..]) {
+            ForceZones.Add(skill, first.MotionProperty, Environment.TickCount64, skill.Points);
         }
     }
 
@@ -1840,6 +1853,7 @@ public partial class FieldManager {
             CubePosition = SplashTiming.TilePoint(position),
         };
         cubeSkills[fieldSkill.ObjectId] = fieldSkill;
+        Forces(fieldSkill);
     }
     #endregion
 
@@ -2311,6 +2325,9 @@ public partial class FieldManager {
         if (Players.TryRemove(objectId, out fieldPlayer)) {
             CommitPlot(fieldPlayer.Session);
             fieldPlayer.Session.Ride.LeaveField(this);
+            foreach (FieldPet pet in Pets.Values) {
+                pet.TamerLeft(fieldPlayer);
+            }
             foreach (FieldReactor reactor in fieldReactors.Values) {
                 reactor.Leave(fieldPlayer.Session.CharacterId);
             }
@@ -2450,10 +2467,17 @@ public partial class FieldManager {
             // Already removed
             return;
         }
+        ForceZones.End(objectId, Environment.TickCount64);
         NpcEffects.TryRemove(objectId, out _);
         ShadowGaugeRemoved(objectId);
         RemovePassageGate(npc);
         npc.RemoveSummons();
+        // Its regions end with it (FieldSkill.CasterLeft).
+        foreach (FieldSkill region in fieldSkills.Values) {
+            if (region.Caster.ObjectId == objectId) {
+                region.CasterLeft();
+            }
+        }
         // A grabber taken away alive (a trigger's DestroyMonster, a RemoveMe node, a lifetime): the release goes out before
         // the removal, as at its death (GrabReleaseRules); a dead one sent it at its death.
         if (!npc.IsDead) {
@@ -2626,6 +2650,7 @@ public partial class FieldManager {
         }
         foreach (FieldPet fieldPet in Pets.Values) {
             added.Session.Send(FieldPacket.AddPet(fieldPet));
+            fieldPet.SendTaming(added);
         }
         foreach (FieldReactor reactor in fieldReactors.Values) {
             added.Session.Send(ReactorPacket.Add(reactor.ObjectId, reactor.Name, reactor.Metadata.Id, reactor.Position, reactor.Rotation,

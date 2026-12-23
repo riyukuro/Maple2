@@ -4144,8 +4144,10 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
             QuestRewardMesoFactors = ConstantsTable.ReadMultiControl(MultiControlRows(), "questRewardMeso"),
         };
 
-        // Prices: the client's own row for this locale wins, so the server takes what the client's box shows.
-        foreach (ClientPriceConstants.Override price in ClientPriceConstants.Differences(ClientPriceConstants.Select(serverRows), ClientPriceRows())) {
+        // Prices: the client's own row for this locale wins, so the server takes what the client's box shows. Outside KR and
+        // CN its limits win too: the server pack has no rows of its own for the other regions.
+        bool limits = ClientPriceConstants.LimitsFromClient(FeatureLocaleFilter.Locale);
+        foreach (ClientPriceConstants.Override price in ClientPriceConstants.Differences(ClientPriceConstants.Select(serverRows), ClientPriceRows(), limits)) {
             if (!propertyLookup.TryGetValue(price.Key, out PropertyInfo? property)) continue;
             Console.WriteLine($"constants: {property.Name} = {price.ClientValue} from the client (server pack: {price.ServerValue ?? "no row"})");
             GenericHelper.SetValue(property, constants, CleanInput(price.ClientValue, property.Name, property.PropertyType));

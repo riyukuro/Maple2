@@ -53,6 +53,11 @@ public class HomeBlockHandler : FieldPacketHandler {
             return;
         }
 
+        if (CharacterLimits.RefuseSave(session, Environment.TickCount64)) {
+            session.Send(HomeBlockPacket.Result(HomeBlockPacket.Error.Unknown));
+            return;
+        }
+
         using GameStorage.Request db = session.GameStorage.Context();
         long? targetAccountId = db.GetHomeBlockAccountId(characterId);
         bool alreadyBlocked = targetAccountId != null && db.IsHomeBlocked(session.AccountId, targetAccountId.Value);
@@ -81,6 +86,10 @@ public class HomeBlockHandler : FieldPacketHandler {
 
     private static void HandleRemove(GameSession session, IByteReader packet) {
         long id = packet.ReadLong();
+        if (CharacterLimits.RefuseSave(session, Environment.TickCount64)) {
+            session.Send(HomeBlockPacket.Result(HomeBlockPacket.Error.Unknown));
+            return;
+        }
 
         using GameStorage.Request db = session.GameStorage.Context();
         if (!db.RemoveHomeBlock(session.AccountId, id)) {
@@ -96,6 +105,11 @@ public class HomeBlockHandler : FieldPacketHandler {
         string memo = HomeBlockRules.TrimMemo(packet.ReadUnicodeString());
         if (HomeBlockRules.MemoBanned(memo, BanWordStorage.Checker(BanTextChecks.Text))) {
             session.Send(NoticePacket.MessageBox(StringCode.s_ban_check_err_any));
+            return;
+        }
+
+        if (CharacterLimits.RefuseSave(session, Environment.TickCount64)) {
+            session.Send(HomeBlockPacket.Result(HomeBlockPacket.Error.Unknown));
             return;
         }
 

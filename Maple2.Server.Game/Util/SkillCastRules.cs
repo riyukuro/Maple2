@@ -214,21 +214,29 @@ public static class SkillCastRules {
     public const float ShortCooldownShare = 0.75f;
 
     // The last accepted cast of a skill: the cooldown it started and when, by the server's clock and by the
-    // tick the client sent with the cast.
-    public readonly record struct LastCast(int SkillId, int GroupId, long CooldownMs, long ServerTick, int CastTick, long AttackSpeed = 100, float SequenceSpeed = 1f, int MoveType = 0);
+    // tick the client sent with the cast. CountedTick: the tick a cast that is on time by its ticks alone is counted
+    // from (SkillCastRules.CountedTick), the cast's own when null.
+    public readonly record struct LastCast(int SkillId, int GroupId, long CooldownMs, long ServerTick, int CastTick, long AttackSpeed = 100, float SequenceSpeed = 1f, int MoveType = 0,
+        bool CooldownShown = true, int? CountedTick = null) {
+        public long RequiredMs(long attackSpeed) => RequiredGap(CooldownMs, Math.Max(AttackSpeed, attackSpeed), SequenceSpeed, MoveType, CooldownShown);
+    }
 
     // The shortest time after a cast at which the next one is taken. The client starts the cooldown of a skill whose
     // cooldown is not shown in the UI (beginCondition useCoolDownShowUI 0) at cooldown / the cast motion's speed
     // (MyPC::FUN_141525ff0 with StateSkill::GetMotionSpeedScale: the motion's own speed x the attack speed, the
     // motion's own speed alone for move type 3) and applies no cooldown reduction to it; a shown cooldown runs in
-    // full. The flag is not ingested. Chosen here: a cooldown under 1 s stands in for it (in the KR data the skills
-    // with a cooldown under 1 s have the flag 0 but for four with 0.4 s, which are only taken sooner by this), and
-    // the cast is taken from ShortCooldownShare of that time on, at the motion speed of MotionSpeed.
-    public static long RequiredGap(long cooldownMs, long attackSpeed = 100, float sequenceSpeed = 1f, int moveType = 0) {
+    // full. Chosen here: a cooldown under 1 s counts as not shown whatever its flag (in the KR data the skills with
+    // one have the flag 0 but for four with 0.4 s, which are only taken sooner by this), and the cast is taken from
+    // ShortCooldownShare of that time on, at the motion speed of MotionSpeed. A longer one that is not shown (KR
+    // 11100102 to 11100105: 10 s, 6.7 s in the client at attack speed 150) has the slack of a shown one after that time.
+    public static long RequiredGap(long cooldownMs, long attackSpeed = 100, float sequenceSpeed = 1f, int moveType = 0, bool shown = true) {
         if (cooldownMs <= 0) {
             return 0;
         }
-        return cooldownMs >= 1000 ? cooldownMs - JobCooldownSlackMs : (long) (cooldownMs * ShortCooldownShare / MotionSpeed(sequenceSpeed, attackSpeed, moveType));
+        if (cooldownMs < 1000) {
+            return (long) (cooldownMs * ShortCooldownShare / MotionSpeed(sequenceSpeed, attackSpeed, moveType));
+        }
+        return (shown ? cooldownMs : (long) (cooldownMs / MotionSpeed(sequenceSpeed, attackSpeed, moveType))) - JobCooldownSlackMs;
     }
 
     // A cast that comes too early by the arrivals, with a tick further back than a held-up time sync explains.
@@ -243,26 +251,53 @@ public static class SkillCastRules {
     // needed, or run backwards, by up to ClockRate.CastBackMs: a stall that holds the casts holds the time sync
     // answer too, and the ticks after it lie lower by the time it was held. Further back than that is
     // ClientRefused and draws nothing. (ClockRate counts a tick that jumps back far as clock trouble.)
-    public static long ArrivalShortfall(int castTick, int lastCastTick, long serverTick, long lastServerTick, long requiredMs) {
+    // ticksCount: the cast's tick can be the time it was sent at (ClockRate.Holds with HeldUpMs): the client's clock
+    // does not run fast and the packet is no more than HeldUpMs late. A cast that is on time by its ticks was then sent
+    // on time, and the one before it (or a time sync answer) was held up: it draws nothing. countedTick: the tick the
+    // cast before is counted from here (CountedTick), its own tick when null. The ticks come from the client, so its own
+    // tick would not bound this: a cast that is on time by its arrival is taken with any tick, and one sent with an old
+    // tick would let the next one pass at once, over and over. With the counted ticks no more casts pass over any time
+    // than the time and HeldUpMs allow.
+    public static long ArrivalShortfall(int castTick, int lastCastTick, long serverTick, long lastServerTick, long requiredMs, bool ticksCount = false, int? countedTick = null) {
         long shortfall = requiredMs - (serverTick - lastServerTick);
         if (shortfall <= 0) {
             return 0;
         }
         long client = unchecked(castTick - lastCastTick);
+        if (ticksCount && unchecked(castTick - (countedTick ?? lastCastTick)) >= requiredMs) {
+            return 0;
+        }
         return client < requiredMs - ClockRate.CastBackMs ? ClientRefused : shortfall;
     }
+
+    // Chosen here: how long a line may hold up a cast whose ticks show it was sent on time. A longer stall falls to
+    // the LagBudget. A client that sends old ticks gains no more than that: the casts of the last HeldUpMs at once.
+    public const long HeldUpMs = 5000;
+
+    // The tick an accepted cast is counted from for the next one (ArrivalShortfall countedTick): its own, but no further
+    // behind the tick expected at its arrival than HeldUpMs (lateMs: ClockRate.Late), and no sooner than the time needed
+    // after the counted tick of each cast before it that it had to wait for (before). Never past the expected tick: a
+    // cast that was taken early (the LagBudget, a check that only logs) owes the next one no more than its arrival.
+    public static int CountedTick(int castTick, long lateMs, IEnumerable<(int CountedTick, long RequiredMs)> before) {
+        long late = Math.Max(0, lateMs);
+        long ahead = Math.Max(0, late - HeldUpMs);
+        foreach ((int counted, long requiredMs) in before) {
+            ahead = Math.Max(ahead, Math.Min(late, unchecked(counted - castTick) + Math.Max(0, requiredMs)));
+        }
+        return unchecked((int) (castTick + ahead));
+    }
+
+    // The last casts a cast of the skill waits for: its own and those of its cooldown group (group 0 is no group).
+    public static IEnumerable<LastCast> WaitedFor(IEnumerable<LastCast> casts, int skillId, int groupId) =>
+        casts.Where(last => last.SkillId == skillId || groupId != 0 && last.GroupId == groupId);
 
     // The time a cast of the skill comes too early by (ArrivalShortfall) after its own last cast or after the last
     // cast of a skill of the same cooldown group (group 0 is no group): the longest when several count.
     // The higher of the attack speed at the last cast and now counts.
-    public static long CooldownShortfall(IEnumerable<LastCast> casts, int skillId, int groupId, int castTick, long serverTick, long attackSpeed = 100) {
+    public static long CooldownShortfall(IEnumerable<LastCast> casts, int skillId, int groupId, int castTick, long serverTick, long attackSpeed = 100, bool ticksCount = false) {
         long shortfall = 0;
-        foreach (LastCast last in casts) {
-            if (last.SkillId != skillId && (groupId == 0 || last.GroupId != groupId)) {
-                continue;
-            }
-            long required = RequiredGap(last.CooldownMs, Math.Max(last.AttackSpeed, attackSpeed), last.SequenceSpeed, last.MoveType);
-            shortfall = Math.Max(shortfall, ArrivalShortfall(castTick, last.CastTick, serverTick, last.ServerTick, required));
+        foreach (LastCast last in WaitedFor(casts, skillId, groupId)) {
+            shortfall = Math.Max(shortfall, ArrivalShortfall(castTick, last.CastTick, serverTick, last.ServerTick, last.RequiredMs(attackSpeed), ticksCount, last.CountedTick));
         }
         return shortfall;
     }
@@ -327,7 +362,7 @@ public static class SkillCastRules {
         motion < motions.Count && string.IsNullOrEmpty(motions[motion].MotionProperty.SequenceName) && !CastsWithoutSequence(motions);
 
     // The last accepted cast that plays a motion: the times of its keys, its speed and when it came.
-    public readonly record struct LastMotion(int SkillId, float NextKey, float SelfKey, float SequenceSpeed, long AttackSpeed, long ServerTick, int CastTick, int MoveType = 0);
+    public readonly record struct LastMotion(int SkillId, float NextKey, float SelfKey, float SequenceSpeed, long AttackSpeed, long ServerTick, int CastTick, int MoveType = 0, int? CountedTick = null);
 
     // The earliest time of a key in a motion's sequence, null when the sequence lacks it.
     public static float? KeyTime(IEnumerable<AnimationKey> keys, string name) {
@@ -389,13 +424,17 @@ public static class SkillCastRules {
     // The time a cast comes before the last cast's motion lets the next one in (ArrivalShortfall). A skill that is
     // active at once (ImmediateActive) is taken at any time, as in KMS2. The higher of the attack speed at the last
     // cast and now counts.
-    public static long MotionShortfall(LastMotion last, int skillId, bool immediateActive, long attackSpeed, int castTick, long serverTick) {
+    public static long MotionShortfall(LastMotion last, int skillId, bool immediateActive, long attackSpeed, int castTick, long serverTick, bool ticksCount = false) {
         if (immediateActive) {
             return 0;
         }
+        return ArrivalShortfall(castTick, last.CastTick, serverTick, last.ServerTick, MotionRequiredMs(last, skillId, attackSpeed), ticksCount, last.CountedTick);
+    }
+
+    // The time the last cast's motion takes before a cast of the skill.
+    public static long MotionRequiredMs(LastMotion last, int skillId, long attackSpeed) {
         float key = last.SkillId == skillId ? last.SelfKey : last.NextKey;
-        float speed = MotionSpeed(last.SequenceSpeed, Math.Max(last.AttackSpeed, attackSpeed), last.MoveType);
-        return ArrivalShortfall(castTick, last.CastTick, serverTick, last.ServerTick, MotionRequiredGap(key, speed));
+        return MotionRequiredGap(key, MotionSpeed(last.SequenceSpeed, Math.Max(last.AttackSpeed, attackSpeed), last.MoveType));
     }
 
     // Whether the cast comes too early for a session with nothing left in its LagBudget.
@@ -574,12 +613,13 @@ public static class SkillCastRules {
 
     // The time a recharge skill's cast comes before its gap after the last use is over (ArrivalShortfall).
     // Chosen here: the cast is taken from ShortCooldownShare of the gap on, as for a short cooldown.
-    public static long RechargeGapShortfall(float gapSeconds, int castTick, int lastCastTick, long serverTick, long lastServerTick) {
-        if (gapSeconds <= 0) {
-            return 0;
-        }
-        return ArrivalShortfall(castTick, lastCastTick, serverTick, lastServerTick, (long) (gapSeconds * 1000 * ShortCooldownShare));
+    public static long RechargeGapShortfall(float gapSeconds, int castTick, int lastCastTick, long serverTick, long lastServerTick, bool ticksCount = false, int? countedTick = null) {
+        long requiredMs = RechargeGapMs(gapSeconds);
+        return requiredMs <= 0 ? 0 : ArrivalShortfall(castTick, lastCastTick, serverTick, lastServerTick, requiredMs, ticksCount, countedTick);
     }
+
+    // The time after a recharge skill's use at which its next one is taken.
+    public static long RechargeGapMs(float gapSeconds) => gapSeconds <= 0 ? 0 : (long) (gapSeconds * 1000 * ShortCooldownShare);
 
     // The main types the field's skillUseDisable lists, as the client keeps them: bit n for main type n
     // (CFieldData load, fielddata.cpp:708). A value outside 0..31 sets no bit here (the client's shift is undefined there).

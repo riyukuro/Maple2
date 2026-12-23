@@ -19,14 +19,15 @@ public class MasteryCraftClaimTests {
     private const int Product = 20099901;
     private TestGameSession test = null!;
 
-    private (GameSession Session, Item Stack) Start(int product = Product) {
+    private (GameSession Session, Item Stack) Start(int product = Product, int second = 0) {
         test = new TestGameSession();
         test.Register(TestGameSession.Metadata(Product));
         Item stack = test.Store(TestGameSession.Metadata(Material, type: 4, slotMax: 99), amount: 5);
         var recipe = new MasteryRecipeTable.Entry(RecipeId, MasteryType.Blacksmithing, NoRewardExp: true, RequiredMastery: 0,
             RequiredMeso: 100, RequiredQuests: [], RequiredLevel: 0, RewardExp: 0, RewardMastery: 10, HighRateLimitCount: 5,
             NormalRateLimitCount: 10, RequiredItems: [new ItemComponent(Material, 1, 3, ItemTag.None)], HabitatMapId: [],
-            RewardItems: [new ItemComponent(product, 1, 1, ItemTag.None)]);
+            RewardItems: second == 0 ? [new ItemComponent(product, 1, 1, ItemTag.None)]
+                : [new ItemComponent(product, 1, 1, ItemTag.None), new ItemComponent(second, 1, 1, ItemTag.None)]);
         test.SetTable(new MasteryRecipeTable(new Dictionary<int, MasteryRecipeTable.Entry> { [RecipeId] = recipe }));
         test.SetTable(new MasteryRewardTable(new Dictionary<MasteryType, IReadOnlyDictionary<int, MasteryRewardTable.Entry>>()));
         GameSession session = test.Start();
@@ -75,6 +76,22 @@ public class MasteryCraftClaimTests {
             Assert.That(Held(session, Material), Is.EqualTo(5));
             Assert.That(session.Currency.Meso, Is.EqualTo(1000));
             Assert.That(Held(session, Product), Is.EqualTo(0));
+        });
+    }
+
+    // One of two products has no data: the price is for both, so nothing is taken. The other one was given for it.
+    [Test]
+    public void AProductThatCannotBeMade_TakesNothing() {
+        (GameSession session, Item stack) = Start(second: 20099999);
+
+        Craft(session);
+
+        Assert.Multiple(() => {
+            Assert.That(test.Row(stack.Uid)!.Amount, Is.EqualTo(5));
+            Assert.That(session.Currency.Meso, Is.EqualTo(1000));
+            Assert.That(Held(session, Product), Is.EqualTo(0));
+            Assert.That(test.TakeSent().Select(System.Convert.ToHexString),
+                Does.Contain(System.Convert.ToHexString(MasteryPacket.Error(MasteryError.s_mastery_error_unknown).ToArray())));
         });
     }
 

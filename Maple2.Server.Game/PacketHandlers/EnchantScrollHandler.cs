@@ -1,5 +1,6 @@
 ﻿using System.Diagnostics.CodeAnalysis;
 using Maple2.Database.Storage;
+using Maple2.Model;
 using Maple2.Model.Enum;
 using Maple2.Model.Error;
 using Maple2.Model.Game;
@@ -85,13 +86,15 @@ public class EnchantScrollHandler : FieldPacketHandler {
         long scrollUid = packet.ReadLong();
         long itemUid = packet.ReadLong();
 
+        Item? item;
+        ItemEnchant enchant;
         lock (session.Item) {
             if (!TryGetMetadata(session, scrollUid, out EnchantScrollMetadata? metadata)) {
                 session.Send(EnchantScrollPacket.Error(s_enchantscroll_invalid_scroll));
                 return;
             }
 
-            Item? item = session.Item.Inventory.Get(itemUid);
+            item = session.Item.Inventory.Get(itemUid);
             if (item == null) {
                 session.Send(EnchantScrollPacket.Error(s_enchantscroll_invalid_item));
                 return;
@@ -103,28 +106,53 @@ public class EnchantScrollHandler : FieldPacketHandler {
                 return;
             }
 
-            if (!session.Item.Inventory.Consume(scrollUid, 1)) {
+            // An expired scroll is not taken.
+            if (session.Item.Inventory.Get(scrollUid)?.IsExpired() != false) {
                 session.Send(EnchantScrollPacket.Error(s_enchantscroll_invalid_scroll));
                 return;
             }
 
-            // Update item enchant stats
+            enchant = item.Enchant?.Clone() ?? new ItemEnchant();
             int enchantLevel = RollEnchant(metadata, Random.Shared);
             // Ensure that you cannot randomize an enchant lower than current item.
-            item.Enchant ??= new ItemEnchant();
-            if (enchantLevel > item.Enchant.Enchants) {
+            if (enchantLevel > enchant.Enchants) {
                 ItemEnchant computed = GetCumulativeEnchant(session, item, enchantLevel);
-                item.Enchant.Enchants = computed.Enchants;
+                enchant.Enchants = computed.Enchants;
                 // A grade change starts the Peachy exp toward the next grade over: the client's level change clears
                 // it (CItemEnchantInfo::IncreaseLevel, ClearCharge; itemenchantinfo.cpp:70).
-                item.Enchant.EnchantExp = 0;
-                item.Enchant.BasicOptions.Clear();
+                enchant.EnchantExp = 0;
+                enchant.BasicOptions.Clear();
                 foreach ((BasicAttribute attribute, BasicOption option) in computed.BasicOptions) {
-                    item.Enchant.BasicOptions[attribute] = option;
+                    enchant.BasicOptions[attribute] = option;
                 }
             }
+        }
 
-            session.Send(EnchantScrollPacket.Enchant(item));
+        // The scroll's take and the item's new grade are stored in one transaction, or neither. Before, both waited for
+        // the next session save.
+        if (!StoredGift.Give(session, [], [(scrollUid, 1)],
+                alsoSave: db => SaveEnchanted(session, db, item, enchant),
+                afterCommit: () => item.Enchant = enchant)) {
+            session.Send(EnchantScrollPacket.Error(s_enchantscroll_invalid_scroll));
+            return;
+        }
+
+        session.Send(EnchantScrollPacket.Enchant(item));
+    }
+
+    // Writes the item with its new enchant; memory follows at the commit.
+    private static bool SaveEnchanted(GameSession session, GameStorage.Request db, Item item, ItemEnchant enchant) {
+        lock (session.Item) {
+            if (session.Item.Inventory.Get(item.Uid) != item) {
+                return false;
+            }
+            ItemEnchant? before = item.Enchant;
+            item.Enchant = enchant;
+            try {
+                return db.SaveItems(session.CharacterId, item);
+            } finally {
+                item.Enchant = before;
+            }
         }
     }
 
@@ -258,13 +286,13 @@ public class EnchantScrollHandler : FieldPacketHandler {
         // transaction (StoredGift). Before, the rewards were written after the take's own save, so a crash or a failed
         // write in between lost them with the price paid.
         Dictionary<long, int>? ingredients = session.Item.Inventory.PickCraftIngredients(recipe.RequiredItems);
-        IEnumerable<ItemComponent> rewards = recipe.RewardScroll == null ? recipe.RewardItems : recipe.RewardItems.Prepend(recipe.RewardScroll);
+        List<ItemComponent> rewards = (recipe.RewardScroll == null ? recipe.RewardItems : recipe.RewardItems.Prepend(recipe.RewardScroll)).ToList();
         List<Item> items = rewards
             .Select(reward => session.Field.ItemDrop.CreateItem(reward.ItemId, reward.Rarity, reward.Amount))
             .OfType<Item>()
             .ToList();
-        // Nothing is taken when the ingredients are not there or no reward can be made.
-        if (ingredients == null || items.Count == 0) {
+        // Nothing is taken when the ingredients are not there or a reward cannot be made: the price is for all of them.
+        if (ingredients == null || items.Count == 0 || items.Count < rewards.Count) {
             session.Currency.ReturnMeso(recipe.RequiredMeso);
             return;
         }

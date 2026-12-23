@@ -84,8 +84,8 @@ public sealed class ProgressChecks {
     private static bool Refuses(GameSession session, ProgressCheck check, int count, string reason) {
         bool refuse = ProgressCheckSetting.Mode == ProgressCheckMode.Refuse;
         if (count > 0) {
-            Log.Logger.ForContext<ProgressChecks>().Information("{Check} {Result}: {Reason}, {Player} ({CharacterId}) on map {MapId} ({Count} since the last line)",
-                check, refuse ? "refused" : "not refused (log only)", reason, session.PlayerName, session.CharacterId, session.Field?.MapId ?? 0, count);
+            Log.Logger.ForContext<ProgressChecks>().Information("{Check} {Result}: {Reason}, character {CharacterId} on map {MapId} ({Count} since the last line)",
+                check, refuse ? "refused" : "not refused (log only)", reason, session.CharacterId, session.Field?.MapId ?? 0, count);
         }
         return refuse;
     }
