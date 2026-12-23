@@ -1131,20 +1131,7 @@ public partial class GameStorage {
             if (row == null) {
                 return false;
             }
-            row.Profile = new Model.Profile {
-                Motto = row.Profile.Motto,
-                Picture = picture,
-                Title = row.Profile.Title,
-                Insignia = row.Profile.Insignia,
-                SkinTabStart = row.Profile.SkinTabStart,
-                SkinTabEnd = row.Profile.SkinTabEnd,
-                ChampionSeasonId = row.Profile.ChampionSeasonId,
-                ChampionGuildId = row.Profile.ChampionGuildId,
-                ChampionGuildName = row.Profile.ChampionGuildName,
-                ReturnX = row.Profile.ReturnX,
-                ReturnY = row.Profile.ReturnY,
-                ReturnZ = row.Profile.ReturnZ,
-            };
+            row.Profile = row.Profile.WithPicture(picture);
             if (!Context.TrySaveChanges()) {
                 return false;
             }
