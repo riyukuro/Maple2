@@ -41,6 +41,7 @@ public class FallHeightLogTests {
         test.Session.Player.Position = Vector3.Zero;
         typeof(Actor<Player>).GetField("<Field>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!
             .SetValue(test.Session.Player, test.Session.Field);
+        SyncNumberTests.GiveMap(test);
         FieldInfo tracking = typeof(FieldPlayer).GetField("stateSyncDistanceTracking", BindingFlags.Instance | BindingFlags.NonPublic)!;
         tracking.SetValue(test.Session.Player, Activator.CreateInstance(tracking.FieldType));
         typeof(ConfigManager).GetField(nameof(ConfigManager.MoveLag))!.SetValue(test.Session.Config, new LagBudget());
