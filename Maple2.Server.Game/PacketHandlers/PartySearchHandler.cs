@@ -203,6 +203,14 @@ public class PartySearchHandler : FieldPacketHandler {
         int pageNumber = packet.ReadInt();
         int unknown3 = packet.ReadInt();
 
+        if (!PartySearchRules.ValidSearch(searchString, pageNumber)) {
+            if (session.DropLog.ShouldLog(DateTime.UtcNow, out int drops)) {
+                Logger.Warning("Party search refused: a text of {Length} letters, page {Page} ({Session}, account {AccountId}, {Drops} since the last line)",
+                    searchString.Length, pageNumber, session, session.AccountId, drops);
+            }
+            session.Send(PartySearchPacket.Error(PartySearchError.s_partysearch_err_server_invalid_type));
+            return;
+        }
         if (!Enum.IsDefined(typeof(PartySearchSort), sort)) {
             session.Send(PartySearchPacket.Error(PartySearchError.s_partysearch_err_server_invalid_type));
             return;

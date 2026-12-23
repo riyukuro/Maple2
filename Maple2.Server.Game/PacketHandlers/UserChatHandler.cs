@@ -38,7 +38,6 @@ public class UserChatHandler : FieldPacketHandler {
         string message = packet.ReadUnicodeString();
         string recipient = packet.ReadUnicodeString();
         long clubId = packet.ReadLong();
-        ICollection<long> itemUids = LinkedItemUids(session, message);
 
         // Handle ChatCommands. A whisper or club line is the text after the client's own "/w name" or "/club name"
         // (UIMessenger, uimessenger.cpp:4377-4440), sent as typed, so a "/" there is part of the line.
@@ -62,6 +61,7 @@ public class UserChatHandler : FieldPacketHandler {
         if (RefuseFlood(session, type, message, Environment.TickCount64)) {
             return;
         }
+        ICollection<long> itemUids = LinkedItemUids(session, message);
 
         switch (type) {
             case ChatType.Normal:
@@ -537,13 +537,23 @@ public class UserChatHandler : FieldPacketHandler {
         SendWithMegaphone(session, item, request);
     }
 
+    // The links of one line that are looked up; what follows stays text. The input box counts a link's text, a name in
+    // brackets, against the length of the line (ChatRestriction.TooLong), so a typed line has far fewer.
+    internal const int MaxLinks = 40;
+
     internal static ICollection<long> LinkedItemUids(GameSession session, string message) {
         List<long> itemUids = [];
 
-        MatchCollection matches = Regex.Matches(message, "<A HREF=\"event:[^\"]+\">[^<]+</A>");
-        string[] links = matches.Select(match => match.Value).ToArray();
-        foreach (string link in links) {
-            string linkHtml = System.Net.WebUtility.HtmlDecode(link);
+        int links = 0;
+        for (Match match = Regex.Match(message, "<A HREF=\"event:[^\"]+\">[^<]+</A>"); match.Success; match = match.NextMatch()) {
+            if (++links > MaxLinks) {
+                if (session.DropLog.ShouldLog(DateTime.UtcNow, out int drops)) {
+                    Log.Logger.ForContext<UserChatHandler>().Warning("Chat line with more than {Max} links: the rest is not looked up ({Session}, account {AccountId}, {Drops} since the last line)",
+                        MaxLinks, session, session.AccountId, drops);
+                }
+                break;
+            }
+            string linkHtml = System.Net.WebUtility.HtmlDecode(match.Value);
             XmlDocument xml = new();
             try {
                 xml.LoadXml(linkHtml);

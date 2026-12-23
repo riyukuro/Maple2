@@ -200,6 +200,14 @@ public class RequestLimitTests {
             Is.EqualTo(Only(PartySearchPacket.Error(PartySearchError.s_partysearch_err_server_db))));
     }
 
+    [TestCase(200, 1)]
+    [TestCase(3, 1_000_000)]
+    [TestCase(3, -4)]
+    public void PartyFinder_ATextOrPageNoDialogSends(int length, int page) {
+        Assert.That(Answers(new PartySearchHandler { World = test.World, BanWordStorage = TestGameSession.BanWords() }, writer => Search(writer, new string('a', length), page)),
+            Is.EqualTo(Only(PartySearchPacket.Error(PartySearchError.s_partysearch_err_server_invalid_type))));
+    }
+
     [TestCase(3)]
     [TestCase(7)]
     public void MesoMarket(byte command) {
