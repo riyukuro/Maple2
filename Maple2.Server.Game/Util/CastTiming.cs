@@ -156,6 +156,18 @@ public sealed class ClockRate {
         }
     }
 
+    // Whether a tick that arrives now can be the time it was sent at: no fast time runs, the first SettleMs are over (nothing
+    // is measured before) and it lies no more than the bound ahead of the lowest offset kept and no more than lateMs behind it. Takes nothing.
+    public bool Holds(int tick, long now, long lateMs) {
+        lock (mutex) {
+            if (!started || now < settledAt || now < fastUntil) {
+                return false;
+            }
+            long late = offset + (now - lastNow - unchecked(tick - lastTick)) - Math.Min(floor, windowMin);
+            return late >= -boundMs && late <= lateMs;
+        }
+    }
+
     // Takes a tick the client sent and the server's time at its arrival. True when this tick starts a fast time
     // (once for the time; to be logged).
     public bool Add(int tick, long now) {

@@ -377,10 +377,11 @@ public class ConfigManager {
     public string? CastTimingRefusal(SkillMetadata skill, bool cooldown, int castTick, long tick, out bool clockTurnedFast) {
         lock (skillCooldowns) {
             clockTurnedFast = CastClock.Add(castTick, tick);
+            bool ticksCount = CastClock.Holds(castTick, tick, SkillCastRules.HeldUpMs);
             long motionMs = lastMotion is { } last
-                ? SkillCastRules.MotionShortfall(last, skill.Id, skill.Property.ImmediateActive, AttackSpeed, castTick, tick) : 0;
+                ? SkillCastRules.MotionShortfall(last, skill.Id, skill.Property.ImmediateActive, AttackSpeed, castTick, tick, ticksCount) : 0;
             long cooldownMs = cooldown && skill.State.RechargeMaxCount <= 0
-                ? SkillCastRules.CooldownShortfall(lastCasts.Values, skill.Id, skill.State.CooldownGroupId, castTick, tick, AttackSpeed) : 0;
+                ? SkillCastRules.CooldownShortfall(lastCasts.Values, skill.Id, skill.State.CooldownGroupId, castTick, tick, AttackSpeed, ticksCount) : 0;
             long rechargeMs = RechargeShortfall(skill, castTick, tick);
             cooldownMs = Math.Max(cooldownMs, rechargeMs);
             string? reason = SkillCastRules.TimingRefusal(Math.Max(motionMs, cooldownMs), CastClock.IsFast(tick), Lag, tick);
@@ -403,10 +404,11 @@ public class ConfigManager {
         if (usesOut <= 0) {
             return 0;
         }
+        bool ticksCount = CastClock.Holds(castTick, tick, SkillCastRules.HeldUpMs);
         long gapMs = lastCasts.TryGetValue(skill.Id, out SkillCastRules.LastCast last)
-            ? SkillCastRules.RechargeGapShortfall(skill.Data.Condition.RechargeGap, castTick, last.CastTick, tick, last.ServerTick) : 0;
+            ? SkillCastRules.RechargeGapShortfall(skill.Data.Condition.RechargeGap, castTick, last.CastTick, tick, last.ServerTick, ticksCount) : 0;
         if (syncUses != null && syncUses.TryGetValue(skill.Id, out (int CastTick, long ServerTick) use)) {
-            gapMs = Math.Max(gapMs, SkillCastRules.RechargeGapShortfall(skill.Data.Condition.RechargeGap, castTick, use.CastTick, tick, use.ServerTick));
+            gapMs = Math.Max(gapMs, SkillCastRules.RechargeGapShortfall(skill.Data.Condition.RechargeGap, castTick, use.CastTick, tick, use.ServerTick, ticksCount));
         }
         return Math.Max(gapMs, SkillCastRules.RechargeEmptyShortfall(usesOut, skill.State.RechargeMaxCount, endTick, tick));
     }
@@ -425,7 +427,7 @@ public class ConfigManager {
         bool waits = SkillCastRules.SyncWaitsForCooldown(skill.Property.ContinueSkill, skill.State.ChargingSkill);
         lock (skillCooldowns) {
             long cooldownMs = waits && jobSkill && skill.State.RechargeMaxCount <= 0
-                ? SkillCastRules.CooldownShortfall(lastCasts.Values, skill.Id, skill.State.CooldownGroupId, syncTick, tick, AttackSpeed) : 0;
+                ? SkillCastRules.CooldownShortfall(lastCasts.Values, skill.Id, skill.State.CooldownGroupId, syncTick, tick, AttackSpeed, CastClock.Holds(syncTick, tick, SkillCastRules.HeldUpMs)) : 0;
             long rechargeMs = waits ? RechargeShortfall(skill, syncTick, tick) : 0;
             long timingMs = Math.Max(cooldownMs, rechargeMs);
             string? reason = SkillCastRules.TimingRefusal(Math.Max(timingMs, intervalEarlyMs), timingMs > 0 && CastClock.IsFast(tick), Lag, tick);

@@ -20,7 +20,7 @@ public class CastTimingTests {
         int refused = 0;
         foreach ((int tick, long arrival) in casts) {
             clock?.Add(tick, arrival);
-            long need = last is { } l ? SkillCastRules.MotionShortfall(l, 11, false, 100, tick, arrival) : 0;
+            long need = last is { } l ? SkillCastRules.MotionShortfall(l, 11, false, 100, tick, arrival, clock?.Holds(tick, arrival, SkillCastRules.HeldUpMs) ?? false) : 0;
             if (SkillCastRules.TimingRefusal(need, clock?.IsFast(arrival) ?? false, lag, arrival) != null) {
                 refused++;
                 continue;
@@ -65,6 +65,81 @@ public class CastTimingTests {
             clock.Start(0, 0);
             Assert.That(Refused(SpikeWithSync(hold, 700), new LagBudget(), clock), Is.EqualTo(0), $"held {hold} ms");
         }
+    }
+
+    [Test]
+    public void ALongStallIsTakenWhenItsTicksAreOnTime() {
+        foreach (long hold in new long[] { 2500, 3500, 5000 }) {
+            var clock = new ClockRate(ClockRate.CastBoundMs, ClockRate.CastBackMs);
+            clock.Start(0, 0);
+            var lag = new LagBudget();
+            Assert.That(Refused(Spike(hold), lag, clock), Is.EqualTo(0), $"held {hold} ms");
+            Assert.That(lag.Level(5000 + hold), Is.EqualTo(LagBudget.CapacityMs), "nothing drawn");
+        }
+        // By the arrivals alone the budget is empty after 2 s.
+        Assert.That(Refused(Spike(5000), new LagBudget()), Is.GreaterThan(0));
+    }
+
+    [Test]
+    public void OldTicksGetNoMoreThanTheTimeHeldUp() {
+        // Every 60 s the casts of the whole time come at once, each with the tick it could have been sent at.
+        var casts = new List<(int, long)>();
+        for (int t = 0; t < 600_000; t += 500) {
+            casts.Add((t, (t / 60_000 + 1) * 60_000L));
+        }
+        var clock = new ClockRate(ClockRate.CastBoundMs, ClockRate.CastBackMs);
+        clock.Start(0, 0);
+        // Per burst: the first, 4 from the budget, 11 of the last 5 s.
+        Assert.That(casts.Count - Refused(casts, new LagBudget(), clock), Is.InRange(1, 10 * 16));
+    }
+
+    // A client whose clock runs 5% fast, set right by a time sync each second (the server asks for one that often):
+    // its casts on time by its own clock are taken, however long it plays, also with a delay that changes.
+    [TestCase(0, 0)]
+    [TestCase(200, 0)]
+    [TestCase(500, 300)]
+    public void AClockThatRunsFivePercentFastIsTaken(int delayMs, int jitterMs) {
+        var random = new Random(5);
+        var casts = new List<(int, long)>();
+        long basis = 0;
+        long lastArrival = 0;
+        double nextCast = 500;
+        int lastTick = 0;
+        for (long now = 0; now < 1_200_000; now++) {
+            if (now % 1000 == 0) {
+                basis = now;
+            }
+            // The client's tick: the server's number at the last answer (one way late), its own clock since.
+            double own = now * 1.05;
+            if (own < nextCast) {
+                continue;
+            }
+            nextCast = own + 500;
+            lastTick = (int) (basis - delayMs + (now - basis) * 1.05);
+            lastArrival = Math.Max(lastArrival, now + delayMs + random.Next(jitterMs + 1));
+            casts.Add((lastTick, lastArrival));
+        }
+        var clock = new ClockRate(ClockRate.CastBoundMs, ClockRate.CastBackMs);
+        clock.Start(0, 0);
+        Assert.That(Refused(casts, new LagBudget(), clock), Is.EqualTo(0));
+        Assert.That(clock.IsFast(lastArrival), Is.False);
+    }
+
+    [Test]
+    public void ClockRateHoldsATickThatCanBeTheTimeSent() {
+        var clock = new ClockRate(ClockRate.CastBoundMs, ClockRate.CastBackMs);
+        Assert.That(clock.Holds(0, 0, 5000), Is.False, "nothing to measure from");
+        clock.Start(0, 0);
+        Assert.That(clock.Holds(4000, 4000, 5000), Is.False, "not measured yet");
+        clock.Add(10_000, 10_200);
+        Assert.That(clock.Holds(12_000, 12_000, 5000), Is.True);
+        Assert.That(clock.Holds(12_000, 17_000, 5000), Is.True);
+        Assert.That(clock.Holds(12_000, 17_001, 5000), Is.False, "too late");
+        Assert.That(clock.Holds(13_000, 12_000, 5000), Is.True);
+        Assert.That(clock.Holds(13_001, 12_000, 5000), Is.False, "ahead of the server's time");
+        clock.Add(20_000, 12_000);
+        Assert.That(clock.IsFast(12_000), Is.True);
+        Assert.That(clock.Holds(20_000, 12_000, 5000), Is.False, "a fast clock");
     }
 
     [Test]
