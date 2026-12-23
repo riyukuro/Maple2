@@ -130,7 +130,7 @@ public static class PetRules {
         return pointBefore < maxPoint && pointAfter >= maxPoint;
     }
 
-    // A wild pet's taming points as the original server played them (KMS2, eight feeds of the 1000 point candy
+    // A wild pet's taming points as the original server played them (KMS2, seven feeds of the 1000 point candy
     // 63000000): the first candy on a hungry pet brought it to 3000, though the hit counts 1000, and the points then
     // fell by 100 a second (174 steps, all of 100, 1.01 s apart in the middle) until they were gone, 30 s later. No
     // table holds either number (TamingPetEscapeRate is 0).
