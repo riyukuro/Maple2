@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Maple2.Database.Storage;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
+using Maple2.Model.Validators;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Web.Controllers;
 using Maple2.Tools;
@@ -13,6 +14,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -32,9 +34,12 @@ public class UploadActionTests {
     private WebController controller = null!;
     private string? folder;
 
+    private SaveFault fault = null!;
+
     [SetUp]
     public void SetUp() {
-        web = new WebStorage(new DbContextOptionsBuilder().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options, NullLogger<WebStorage>.Instance);
+        fault = new SaveFault();
+        web = new WebStorage(new DbContextOptionsBuilder().UseInMemoryDatabase(Guid.NewGuid().ToString()).AddInterceptors(fault).Options, NullLogger<WebStorage>.Instance);
         var game = new GameStorage(new DbContextOptionsBuilder().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options,
             null!, null!, null!, null!, null!, null!, NullLogger<GameStorage>.Instance, null!);
         controller = new WebController(web, game, new MemoryCache(new MemoryCacheOptions()), null!, null!);
@@ -94,6 +99,107 @@ public class UploadActionTests {
             Assert.That(await Post(Body(1, (int) UgcType.LayoutBlueprint, Account, Owner, id, other.Length, other)),
                 Is.EqualTo((400, WebController.UploadTaken)));
             Assert.That(System.IO.File.ReadAllBytes(Path.Combine(folder, $"{id}.png")), Is.EqualTo(Png));
+        }
+    }
+
+    private (string? Path, byte Parts) Row(long id) {
+        using WebStorage.Request db = web.Context();
+        UgcResource resource = db.GetUgc(id)!;
+        return (resource.Path, resource.UploadedParts);
+    }
+
+    // The database fails on one save of the upload (the first, or the one after it): the file, the row's path and the
+    // taken part agree after it (all there or none), and the client's next try stores the file with its path.
+    [TestCase(1)]
+    [TestCase(2)]
+    public async Task ASaveThatFailsOnce_LeavesFilePathAndPartTogetherAndTheNextTryStoresThem(int failing) {
+        long id;
+        using (WebStorage.Request db = web.Context()) {
+            id = db.CreateUgc(UgcType.LayoutBlueprint, Owner, 0, DateTime.UtcNow.AddMinutes(5))!.Id;
+        }
+        folder = Path.Combine(Paths.WEB_DATA_DIR, "blueprint", id.ToString());
+        Assume.That(Directory.Exists(folder), Is.False);
+        string file = Path.Combine(folder, $"{id}.png"), key = $"blueprint/ms2/01/{id}/{id}.png";
+        byte[] body = Body(1, (int) UgcType.LayoutBlueprint, Account, Owner, id, Png.Length, Png);
+
+        fault.FailOn = failing;
+        await Post(body);
+        fault.FailOn = 0;
+        (string? path, byte parts) = Row(id);
+        bool stored = System.IO.File.Exists(file);
+        Assert.That((path == key, parts == UgcRules.UploadFile), Is.EqualTo((stored, stored)), $"file {stored}, path '{path}', parts {parts}");
+
+        Assert.That(await Post(body), Is.EqualTo((200, $"0,{key}")));
+        Assert.That(Row(id), Is.EqualTo((key, UgcRules.UploadFile)));
+        Assert.That(Directory.GetFiles(folder), Is.EqualTo(new[] { file }), "nothing else is left in the folder");
+        Assert.That(System.IO.File.ReadAllBytes(file), Is.EqualTo(Png));
+    }
+
+    // A file that cannot get its name (a folder stands there): the part is free, the path empty, and a later try stores all.
+    [Test]
+    public async Task AFileThatCannotBePutInPlace_GivesPartAndPathBack() {
+        long id;
+        using (WebStorage.Request db = web.Context()) {
+            id = db.CreateUgc(UgcType.LayoutBlueprint, Owner, 0, DateTime.UtcNow.AddMinutes(5))!.Id;
+        }
+        folder = Path.Combine(Paths.WEB_DATA_DIR, "blueprint", id.ToString());
+        Assume.That(Directory.Exists(folder), Is.False);
+        string file = Path.Combine(folder, $"{id}.png"), key = $"blueprint/ms2/01/{id}/{id}.png";
+        byte[] body = Body(1, (int) UgcType.LayoutBlueprint, Account, Owner, id, Png.Length, Png);
+        Directory.CreateDirectory(file);
+
+        Assert.That((await Post(body)).Status, Is.EqualTo(500));
+        (string? path, byte parts) = Row(id);
+        Assert.That((string.IsNullOrEmpty(path), parts), Is.EqualTo((true, (byte) 0)));
+        Assert.That(Directory.GetFiles(folder), Is.Empty);
+
+        Directory.Delete(file);
+        Assert.That(await Post(body), Is.EqualTo((200, $"0,{key}")));
+        Assert.That(Row(id), Is.EqualTo((key, UgcRules.UploadFile)));
+    }
+
+    // The server stopped after the save that took the part with its path and before the file got its name: the row names a
+    // file that is not there, beside it lies what was written. The client's next try is the way back: it stores the file.
+    [Test]
+    public async Task APartTakenWithoutItsFile_TakesTheNextTry() {
+        long id;
+        using (WebStorage.Request db = web.Context()) {
+            id = db.CreateUgc(UgcType.LayoutBlueprint, Owner, 0, DateTime.UtcNow.AddMinutes(5))!.Id;
+        }
+        folder = Path.Combine(Paths.WEB_DATA_DIR, "blueprint", id.ToString());
+        Assume.That(Directory.Exists(folder), Is.False);
+        string file = Path.Combine(folder, $"{id}.png"), key = $"blueprint/ms2/01/{id}/{id}.png";
+        Directory.CreateDirectory(folder);
+        System.IO.File.WriteAllBytes($"{file}.tmp", Png[..9]);
+        using (WebStorage.Request db = web.Context()) {
+            Assert.That(db.TakeUpload(id, UgcRules.UploadFile, DateTime.UtcNow, key), Is.True);
+        }
+
+        // Still only a file of the upload's kind.
+        byte[] text = [.. "no picture"u8];
+        Assert.That(await Post(Body(1, (int) UgcType.LayoutBlueprint, Account, Owner, id, text.Length, text)), Is.EqualTo((400, WebController.UploadTaken)));
+        Assert.That(System.IO.File.Exists(file), Is.False);
+
+        Assert.That(await Post(Body(1, (int) UgcType.LayoutBlueprint, Account, Owner, id, Png.Length, Png)), Is.EqualTo((200, $"0,{key}")));
+        Assert.That(System.IO.File.ReadAllBytes(file), Is.EqualTo(Png));
+        Assert.That(Directory.GetFiles(folder), Is.EqualTo(new[] { file }));
+        Assert.That(Row(id), Is.EqualTo((key, UgcRules.UploadFile)));
+
+        // It is there now: another file does not replace it.
+        byte[] other = [.. Png.Take(8), 9, 9, 9];
+        Assert.That(await Post(Body(1, (int) UgcType.LayoutBlueprint, Account, Owner, id, other.Length, other)), Is.EqualTo((400, WebController.UploadTaken)));
+        Assert.That(System.IO.File.ReadAllBytes(file), Is.EqualTo(Png));
+    }
+
+    // Fails the save of the given number, counted from when FailOn is set; 0 fails none.
+    private sealed class SaveFault : SaveChangesInterceptor {
+        private int failOn, saves;
+        public int FailOn {
+            set => (failOn, saves) = (value, 0);
+        }
+
+        public override InterceptionResult<int> SavingChanges(DbContextEventData eventData, InterceptionResult<int> result) {
+            return ++saves == failOn ? throw new DbUpdateException("The test made this save fail") : result;
         }
     }
 

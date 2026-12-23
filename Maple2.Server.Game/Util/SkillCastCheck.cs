@@ -228,17 +228,19 @@ public static class SkillCastCheck {
     private static bool TimingAllows(GameSession session, SkillRecord record, bool consumesItem, bool laterMotion, int castTick, long tick) {
         string? early = session.Config.CastTimingRefusal(record.Metadata, !consumesItem && !laterMotion, castTick, tick, out bool clockTurnedFast);
         if (clockTurnedFast) {
-            Logger.Information("Fast clock: the cast ticks of {Player} ({CharacterId}) run ahead of the server's time or jump back", session.PlayerName, session.CharacterId);
+            Logger.Information("Fast clock: the cast ticks of character {CharacterId} run ahead of the server's time or jump back", session.CharacterId);
         }
         if (early == null) {
             return true;
         }
         if (CastCheckSetting.RefusesCast(CastCheckSetting.Mode, early)) {
-            Logger.Debug("Cast refused, skill {SkillId}, {Reason}", record.SkillId, early);
+            if (session.Config.CastRefusedLog.Count(tick) is > 0 and int refused) {
+                Logger.Information("Cast refused (timing), skill {SkillId} of character {CharacterId}, {Reason} ({Count} since the last line)", record.SkillId, session.CharacterId, early, refused);
+            }
             return false;
         }
         if (session.Config.CastLog.Count(tick) is > 0 and int unlogged) {
-            Logger.Information("Cast not refused (log only), skill {SkillId} of {Player}, {Reason} ({Count} since the last line)", record.SkillId, session.PlayerName, early, unlogged);
+            Logger.Information("Cast not refused (log only), skill {SkillId} of character {CharacterId}, {Reason} ({Count} since the last line)", record.SkillId, session.CharacterId, early, unlogged);
         }
         return true;
     }

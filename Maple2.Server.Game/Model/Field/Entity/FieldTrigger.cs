@@ -16,6 +16,11 @@ public class FieldTrigger : FieldEntity<TriggerModel> {
     private TriggerState? nextState;
     private int forceNext;
     private bool deadEndReleased;
+    // This step entered a state.
+    private bool entered;
+
+    // This step entered the state that the step right before entered too: a state that goes straight back to itself.
+    public bool Reentered { get; private set; }
 
     // The state whose actions run now (its onExit included), for the log; empty before the first one.
     public string StateName => state?.Name ?? string.Empty;
@@ -111,9 +116,13 @@ public class FieldTrigger : FieldEntity<TriggerModel> {
             nextTick = tickCount + Constant.NextStateTriggerDefaultTick;
         }
 
+        bool enteredBefore = entered;
+        entered = nextState != null;
+        Reentered = false;
         if (nextState != null) {
             Context.DebugLog("[OnExit] {State}", state?.Name ?? "null");
             state?.OnExit();
+            Reentered = enteredBefore && state?.Name == nextState.Name;
             state = nextState;
             deadEndReleased = false;
             Context.StartTick = Field.FieldTick;

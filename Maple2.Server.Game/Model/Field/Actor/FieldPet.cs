@@ -101,6 +101,13 @@ public sealed class FieldPet : FieldNpc {
 
     public short TamingRank; // (0-70=green, 70-95=yellow, 95-100=red)
     public int TamingPoint;
+    // Who fed the wild pet (0: nobody, the pet is hungry). The client draws a pet with a tamer at twice its size and
+    // with the taming effects, until a SyncPetTamingPoint with tamer 0 (petactor.cpp:346 and :479).
+    public int TamerId => tamer?.ObjectId ?? 0;
+    private volatile IActor? tamer;
+    private long nextTamingFallTick;
+    // The feed runs on the feeder's thread, the fall on the field's.
+    private readonly object tamingLock = new();
 
     #region Autofac Autowired
     // ReSharper disable MemberCanBePrivate.Global
@@ -242,6 +249,7 @@ public sealed class FieldPet : FieldNpc {
         if (owner != null && owner.Field == Field && BattleState.Target is { } target && Battles && CutOffFromTarget(target.Position)) {
             WarpTo(owner.Position);
         }
+        UpdateTaming(tickCount);
         // A drop picked up or gone, or a fight, ends the pick at once: the flags and the state go back on the next entry.
         if (pickDropId != 0 && (BattleState.InBattle || IsDead || OwnerDown || !Field.TryGetItem(pickDropId, out _))) {
             EndPick(tried: false);
@@ -306,39 +314,141 @@ public sealed class FieldPet : FieldNpc {
             return;
         }
 
-        if (BattleState.TargetId != 0 && BattleState.TargetId != caster.ObjectId && caster is FieldPlayer player) {
-            player.Session.Send(NoticePacket.Notice(NoticePacket.Flags.Message | NoticePacket.Flags.Alert, new InterfaceText("s_err_taming_attack_other_user"))); // No string code for this?
-            return;
+        // A snare that catches at once fills no gauge: it adds a point and its hit counts none (PetRules.Snared).
+        bool snared = attack.Pet is { TrapLevel: > 0, ForcedTaming: true };
+        int pointBefore;
+        int pointAfter;
+        bool caught;
+        lock (tamingLock) {
+            if (IsDead) { // caught by a hit before this one
+                return;
+            }
+            int tamedBy = TamerId != 0 ? TamerId : BattleState.TargetId;
+            if (tamedBy != 0 && tamedBy != caster.ObjectId && caster is FieldPlayer player) {
+                player.Session.Send(NoticePacket.Notice(NoticePacket.Flags.Message | NoticePacket.Flags.Alert, new InterfaceText("s_err_taming_attack_other_user"))); // No string code for this?
+                return;
+            }
+
+            pointBefore = TamingPoint;
+            pointAfter = snared
+                ? PetRules.Snared(pointBefore, Constants.TamingPetMaxPoint)
+                : PetRules.Fed(pointBefore, attack.Pet.TamingPoint, Constants.TamingPetMaxPoint);
+            if (pointAfter != pointBefore) {
+                // The bar, the size and the taming effects follow only SyncPetTamingPoint
+                // (CSceneStateGame::OnSyncPetTamingPoint sets the tamer and the points).
+                TamingPoint = pointAfter;
+                tamer = caster;
+                if (pointBefore <= 0) {
+                    nextTamingFallTick = 0;
+                }
+                Field.Broadcast(PetPacket.SyncTaming(caster.ObjectId, this));
+            }
+            // Any other trap needs a full gauge.
+            caught = snared || attack.Pet.TrapLevel > 0 && pointAfter >= Constants.TamingPetMaxPoint;
+            if (caught) {
+                IsDead = true;
+            }
         }
 
         var targetRecord = new DamageRecordTarget(this) { HealthTaken = false };
-        int pointBefore = TamingPoint;
-        int damageAmount = TamingPoint - Math.Min(TamingPoint + attack.Pet.TamingPoint, Constants.TamingPetMaxPoint);
-        TamingPoint -= damageAmount;
-        targetRecord.AddDamage(damageAmount == 0 ? DamageType.Miss : DamageType.Normal, damageAmount);
-        if (damageAmount != 0) {
-            // The bar shows only what SyncPetTamingPoint sends (CSceneStateGame::OnSyncPetTamingPoint sets the tamer and
-            // the points); neither the client nor a table gives the points a rate to fall at, so they stay as fed.
-            Field.Broadcast(PetPacket.SyncTaming(caster.ObjectId, this));
-        }
-        if (caster is FieldPlayer feeder && PetRules.Pacified(pointBefore, TamingPoint, Constants.TamingPetMaxPoint)) {
+        // The hit counts the points of its skill, also on the first feed, which gives more.
+        int damageAmount = snared ? 0 : pointBefore - Math.Min(pointBefore + attack.Pet.TamingPoint, Constants.TamingPetMaxPoint);
+        targetRecord.AddDamage(damageAmount == 0 && !snared ? DamageType.Miss : DamageType.Normal, damageAmount);
+        if (caster is FieldPlayer feeder && !snared && PetRules.Pacified(pointBefore, pointAfter, Constants.TamingPetMaxPoint)) {
             // 90000792 names the pet's item id ("Pacify a hungry $item:61000002$").
             feeder.Session.ConditionUpdate(ConditionType.pet_taming, codeLong: Pet.Id);
         }
 
-        if (attack.Pet.TrapLevel > 0) {
-            if (attack.Pet.ForcedTaming) {
-                IsDead = true;
-                OnDeath();
-                DropItem(caster);
-            } else if (TamingPoint >= Constants.TamingPetMaxPoint) { // trap has chance to fail
-                IsDead = true;
-                OnDeath();
-                DropItem(caster);
-            }
+        if (caught) {
+            OnDeath();
+            DropItem(caster);
         }
 
         damage.Targets.TryAdd(ObjectId, targetRecord);
+    }
+
+    // A fed wild pet grows hungry again (PetRules.FallenTaming): one step at once after the first feed, then one a
+    // second. It ends too when its tamer dies, leaves the field or goes past TamingPetValidDistance.
+    private void UpdateTaming(long tickCount) {
+        if (tamer == null) {
+            return;
+        }
+        lock (tamingLock) {
+            if (tamer is not { } fedBy || IsDead) {
+                return;
+            }
+            if (TamerGone(fedBy)) {
+                EndTaming();
+                return;
+            }
+            if (tickCount < nextTamingFallTick) {
+                return;
+            }
+            // On the last step's own second, so that the update's step does not add up; from now after a pause.
+            nextTamingFallTick = tickCount - nextTamingFallTick < PetRules.TamingFallMs ? nextTamingFallTick + PetRules.TamingFallMs : tickCount + PetRules.TamingFallMs;
+            int point = PetRules.FallenTaming(TamingPoint, Constants.TamingPetMaxPoint);
+            if (point == TamingPoint) {
+                return;
+            }
+            if (point <= 0) {
+                EndTaming();
+                return;
+            }
+            TamingPoint = point;
+            Field.Broadcast(PetPacket.SyncTaming(fedBy.ObjectId, this));
+        }
+    }
+
+    private bool TamerGone(IActor fedBy) {
+        if (fedBy is not FieldPlayer player) {
+            return false;
+        }
+        // A player who left and came back is another FieldPlayer with the same object id.
+        if (player.IsDead || !Field.Players.TryGetValue(player.ObjectId, out FieldPlayer? present) || present != player) {
+            return true;
+        }
+        float range = Constants.TamingPetValidDistance;
+        return range > 0 && Vector2.DistanceSquared(new Vector2(player.Position.X, player.Position.Y), new Vector2(Position.X, Position.Y)) > range * range;
+    }
+
+    // A player left the field: the pet they fed is hungry again at once. A field without players updates no pet, so the
+    // next one to enter would find it still fed.
+    internal void TamerLeft(FieldPlayer player) {
+        lock (tamingLock) {
+            if (tamer == player && !IsDead) {
+                EndTaming();
+            }
+        }
+    }
+
+    // The wild pet is hungry again: no points and no tamer, which takes its size and its taming effects back. The
+    // original server sent both as 0, when the points ran out and when the pet lost its target.
+    public void EndTaming() {
+        lock (tamingLock) {
+            if (tamer == null && TamingPoint <= 0) {
+                return;
+            }
+            TamingPoint = 0;
+            tamer = null;
+            tamedUntil = Field.FieldTick + BuffManager.GrownKeepMs;
+            Field.Broadcast(PetPacket.SyncTaming(0, this));
+        }
+    }
+
+    // Twice the size while the pet has a tamer, as the client draws it and hits it (CPet::vfunc_52).
+    protected override float TamedScale => tamer != null ? TamedSize : 1;
+    // For the hits a client names: also in the moment after, while the client may still draw it so.
+    protected override float DrawnTamedScale(long tick) => tamer != null || tick < tamedUntil ? TamedSize : 1;
+    private const float TamedSize = 2;
+    private long tamedUntil;
+
+    // FieldAddPet has no tamer: a client that gets a pet someone has fed learns it from the sync.
+    public void SendTaming(FieldPlayer player) {
+        lock (tamingLock) {
+            if (tamer is { } fedBy) {
+                player.Session.Send(PetPacket.SyncTaming(fedBy.ObjectId, this));
+            }
+        }
     }
 
     private const long WarpRetryCooldownMs = 1000;

@@ -313,6 +313,9 @@ public partial class GameStorage {
                             Appearance = new ColorAppearance(default),
                             SubType = cube.Template == null ? null : new ItemUgc(cube.Template, new Maple2.Model.Game.ItemBlueprint()),
                         };
+                        if (cube.ExpiryTime > 0) {
+                            unknown.ExpiryTime = cube.ExpiryTime.FromEpochSeconds();
+                        }
                         Context.Item.Add(unknown);
                         if (maids.Remove(cube.Id, out Model.Maid? kept)) {
                             maidRows.Add((kept, unknown));
@@ -329,11 +332,18 @@ public partial class GameStorage {
                         }
                         continue;
                     }
-                    // As FurnishingManager.AddStorage stacks them: by item and design, up to the slot size; a maid
-                    // item keeps a row of its own.
+                    // The cube's own expiry, as a pickup gives it back; a past fixed end date is none (ToPlotCube).
+                    bool pastEnd = Maple2.Model.Game.Item.HoldsPastFixedEnd(cube.ExpiryTime, item.Metadata.Life.ExpirationTimestamp,
+                        now.ToUnixTimeSeconds());
+                    if (Maple2.Model.Game.Item.KeptExpiry(item.Metadata, pastEnd ? 0 : cube.ExpiryTime) is { } expiryTime) {
+                        item.ExpiryTime = expiryTime;
+                    }
+                    // As FurnishingManager.AddStorage stacks them: by item, design and expiry, up to the slot size; a
+                    // maid item keeps a row of its own.
                     bool maidItem = item.Metadata.Housing?.MaidId > 0;
                     Maple2.Model.Game.Item? stack = maidItem ? null : returned.FirstOrDefault(existing =>
-                        MaidRules.CanJoin(existing, cube.ItemId, cube.Template?.Url, false) && existing.Amount < item.Metadata.Property.SlotMax);
+                        MaidRules.CanJoin(existing, cube.ItemId, cube.Template?.Url, false) && existing.ExpiryTime == item.ExpiryTime &&
+                        existing.Amount < item.Metadata.Property.SlotMax);
                     if (stack != null) {
                         stack.Amount++;
                         continue;

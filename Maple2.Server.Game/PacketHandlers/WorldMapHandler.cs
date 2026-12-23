@@ -7,6 +7,7 @@ using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Maple2.Server.Game.Util;
 using Maple2.Server.World.Service;
 using Serilog;
 
@@ -49,6 +50,10 @@ public class WorldMapHandler : FieldPacketHandler {
 
         // 102 = Victoria, 103 = Karkar, 105 = Kritias
         int mapCode = packet.ReadInt();
+        if (CharacterLimits.RefuseLookup(session, Environment.TickCount64)) {
+            session.Send(WorldMapPacket.Load([], []));
+            return;
+        }
 
         // The World down or past the deadline: no boss is listed (the map still gets its answer, with the champion
         // icon if any).

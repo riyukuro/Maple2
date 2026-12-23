@@ -13,6 +13,7 @@ using Maple2.Model.Game.Dungeon;
 using Maple2.Model.Metadata;
 using Maple2.Model.Validators;
 using Maple2.PacketLib.Tools;
+using Maple2.Server.Core.Packets;
 using Maple2.Server.Login.Service;
 using Maple2.Server.Web.Packet;
 using Maple2.Tools;
@@ -51,13 +52,15 @@ public class WebController : ControllerBase {
     public const int SmallRequestLimit = 0x10000;
 
     // Each entry kept in the memory cache counts 1 against WebCacheEntries (Program.cs sets it as the cache's SizeLimit).
-    // The board keys take any search text and the personal ones any character id, all from requests without a login,
-    // so before, the cache grew with every new key for an hour. When it is full a new entry is not kept and the least
-    // used ones are dropped. Chosen here: 4096 entries.
+    // The board keys take any search text and any board, season or job id, and the personal ones any character id, all
+    // from requests without a login, so before, the cache grew with every new key for an hour. An answer that found no
+    // name or no rank is not kept (CachedBoard, CachedPersonal). When the cache is full a new entry is not kept and the
+    // least used ones are dropped, the answers to one name or character and the empty boards first. Chosen here: 4096
+    // entries.
     public const long WebCacheEntries = 4096;
 
-    public static void SetCached<T>(IMemoryCache cache, string key, T value, TimeSpan duration) {
-        cache.Set(key, value, new MemoryCacheEntryOptions { Size = 1, AbsoluteExpirationRelativeToNow = duration });
+    public static void SetCached<T>(IMemoryCache cache, string key, T value, TimeSpan duration, CacheItemPriority priority = CacheItemPriority.Normal) {
+        cache.Set(key, value, new MemoryCacheEntryOptions { Size = 1, AbsoluteExpirationRelativeToNow = duration, Priority = priority });
     }
 
     // irrq carries no token either, and an answer can be a board query. The client asks once per board, tab or page it
@@ -68,7 +71,11 @@ public class WebController : ControllerBase {
     public static readonly TimeSpan RankingWindow = TimeSpan.FromMinutes(1);
     private static readonly AddressRateLimiter RankingLimiter = new(RankingLimit, RankingWindow);
 
+    // The client's three pages are also served behind the upload token of its login (UgcPacket.SetEndpoint).
+    private const string TokenPath = UgcPacket.UploadTokenPath + "/{token}/";
+
     [HttpPost("irrq.aspx")]
+    [HttpPost(TokenPath + "irrq.aspx")]
     [RequestSizeLimit(SmallRequestLimit)]
     public async Task<IResult> Rankings() {
         // Before the body is read: a refused request costs no copy of it.
@@ -136,6 +143,7 @@ public class WebController : ControllerBase {
     }
 
     [HttpPost("ruq.aspx")]
+    [HttpPost(TokenPath + "ruq.aspx")]
     [RequestSizeLimit(SmallRequestLimit)]
     public async Task<IResult> Info() {
         if (!MenteeSearchLimiter.TryAcquire(AddressRateLimiter.Key(HttpContext.Connection.RemoteIpAddress), Environment.TickCount64)) {
@@ -213,9 +221,54 @@ public class WebController : ControllerBase {
     public static readonly TimeSpan UploadLimitWindow = TimeSpan.FromMinutes(1);
     private static readonly AddressRateLimiter UploadLimiter = new(UploadLimit, UploadLimitWindow);
 
+    // The refusal of an upload whose address does not carry the token of the last login of the account it names.
+    public const string WrongToken = "Not the account's upload address.";
+    // Environment variable: "refuse" refuses such an upload; anything else, or unset, only logs it.
+    public const string TokenOption = "MS2_UPLOAD_TOKEN";
+    public bool RefusesWrongToken = RefuseToken(Environment.GetEnvironmentVariable(TokenOption));
+
+    public static bool RefuseToken(string? value) => string.Equals(value?.Trim(), "refuse", StringComparison.OrdinalIgnoreCase);
+
+    // The log line of a wrong token at most once per 10 s (chosen here), with the count since the last one.
+    private static readonly LogEvery TokenLog = new(10000);
+
+    // Whether the upload is refused for its address; logged either way.
+    private bool RefuseUploadToken(GameStorage.Request db, string? token, UgcType type, long accountId, long characterId) {
+        if (token != null && db.IsUploadToken(accountId, token)) {
+            return false;
+        }
+        if (TokenLog.Count(Environment.TickCount64) is > 0 and int unlogged) {
+            Log.Logger.Warning("Upload with {Address:l} ({Outcome:l}): type={Type}, accountId={AccountId}, characterId={CharacterId}, {Unlogged} since the last line",
+                token == null ? "no token in its address" : "a token that is not the account's", RefusesWrongToken ? "refused" : "logged only", type, accountId, characterId, unlogged);
+        }
+        return RefusesWrongToken;
+    }
+
+    // Holds a log line that can come with every request to one per everyMs.
+    private sealed class LogEvery(long everyMs) {
+        private readonly object mutex = new();
+        private int unlogged;
+        private long next = long.MinValue;
+
+        // How many to log now (those since the last line), 0 while the last line is too recent.
+        public int Count(long now) {
+            lock (mutex) {
+                unlogged++;
+                if (now < next) {
+                    return 0;
+                }
+                next = now + everyMs;
+                int count = unlogged;
+                unlogged = 0;
+                return count;
+            }
+        }
+    }
+
     [HttpPost("urq.aspx")]
+    [HttpPost(TokenPath + "urq.aspx")]
     [RequestSizeLimit(UploadHeaderSize + MaxUploadFileSize)]
-    public async Task<IResult> Upload() {
+    public async Task<IResult> Upload(string? token = null) {
         // Before the body is read: a refused request costs no copy of it.
         if (!UploadLimiter.TryAcquire(AddressRateLimiter.Key(HttpContext.Connection.RemoteIpAddress), Environment.TickCount64)) {
             return Results.BadRequest("Too many uploads.");
@@ -242,6 +295,11 @@ public class WebController : ControllerBase {
         }
 
         Log.Logger.Debug("Upload: type={Type}, accountId={AccountId}, characterId={CharacterId}, ugcUid={UgcUid}", type, accountId, characterId, ugcUid);
+        using (GameStorage.Request db = gameStorage.Context()) {
+            if (RefuseUploadToken(db, token, type, accountId, characterId)) {
+                return Results.BadRequest(WrongToken);
+            }
+        }
 
         UgcResource? resource = null;
         if (ugcUid != 0) {
@@ -260,17 +318,26 @@ public class WebController : ControllerBase {
             if (refusal == null && !ProfileUploads.Take(type, characterId, now)) {
                 refusal = ProfileTooSoon;
             }
-        } else if (refusal == null) {
-            using WebStorage.Request db = webStorage.Context();
-            byte part = UgcRules.UploadPart(type);
-            if (!db.TakeUpload(resource!.Id, part, now)) {
+        }
+        UploadTarget? target = null;
+        if (refusal == null) {
+            target = Target(type, characterId, resource, Guid.NewGuid().ToString());
+            if (target == null) {
+                return HandleUnknownMode(type);
+            }
+            if (!IsProfile(type)) {
+                IResult? stored = StoreResource(type, target, resource!, now, fileBytes);
+                if (stored != null) {
+                    return stored;
+                }
                 refusal = UploadTaken;
             }
         }
         // The client's retry (up to 3 tries 500 ms apart, UploadPendingUgc) of a file the server already stored, its
         // answer lost: the same bytes are answered with the stored file's key, and nothing is written.
         if (refusal is UploadTaken or ProfileTooSoon) {
-            string? key = StoredKey(Paths.WEB_DATA_DIR, type, characterId, resource, fileBytes);
+            string? key = refusal == UploadTaken ? TakenKey(type, characterId, resource!, fileBytes)
+                : StoredKey(Paths.WEB_DATA_DIR, type, characterId, resource, fileBytes);
             if (key != null) {
                 Log.Logger.Information("Upload repeated: {Key}", key);
                 return Results.Text($"0,{key}");
@@ -282,8 +349,7 @@ public class WebController : ControllerBase {
             return Results.BadRequest(refusal);
         }
 
-        UploadTarget? target = Target(type, characterId, resource, Guid.NewGuid().ToString());
-        return target == null ? HandleUnknownMode(type) : Store(type, target, characterId, resource, now, fileBytes);
+        return StoreProfile(type, target!, characterId, now, fileBytes);
     }
 
     #region Ugc
@@ -467,35 +533,111 @@ public class WebController : ControllerBase {
         };
     }
 
-    // Writes the file and answers its key ("0,<key>", CSoapClient::UploadUgcFile reads code and text). A profile picture
-    // (or wedding profile picture) leaves only the character's current one in its folder (KeepCurrentProfile). A file
-    // that cannot be written gives its part (or the profile picture's turn) back, so the client's next try (up to 3,
-    // UploadPendingUgc) can still take it.
-    private IResult Store(UgcType type, UploadTarget target, long characterId, UgcResource? resource, DateTime now, byte[] fileBytes) {
+    // Stores a resource's file and answers its key ("0,<key>", CSoapClient::UploadUgcFile reads code and text); null when
+    // the part could not be taken. The file is written under a name of its own first, then one save takes the part and
+    // names the path, then the file gets its real name. So a write that fails has taken nothing, a save that fails leaves
+    // the resource as it was and no file, and the client's next try (up to 3, UploadPendingUgc) can still store it. A
+    // server that stops between the save and the rename leaves the part taken without its file: TakenKey stores the next
+    // try's. The name of its own is the same for each try, so that try writes over what the stopped one left.
+    private IResult? StoreResource(UgcType type, UploadTarget target, UgcResource resource, DateTime now, byte[] fileBytes) {
+        lock (UploadLock(resource.Id)) {
+            return StoreResourceLocked(type, target, resource, now, fileBytes);
+        }
+    }
+
+    // One upload of a resource at a time: a second one that finds the part taken also finds the file in its place. A
+    // fixed set of locks; two resources that share one only wait for each other.
+    private static readonly object[] UploadLocks = Enumerable.Range(0, 64).Select(_ => new object()).ToArray();
+
+    private static object UploadLock(long resourceId) => UploadLocks[(int) ((ulong) resourceId % (ulong) UploadLocks.Length)];
+
+    // The key for an upload whose part is taken, null when it stays refused: the stored file's when it holds the same
+    // bytes, and also when the part has no file at all, which is stored now. A file that is there is never replaced.
+    // The row is read again: a part that was not taken after all (its save failed) stays the next try's to take.
+    private string? TakenKey(UgcType type, long characterId, UgcResource resource, byte[] fileBytes) {
+        lock (UploadLock(resource.Id)) {
+            string? key = StoredKey(Paths.WEB_DATA_DIR, type, characterId, resource, fileBytes);
+            if (key != null || FileTypeRefusal(type, fileBytes) != null || Target(type, characterId, resource, "") is not { } target) {
+                return key;
+            }
+            string folder = Path.Combine(Paths.WEB_DATA_DIR, target.Folder), file = Path.Combine(folder, target.File);
+            if (System.IO.File.Exists(file)) {
+                return null;
+            }
+            using (WebStorage.Request db = webStorage.Context()) {
+                if (db.GetUgc(resource.Id) is not { } row || (row.UploadedParts & UgcRules.UploadPart(type)) == 0) {
+                    return null;
+                }
+            }
+            try {
+                Directory.CreateDirectory(folder);
+                System.IO.File.WriteAllBytes(WrittenName(file), fileBytes);
+                System.IO.File.Move(WrittenName(file), file);
+            } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+                Log.Error(ex, "Failed storing upload: {Path}", folder);
+                DeleteWritten(WrittenName(file));
+                return null;
+            }
+            Log.Logger.Warning("Upload {Key}: its part was taken without a file, stored now", target.Key);
+            return target.Key;
+        }
+    }
+
+    private static string WrittenName(string file) => $"{file}.tmp";
+
+    private IResult? StoreResourceLocked(UgcType type, UploadTarget target, UgcResource resource, DateTime now, byte[] fileBytes) {
+        string folder = Path.Combine(Paths.WEB_DATA_DIR, target.Folder);
+        string written = WrittenName(Path.Combine(folder, target.File));
+        byte part = UgcRules.UploadPart(type);
+        bool taken = false;
+        try {
+            Directory.CreateDirectory(folder);
+            System.IO.File.WriteAllBytes(written, fileBytes);
+            using (WebStorage.Request db = webStorage.Context()) {
+                taken = db.TakeUpload(resource.Id, part, now, target.SavesPath ? target.Key : null);
+            }
+            if (!taken) {
+                DeleteWritten(written);
+                return null;
+            }
+            System.IO.File.Move(written, Path.Combine(folder, target.File), true);
+        } catch (Exception ex) {
+            Log.Error(ex, "Failed storing upload: {Path}", folder);
+            DeleteWritten(written);
+            if (taken) {
+                using WebStorage.Request db = webStorage.Context();
+                db.GiveBackUpload(resource.Id, part);
+            }
+            return Results.Problem("Internal Server Error", statusCode: 500);
+        }
+        return Results.Text($"0,{target.Key}");
+    }
+
+    private static void DeleteWritten(string path) {
+        try {
+            System.IO.File.Delete(path);
+        } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+            Log.Warning(ex, "Failed deleting an upload that was not stored: {Path}", path);
+        }
+    }
+
+    // Stores a profile picture (or wedding profile picture) and answers its key. Only the character's current one stays
+    // in its folder beside it (KeepCurrentProfile). A file that cannot be written gives the picture's turn back, so the
+    // client's next try can still take it.
+    private IResult StoreProfile(UgcType type, UploadTarget target, long characterId, DateTime now, byte[] fileBytes) {
         string folder = Path.Combine(Paths.WEB_DATA_DIR, target.Folder);
         try {
-            if (IsProfile(type)) {
-                string? current;
-                using (GameStorage.Request db = gameStorage.Context()) {
-                    current = type == UgcType.ProfileAvatar ? db.GetCharacterPicture(characterId) : db.GetWeddingProfile(characterId);
-                }
-                KeepCurrentProfile(folder, type, characterId, current);
+            string? current;
+            using (GameStorage.Request db = gameStorage.Context()) {
+                current = type == UgcType.ProfileAvatar ? db.GetCharacterPicture(characterId) : db.GetWeddingProfile(characterId);
             }
+            KeepCurrentProfile(folder, type, characterId, current);
             Directory.CreateDirectory(folder);
             System.IO.File.WriteAllBytes(Path.Combine(folder, target.File), fileBytes);
         } catch (Exception ex) {
             Log.Error(ex, "Failed storing upload: {Path}", folder);
-            if (resource == null) {
-                ProfileUploads.GiveBack(type, characterId, now);
-            } else {
-                using WebStorage.Request db = webStorage.Context();
-                db.GiveBackUpload(resource.Id, UgcRules.UploadPart(type));
-            }
+            ProfileUploads.GiveBack(type, characterId, now);
             return Results.Problem("Internal Server Error", statusCode: 500);
-        }
-        if (target.SavesPath) {
-            using WebStorage.Request db = webStorage.Context();
-            db.UpdatePath(resource!.Id, target.Key);
         }
         return Results.Text($"0,{target.Key}");
     }
@@ -511,149 +653,95 @@ public class WebController : ControllerBase {
     // for the name "all" is not the whole board).
     private static string SearchKey(string? userName) => string.IsNullOrEmpty(userName) ? "all" : $"name:{userName}";
 
-    private ByteWriter Trophy(string userName) {
-        string cacheKey = $"Trophy_{SearchKey(userName)}";
+    // The longest search text looked up. A character's name is at most 12 characters wide and a guild's no longer; a
+    // longer text names no one, so it is answered as a name not found before the cache and the database.
+    public const int MaxRankingSearch = 32;
 
-        if (!cache.TryGetValue(cacheKey, out byte[]? cachedData)) {
-            List<TrophyRankInfo> rankInfos = [];
-            using GameStorage.Request db = gameStorage.Context();
-            if (!string.IsNullOrEmpty(userName)) {
-                TrophyRankInfo? info = db.GetTrophyRankInfo(userName);
-                if (info != null) {
-                    rankInfos.Add(info);
-                }
-            } else {
-                IList<TrophyRankInfo> infos = db.GetTrophyRankings();
-                rankInfos.AddRange(infos);
-            }
-
-            ByteWriter writer = InGameRankPacket.Trophy(rankInfos);
-            cachedData = writer.Buffer[..writer.Length];
-            SetCached(cache, cacheKey, cachedData, RankingCacheDuration);
+    // A board, or the one row of a name searched on it, kept for RankingCacheDuration. A name that is not on the board is
+    // answered but not kept: the text is the request's own, so those answers could fill the cache. A name that is found
+    // is kept behind the boards, which are what every player asks for. A board without rows is kept there too: the board,
+    // season or job id is the request's own as well, and one that no board has gives no rows.
+    private ByteWriter CachedBoard(string cacheKey, GameRankingType type, string userName, Func<GameStorage.Request, ByteWriter> build) {
+        bool search = !string.IsNullOrEmpty(userName);
+        if (search && userName.Length > MaxRankingSearch) {
+            return InGameRankPacket.NoRows(type);
         }
-
-        var result = new ByteWriter();
-        result.WriteBytes(cachedData!);
-        return result;
+        return Cached(cacheKey, build, board => InGameRankPacket.HasRows(board) ? search ? CacheItemPriority.Low : CacheItemPriority.Normal
+            : search ? null : CacheItemPriority.Low);
     }
 
-    private ByteWriter PersonalTrophy(long characterId) {
-        string cacheKey = $"PersonalTrophy_{characterId}";
-
-        if (!cache.TryGetValue(cacheKey, out byte[]? cachedData)) {
-            using GameStorage.Request db = gameStorage.Context();
-            TrophyRankInfo? info = db.GetTrophyRankInfo(characterId);
-            ByteWriter writer = InGameRankPacket.PersonalRank(GameRankingType.PersonalTrophy, info?.Rank ?? 0);
-            cachedData = writer.Buffer[..writer.Length];
-            SetCached(cache, cacheKey, cachedData, RankingCacheDuration);
-        }
-
-        var result = new ByteWriter();
-        result.WriteBytes(cachedData!);
-        return result;
+    // A character's own rank: one entry for each character id asked for, so also behind the boards. The id is the
+    // request's own, so an answer without a rank (no such character, or one that is not on the board) is not kept.
+    private ByteWriter CachedPersonal(string cacheKey, Func<GameStorage.Request, ByteWriter> build) {
+        return Cached(cacheKey, build, answer => InGameRankPacket.HasPersonalRank(answer) ? CacheItemPriority.Low : null);
     }
 
-    private ByteWriter GuildTrophy(string userName) {
-        if (!string.IsNullOrEmpty(userName)) {
-            string cacheKey = $"GuildTrophy_{userName}";
-
-            if (!cache.TryGetValue(cacheKey, out byte[]? cachedData)) {
-                // Search by guild name, check full rankings cache first then fall back to DB
-                IList<GuildTrophyRankInfo> rankings = GetCachedGuildTrophyRankings();
-                GuildTrophyRankInfo? cached = rankings.FirstOrDefault(r =>
-                    r.Name.Equals(userName, StringComparison.OrdinalIgnoreCase));
-
-                ByteWriter writer;
-                if (cached != null) {
-                    writer = InGameRankPacket.GuildTrophy([cached]);
-                } else {
-                    using GameStorage.Request db = gameStorage.Context();
-                    GuildTrophyRankInfo? info = db.GetGuildTrophyRankInfo(userName);
-                    writer = InGameRankPacket.GuildTrophy(info != null ? new[] { info } : []);
-                }
-
-                cachedData = writer.Buffer[..writer.Length];
-                SetCached(cache, cacheKey, cachedData, RankingCacheDuration);
-            }
-
+    // keep gives the priority the answer is kept with, null for one that is not kept.
+    private ByteWriter Cached(string cacheKey, Func<GameStorage.Request, ByteWriter> build, Func<ByteWriter, CacheItemPriority?> keep) {
+        if (cache.TryGetValue(cacheKey, out byte[]? cachedData)) {
             var result = new ByteWriter();
             result.WriteBytes(cachedData!);
             return result;
         }
 
-        return InGameRankPacket.GuildTrophy(GetCachedGuildTrophyRankings());
+        using GameStorage.Request db = gameStorage.Context();
+        ByteWriter writer = build(db);
+        if (keep(writer) is { } priority) {
+            SetCached(cache, cacheKey, writer.Buffer[..writer.Length], RankingCacheDuration, priority);
+        }
+        return writer;
+    }
+
+    private ByteWriter Trophy(string userName) {
+        return CachedBoard($"Trophy_{SearchKey(userName)}", GameRankingType.Trophy, userName, db => {
+            if (string.IsNullOrEmpty(userName)) {
+                return InGameRankPacket.Trophy(db.GetTrophyRankings());
+            }
+            TrophyRankInfo? info = db.GetTrophyRankInfo(userName);
+            return InGameRankPacket.Trophy(info == null ? [] : [info]);
+        });
+    }
+
+    private ByteWriter PersonalTrophy(long characterId) {
+        return CachedPersonal($"PersonalTrophy_{characterId}", db =>
+            InGameRankPacket.PersonalRank(GameRankingType.PersonalTrophy, db.GetTrophyRankInfo(characterId)?.Rank ?? 0));
+    }
+
+    private ByteWriter GuildTrophy(string userName) {
+        if (string.IsNullOrEmpty(userName)) {
+            return InGameRankPacket.GuildTrophy(GetCachedGuildTrophyRankings());
+        }
+        return CachedBoard($"GuildTrophy_{SearchKey(userName)}", GameRankingType.GuildTrophy, userName, db => {
+            // The kept board first, then the database for a guild that is not on it.
+            GuildTrophyRankInfo? info = GetCachedGuildTrophyRankings().FirstOrDefault(row => row.Name.Equals(userName, StringComparison.OrdinalIgnoreCase))
+                ?? db.GetGuildTrophyRankInfo(userName);
+            return InGameRankPacket.GuildTrophy(info == null ? [] : [info]);
+        });
     }
 
     private ByteWriter PersonalGuildTrophy(long characterId) {
-        string cacheKey = $"PersonalGuildTrophy_{characterId}";
-
-        if (!cache.TryGetValue(cacheKey, out byte[]? cachedData)) {
-            using GameStorage.Request db = gameStorage.Context();
+        return CachedPersonal($"PersonalGuildTrophy_{characterId}", db => {
             long guildId = db.GetGuildIdByCharacterId(characterId);
-            ByteWriter writer;
-            if (guildId == 0) {
-                writer = InGameRankPacket.PersonalRank(GameRankingType.PersonalGuildTrophy, 0);
-            } else {
-                // Check cached rankings for this guild's rank
-                IList<GuildTrophyRankInfo> rankings = GetCachedGuildTrophyRankings();
-                GuildTrophyRankInfo? cached = rankings.FirstOrDefault(r => r.GuildId == guildId);
-                writer = InGameRankPacket.PersonalRank(GameRankingType.PersonalGuildTrophy, cached?.Rank ?? 0);
-            }
-
-            cachedData = writer.Buffer[..writer.Length];
-            SetCached(cache, cacheKey, cachedData, RankingCacheDuration);
-        }
-
-        var result = new ByteWriter();
-        result.WriteBytes(cachedData!);
-        return result;
+            int rank = guildId == 0 ? 0 : GetCachedGuildTrophyRankings().FirstOrDefault(row => row.GuildId == guildId)?.Rank ?? 0;
+            return InGameRankPacket.PersonalRank(GameRankingType.PersonalGuildTrophy, rank);
+        });
     }
 
     private ByteWriter DarkStream(GameRankingType type, int jobCode, string userName) {
         string cacheKey = $"DarkStream_{type}_{jobCode}_{SearchKey(userName)}";
-
-        if (!cache.TryGetValue(cacheKey, out byte[]? cachedData)) {
-            using GameStorage.Request db = gameStorage.Context();
-            ByteWriter writer = DarkStreamRanking.Board(db, type, jobCode, userName ?? string.Empty);
-            cachedData = writer.Buffer[..writer.Length];
-            SetCached(cache, cacheKey, cachedData, RankingCacheDuration);
-        }
-
-        var result = new ByteWriter();
-        result.WriteBytes(cachedData!);
-        return result;
+        return CachedBoard(cacheKey, type, userName, db => DarkStreamRanking.Board(db, type, jobCode, userName));
     }
 
     private ByteWriter RankDuelBoard(GameRankingType type, int seasonId, string userName) {
         int season = RankDuelRanking.Season(type, seasonId, tableMetadata.SeasonDataTable.Pvp, DateTime.Now);
         string cacheKey = $"RankDuel_{type}_{season}_{SearchKey(userName)}";
-
-        if (!cache.TryGetValue(cacheKey, out byte[]? cachedData)) {
-            using GameStorage.Request db = gameStorage.Context();
-            ByteWriter writer = RankDuelRanking.Board(db, type, season, userName ?? string.Empty);
-            cachedData = writer.Buffer[..writer.Length];
-            SetCached(cache, cacheKey, cachedData, RankingCacheDuration);
-        }
-
-        var result = new ByteWriter();
-        result.WriteBytes(cachedData!);
-        return result;
+        return CachedBoard(cacheKey, type, userName, db => RankDuelRanking.Board(db, type, season, userName));
     }
 
     private ByteWriter PersonalRankDuel(GameRankingType type, int seasonId, long characterId) {
         int season = RankDuelRanking.Season(type, seasonId, tableMetadata.SeasonDataTable.Pvp, DateTime.Now);
         string cacheKey = $"PersonalRankDuel_{type}_{season}_{characterId}";
-
-        if (!cache.TryGetValue(cacheKey, out byte[]? cachedData)) {
-            using GameStorage.Request db = gameStorage.Context();
-            ByteWriter writer = RankDuelRanking.Personal(db, type, season, characterId);
-            cachedData = writer.Buffer[..writer.Length];
-            SetCached(cache, cacheKey, cachedData, RankingCacheDuration);
-        }
-
-        var result = new ByteWriter();
-        result.WriteBytes(cachedData!);
-        return result;
+        return CachedPersonal(cacheKey, db => RankDuelRanking.Personal(db, type, season, characterId));
     }
 
     // The Maple Survival open periods (the solo seasons the game keeps the records in), null without the table.
@@ -669,267 +757,103 @@ public class WebController : ControllerBase {
         IReadOnlyDictionary<int, SeasonDataTable.Entry> seasons = SurvivalRanking.Seasons(type, tableMetadata.SeasonDataTable);
         int season = SurvivalRanking.Season(type, seasonId, seasons, SurvivalPeriods(), DateTime.Now);
         string cacheKey = $"Survival_{type}_{season}_{SearchKey(userName)}";
-
-        if (!cache.TryGetValue(cacheKey, out byte[]? cachedData)) {
-            using GameStorage.Request db = gameStorage.Context();
-            ByteWriter writer = SurvivalRanking.Board(db, type, season, seasons, userName ?? string.Empty);
-            cachedData = writer.Buffer[..writer.Length];
-            SetCached(cache, cacheKey, cachedData, RankingCacheDuration);
-        }
-
-        var result = new ByteWriter();
-        result.WriteBytes(cachedData!);
-        return result;
+        return CachedBoard(cacheKey, type, userName, db => SurvivalRanking.Board(db, type, season, seasons, userName));
     }
 
     private ByteWriter PersonalSurvival(GameRankingType type, int seasonId, long characterId) {
         int season = SurvivalRanking.Season(type, seasonId, SurvivalRanking.Seasons(type, tableMetadata.SeasonDataTable), SurvivalPeriods(), DateTime.Now);
         string cacheKey = $"PersonalSurvival_{type}_{season}_{characterId}";
-
-        if (!cache.TryGetValue(cacheKey, out byte[]? cachedData)) {
-            using GameStorage.Request db = gameStorage.Context();
-            ByteWriter writer = SurvivalRanking.Personal(db, type, season, characterId);
-            cachedData = writer.Buffer[..writer.Length];
-            SetCached(cache, cacheKey, cachedData, RankingCacheDuration);
-        }
-
-        var result = new ByteWriter();
-        result.WriteBytes(cachedData!);
-        return result;
+        return CachedPersonal(cacheKey, db => SurvivalRanking.Personal(db, type, season, characterId));
     }
 
     private ByteWriter ArcadeBoard(GameRankingType type, int arcadeId, int seasonId, string userName) {
         seasonId = ArcadeBest.CurrentSeason(tableMetadata.SeasonDataTable.Arcade, seasonId, DateTime.Now);
         string cacheKey = $"Arcade_{type}_{arcadeId}_{seasonId}_{SearchKey(userName)}";
-
-        if (!cache.TryGetValue(cacheKey, out byte[]? cachedData)) {
-            using GameStorage.Request db = gameStorage.Context();
-            ByteWriter writer = ArcadeRanking.Board(db, type, arcadeId, seasonId, userName ?? string.Empty);
-            cachedData = writer.Buffer[..writer.Length];
-            SetCached(cache, cacheKey, cachedData, RankingCacheDuration);
-        }
-
-        var result = new ByteWriter();
-        result.WriteBytes(cachedData!);
-        return result;
+        return CachedBoard(cacheKey, type, userName, db => ArcadeRanking.Board(db, type, arcadeId, seasonId, userName));
     }
 
     private ByteWriter PersonalArcade(GameRankingType type, int arcadeId, int seasonId, long characterId) {
         seasonId = ArcadeBest.CurrentSeason(tableMetadata.SeasonDataTable.Arcade, seasonId, DateTime.Now);
         string cacheKey = $"PersonalArcade_{type}_{arcadeId}_{seasonId}_{characterId}";
-
-        if (!cache.TryGetValue(cacheKey, out byte[]? cachedData)) {
-            using GameStorage.Request db = gameStorage.Context();
-            ByteWriter writer = ArcadeRanking.Personal(db, type, arcadeId, seasonId, characterId);
-            cachedData = writer.Buffer[..writer.Length];
-            SetCached(cache, cacheKey, cachedData, RankingCacheDuration);
-        }
-
-        var result = new ByteWriter();
-        result.WriteBytes(cachedData!);
-        return result;
+        return CachedPersonal(cacheKey, db => ArcadeRanking.Personal(db, type, arcadeId, seasonId, characterId));
     }
 
     private ByteWriter GuildPvpBoard(GameRankingType type, int seasonId, string userName) {
         IReadOnlyDictionary<int, SeasonDataTable.Entry> seasons = tableMetadata.SeasonDataTable.GuildPvp;
         int season = GuildPvpRanking.Season(type, seasonId, seasons, DateTime.Now);
         string cacheKey = $"GuildPvp_{type}_{season}_{SearchKey(userName)}";
-
-        if (!cache.TryGetValue(cacheKey, out byte[]? cachedData)) {
-            using GameStorage.Request db = gameStorage.Context();
-            ByteWriter writer = GuildPvpRanking.Board(db, type, season, seasons, userName ?? string.Empty);
-            cachedData = writer.Buffer[..writer.Length];
-            SetCached(cache, cacheKey, cachedData, RankingCacheDuration);
-        }
-
-        var result = new ByteWriter();
-        result.WriteBytes(cachedData!);
-        return result;
+        return CachedBoard(cacheKey, type, userName, db => GuildPvpRanking.Board(db, type, season, seasons, userName));
     }
 
     private ByteWriter PersonalGuildPvp(GameRankingType type, int seasonId, long characterId) {
         int season = GuildPvpRanking.Season(type, seasonId, tableMetadata.SeasonDataTable.GuildPvp, DateTime.Now);
         string cacheKey = $"PersonalGuildPvp_{type}_{season}_{characterId}";
-
-        if (!cache.TryGetValue(cacheKey, out byte[]? cachedData)) {
-            using GameStorage.Request db = gameStorage.Context();
-            ByteWriter writer = GuildPvpRanking.Personal(db, type, season, characterId);
-            cachedData = writer.Buffer[..writer.Length];
-            SetCached(cache, cacheKey, cachedData, RankingCacheDuration);
-        }
-
-        var result = new ByteWriter();
-        result.WriteBytes(cachedData!);
-        return result;
+        return CachedPersonal(cacheKey, db => GuildPvpRanking.Personal(db, type, season, characterId));
     }
 
     private ByteWriter Colosseum(GameRankingType type, int seasonId, int jobCode, string userName) {
         int season = ColosseumRanking.Season(type, seasonId, tableMetadata.SeasonDataTable.Boss, DateTime.Now);
         string cacheKey = $"Colosseum_{type}_{season}_{jobCode}_{SearchKey(userName)}";
-
-        if (!cache.TryGetValue(cacheKey, out byte[]? cachedData)) {
-            using GameStorage.Request db = gameStorage.Context();
-            ByteWriter writer = ColosseumRanking.Board(db, type, season, jobCode, userName ?? string.Empty);
-            cachedData = writer.Buffer[..writer.Length];
-            SetCached(cache, cacheKey, cachedData, RankingCacheDuration);
-        }
-
-        var result = new ByteWriter();
-        result.WriteBytes(cachedData!);
-        return result;
+        return CachedBoard(cacheKey, type, userName, db => ColosseumRanking.Board(db, type, season, jobCode, userName));
     }
 
     private ByteWriter PersonalColosseum(GameRankingType type, int seasonId, int jobCode, long characterId) {
         int season = ColosseumRanking.Season(type, seasonId, tableMetadata.SeasonDataTable.Boss, DateTime.Now);
         string cacheKey = $"PersonalColosseum_{type}_{season}_{jobCode}_{characterId}";
-
-        if (!cache.TryGetValue(cacheKey, out byte[]? cachedData)) {
-            using GameStorage.Request db = gameStorage.Context();
-            ByteWriter writer = ColosseumRanking.Personal(db, type, season, jobCode, characterId);
-            cachedData = writer.Buffer[..writer.Length];
-            SetCached(cache, cacheKey, cachedData, RankingCacheDuration);
-        }
-
-        var result = new ByteWriter();
-        result.WriteBytes(cachedData!);
-        return result;
+        return CachedPersonal(cacheKey, db => ColosseumRanking.Personal(db, type, season, jobCode, characterId));
     }
 
     private ByteWriter HomeCommend(GameRankingType type, int seasonId, string userName) {
         (long Begin, long End)? month = HomeCommendRanking.Month(type, seasonId, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), TimeZoneInfo.Local);
         string cacheKey = $"HomeCommend_{type}_{month?.Begin}_{SearchKey(userName)}";
-
-        if (!cache.TryGetValue(cacheKey, out byte[]? cachedData)) {
-            using GameStorage.Request db = gameStorage.Context();
-            ByteWriter writer = HomeCommendRanking.Board(db, type, month, userName ?? string.Empty);
-            cachedData = writer.Buffer[..writer.Length];
-            SetCached(cache, cacheKey, cachedData, RankingCacheDuration);
-        }
-
-        var result = new ByteWriter();
-        result.WriteBytes(cachedData!);
-        return result;
+        return CachedBoard(cacheKey, type, userName, db => HomeCommendRanking.Board(db, type, month, userName));
     }
 
     private ByteWriter PersonalHomeCommend(GameRankingType type, int seasonId, long accountId) {
         (long Begin, long End)? month = HomeCommendRanking.Month(type, seasonId, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), TimeZoneInfo.Local);
         string cacheKey = $"PersonalHomeCommend_{type}_{month?.Begin}_{accountId}";
-
-        if (!cache.TryGetValue(cacheKey, out byte[]? cachedData)) {
-            using GameStorage.Request db = gameStorage.Context();
-            ByteWriter writer = HomeCommendRanking.Personal(db, type, month, accountId);
-            cachedData = writer.Buffer[..writer.Length];
-            SetCached(cache, cacheKey, cachedData, RankingCacheDuration);
-        }
-
-        var result = new ByteWriter();
-        result.WriteBytes(cachedData!);
-        return result;
+        return CachedPersonal(cacheKey, db => HomeCommendRanking.Personal(db, type, month, accountId));
     }
 
     private ByteWriter PersonalDarkStream(GameRankingType type, int jobCode, long characterId) {
         string cacheKey = $"PersonalDarkStream_{type}_{jobCode}_{characterId}";
-
-        if (!cache.TryGetValue(cacheKey, out byte[]? cachedData)) {
-            using GameStorage.Request db = gameStorage.Context();
-            ByteWriter writer = DarkStreamRanking.Personal(db, type, jobCode, characterId);
-            cachedData = writer.Buffer[..writer.Length];
-            SetCached(cache, cacheKey, cachedData, RankingCacheDuration);
-        }
-
-        var result = new ByteWriter();
-        result.WriteBytes(cachedData!);
-        return result;
+        return CachedPersonal(cacheKey, db => DarkStreamRanking.Personal(db, type, jobCode, characterId));
     }
 
     private ByteWriter Boss(GameRankingType type, int rankingId, string userName) {
-        string cacheKey = $"Boss_{type}_{rankingId}_{(type == GameRankingType.BossClearCount ? SearchKey(userName) : "all")}";
-
-        if (!cache.TryGetValue(cacheKey, out byte[]? cachedData)) {
-            using GameStorage.Request db = gameStorage.Context();
-            ByteWriter writer = BossRanking.Board(db, type, rankingId, userName ?? string.Empty);
-            cachedData = writer.Buffer[..writer.Length];
-            SetCached(cache, cacheKey, cachedData, RankingCacheDuration);
-        }
-
-        var result = new ByteWriter();
-        result.WriteBytes(cachedData!);
-        return result;
+        // Only the clear counts are searched by name.
+        string search = type == GameRankingType.BossClearCount ? userName : string.Empty;
+        string cacheKey = $"Boss_{type}_{rankingId}_{SearchKey(search)}";
+        return CachedBoard(cacheKey, type, search, db => BossRanking.Board(db, type, rankingId, search));
     }
 
     private ByteWriter WorldBoss(GameRankingType type, int rankingId, string userName) {
-        string cacheKey = $"WorldBoss_{type}_{rankingId}_{(type == GameRankingType.WorldBossClearCount ? SearchKey(userName) : "all")}";
-
-        if (!cache.TryGetValue(cacheKey, out byte[]? cachedData)) {
-            using GameStorage.Request db = gameStorage.Context();
-            ByteWriter writer = BossRanking.WorldBossBoard(db, type, rankingId, userName ?? string.Empty);
-            cachedData = writer.Buffer[..writer.Length];
-            SetCached(cache, cacheKey, cachedData, RankingCacheDuration);
-        }
-
-        var result = new ByteWriter();
-        result.WriteBytes(cachedData!);
-        return result;
+        // Only the clear counts are searched by name.
+        string search = type == GameRankingType.WorldBossClearCount ? userName : string.Empty;
+        string cacheKey = $"WorldBoss_{type}_{rankingId}_{SearchKey(search)}";
+        return CachedBoard(cacheKey, type, search, db => BossRanking.WorldBossBoard(db, type, rankingId, search));
     }
 
     private ByteWriter PersonalWorldBoss(GameRankingType type, int rankingId, long characterId) {
         string cacheKey = $"PersonalWorldBoss_{type}_{rankingId}_{characterId}";
-
-        if (!cache.TryGetValue(cacheKey, out byte[]? cachedData)) {
-            using GameStorage.Request db = gameStorage.Context();
-            ByteWriter writer = BossRanking.WorldBossPersonal(db, type, rankingId, characterId);
-            cachedData = writer.Buffer[..writer.Length];
-            SetCached(cache, cacheKey, cachedData, RankingCacheDuration);
-        }
-
-        var result = new ByteWriter();
-        result.WriteBytes(cachedData!);
-        return result;
+        return CachedPersonal(cacheKey, db => BossRanking.WorldBossPersonal(db, type, rankingId, characterId));
     }
 
     private ByteWriter FameChallenge(GameRankingType type, int rankingId, string userName) {
-        string cacheKey = $"FameChallenge_{type}_{rankingId}_{(type == GameRankingType.FameChallengeClearCount ? SearchKey(userName) : "all")}";
-
-        if (!cache.TryGetValue(cacheKey, out byte[]? cachedData)) {
-            using GameStorage.Request db = gameStorage.Context();
-            ByteWriter writer = BossRanking.FameChallengeBoard(db, type, rankingId, userName ?? string.Empty);
-            cachedData = writer.Buffer[..writer.Length];
-            SetCached(cache, cacheKey, cachedData, RankingCacheDuration);
-        }
-
-        var result = new ByteWriter();
-        result.WriteBytes(cachedData!);
-        return result;
+        // Only the clear counts are searched by name.
+        string search = type == GameRankingType.FameChallengeClearCount ? userName : string.Empty;
+        string cacheKey = $"FameChallenge_{type}_{rankingId}_{SearchKey(search)}";
+        return CachedBoard(cacheKey, type, search, db => BossRanking.FameChallengeBoard(db, type, rankingId, search));
     }
 
     private ByteWriter PersonalFameChallenge(GameRankingType type, int rankingId, long characterId) {
         string cacheKey = $"PersonalFameChallenge_{type}_{rankingId}_{characterId}";
-
-        if (!cache.TryGetValue(cacheKey, out byte[]? cachedData)) {
-            using GameStorage.Request db = gameStorage.Context();
-            ByteWriter writer = BossRanking.FameChallengePersonal(db, type, rankingId, characterId);
-            cachedData = writer.Buffer[..writer.Length];
-            SetCached(cache, cacheKey, cachedData, RankingCacheDuration);
-        }
-
-        var result = new ByteWriter();
-        result.WriteBytes(cachedData!);
-        return result;
+        return CachedPersonal(cacheKey, db => BossRanking.FameChallengePersonal(db, type, rankingId, characterId));
     }
 
     private ByteWriter PersonalBoss(int rankingId, long characterId) {
         string cacheKey = $"PersonalBoss_{rankingId}_{characterId}";
-
-        if (!cache.TryGetValue(cacheKey, out byte[]? cachedData)) {
-            using GameStorage.Request db = gameStorage.Context();
-            ByteWriter writer = BossRanking.Personal(db, rankingId, characterId);
-            cachedData = writer.Buffer[..writer.Length];
-            SetCached(cache, cacheKey, cachedData, RankingCacheDuration);
-        }
-
-        var result = new ByteWriter();
-        result.WriteBytes(cachedData!);
-        return result;
+        return CachedPersonal(cacheKey, db => BossRanking.Personal(db, rankingId, characterId));
     }
 
     private IList<GuildTrophyRankInfo> GetCachedGuildTrophyRankings() {

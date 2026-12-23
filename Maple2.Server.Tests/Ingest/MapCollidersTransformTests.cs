@@ -1,8 +1,12 @@
 using System;
+using System.Collections.Generic;
 using System.Numerics;
+using System.Reflection;
 using Maple2.File.Flat;
+using Maple2.File.Flat.maplestory2library;
 using Maple2.File.Flat.standardmodellibrary;
 using Maple2.File.Ingest.Helpers;
+using Maple2.Model.Metadata.FieldEntity;
 using Maple2.Tools.VectorMath;
 
 namespace Maple2.Server.Tests.Ingest;
@@ -47,6 +51,32 @@ public class MapCollidersTransformTests {
         }
         // the box top stays one box height above the position, whatever the X/Y rotation and the scale
         Assert.That(Vector3.Transform(new Vector3(0, 0, 150), actual).Z, Is.EqualTo(Position.Z + 150).Within(0.01f));
+    }
+
+    // The rays of groups 0 and 9 pass a box the client moves to another group (water, 7). Before, each was a wall (9).
+    [TestCase((ushort) 0, (ushort) 9)]
+    [TestCase((ushort) 9, (ushort) 9)]
+    [TestCase((ushort) 7, (ushort) 7)]
+    public void AGeneratedBoxTakesItsEntitysGroupWhenRaysPassIt(ushort own, ushort group) {
+        IMS2TriggerMesh mesh = DispatchProxy.Create<IMS2TriggerMesh, Entity>();
+        ((Entity) (object) mesh).Values = new Dictionary<string, object> {
+            ["get_EntityId"] = "0123456789abcdef0123456789abcdef",
+            ["get_GeneratePhysX"] = true,
+            ["get_Scale"] = 1f,
+            ["get_PropCollisionGroup"] = own,
+        };
+        FieldEntity? made = MapColliders.Create((IMapEntity) mesh, (IPlaceable) mesh, Matrix4x4.Identity, 0);
+        Assert.That((made as FieldBoxColliderEntity)?.CollisionGroup, Is.EqualTo(group));
+    }
+
+    // A map entity with these properties and the default of each other one.
+    public class Entity : DispatchProxy {
+        public Dictionary<string, object> Values = [];
+
+        protected override object? Invoke(MethodInfo? method, object?[]? args) =>
+            Values.TryGetValue(method!.Name, out object? value) ? value
+            : method.ReturnType == typeof(string) ? string.Empty
+            : method.ReturnType.IsValueType && method.ReturnType != typeof(void) ? Activator.CreateInstance(method.ReturnType) : null;
     }
 
     private sealed class Placed(Vector3 position, Vector3 rotation, float scale) : IPlaceable {

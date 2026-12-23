@@ -101,9 +101,9 @@ public class BuffStackTests {
         Assert.That(BuffManager.RemoveMatches(casterIndividual, buffCaster, namedCaster), Is.EqualTo(expected));
     }
 
-    // A shield takes the hit up to its value; a larger hit breaks it and the rest goes on.
+    // A shield takes the hit up to its value; a hit of its value or more breaks it and the rest goes on.
     [TestCase(1000, 400.0, 600, 0.0, false)]
-    [TestCase(1000, 1000.0, 0, 0.0, false)]
+    [TestCase(1000, 1000.0, 0, 0.0, true)]
     [TestCase(1000, 1500.5, 0, 500.5, true)]
     // A hit of no damage: before, a negative one grew the shield and a NaN broke it.
     [TestCase(1000, -5000.0, 1000, 0.0, false)]

@@ -162,4 +162,79 @@ public class MapleopolyStartTests {
         Assert.That(message, Does.Contain($"{RoundsBoard}"));
         Assert.That(test.Session.FindEvent(GameEventType.BlueMarble).Single().Id, Is.EqualTo(RoundsBoard));
     }
+
+    private const int LoginMail = 111;
+    private const int PlayTime = 112;
+
+    // The rows that gave the boards' ticket (item 1) while the board with rounds ran.
+    private static GameEventMetadata[] TicketRows() => [
+        Row(LoginMail, GameEventType.DailyLoginReward, new DailyLoginReward(5, [new RewardItem(1, 1, 2)]), Ended.AddDays(-14), Ended),
+        Row(PlayTime, GameEventType.DTReward, new DTReward([new DTReward.Entry(0, 1200, 6, new RewardItem(1, 1, 1))]), Ended.AddDays(-14), Ended),
+    ];
+
+    private static TestGameSession TestWithTickets(params GameEventMetadata[] entries) {
+        var test = new TestGameSession();
+        test.SetServerTable(new GameEventTable(entries.ToDictionary(row => row.Id)) {
+            EndedBoards = MapleopolyStartRules.Kept(EndedRows()),
+            BoardCompanions = new Dictionary<int, GameEventMetadata[]> { [RoundsBoard] = TicketRows() },
+        });
+        test.Start();
+        return test;
+    }
+
+    private static int[] TicketEvents(TestGameSession test) => test.Session.FindEvent(GameEventType.DailyLoginReward)
+        .Concat(test.Session.FindEvent(GameEventType.DTReward)).Select(gameEvent => gameEvent.Id).ToArray();
+
+    // The rows that gave the board's ticket start and end with it.
+    [Test]
+    public void Command_StartsTheTicketRowsWithTheBoard() {
+        TestGameSession test = TestWithTickets();
+        Assert.That(MapleopolyCommand.Start(test.Session, 0, DateTime.Now, out string message), Is.True, message);
+        GameEvent board = test.Session.FindEvent(GameEventType.BlueMarble).Single();
+        Assert.Multiple(() => {
+            Assert.That(message, Does.Contain($"{LoginMail}, {PlayTime}"));
+            Assert.That(TicketEvents(test), Is.EqualTo(new[] { LoginMail, PlayTime }));
+            Assert.That(test.Session.Events.Where(row => row.Id is LoginMail or PlayTime).Select(row => (row.StartTime, row.EndTime)),
+                Has.All.EqualTo((board.StartTime, board.EndTime)));
+        });
+    }
+
+    // A board that had no such rows starts alone.
+    [Test]
+    public void Command_ABoardWithoutTicketRowsStartsAlone() {
+        TestGameSession test = TestWithTickets();
+        Assert.That(MapleopolyCommand.Start(test.Session, OldBoard, DateTime.Now, out string message), Is.True, message);
+        Assert.That(TicketEvents(test), Is.Empty);
+    }
+
+    // An event of the channel that gives the ticket already is not doubled; the other type starts.
+    [Test]
+    public void Command_ARunningTicketRowIsNotDoubled() {
+        TestGameSession test = TestWithTickets();
+        GameEventMetadata live = TicketRows()[0] with { Id = 120, StartTime = DateTime.Now.AddDays(-1), EndTime = DateTime.Now.AddDays(90) };
+        test.Session.AddEvent(new GameEvent(live));
+        Assert.That(MapleopolyCommand.Start(test.Session, 0, DateTime.Now, out string message), Is.True, message);
+        Assert.That(TicketEvents(test), Is.EqualTo(new[] { 120, PlayTime }));
+    }
+
+    // A row of the data that is still to come ends the started one of its type at its start.
+    [Test]
+    public void Command_AComingTicketRowEndsTheStartedOne() {
+        GameEventMetadata coming = TicketRows()[0] with { Id = 120, StartTime = DateTime.Now.AddDays(3), EndTime = DateTime.Now.AddDays(30) };
+        TestGameSession test = TestWithTickets(coming);
+        Assert.That(MapleopolyCommand.Start(test.Session, 0, DateTime.Now, out string message), Is.True, message);
+        Assert.That(test.Session.FindEvent(GameEventType.DailyLoginReward).Single().Metadata.EndTime, Is.EqualTo(coming.StartTime));
+    }
+
+    // The rows of a start whose run has ended are still held by the channel; the next start replaces them.
+    [Test]
+    public void Command_StartAgain_ReplacesTheTicketRows() {
+        TestGameSession test = TestWithTickets();
+        GameEventMetadata board = EndedRows()[1];
+        DateTime past = DateTime.Now - (board.EndTime - board.StartTime) - TimeSpan.FromDays(1);
+        Assert.That(MapleopolyCommand.Start(test.Session, RoundsBoard, past, out string first), Is.True, first);
+        Assert.That(TicketEvents(test), Is.Empty);
+        Assert.That(MapleopolyCommand.Start(test.Session, RoundsBoard, DateTime.Now, out string second), Is.True, second);
+        Assert.That(TicketEvents(test), Is.EqualTo(new[] { LoginMail, PlayTime }));
+    }
 }

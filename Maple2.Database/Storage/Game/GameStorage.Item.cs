@@ -601,6 +601,20 @@ public partial class GameStorage {
             return model;
         }
 
+        // Whether item's row is known to be stored for ownerId as the item is now: a save of it would write nothing.
+        public bool IsStored(long ownerId, Item item) {
+            Model.Item model = item;
+            model.OwnerId = ownerId;
+            object?[] row = RowValues(model);
+            if (!StoredRows.TryGetValue(item, out Stored? stored)) {
+                return false;
+            }
+            lock (stored) {
+                return stored.Pending == 0 && stored.Values != null && stored.Uid == model.Id
+                    && stored.Stamp == Volatile.Read(ref RowWrite(model.Id)) && stored.Values.SequenceEqual(row);
+            }
+        }
+
         // SaveItems of a copy: the rows are taken now and written later (WriteCopy). A row anything else has written
         // meanwhile (its stamp moved) makes the whole copy outdated: the item may be another owner's by then.
         private bool CopyItems(long ownerId, Item[] items, Item[] discard) {

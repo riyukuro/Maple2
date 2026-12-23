@@ -41,4 +41,37 @@ public static class MapleopolyStartRules {
     // The board moved to start now, with its original length.
     public static GameEventMetadata Moved(GameEventMetadata board, DateTime now) =>
         board with { StartTime = now, EndTime = now + (board.EndTime - board.StartTime) };
+
+    // The items a play-time or daily login row gives.
+    public static IEnumerable<int> GivenItems(GameEventData? data) {
+        return data switch {
+            DTReward dtReward => dtReward.Entries.Select(entry => entry.Item.ItemId),
+            DailyLoginReward daily => daily.Items.Select(item => item.ItemId),
+            _ => [],
+        };
+    }
+
+    // The board's companions (the play-time and daily login rows that give its ticket) for the time the moved board
+    // runs. A row of the same type among `others` that gives the ticket too is not doubled: a companion ends where
+    // the first such row starts, and one that would have no time left is left out.
+    public static List<GameEventMetadata> CompanionsBeside(GameEventMetadata moved, IEnumerable<GameEventMetadata> companions,
+                                                           IEnumerable<GameEventMetadata> others) {
+        var rows = new List<GameEventMetadata>();
+        if (moved.Data is not BlueMarble board) {
+            return rows;
+        }
+        int ticket = board.RequiredItem.ItemId;
+        List<GameEventMetadata> givers = others.Where(other => GivenItems(other.Data).Contains(ticket)).ToList();
+        foreach (GameEventMetadata companion in companions) {
+            DateTime end = givers
+                .Where(other => other.Type == companion.Type && other.EndTime > moved.StartTime)
+                .Select(other => other.StartTime)
+                .Append(moved.EndTime)
+                .Min();
+            if (end > moved.StartTime) {
+                rows.Add(companion with { StartTime = moved.StartTime, EndTime = end });
+            }
+        }
+        return rows;
+    }
 }

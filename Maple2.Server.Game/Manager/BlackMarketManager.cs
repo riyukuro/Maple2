@@ -101,7 +101,9 @@ public sealed class BlackMarketManager {
 
         // KMS2 order: Meso (the deposit), the item leaving the bag, then the listing.
         session.Currency.NotifyMeso();
-        if (!session.Item.Inventory.Remove(itemUid, out item, quantity)) {
+        // A part split off a stack stays the character's row until the listing takes it: a stop in between finds it in the
+        // bag, not lost at owner 0.
+        if (!session.Item.Inventory.Remove(itemUid, out item, quantity, splitOwner: session.CharacterId)) {
             session.Currency.ReturnMeso(depositFee);
             return;
         }

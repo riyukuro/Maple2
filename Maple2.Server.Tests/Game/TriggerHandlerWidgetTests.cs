@@ -4,6 +4,7 @@ using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Model.Widget;
 using Maple2.Server.Game.PacketHandlers;
+using Maple2.Server.Game.Util;
 
 namespace Maple2.Server.Tests.Game;
 
@@ -51,6 +52,86 @@ public class TriggerHandlerWidgetTests {
 
         Assert.That(test.Session.Field!.Widgets, Is.Empty);
         Assert.That(test.TakeSent(), Is.Empty);
+    }
+
+    private SceneMovieWidget Movie() {
+        var movie = new SceneMovieWidget(test.Session.Field!);
+        test.Session.Field!.Widgets["SceneMovie"] = movie;
+        return movie;
+    }
+
+    // The client sends the id its movie was started with, once for each start.
+    [Test]
+    public void AStartedMovie_TakesOneAnswer() {
+        SceneMovieWidget movie = Movie();
+        test.Session.Field!.MovieStarts.Start(2);
+
+        SendWidget((byte) WidgetType.SceneMovie, 2);
+        Assert.That(movie.Check("IsStop", "2"), Is.True);
+        Assert.That(test.TakeSent(), Has.Count.EqualTo(1), "the answer that closes the movie");
+
+        movie.Action("Clear", 0, "");
+        SendWidget((byte) WidgetType.SceneMovie, 2);
+        Assert.That(movie.Conditions, Is.Empty, "a second answer to one start does not count");
+        Assert.That(test.TakeSent(), Has.Count.EqualTo(1), "and is answered all the same");
+
+        test.Session.Field.MovieStarts.Start(2);
+        SendWidget((byte) WidgetType.SceneMovie, 2);
+        Assert.That(movie.Check("IsStop", "2"), Is.True, "started again");
+    }
+
+    // The field starts the movie again while the answer to the first start is on its way: both answers count.
+    [Test]
+    public void AMovieStartedAgainBeforeTheAnswer_TakesBothAnswers() {
+        SceneMovieWidget movie = Movie();
+        test.Session.Field!.MovieStarts.Start(2);
+        test.Session.Field.MovieStarts.Start(2);
+
+        SendWidget((byte) WidgetType.SceneMovie, 2);
+        movie.Action("Clear", 0, "");
+        SendWidget((byte) WidgetType.SceneMovie, 2);
+        Assert.That(movie.Check("IsStop", "2"), Is.True, "the answer to the second start");
+
+        movie.Action("Clear", 0, "");
+        SendWidget((byte) WidgetType.SceneMovie, 2);
+        Assert.That(movie.Conditions, Is.Empty, "a third answer to two starts does not count");
+    }
+
+    [Test]
+    public void AMovieNotStarted_DoesNotCount_ButIsAnswered() {
+        SceneMovieWidget movie = Movie();
+        test.Session.Field!.MovieStarts.Start(1);
+
+        SendWidget((byte) WidgetType.SceneMovie, 2);
+
+        Assert.That(movie.Conditions, Is.Empty);
+        Assert.That(test.TakeSent(), Has.Count.EqualTo(1));
+    }
+
+    // Several maps create the widget anew after a movie was started.
+    [Test]
+    public void AWidgetMadeAfterTheStart_TakesTheAnswer() {
+        Movie();
+        test.Session.Field!.MovieStarts.Start(1);
+        SceneMovieWidget movie = Movie();
+
+        SendWidget((byte) WidgetType.SceneMovie, 1);
+
+        Assert.That(movie.Check("IsStop", "1"), Is.True);
+    }
+
+    [Test]
+    public void AMovieNotStarted_CountsUnderLogOnly() {
+        SceneMovieWidget movie = Movie();
+        ProgressCheckMode mode = ProgressCheckSetting.Mode;
+        ProgressCheckSetting.Mode = ProgressCheckMode.LogOnly;
+        try {
+            SendWidget((byte) WidgetType.SceneMovie, 1);
+        } finally {
+            ProgressCheckSetting.Mode = mode;
+        }
+
+        Assert.That(movie.Check("IsStop", "1"), Is.True);
     }
 
     [Test]

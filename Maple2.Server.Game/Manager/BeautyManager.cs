@@ -146,19 +146,17 @@ public sealed class BeautyManager : IDisposable {
 
     public void SavePreviousHair(Item? prevHair) => previousHair = prevHair;
 
-    public void SelectPreviousHair() {
+    // False when the hair could not be put back (its copy was not stored): the player keeps the new one.
+    public bool SelectPreviousHair() {
         if (previousHair == null) {
-            return;
+            return false;
         }
 
         // Making a copy due to previous hair being added to delete collection
         Item? previousHairCopy = previousHair.Clone();
         using GameStorage.Request db = session.GameStorage.Context();
         previousHairCopy = db.CreateItem(session.CharacterId, previousHairCopy);
-        if (previousHairCopy == null) {
-            return;
-        }
-        session.Item.Equips.EquipCosmetic(previousHairCopy, EquipSlot.HR);
+        return previousHairCopy != null && session.Item.Equips.EquipCosmetic(previousHairCopy, EquipSlot.HR);
     }
 
     public void ClearPreviousHair() => previousHair = null;

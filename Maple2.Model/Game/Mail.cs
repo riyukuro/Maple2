@@ -57,6 +57,11 @@ public class Mail : IByteSerializable {
         }
     }
 
+    // CMailInfo::IsExpired: a mail is expired once the server time reaches its expiry.
+    public bool IsExpired(long now) {
+        return ExpiryTime > 0 && now >= ExpiryTime;
+    }
+
     public void Update(Mail other) {
         if (Id != other.Id || SenderId != other.SenderId || ReceiverId != other.ReceiverId) {
             throw new ArgumentException("Updating mail with a different mail");

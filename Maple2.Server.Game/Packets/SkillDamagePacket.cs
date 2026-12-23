@@ -149,11 +149,12 @@ public static class SkillDamagePacket {
     // The damage of a cube skill (a map block that hurts or gives a buff), one packet for each target.
     // Client: CSceneStateGame::OnSplashDamage reads long skill uid, int skill id, short level, byte count; per
     // target int id, byte entries, 3 shorts, 3 floats, then per entry byte type, long amount.
-    // Every KMS2 packet names one target and has a skill uid of 0; the position is the block's.
-    public static ByteWriter Tile(int skillId, short level, RegionTarget target) {
+    // Every KMS2 packet names one target and has a skill uid of 0; the position is the block's. The skill uid of a
+    // home's trap is the uid of its placed cube, and the position the cube's own (GMS2, the stun, freeze and dark traps).
+    public static ByteWriter Tile(int skillId, short level, RegionTarget target, long cubeUid = 0) {
         var pWriter = Packet.Of(SendOp.SkillDamage);
         pWriter.Write<Command>(Command.Tile);
-        pWriter.WriteLong(0);
+        pWriter.WriteLong(cubeUid);
         pWriter.WriteInt(skillId);
         pWriter.WriteShort(level);
 

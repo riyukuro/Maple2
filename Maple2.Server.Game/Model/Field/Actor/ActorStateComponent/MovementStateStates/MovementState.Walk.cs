@@ -414,18 +414,18 @@ public partial class MovementState {
     // current cell itself became unwalkable, relocates her to a walkable cell instead of clamping
     // into furniture. Non-maid npcs (including summoned pets) commit directly without home bounds.
     private bool TryCommitHomeMaidStep(Vector3 nextPosition) {
-        if (actor.MaidUid == 0 || actor.Field is not HomeFieldManager homeField || !homeField.TryGetWalkSpace(out int area, out int height, out var cubes)) {
+        if (actor.HomeWalkUid == 0 || actor.Field is not HomeFieldManager homeField || !homeField.TryGetWalkSpace(out int area, out int height, out var cubes)) {
             actor.Position = nextPosition;
             return true;
         }
 
-        if (HomePlotWalkRules.IsWalkablePosition(nextPosition, area, height, cubes, actor.MaidUid)) {
+        if (HomePlotWalkRules.IsWalkablePosition(nextPosition, area, height, cubes, actor.HomeWalkUid)) {
             actor.Position = nextPosition;
             return true;
         }
 
-        if (!HomePlotWalkRules.IsWalkablePosition(actor.Position, area, height, cubes, actor.MaidUid)) {
-            actor.Position = HomePlotWalkRules.FindNearestWalkablePosition(actor.Position, actor.Origin, area, height, cubes, actor.MaidUid);
+        if (!HomePlotWalkRules.IsWalkablePosition(actor.Position, area, height, cubes, actor.HomeWalkUid)) {
+            actor.Position = HomePlotWalkRules.FindNearestWalkablePosition(actor.Position, actor.Origin, area, height, cubes, actor.HomeWalkUid);
         }
         Velocity = Vector3.Zero;
         actor.SendControl = true;

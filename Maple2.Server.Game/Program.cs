@@ -252,6 +252,7 @@ var quests = app.Services.GetRequiredService<QuestMetadataStorage>();
 var items = app.Services.GetRequiredService<ItemMetadataStorage>();
 var banWords = app.Services.GetRequiredService<BanWordStorage>();
 var tables = app.Services.GetRequiredService<TableMetadataStorage>();
+GameServer.WarnWithoutCubeTraps(tables.CubeTrapTable, Log.Logger);
 var firstReads = app.Services.GetRequiredService<MetadataFirstReads>();
 var start = new StartReads(TimeSpan.FromMinutes(1), Log.Logger);
 start.Step("trophies", () => achievements.Load().Count);

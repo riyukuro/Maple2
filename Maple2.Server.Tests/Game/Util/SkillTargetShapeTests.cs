@@ -1,9 +1,16 @@
-﻿using System.Collections.Generic;
+﻿using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Numerics;
 using Maple2.Model.Enum;
+using Maple2.Model.Common;
+using Maple2.Model.Game.Field;
 using Maple2.Model.Metadata;
+using Maple2.Model.Metadata.FieldEntity;
+using Maple2.Server.Core.Network;
 using Maple2.Server.Game.Util;
 using Maple2.Tools.Collision;
+using Maple2.Tools.VectorMath;
 
 namespace Maple2.Server.Tests.Game.Util;
 
@@ -116,10 +123,12 @@ public class SkillTargetShapeTests {
         MagicPath[] paths = [Path(500, 800)];
         float velocity = SkillHitRules.Velocity(paths);
         Assert.That(velocity, Is.EqualTo(500));
-        // A step: at most 0.25 s of 500 and the margin, 275; KMS2 steps are at most 139.
-        Assert.That(SkillHitRules.StepTooLong(Vector3.Zero, new Vector3(0, 139, 0), velocity), Is.False);
-        Assert.That(SkillHitRules.StepTooLong(Vector3.Zero, new Vector3(0, 300, 0), velocity), Is.True);
-        Assert.That(SkillHitRules.StepTooLong(Vector3.Zero, new Vector3(0, 3000, 0), 0), Is.False, "no path moves");
+        // In no time at all 0.15 s of the path and the margin; an arrow may be turned away faster, a curve is flown faster.
+        Assert.That(SkillHitRules.ArrowSpeed(paths), Is.EqualTo(600).Within(0.1f));
+        Assert.That(SkillHitRules.ArrowSpeed([Path(500, 800) with { ControlValue0 = Vector3.One }]), Is.EqualTo(1000));
+        Assert.That(SkillHitRules.ArrowSpeed(null), Is.EqualTo(0));
+        Assert.That(SkillHitRules.ArrowLimit(600, 0), Is.EqualTo(240).Within(0.1f));
+        Assert.That(SkillHitRules.ArrowLimit(600, 1000), Is.EqualTo(840).Within(0.1f));
         // The reach: the path's 800 and the margin from the cast.
         Assert.That(SkillHitRules.ReachTooFar(new Vector3(0, 900, 0), Vector3.Zero, Arrow(), paths, Vector3.Zero), Is.False);
         Assert.That(SkillHitRules.ReachTooFar(new Vector3(0, 1000, 0), Vector3.Zero, Arrow(), paths, Vector3.Zero), Is.True);
@@ -133,36 +142,197 @@ public class SkillTargetShapeTests {
         Assert.That(SkillHitRules.ReachTooFar(new Vector3(0, 1400, 0), Vector3.Zero, Arrow(), [Path(500, 800) with { NonTargetMoveDistance = 1300 }], Vector3.Zero), Is.False);
     }
 
-    [Test]
-    public void ArrowMovesAtItsPathsSpeedBetweenPackets() {
+    private static Vector3 At(float y) => new(0, y, 0);
+
+    // An arrow declared at 0, at 1000 a second: 150 and the margin of 150 more than its time.
+    private static SkillHitBudget Declared(params long[] arrows) {
         var budget = new SkillHitBudget();
-        Assert.That(budget.TakePoint(0, 0, held: false, count: 1, tick: 0), Is.True);
-        budget.Declare(1, 0, 0);
-        Assert.That(budget.TakeStep(2, Vector3.Zero, 0, 500), Is.False, "not declared");
-        Assert.That(budget.TakeStep(1, new Vector3(0, 5000, 0), 0, 500), Is.True, "the first point");
-        // 100 ms later: 500 * 0.6 s + 150 = 450 at most.
-        Assert.That(budget.TakeStep(1, new Vector3(0, 5400, 0), 100, 500), Is.True);
-        Assert.That(budget.TakeStep(1, new Vector3(0, 6000, 0), 200, 500), Is.False);
-        // The point is kept: from 6000 on.
-        Assert.That(budget.TakeStep(1, new Vector3(0, 6100, 0), 300, 500), Is.True);
+        Assert.That(budget.TakePoint(0, 0, held: false, count: arrows.Length, tick: 0), Is.True);
+        foreach (long arrow in arrows) {
+            budget.Declare(arrow, 0, 0, 0);
+        }
+        return budget;
+    }
+
+    // At 1000 a second, fired from the cast's place.
+    private static readonly SkillHitBudget.ArrowFlight Fast = new(1000, 0, Vector3.Zero, Vector3.Zero);
+
+    private static SkillHitBudget Shot(long tick, long since, params long[] arrows) {
+        var budget = new SkillHitBudget();
+        foreach (long arrow in arrows) {
+            budget.Declare(arrow, 0, 0, tick, new SkillHitBudget.ArrowShot(since, Vector3.Zero, Vector3.Zero));
+        }
+        return budget;
     }
 
     [Test]
-    public void LagAndFrameHitchesRefuseNoHit() {
-        // A pierce at 1000 a second hits A at 0 and B at 1.0 s, 1000 further; A's packet was held 0.8 s, so the two
-        // arrive 0.2 s apart. The speed check sees 850 at most, 1000 moved: logged only, the points are in reach.
-        MagicPath[] paths = [Path(1000, 2000)];
-        var budget = new SkillHitBudget();
-        Assert.That(budget.TakePoint(0, 0, held: false, count: 1, tick: 0), Is.True);
-        budget.Declare(1, 0, 0);
-        Assert.That(budget.TakeStep(1, new Vector3(0, 500, 0), 800, 1000), Is.True);
-        Assert.That(budget.TakeStep(1, new Vector3(0, 1500, 0), 1000, 1000), Is.False, "looks fast");
-        Assert.That(SkillHitRules.ArrowRefusal(new Vector3(0, 1500, 0), Vector3.Zero, Vector3.Zero, Arrow(), paths), Is.EqualTo(HitRefusal.None));
-        // A 0.5 s frame hitch at 1500 a second: one step of 750 (the client does not clamp it, magicdata.cpp:980).
-        MagicPath[] fast = [Path(1500, 2000)];
-        Assert.That(SkillHitRules.StepTooLong(new Vector3(0, 250, 0), new Vector3(0, 1000, 0), 1500), Is.True, "logged");
-        Assert.That(SkillHitRules.ArrowRefusal(new Vector3(0, 1000, 0), Vector3.Zero, Vector3.Zero, Arrow(), fast), Is.EqualTo(HitRefusal.None));
-        Assert.That(SkillHitRules.ArrowRefusal(new Vector3(0, 2500, 0), Vector3.Zero, Vector3.Zero, Arrow(), fast), Is.EqualTo(HitRefusal.Reach));
+    public void AnArrowsStepEndsWhereItCanHaveFlownTo() {
+        SkillHitBudget budget = Declared(1, 2);
+        Assert.That(budget.TakeStep(9, At(0), At(10), 0, Fast).Lost, Is.True, "not declared");
+        // The first step, 100 ms after the attack point: 400 at most.
+        SkillHitBudget.ArrowStep step = budget.TakeStep(1, At(0), At(390), 100, Fast);
+        Assert.That((step.End, step.Over, step.Lost), Is.EqualTo((At(390), 0f, false)));
+        step = budget.TakeStep(2, At(0), At(3000), 100, Fast);
+        Assert.That(step.End.Y, Is.EqualTo(400).Within(0.1f), "cut");
+        Assert.That(step.Over, Is.EqualTo(2600).Within(0.1f));
+        // From where it was cut, not from where the client put it: 100 ms on it is at 500 at most.
+        Assert.That(budget.TakeStep(2, At(3000), At(3010), 200, Fast).Lost, Is.True, "starts out of reach");
+        Assert.That(budget.TakeStep(2, At(450), At(900), 200, Fast).End.Y, Is.EqualTo(500).Within(0.1f));
+        Assert.That(budget.TakeStep(2, At(800), At(9000), 200, new SkillHitBudget.ArrowFlight(0)).End, Is.EqualTo(At(9000)), "no path moves");
+    }
+
+    // The time and the margin over it count once for an arrow, not again for each of its packets: ten packets at once, each
+    // 200 further, took an arrow of 1000 a second 2000 far in no time.
+    [Test]
+    public void AnArrowsWholeWayIsHeldToItsTime() {
+        SkillHitBudget budget = Shot(0, 0, 1, 2);
+        float end = 0;
+        for (int i = 0; i < 10; i++) {
+            SkillHitBudget.ArrowStep step = budget.TakeStep(1, At(200 * i), At(200 * (i + 1)), 0, Fast);
+            end = step.Lost ? end : step.End.Y;
+        }
+        Assert.That(end, Is.EqualTo(300).Within(0.1f));
+        // To and fro between two targets is as long a way.
+        int taken = 0;
+        for (int i = 0; i < 10; i++) {
+            taken += budget.TakeStep(2, At(i % 2 == 0 ? 0 : 100), At(i % 2 == 0 ? 100 : 0), 0, Fast).Over > 0 ? 0 : 1;
+        }
+        Assert.That(taken, Is.EqualTo(3));
+    }
+
+    // Where the first packet says the arrow is counts from where it was fired: before, its own last point was believed.
+    [Test]
+    public void AnArrowStartsWhereItWasFired() {
+        SkillHitBudget budget = Shot(0, 0, 1, 2, 3, 4);
+        Assert.That(budget.TakeStep(1, At(2000), At(2010), 100, Fast).Lost, Is.True, "2000 away in 100 ms");
+        Assert.That(budget.TakeStep(1, At(2000), At(2010), 1800, Fast).Over, Is.EqualTo(0), "it can be there by now");
+        Assert.That(budget.TakeStep(2, At(2000), At(2010), 100, Fast with { Owner = At(1900) }).Over, Is.EqualTo(0), "the player went there");
+        Assert.That(budget.TakeStep(3, At(1000), At(1010), 100, Fast with { Owner = At(1900) }).Over, Is.EqualTo(0), "fired on his way");
+        Assert.That(budget.TakeStep(4, At(2000), At(2010), 100, new SkillHitBudget.ArrowFlight(1000)).Over, Is.EqualTo(0), "a path from a fixed place");
+        // Each arrow of a chain starts at the body the one before hit.
+        budget.Declare(5, 0, 0, 0, new SkillHitBudget.ArrowShot(0, Vector3.Zero, Vector3.Zero, Link: 1));
+        Assert.That(budget.TakeStep(5, At(400), At(440), 0, Fast).Over, Is.EqualTo(0));
+    }
+
+    [Test]
+    public void ALostStepLeavesTheArrowToItsTime() {
+        SkillHitBudget budget = Declared(1);
+        Assert.That(budget.TakeStep(1, At(0), At(100), 0, Fast).Over, Is.EqualTo(0));
+        Assert.That(budget.TakeStep(1, At(2000), At(2050), 100, Fast).Lost, Is.True);
+        Assert.That(budget.TakeStep(1, At(2000), At(2050), 1800, Fast).Over, Is.EqualTo(0), "it can be there by now");
+    }
+
+    // The time such a step misses does not fit a long: where the conversion wraps (.NET 8) the whole step was taken, and with
+    // log the arrow had no limit after it.
+    [TestCase(1e18f)]
+    [TestCase(1e30f)]
+    [TestCase(float.MaxValue)]
+    public void AStepLongerThanAnyMapIsLost(float far) {
+        foreach (bool refuse in new[] { true, false }) {
+            SkillHitBudget budget = Declared(1);
+            Assert.That(budget.TakeStep(1, At(0), At(far), 0, Fast, new ArrowLag(), refuse).Lost, Is.True);
+            Assert.That(budget.TakeStep(1, At(0), At(3000), 0, Fast, null, refuse).Over, Is.EqualTo(2700).Within(0.1f), "and the next one is held as before");
+        }
+        SkillHitBudget there = Declared(2);
+        Assert.That(there.TakeStep(2, At(-far), At(far), 0, Fast, new ArrowLag()).Lost, Is.True);
+    }
+
+    // With log the arrow goes on from where the client put it; the step still says where it would have ended.
+    [Test]
+    public void WithLogTheArrowGoesOnAsTheClientPutIt() {
+        SkillHitBudget budget = Declared(1);
+        SkillHitBudget.ArrowStep step = budget.TakeStep(1, At(0), At(3000), 0, Fast, refuse: false);
+        Assert.That(step.End.Y, Is.EqualTo(300).Within(0.1f));
+        Assert.That(step.Over, Is.EqualTo(2700).Within(0.1f), "logged");
+        Assert.That(budget.TakeStep(1, At(3000), At(3010), 10, Fast, refuse: false).Over, Is.EqualTo(0), "from there");
+    }
+
+    // A slow arrow whose line stood still for all of its flight: the attack point and the hits 1500, 3000 and 4500 ms later
+    // come at once, after a silence as long. Before, the session's 2 s of lag allowance did not reach.
+    [Test]
+    public void AStallAsLongAsTheFlightCutsNoStep() {
+        const long came = 60_000;
+        SkillHitBudget budget = Shot(came, came - 4500, 1, 2);
+        var lag = new ArrowLag();
+        Assert.That(lag.TryDraw(2000, came - 1500), Is.True, "next to none left");
+        SkillHitBudget.ArrowFlight slow = Fast with { Speed = 600 };
+        for (int i = 1; i <= 3; i++) {
+            Assert.That(budget.TakeStep(1, At(900 * i - 20), At(900 * i), came, slow, lag).Over, Is.EqualTo(0), $"hit {i}");
+        }
+        Assert.That(budget.TakeStep(2, At(3000), At(3400), came, slow, lag).Over, Is.GreaterThan(0), "no further than the silence was long");
+    }
+
+    [Test]
+    public void LagAndFrameHitchesCutNoStep() {
+        // The line got 1 s quicker while five arrows of 1000 a second flew: each has flown 2.5 s and the server saw 1.5.
+        SkillHitBudget budget = Declared(1, 2, 3, 4, 5);
+        var lag = new ArrowLag();
+        for (long arrow = 1; arrow <= 5; arrow++) {
+            Assert.That(budget.TakeStep(arrow, At(2450), At(2500), 1500, Fast, lag).Over, Is.EqualTo(0), $"arrow {arrow}");
+            Assert.That(budget.TakeStep(arrow, At(2500), At(2510), 1510, Fast).Over, Is.EqualTo(0), "drawn once for an arrow");
+        }
+        // A frame hitch of 1.5 s: one step of 1500, and the server's clock went on as long.
+        budget = Declared(1);
+        Assert.That(budget.TakeStep(1, At(0), At(1500), 1500, Fast).Over, Is.EqualTo(0));
+    }
+
+    // A curve is flown in the time of the straight line to its end, however far its control points lie beside it.
+    [Test]
+    public void ACurvesDetourIsAllowed() {
+        MagicPath curve = Path(500, 800) with { ControlValue0 = new Vector3(-300, 0.5f, 0), ControlValue1 = new Vector3(300, 0.5f, 400) };
+        Assert.Multiple(() => {
+            Assert.That(SkillHitRules.ArrowSlack([Path(500, 800)], false), Is.EqualTo(0));
+            Assert.That(SkillHitRules.ArrowSlack([Path(500, 800) with { FireOffset = new Vector3(0, 0, 60) }], false), Is.EqualTo(60));
+            Assert.That(SkillHitRules.ArrowSlack([curve], false), Is.EqualTo(1000));
+            Assert.That(SkillHitRules.ArrowSlack([curve], true), Is.EqualTo(2000), "and back");
+            Assert.That(SkillHitRules.ArrowSlack([curve with { ControlValue0 = new Vector3(0, 2, 0), ControlValue1 = Vector3.Zero }], false), Is.EqualTo(1600), "past the end and back");
+            Assert.That(SkillHitRules.ArrowSlack(null, false), Is.EqualTo(0));
+        });
+        // A target 100 away: 0.2 s of flight over a way of more than 800, whose hits come in that time.
+        SkillHitBudget budget = Shot(0, 0, 1);
+        var flight = new SkillHitBudget.ArrowFlight(SkillHitRules.ArrowSpeed([curve]), SkillHitRules.ArrowSlack([curve], false), Vector3.Zero, Vector3.Zero);
+        Assert.That(budget.TakeStep(1, new Vector3(150, 40, 200), new Vector3(20, 95, 20), 200, flight).Over, Is.EqualTo(0));
+    }
+
+    [Test]
+    public void APacketAfterASilenceMayBeAsOldAsTheSilence() {
+        var gap = new SendGap();
+        Assert.Multiple(() => {
+            Assert.That(gap.Take(1000), Is.EqualTo(1000), "the first");
+            Assert.That(gap.Take(1050), Is.EqualTo(1050), "in play");
+            Assert.That(gap.Take(4050), Is.EqualTo(1050), "3 s of nothing");
+            Assert.That(gap.Take(4050), Is.EqualTo(1050), "all of the burst");
+            Assert.That(gap.Take(4300), Is.EqualTo(1050), "a slow burst");
+            Assert.That(gap.Take(4551), Is.EqualTo(4300), "after it, its own silence");
+            Assert.That(gap.Take(4600), Is.EqualTo(4300));
+            Assert.That(gap.Take(4700), Is.EqualTo(4300));
+            Assert.That(gap.Take(4790), Is.EqualTo(4300));
+            Assert.That(gap.Take(4810), Is.EqualTo(4810), "never longer than the silence was");
+        });
+    }
+
+    [Test]
+    public void ArrowLagDoesNotCarryAClientThatIsAlwaysFast() {
+        var lag = new ArrowLag();
+        Assert.That(lag.TryDraw(2100, 0), Is.False, "more than one hold-up");
+        Assert.That(lag.TryDraw(2000, 0), Is.True);
+        Assert.That(lag.TryDraw(2000, 999), Is.True, "the same hold-up");
+        int taken = 0;
+        for (long now = 1000; now < 21000; now += 100) {
+            taken += lag.TryDraw(1000, now) ? 1 : 0;
+        }
+        Assert.That(taken, Is.LessThanOrEqualTo(20), "two of twenty seconds");
+    }
+
+    [TestCase(null, true)]
+    [TestCase("", true)]
+    [TestCase("enforce", true)]
+    [TestCase(" LOG ", false)]
+    [TestCase("off", false)]
+    [TestCase("0", false)]
+    [TestCase("false", false)]
+    public void ArrowChecksRefuseUnlessSetToLog(string? value, bool refuse) {
+        Assert.That(ArrowCheckSetting.Parse(value), Is.EqualTo(refuse));
     }
 
     [Test]
@@ -276,5 +446,25 @@ public class SkillTargetShapeTests {
             Assert.That(SkillHitRules.BreakableTooFar(far, nan, nan, attack, null, null), Is.True, "breakable");
             Assert.That(SkillHitRules.BreakableTooFar(Vector3.Zero, Vector3.Zero, Vector3.Zero, attack, null, null), Is.False);
         });
+    }
+
+    // An arrow's hit looks for walls each time: only boxes its ray meets, and nothing is allocated for it.
+    [Test]
+    public void TheBoxesOfAStep_AreThoseItsRayMeets_AndCostNoMemory() {
+        static FieldBoxColliderEntity Box(string id, ushort group, bool fluid) => new(new FieldEntityId(0, 0, id), Vector3.Zero, Vector3.Zero, 1f,
+            new BoundingBox3(new Vector3(-75, -75, 0), new Vector3(75, 75, 150)), new Vector3(150, 150, 150), false, fluid, MapAttribute.grass, group);
+        var map = new FieldAccelerationStructure();
+        map.AddEntities(new Dictionary<Vector3S, List<FieldEntity>> {
+            [new Vector3S(0, 0, 0)] = [Box("wall", 9, false), Box("whitebox", 7, false), Box("water", 0, true), Box("prop", 0, false)],
+        }, new Vector3S(0, 0, 0), new Vector3S(4, 4, 4), [], 0);
+        Vector3 from = new(0, -200, 50), to = new(0, 200, 50);
+        Assert.That(SkillHitRules.StepBoxes(map, from, to).Select(box => box.Id.Id).Distinct(), Is.EquivalentTo(new[] { "wall", "prop" }));
+
+        SkillHitRules.StepBlocker(from, to, SkillHitRules.StepBoxes(map, from, to).Standing(null, 0));
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 100; i++) {
+            SkillHitRules.StepBlocker(from, to, SkillHitRules.StepBoxes(map, from, to).Standing(null, 0));
+        }
+        Assert.That(GC.GetAllocatedBytesForCurrentThread() - before, Is.Zero);
     }
 }

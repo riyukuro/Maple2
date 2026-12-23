@@ -47,7 +47,7 @@ public class QuitHandler : FieldPacketHandler {
         void Undo() => session.Player.Value.Character.MapId = mapBefore;
         session.SaveForMove(Undo, stored: () => Quit(session, Undo), refused: () => {
             session.Send(MigrationPacket.GameToLoginError(s_move_err_default));
-            session.CutAfterSend();
+            session.CutAfterHandler();
         });
     }
 
@@ -65,7 +65,7 @@ public class QuitHandler : FieldPacketHandler {
                 Logger.Error("{Where}: the World server answered with the address '{Address}' port {Port} for character {CharacterId}", "Quit to login", response.IpAddress, response.Port, session.CharacterId);
                 undo();
                 session.Send(MigrationPacket.GameToLoginError(s_move_err_default));
-                session.CutAfterSend();
+                session.CutAfterHandler();
                 return;
             }
             session.Send(MigrationPacket.GameToLogin(endpoint, response.Token));
@@ -75,7 +75,7 @@ public class QuitHandler : FieldPacketHandler {
                 session.AccountId, session.CharacterId);
             undo();
             session.Send(MigrationPacket.GameToLoginError(s_move_err_default));
-            session.CutAfterSend();
+            session.CutAfterHandler();
         } catch {
             session.Disconnect();
             throw;

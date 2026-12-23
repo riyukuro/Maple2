@@ -1024,6 +1024,39 @@ public class QuestHandlerTests {
         Assert.That(context.Item.Any(row => row.Id == held.Uid && row.OwnerId == test.CharacterId), Is.EqualTo(fullBag));
     }
 
+    // The scroll's row, taken or lowered, cannot be written: no quest starts and the scroll stays, in memory and in the
+    // database, with a quest that has accept items and one that has none. The next use works.
+    [TestCase(ItemFunction.QuestScroll, true)]
+    [TestCase(ItemFunction.QuestScroll, false)]
+    [TestCase(ItemFunction.QuestStart, true)]
+    [TestCase(ItemFunction.QuestStart, false)]
+    public void ScrollNotStoredTaken_StartsNoQuest(ItemFunction function, bool acceptItem) {
+        const int scrollId = 40000003;
+        ItemMetadata scroll = TestGameSession.Metadata(scrollId, type: 2, slotMax: 10, function: new ItemMetadataFunction(function,
+            function.ToString(), function == ItemFunction.QuestScroll ? $"<v questID=\"{QuestId}\" />" : $"{QuestId},1", false));
+        test = new TestGameSession();
+        test.Register(scroll);
+        Item held = test.Store(scroll, amount: 2);
+        GameSession session = Login(false, test);
+        test.Register(Data(acceptItem: acceptItem));
+        var handler = new ItemUseHandler { GameStorage = test.Storage, TableMetadata = test.TableMetadata, BanWordStorage = null! };
+        (bool, int?, int, bool) State() {
+            using var context = new Maple2.Database.Context.Ms2Context(test.Options);
+            return (session.Quest.TryGetQuest(QuestId, out _), session.Item.Inventory.Get(held.Uid)?.Amount,
+                context.Item.Where(row => row.Id == held.Uid).Select(row => row.Amount).Single(),
+                context.Quest.Any(row => row.OwnerId == test.CharacterId && row.Id == QuestId));
+        }
+
+        test.FailSave = context => context.ChangeTracker.Entries<Maple2.Database.Model.Item>()
+            .Any(entry => entry.State == Microsoft.EntityFrameworkCore.EntityState.Modified && entry.Entity.ItemId == scrollId);
+        handler.Handle(session, TestGameSession.Packet(writer => writer.WriteLong(held.Uid)));
+        test.FailSave = null;
+        Assert.That(State(), Is.EqualTo((false, (int?) 2, 2, false)));
+
+        handler.Handle(session, TestGameSession.Packet(writer => writer.WriteLong(held.Uid)));
+        Assert.That(State(), Is.EqualTo((true, (int?) 1, 1, true)));
+    }
+
     // A QuestStart item (quest id, level 1) is used once its quest starts, and its row is stored taken with no
     // session save, as the started quest is: a crash keeps neither the item nor a quest without it.
     [TestCase(true)]
@@ -1046,6 +1079,8 @@ public class QuestHandlerTests {
             Assert.That(session.Quest.TryGetQuest(QuestId, out _), Is.EqualTo(!fullBag));
             Assert.That(session.Item.Inventory.Get(held.Uid), fullBag ? Is.Not.Null : Is.Null);
             Assert.That(context.Item.Any(row => row.Id == held.Uid && row.OwnerId == test.CharacterId), Is.EqualTo(fullBag));
+            // A refused start says why; it said nothing.
+            Assert.That(test.TakeSent().Select(Convert.ToHexString).Contains(Error(QuestError.s_quest_error_inventory_full)), Is.EqualTo(fullBag));
         });
     }
 

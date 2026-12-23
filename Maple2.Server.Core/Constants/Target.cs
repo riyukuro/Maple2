@@ -64,6 +64,10 @@ public static class Target {
     // agreed on the SessionResume extension; 0 = never, and the extension is not offered.
     public static TimeSpan SessionHold = TimeSpan.FromSeconds(60);
 
+    // PACKET_COMPRESSION=false: the Game server does not offer the PacketCompression extension. It costs the server a
+    // little time per packet and about 300 KB per player whose client takes it.
+    public static bool PacketCompression = true;
+
     // Players a game channel is meant to hold, for the server list's traffic. Neither the client nor the KR data
     // names a number, so CHANNEL_CAPACITY sets it.
     public static readonly int ChannelCapacity = 200;
@@ -197,6 +201,10 @@ public static class Target {
 
         if (bool.TryParse(Environment.GetEnvironmentVariable("SERVER_EXTENSIONS"), out bool serverExtensions)) {
             ServerExtensions = serverExtensions;
+        }
+
+        if (bool.TryParse(Environment.GetEnvironmentVariable("PACKET_COMPRESSION"), out bool packetCompression)) {
+            PacketCompression = packetCompression;
         }
 
         if (Uri.TryCreate(Environment.GetEnvironmentVariable("LOGIN_TICKET_URL"), UriKind.Absolute, out Uri? ticketUrl)

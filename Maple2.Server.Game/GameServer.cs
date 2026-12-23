@@ -69,6 +69,13 @@ public class GameServer : Server<GameSession> {
         }
     }
 
+    // The same for a database ingested before the trap and npc cubes of homes were read: those cubes stay furniture.
+    internal static void WarnWithoutCubeTraps(CubeTrapTable table, ILogger logger) {
+        if (ReferenceEquals(table, CubeTrapTable.Empty)) {
+            logger.Warning("The database has no {Table}: the traps, turrets and training dummies of homes do nothing. Rerun Ingest!", TableNames.CUBE_TRAP);
+        }
+    }
+
     public GameServer(FieldManager.Factory fieldFactory, PacketRouter<GameSession> router, IComponentContext context, GameStorage gameStorage, ItemMetadataStorage itemMetadataStorage, ServerTableMetadataStorage serverTableMetadataStorage, IGraphicsContext debugGraphicsContext, int port, int channel, bool instancedContent = false)
             : base((ushort) port, router, context, serverTableMetadataStorage) {
         _channel = (short) channel;

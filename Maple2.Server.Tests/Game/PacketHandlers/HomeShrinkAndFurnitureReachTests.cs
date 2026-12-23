@@ -1,7 +1,9 @@
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using Maple2.Database.Storage;
 using Maple2.Model.Common;
 using Maple2.Model.Enum;
@@ -9,7 +11,9 @@ using Maple2.Model.Game;
 using Maple2.Model.Metadata;
 using Maple2.Model.Validators;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
+using Maple2.Server.Game.Model.Skill;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
@@ -220,11 +224,67 @@ public class HomeShrinkAndFurnitureReachTests {
     [TestCase(InteractRules.SkillHitReach + InteractRules.ReachSlack + 500f, false, TestName = "Switch_SkillHitAcrossTheMap_NotTaken")]
     public void SkillHit_TakenWithinTheSkillReach(float distance, bool taken) {
         (GameSession session, _) = StartInHome();
+        Skills(session, cast: true);
         (InteractCube interact, FieldFunctionInteract cube) = AddCube(session, InteractCubeControlType.Switch, distance);
 
         Use(session, cube, via: 2);
 
         Assert.That(interact.State, Is.EqualTo(taken ? InteractCubeState.InUse : interact.Metadata.DefaultState));
+    }
+
+    // The skills the player has out: a cast just made, a region in the field, or none. The fixture's player and field
+    // are not constructed.
+    private static void Skills(GameSession session, bool cast = false, bool region = false) {
+        const BindingFlags any = BindingFlags.Instance | BindingFlags.NonPublic;
+        FieldManager field = session.Field!;
+        typeof(Actor<Player>).GetField("<ActiveSkills>k__BackingField", any)!.SetValue(session.Player, new SkillQueue());
+        var regions = new ConcurrentDictionary<int, FieldSkill>();
+        typeof(FieldManager).GetField("fieldSkills", any)!.SetValue(field, regions);
+        typeof(FieldManager).GetField("removedSkills", any)!.SetValue(field, new ConcurrentDictionary<int, (FieldSkill, long)>());
+        var property = (SkillMetadataProperty) RuntimeHelpers.GetUninitializedObject(typeof(SkillMetadataProperty));
+        var level = (SkillMetadataLevel) RuntimeHelpers.GetUninitializedObject(typeof(SkillMetadataLevel)) with { Motions = [] };
+        var metadata = new SkillMetadata(10000001, 1, null, property, null!, level);
+        if (cast) {
+            var record = new SkillRecord(metadata, 77, session.Player);
+            record.Hits.Open(field.FieldTick);
+            session.Player.ActiveSkills.Add(record, field.FieldTick);
+        }
+        if (region) {
+            regions[900] = new FieldSkill(field, 900, session.Player, metadata, 1000, Vector3.Zero);
+        }
+    }
+
+    // Past the action key's reach a skill hit needs a skill: a cast of the last seconds or a region of the player.
+    // Within the action key's reach nothing is asked.
+    [TestCase(2150f, false, false, false)]
+    [TestCase(2150f, true, false, true)]
+    [TestCase(2150f, false, true, true)]
+    [TestCase(1000f, false, false, true)]
+    public void SkillHit_PastTheActionKeysReach_NeedsASkill(float distance, bool cast, bool region, bool taken) {
+        (GameSession session, _) = StartInHome();
+        Skills(session, cast, region);
+        (InteractCube interact, FieldFunctionInteract cube) = AddCube(session, InteractCubeControlType.Switch, distance);
+
+        Use(session, cube, via: 2);
+
+        Assert.That(interact.State, Is.EqualTo(taken ? InteractCubeState.InUse : interact.Metadata.DefaultState));
+    }
+
+    [Test]
+    public void SkillHit_WithNoSkill_LogOnly_IsTaken() {
+        ProgressCheckMode mode = ProgressCheckSetting.Mode;
+        ProgressCheckSetting.Mode = ProgressCheckMode.LogOnly;
+        try {
+            (GameSession session, _) = StartInHome();
+            Skills(session);
+            (InteractCube interact, FieldFunctionInteract cube) = AddCube(session, InteractCubeControlType.Switch, 2150f);
+
+            Use(session, cube, via: 2);
+
+            Assert.That(interact.State, Is.EqualTo(InteractCubeState.InUse));
+        } finally {
+            ProgressCheckSetting.Mode = mode;
+        }
     }
 
     // A seated player moved away (a home shrink's safe move) still gets up: the seat is free for the others.

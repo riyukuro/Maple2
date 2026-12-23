@@ -525,13 +525,28 @@ public class BeautyHandler : FieldPacketHandler {
             return;
         }
         bool mailed = false;
-        if (!newHairSelected) {
-            session.Beauty.SelectPreviousHair();
+        // The coupon is for the pick given up: with the old hair not put back the player keeps the new one, and no coupon
+        // is given.
+        if (!newHairSelected && session.Beauty.SelectPreviousHair()) {
             Item? voucher = session.Field?.ItemDrop.CreateItem(session.BeautyShop.Metadata.ReturnCouponId);
             if (voucher != null) {
                 // The client's answer (op 12, uibeautyshopdialog.cpp:1557) names the coupon given back, and whether it
                 // went by mail; 0 says no coupon. The coupon added to the bag used to be answered as none.
-                if (session.Item.Inventory.Add(voucher, true)) {
+                // The coupon's row and the worn hair are stored in one transaction. Before, the coupon was stored at once
+                // and the hair put back waited for the next session save, so a crash in between kept the new hair with
+                // the coupon. Refused, the coupon is given alone, as before.
+                StoredGift? gift = StoredGift.Store(session, [voucher], alsoSave: db => {
+                    session.Item.Equips.Save(db);
+                    return true;
+                });
+                if (gift != null) {
+                    voucherItemId = voucher.Id;
+                    gift.HandEach((_, _, byMail) => mailed |= byMail);
+                } else if (session.StoreEndUnknown) {
+                    // The commit's end could not be read, so the coupon may be stored already; the session is ended and
+                    // the next login loads it. Given again here, it was there twice.
+                    Logger.Warning("Beauty: whether the return coupon of {CharacterId} is stored is not known, not given again", session.CharacterId);
+                } else if (session.Item.Inventory.Add(voucher, true)) {
                     voucherItemId = voucher.Id;
                 } else if (session.Item.MailOrKeep(voucher)) {
                     voucherItemId = voucher.Id;
