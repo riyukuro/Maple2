@@ -605,7 +605,12 @@ public class AiState {
             coolingNode = CooltimeOf(entry) > 0 ? entry : null;
             ProcessNode((dynamic) entry);
 
-            if (node.Entries.Length > 0 && node is not SelectNode && aiStack.Last().Node != node && CanEvaluateNode(node.Entries[0])) {
+            // The nodes under a node run one after the other, also when one of them cools: a cooltime only tells a select
+            // which of its nodes it may pick. Retail runs: Mason (24120001) casts the skill 9 that opens each of his
+            // phases (initialCooltime 30 s) 3 s into the fight, with the whole phase after it, and King Slime (22090107)
+            // the last skill of a chain (initialCooltime 1, cooltime 10 s) in the chain's first round. Before, a first node
+            // that was still cooling took all the nodes after it along.
+            if (node.Entries.Length > 0 && node is not SelectNode && aiStack.Last().Node != node) {
                 Push(node);
             }
 
