@@ -5,6 +5,7 @@ using Maple2.Model.Game;
 using Maple2.Model.Game.Field;
 using Maple2.Model.Metadata;
 using Maple2.Model.Metadata.FieldEntity;
+using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
 using Maple2.Tools.Collision;
 using Maple2.Tools.VectorMath;
@@ -539,7 +540,7 @@ public static class SkillHitRules {
             return null;
         }
         foreach (FieldBoxColliderEntity box in boxes) {
-            BoundingBox3 bounds = box.Bounds;
+            BoundingBox3 bounds = ClientBox(box);
             if (!SightGroup(box.CollisionGroup) || box.IsFluid || !QuarterTurned(box.Rotation) || owner.Z <= bounds.Min.Z || owner.Z >= bounds.Max.Z - SightFloorMargin) {
                 continue;
             }
@@ -597,7 +598,7 @@ public static class SkillHitRules {
         }
         var margin = new Vector3(StepWallMargin);
         foreach (FieldBoxColliderEntity box in boxes) {
-            BoundingBox3 bounds = box.Bounds;
+            BoundingBox3 bounds = ClientBox(box);
             if (!SightGroup(box.CollisionGroup) || box.IsFluid || !QuarterTurned(box.Rotation)) {
                 continue;
             }
@@ -628,6 +629,17 @@ public static class SkillHitRules {
         return boxes;
     }
 
+    // How long a shown trigger mesh is not yet a wall: a client on a slow line hears of it later (the most a session's lag
+    // allowance holds).
+    public const long MeshShownMs = 2000;
+
+    // Leaves out the colliders the map's triggers have hidden, or shown only now: the client moves the shapes of a hidden
+    // mesh, rope or ladder to a group no ray tests (FUN_140b60e40 @0x140b60e40, triggeractioncli.cpp:679,746).
+    public static List<FieldBoxColliderEntity> Standing(this List<FieldBoxColliderEntity> boxes, TriggerCollection? triggers, long tick) {
+        boxes.RemoveAll(box => triggers?.OfEntity(box.Id.Id) is { } shown && (!shown.Visible || tick - shown.ShownTick < MeshShownMs));
+        return boxes;
+    }
+
     public static bool Finite(Vector3 point) => float.IsFinite(point.X) && float.IsFinite(point.Y) && float.IsFinite(point.Z);
 
     // Whether the segment from start over delta passes through the inside of the box.
@@ -649,6 +661,23 @@ public static class SkillHitRules {
             leave = Math.Min(leave, Math.Max(t1, t2));
         }
         return enter < leave;
+    }
+
+    // The box of a collider turned by quarter turns as the client makes it; the map data's Bounds differ. A whitebox reaches
+    // half its ShapeDimensions each way from its middle (PhysXWhiteboxService), Bounds holds the whole width and depth each
+    // way. A cube's GeneratePhysX box stands on the entity's position at its own size, not scaled with the entity
+    // (cubemapinformationservice_3.cpp:4307-4345), Bounds is scaled.
+    public static BoundingBox3 ClientBox(FieldBoxColliderEntity box) {
+        Vector3 half = 0.5f * box.Size;
+        if (Math.Abs(MathF.Round(box.Rotation.Z / 90f)) % 2 == 1) {
+            half = new Vector3(half.Y, half.X, half.Z);
+        }
+        Vector3 middle = box.Position + new Vector3(0, 0, half.Z);
+        if (box.IsWhiteBox) {
+            half *= box.Scale;
+            middle = 0.5f * (box.Bounds.Min + box.Bounds.Max);
+        }
+        return new BoundingBox3(middle - half, middle + half);
     }
 
     private static bool QuarterTurned(Vector3 rotation) {

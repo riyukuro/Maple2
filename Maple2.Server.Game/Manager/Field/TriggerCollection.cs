@@ -24,7 +24,10 @@ public sealed class TriggerCollection : IReadOnlyCollection<ITriggerObject> {
     // private readonly IReadOnlyDictionary<int, TriggerObjectAgent> Agents;
     // private readonly IReadOnlyDictionary<int, TriggerObjectSkill> Skills;
 
+    private readonly IReadOnlyDictionary<string, int> triggerEntities;
+
     public TriggerCollection(MapEntityMetadata entities) {
+        triggerEntities = entities.Trigger.Entities;
         Dictionary<int, TriggerObjectActor> actors = new();
         Dictionary<int, TriggerObjectCamera> cameras = new();
         Dictionary<int, TriggerObjectCube> cubes = new();
@@ -90,6 +93,14 @@ public sealed class TriggerCollection : IReadOnlyCollection<ITriggerObject> {
 
     // A weapon cube a trigger has hidden (set_cube off) cannot be lifted: the client offers only a visible one.
     public bool HidesWeapon(in Vector3B cell) => weaponCubes.TryGetValue(cell, out TriggerObjectCube? cube) && !cube.Visible;
+
+    // The trigger mesh, rope or ladder of a map entity (FieldEntityId.Id), null for any other entity.
+    public ITriggerObject? OfEntity(string entityId) {
+        if (!triggerEntities.TryGetValue(entityId, out int id)) {
+            return null;
+        }
+        return Meshes.GetValueOrDefault(id) ?? Ropes.GetValueOrDefault(id) ?? (ITriggerObject?) Ladders.GetValueOrDefault(id);
+    }
 
     public int Count => Actors.Count + Cameras.Count + Cubes.Count + Effects.Count + Ladders.Count + Meshes.Count + Ropes.Count + Sounds.Count + Agents.Count;
 

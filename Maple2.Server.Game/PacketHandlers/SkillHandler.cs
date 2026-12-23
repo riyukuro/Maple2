@@ -506,6 +506,7 @@ public class SkillHandler : FieldPacketHandler {
         List<FieldBoxColliderEntity>? sightBoxes = sightOwner is { } rayOwner
             ? SkillHitRules.SightBoxes(session.Field.AccelerationStructure, rayOwner,
                 found.Where(actor => actor != null && actor != record.Caster).SelectMany(actor => SkillHitRules.HitPlaces(actor!, session.Field.FieldTick)))
+                .Standing(session.Field.TriggerObjects, session.Field.FieldTick)
             : null;
         for (int i = 0; i < count; i++) {
             // TakeHit first, so the attack counts each hit as the client did.

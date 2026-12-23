@@ -177,9 +177,9 @@ public class SkillAttackHitTests : TriggerTestBase {
     }
 
     // A wall between the caster at the origin and the npc 100 ahead (-y), or one behind the caster.
-    private void Wall(bool between) {
+    private void Wall(bool between, string entity = "") {
         var bounds = between ? new BoundingBox3(new Vector3(-75, -45, -150), new Vector3(75, -30, 150)) : new BoundingBox3(new Vector3(-75, 30, -150), new Vector3(75, 45, 150));
-        var wall = new FieldBoxColliderEntity(new FieldEntityId(0, 0, string.Empty), 0.5f * (bounds.Min + bounds.Max), Vector3.Zero, 1f, bounds,
+        var wall = new FieldBoxColliderEntity(new FieldEntityId(0, 0, entity), 0.5f * (bounds.Min + bounds.Max with { Z = bounds.Min.Z }), Vector3.Zero, 1f, bounds,
             bounds.Max - bounds.Min, false, false, MapAttribute.grass, 9);
         var map = new FieldAccelerationStructure();
         map.AddEntities(new Dictionary<Vector3S, List<FieldEntity>> { [new Vector3S(0, 0, 0)] = [wall] }, new Vector3S(0, 0, 0), new Vector3S(4, 4, 4), [], 0);
@@ -247,6 +247,22 @@ public class SkillAttackHitTests : TriggerTestBase {
         Point(npc.ObjectId);
         Target(new Vector3(0, -90, 0), new Vector3(0, -90, 0), -Vector3.UnitY, npc.ObjectId);
         Assert.That(Record.Targets.Keys, Is.EquivalentTo(new[] { npc.ObjectId }));
+    }
+
+    // A wall that is a trigger mesh stands only while the map's triggers show it, and for a client on a slow line not at
+    // once: hidden or just shown, a region's hit past it pays.
+    [TestCase(false, 60_000, true)]
+    [TestCase(true, 100, true)]
+    [TestCase(true, 60_000, false)]
+    public void ATriggerMesh_IsAWallOnlyWhileShown(bool shown, int ms, bool pays) {
+        const string entity = "0123456789abcdef0123456789abcdef";
+        Cast(Attack(RayTest(true)));
+        Point(npc.ObjectId);
+        SetTriggers(new Dictionary<string, int> { [entity] = 3000 }, new Ms2TriggerMesh(1, 3000, shown, false));
+        Field.TriggerObjects.Meshes[3000].ShownTick = Field.FieldTick - ms;
+        Wall(between: true, entity);
+        Target(Vector3.Zero, Vector3.Zero, Vector3.Zero, npc.ObjectId);
+        Assert.That(Record.Targets.ContainsKey(npc.ObjectId), Is.EqualTo(pays));
     }
 
     // A player's attack point goes to the other players as SkillDamage 0 with the from-server flag off: the original

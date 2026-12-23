@@ -69,9 +69,12 @@ public abstract class TriggerTestBase {
         test.TakeSent();
     }
 
-    protected void SetTriggers(params Ms2Trigger[] triggers) {
+    protected void SetTriggers(params Ms2Trigger[] triggers) => SetTriggers(null, triggers);
+
+    // entityIds: the trigger of a map entity, by the entity's id.
+    protected void SetTriggers(IReadOnlyDictionary<string, int>? entityIds, params Ms2Trigger[] triggers) {
         var entities = (MapEntityMetadata) RuntimeHelpers.GetUninitializedObject(typeof(MapEntityMetadata));
-        typeof(MapEntityMetadata).GetField("<Trigger>k__BackingField", Any)!.SetValue(entities, new TriggerStorage(triggers.ToList()));
+        typeof(MapEntityMetadata).GetField("<Trigger>k__BackingField", Any)!.SetValue(entities, new TriggerStorage(triggers.ToList(), entityIds));
         typeof(FieldManager).GetField("<Entities>k__BackingField", Any)!.SetValue(Field, entities);
         typeof(FieldManager).GetField(nameof(FieldManager.TriggerObjects), Any)!.SetValue(Field, new TriggerCollection(entities));
         // The test field skips the FieldManager ctor, so its timer table is made here.
