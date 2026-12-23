@@ -234,9 +234,14 @@ public partial class TriggerContext {
         var none = new DarkStreamGame.Reward(0, 0, 0, []);
         foreach (FieldPlayer player in Field.Players.Values) {
             // The run takes one of the room's reward counts; with none left it gets the result and no reward. A count
-            // taken is stored before the reward is given (TakeDarkStreamRun).
-            DarkStreamGame.Reward given = player.Session.Dungeon.TakeDarkStreamRun(Field, now) ? reward : none;
-            GiveDarkStreamReward(player, given);
+            // taken is stored with the exp, the mesos and the habi (TakeDarkStreamRun), before the items are given.
+            var pay = new StoredPay(player.Session);
+            Action give = PrepareDarkStreamReward(player, reward, pay);
+            bool paid = player.Session.Dungeon.TakeDarkStreamRun(Field, now, pay);
+            if (paid) {
+                give();
+            }
+            DarkStreamGame.Reward given = paid ? reward : none;
             DarkStreamBest? best;
             using (GameStorage.Request db = Field.GameStorage.Context()) {
                 best = db.GetDarkStreamBest(player.Value.Character.Id);
@@ -250,23 +255,32 @@ public partial class TriggerContext {
 
     // The run's exp brings the server pack's Exp_DarkStream prestige (a run with no reward count left gets no exp, so
     // none); before, the exp named no type and the run added no prestige.
+    // The exp, the mesos and the habi go into the pay, which the caller stores; the answer tells them and gives the items.
+    private static Action PrepareDarkStreamReward(FieldPlayer player, DarkStreamGame.Reward reward, StoredPay pay) {
+        Action tellExp = pay.Exp(reward.Exp, ExpMessageCode.s_msg_take_exp, ExpType.darkStream);
+        Action tellMeso = pay.Mesos(reward.Meso);
+        Action tellHabi = pay.Tokens(CurrencyType.HaviFruit, reward.Habi);
+        return () => {
+            tellExp();
+            tellMeso();
+            tellHabi();
+            foreach (RewardItem rewardItem in reward.Items) {
+                Item? item = player.Field.ItemDrop.CreateItem(rewardItem.ItemId, rewardItem.Rarity, rewardItem.Amount);
+                if (item == null) {
+                    continue;
+                }
+                if (!player.Session.Item.Inventory.Add(item, true)) {
+                    player.Session.Item.MailOrKeep(item);
+                }
+            }
+        };
+    }
+
     internal static void GiveDarkStreamReward(FieldPlayer player, DarkStreamGame.Reward reward) {
-        player.Session.Exp.AddExp(reward.Exp, ExpMessageCode.s_msg_take_exp, ExpType.darkStream);
-        if (reward.Meso > 0) {
-            player.Session.Currency.ChangeMeso(reward.Meso);
-        }
-        if (reward.Habi > 0) {
-            player.Session.Currency.Change(CurrencyType.HaviFruit, reward.Habi);
-        }
-        foreach (RewardItem rewardItem in reward.Items) {
-            Item? item = player.Field.ItemDrop.CreateItem(rewardItem.ItemId, rewardItem.Rarity, rewardItem.Amount);
-            if (item == null) {
-                continue;
-            }
-            if (!player.Session.Item.Inventory.Add(item, true)) {
-                player.Session.Item.MailOrKeep(item);
-            }
-        }
+        var pay = new StoredPay(player.Session);
+        Action give = PrepareDarkStreamReward(player, reward, pay);
+        pay.AddUnstored();
+        give();
     }
     #endregion
 

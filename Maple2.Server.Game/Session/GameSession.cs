@@ -1802,10 +1802,11 @@ public sealed partial class GameSession : Core.Network.Session {
     /// The amounts and items of a reward content row, and the action that gives them (meso, exp, items, the order
     /// KMS2 sends a dungeon's weekly reward in), for a caller that reports the reward before it is given.
     /// </summary>
+    /// <param name="pay">The meso and the exp become part of this pay, which the caller stores before it runs Give.</param>
     /// <param name="message">The message code of the exp and the meso.</param>
     /// <param name="level">The level the row's tables are read at (RewardContentsTable::GetReward takes it,
     /// rewardcontentstable.cpp:213); 0 for the character's level.</param>
-    public (RewardRecord Record, Action Give) PrepareRewardContent(int id, ExpMessageCode message = ExpMessageCode.s_msg_take_exp, int level = 0) {
+    public (RewardRecord Record, Action Give) PrepareRewardContent(int id, ExpMessageCode message = ExpMessageCode.s_msg_take_exp, int level = 0, StoredPay? pay = null) {
         if (!TableMetadata.RewardContentTable.BaseEntries.TryGetValue(id, out RewardContentTable.Base? baseMetadata)) {
             return (new RewardRecord(), () => { });
         }
@@ -1847,6 +1848,16 @@ public sealed partial class GameSession : Core.Network.Session {
         }
 
         List<Item> items = RewardContentItems(baseMetadata, tableLevel);
+        // Chosen here: a row with a prestige amount gives that amount alone, so the exp brings no prestige of the
+        // message's type (dungeonClear for the Colosseum rounds). The client's reward of a row has a single
+        // adventure exp, filled from the adventureExpTableID alone (RewardContentsTable::GetReward,
+        // rewardcontentstable.cpp:222; the client's lookup gives 0).
+        ExpType? prestigeType = prestigeExp > 0 ? ExpType.none : null;
+        Action? tellMeso = null, tellExp = null;
+        if (pay != null && Field?.NoRewards != true) {
+            tellMeso = pay.Mesos(meso, message);
+            tellExp = pay.Exp(exp, message, prestigeType);
+        }
         return (new RewardRecord(items, exp, prestigeExp, meso), Give);
 
         void Give() {
@@ -1854,22 +1865,16 @@ public sealed partial class GameSession : Core.Network.Session {
             if (Field?.NoRewards == true) {
                 return;
             }
-            if (meso > 0) {
-                if (message == ExpMessageCode.s_msg_take_exp) {
-                    Currency.ChangeMeso(meso);
-                } else {
-                    Currency.AddMeso(meso, message);
-                }
+            if (pay == null) {
+                var unstored = new StoredPay(this);
+                tellMeso = unstored.Mesos(meso, message);
+                tellExp = unstored.Exp(exp, message, prestigeType);
+                unstored.AddUnstored();
             }
+            tellMeso?.Invoke();
+            tellExp?.Invoke();
             if (prestigeExp > 0) {
-                // Chosen here: the row's prestige is its fixed amount alone, so the exp brings no prestige of the
-                // message's type (dungeonClear for the Colosseum rounds). The client's reward of a row has a single
-                // adventure exp, filled from the adventureExpTableID alone (RewardContentsTable::GetReward,
-                // rewardcontentstable.cpp:222; the client's lookup gives 0).
-                Exp.AddExp(exp, message, ExpType.none);
                 Exp.AddPrestigeExp(prestigeExp);
-            } else {
-                Exp.AddExp(exp, message);
             }
             foreach (Item item in items) {
                 if (!Item.Inventory.Add(item, true)) {
@@ -3323,9 +3328,10 @@ public sealed partial class GameSession : Core.Network.Session {
     /// anything more and both are ended, so each next login loads the whole exchange or nothing of it.
     /// </summary>
     // Both account locks are held, the lower account id's first whoever calls: two exchanges of the same players
-    // cannot hold one lock each and wait for the other's.
+    // cannot hold one lock each and wait for the other's. undo: puts the caller's memory back when alsoSave ran and
+    // nothing is stored, before the locks are given back.
     public static ExchangeResult TryStoreExchange((GameSession Session, long Mesos) first, (GameSession Session, long Mesos) second,
-            Func<GameStorage.Request, bool> alsoSave, out Dictionary<GameSession, (long Meso, long Meret, long GameMeret)> gained) {
+            Func<GameStorage.Request, bool> alsoSave, out Dictionary<GameSession, (long Meso, long Meret, long GameMeret)> gained, Action? undo = null) {
         Dictionary<GameSession, (long Meso, long Meret, long GameMeret)> added = gained = [];
         if (first.Session.AccountId == second.Session.AccountId) {
             first.Session.Logger.Error("StoreExchange: both sessions are of one account, nothing stored AccountId={AccountId}", first.Session.AccountId);
@@ -3340,7 +3346,7 @@ public sealed partial class GameSession : Core.Network.Session {
                 added[second.Session] = second.Session.Currency.AddUnsent(second.Mesos, 0, 0);
             });
             return alsoSave(db);
-        }, partner: first, gain: second.Mesos));
+        }, undo: undo, partner: first, gain: second.Mesos));
         return result switch {
             SaveResult.Stored => ExchangeResult.Stored,
             SaveResult.Unknown => ExchangeResult.Unknown,

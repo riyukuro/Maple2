@@ -868,13 +868,19 @@ public class DungeonManager {
     /// purchase) before the run's reward is given, so a crash after the reward's item rows cannot give the count
     /// back. A count not stored pays nothing and stays taken in memory (the records are not rolled back; a store
     /// refused by a running reset is rare). A run that took no count (outside the player's room) stores nothing.
+    /// pay: the reward's exp, mesos and tokens, stored with the count, so a crash after it does not leave the count
+    /// taken without them.
     /// </summary>
     /// <returns>Whether the run's reward is given.</returns>
-    public bool TakeDarkStreamRun(FieldManager? field, long clearTimestamp) {
+    public bool TakeDarkStreamRun(FieldManager? field, long clearTimestamp, StoredPay? pay = null) {
         if (!CountDarkStreamRun(field, clearTimestamp, out bool counted)) {
             return false;
         }
-        if (!counted || session.TrySavePurchase(Save)) {
+        if (!counted) {
+            pay?.AddUnstored();
+            return true;
+        }
+        if (session.TrySavePurchase(db => Save(db) && pay?.Write(db) != false, undo: () => pay?.TakeBack())) {
             return true;
         }
         logger.Warning("Dark Stream run count of {CharacterId} not stored, no reward", session.CharacterId);
@@ -917,17 +923,23 @@ public class DungeonManager {
         UserRecord.ClearResult();
         List<Action> grants = [];
         Dictionary<int, DungeonRecord> before = CopyRecords();
-        CalculateRewards(clearTimestamp, withRookie, grants);
+        var pay = new StoredPay(session);
+        CalculateRewards(clearTimestamp, withRookie, grants, pay);
         Dictionary<int, DungeonRecord> counted = CopyRecords();
         // The counts this clear took (the room's, its reward room's, the helper room's) are in the database before
         // any reward of it exists: the items are rows at once (Inventory.Add, a mail), and a crash before the next
         // session save kept the counts unspent, so the clear could be paid again. A refused store gives nothing:
         // the counts go back as they were, and the result names no reward. Conditions the counting already fired
-        // (a first clear) stay.
+        // (a first clear) stay. The clear's mesos and exp (its own, the rounds', the weekly step's) are stored with
+        // the counts: given after them, a crash in between kept the counts taken with nothing paid.
         // The store waits for a reset being stored (ClearResetWait) rather than refuse the clear: the dungeon field's
         // thread holds only the room's party, and a reset is stored in 1 to 5 s (30 s at most, its command timeout).
-        if (!session.TrySavePurchase(db => db.SaveDungeonRecords(session.AccountId, session.CharacterId, accountRooms, Records.Values.ToArray()),
-                undo: () => UndoClear(before, counted), ClearResetWait)) {
+        if (!session.TrySavePurchase(
+                db => db.SaveDungeonRecords(session.AccountId, session.CharacterId, accountRooms, Records.Values.ToArray()) && pay.Write(db),
+                undo: () => {
+                    UndoClear(before, counted);
+                    pay.TakeBack();
+                }, ClearResetWait)) {
             logger.Error("Dungeon {DungeonId}: the clear's records of {CharacterId} not stored, no reward given", Metadata.Id, session.CharacterId);
             grants.Clear();
             UserRecord.ClearResult();
@@ -1109,8 +1121,9 @@ public class DungeonManager {
         session.Send(DungeonRoomPacket.RankReward(claimed));
     }
 
-    // grants: what gives the rewards the record names, run after the result is sent.
-    private void CalculateRewards(long clearTimeStamp, bool withRookie, List<Action> grants) {
+    // grants: what gives the rewards the record names, run after the result is sent. pay: the mesos and exp among them,
+    // stored with the records; their grants only tell them.
+    private void CalculateRewards(long clearTimeStamp, bool withRookie, List<Action> grants, StoredPay pay) {
         if (Lobby == null || Metadata == null || UserRecord == null) {
             return;
         }
@@ -1188,7 +1201,7 @@ public class DungeonManager {
 
         foreach (int rewardId in rewardIds) {
             // The weekly step reward: its exp and meso carry the weekly message code (1146), as in KMS2.
-            (RewardRecord rewardRecord, Action give) = session.PrepareRewardContent(rewardId, ExpMessageCode.dungeonUnitedWeekly);
+            (RewardRecord rewardRecord, Action give) = session.PrepareRewardContent(rewardId, ExpMessageCode.dungeonUnitedWeekly, pay: pay);
             UserRecord.Add(rewardRecord);
             grants.Add(give);
         }
@@ -1228,10 +1241,8 @@ public class DungeonManager {
             // meso first, with the same code.
             session.ServerTableMetadata.PrestigeExpTable.Entries.TryGetValue(ExpType.dungeonClear, out long prestige);
             UserRecord.Rewards[DungeonRewardType.Prestige] = (int) Math.Min(prestige, int.MaxValue);
-            grants.Add(() => {
-                session.Currency.AddMeso(meso, ExpMessageCode.dungeonRelative);
-                session.Exp.AddExp(exp, ExpMessageCode.dungeonRelative);
-            });
+            grants.Add(pay.Mesos(meso, ExpMessageCode.dungeonRelative));
+            grants.Add(pay.Exp(exp, ExpMessageCode.dungeonRelative));
 
             ICollection<Item> items = [];
             // Each box is rolled for the player as an opened item box is (drop count, smart drop by job, gender, level):
@@ -1256,7 +1267,7 @@ public class DungeonManager {
             // The round rewards go into the clear's own reward lines, after the room's (chosen here: KMS2 has no
             // Colosseum clear on record).
             foreach (int roundRewardId in roundRewardIds) {
-                (RewardRecord round, Action give) = session.PrepareRewardContent(roundRewardId, ExpMessageCode.dungeonRelative, Metadata.Level);
+                (RewardRecord round, Action give) = session.PrepareRewardContent(roundRewardId, ExpMessageCode.dungeonRelative, Metadata.Level, pay);
                 UserRecord.Rewards[DungeonRewardType.Exp] = (int) Math.Min(UserRecord.Rewards[DungeonRewardType.Exp] + round.Exp, int.MaxValue);
                 UserRecord.Rewards[DungeonRewardType.Meso] = (int) Math.Min(UserRecord.Rewards[DungeonRewardType.Meso] + round.Meso, int.MaxValue);
                 foreach (RewardItem item in round.Items) {

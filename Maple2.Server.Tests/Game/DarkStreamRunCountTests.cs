@@ -7,6 +7,7 @@ using Maple2.Model.Game.Dungeon;
 using Maple2.Model.Metadata;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Session;
+using Maple2.Server.Game.Util;
 using Microsoft.EntityFrameworkCore;
 
 namespace Maple2.Server.Tests.Game;
@@ -115,6 +116,65 @@ public class DarkStreamRunCountTests {
         test.FailSave = null;
         Assert.That(StoredTotalClears(session), Is.EqualTo(1));
         test.Errors.Clear();
+    }
+
+    // The run's exp, mesos and habi are stored with its count, and told when the caller asks: a crash as soon as the
+    // count is stored leaves them there. A store refused at the exp gives none of them.
+    [Test]
+    public void TakeRun_StoresThePayWithTheCount() {
+        GameSession session = Enter(rewardCount: 3);
+        test.SetTable(new ExpTable(new Dictionary<int, IReadOnlyDictionary<int, long>>(), new Dictionary<int, long> { [1] = 100000 }));
+        test.SetServerTable(new PrestigeExpTable(new Dictionary<ExpType, long>()));
+        test.SetServerTable(new ConstantsTable(HabiTokenMax: 1000));
+        long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        (long, long, long) InMemory() => (session.Player.Value.Character.Exp, session.Currency.Meso, session.Currency[CurrencyType.HaviFruit]);
+        (int, long, long, long) Stored() {
+            using var context = new Maple2.Database.Context.Ms2Context(test.Options);
+            Maple2.Database.Model.Character row = context.Character.AsNoTracking().Single(character => character.Id == test.CharacterId);
+            return (StoredTotalClears(session), row.Experience.Exp, row.Currency.Meso, row.Currency.HaviFruit);
+        }
+        (StoredPay Pay, Action[] Tell) Pay() {
+            var pay = new StoredPay(session);
+            return (pay, [pay.Exp(300, ExpMessageCode.s_msg_take_exp), pay.Mesos(700), pay.Tokens(CurrencyType.HaviFruit, 5)]);
+        }
+
+        test.FailSave = context => context.ChangeTracker.Entries<Maple2.Database.Model.Character>()
+            .Any(entry => entry.State == EntityState.Modified && entry.Entity.Experience.Exp == 300);
+        Assert.That(session.Dungeon.TakeDarkStreamRun(session.Field, now, Pay().Pay), Is.False);
+        test.FailSave = null;
+        test.Errors.Clear();
+        Assert.That(InMemory(), Is.EqualTo((0L, 0L, 0L)));
+
+        (int, long, long, long)? crash = null;
+        test.World.OnRelease = () => crash ??= Stored();
+        test.TakeSent();
+        (StoredPay taken, Action[] tell) = Pay();
+        Assert.That(session.Dungeon.TakeDarkStreamRun(session.Field, now + 1, taken), Is.True);
+        Assert.That(crash, Is.EqualTo((2, 300L, 700L, 5L)));
+        Assert.That(InMemory(), Is.EqualTo((300L, 700L, 5L)));
+        Assert.That(test.TakeSentOps(), Does.Not.Contain(SendOp.ExpUp).And.Not.Contain(SendOp.Meso).And.Not.Contain(SendOp.CurrencyToken));
+        foreach (Action step in tell) {
+            step();
+        }
+        Assert.That(InMemory(), Is.EqualTo((300L, 700L, 5L)), "told, not given again");
+        Assert.That(test.TakeSentOps(), Does.Contain(SendOp.ExpUp).And.Contain(SendOp.Meso).And.Contain(SendOp.CurrencyToken));
+    }
+
+    // Two mesos of one pay: the client shows each as the difference to the balance it holds.
+    [Test]
+    public void APaysMesos_AreToldOneByOne() {
+        GameSession session = Enter(rewardCount: 1);
+        session.Currency.Meso = 10;
+        test.TakeSent();
+        var pay = new StoredPay(session);
+        Action first = pay.Mesos(100), second = pay.Mesos(50);
+        pay.AddUnstored();
+        first();
+        second();
+
+        Assert.That(session.Currency.Meso, Is.EqualTo(160));
+        Assert.That(test.TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.Meso).Select(packet => BitConverter.ToInt64(packet, 2)),
+            Is.EqualTo(new[] { 110L, 160L }));
     }
 
     // A run that takes no count (outside the player's room) has nothing to store: a store that would fail does not
