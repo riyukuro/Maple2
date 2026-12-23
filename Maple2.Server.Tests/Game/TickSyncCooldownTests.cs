@@ -24,7 +24,7 @@ public class TickSyncCooldownTests : TriggerTestBase {
     private const string Sequence = "Attack_Hold_A";
     private static readonly SkillHitShape GroupShape = new(Arrow: false, Targeted: false, Max: 5, Returns: false, Repierce: false, PointGroup: 1);
 
-    private void SetUp(float cooldownSeconds, int rechargeMaxCount = 0, bool continueSkill = false, bool chargingSkill = false) {
+    private void SetUp(float cooldownSeconds, int rechargeMaxCount = 0, bool continueSkill = false, bool chargingSkill = false, int loopCount = 0) {
         Start();
         test.EnterMap(TestGameSession.Map(2000001) with { Limit = new MapMetadataLimit(0, 0, 0, 0, [], true, true, true, true, true, true, true) });
         SkillMetadata skill = QuestConditionWiringTests.CastSkill(Skill);
@@ -34,7 +34,7 @@ public class TickSyncCooldownTests : TriggerTestBase {
             State = skill.State with { RechargeMaxCount = rechargeMaxCount, ChargingSkill = chargingSkill },
             Data = skill.Data with {
                 Condition = skill.Data.Condition with { CooldownTime = cooldownSeconds },
-                Motions = [motion with { MotionProperty = motion.MotionProperty with { SequenceName = Sequence } }],
+                Motions = [motion with { MotionProperty = motion.MotionProperty with { SequenceName = Sequence, LoopCount = loopCount } }],
             },
         });
         test.Session.Player.Stats.Values[BasicAttribute.Health].Current = 100;
@@ -168,6 +168,23 @@ public class TickSyncCooldownTests : TriggerTestBase {
         // The 1.2 s cooldown is 500 ms short 200 ms after the cast (past the cast slack), the 1 s loop 180 ms.
         Assert.That(loopEarly, Is.EqualTo(180), "the repeat comes before the loop ends");
         Assert.That(drawn, Is.EqualTo(500), "one draw for the longer (two drew 680)");
+    }
+
+    // A charged skill fires after the loops it was held for (KR 11100314: eight of 0.5 s, 4.6 s after the cast at the
+    // earliest), so the time its attack point has starts again at each loop of the charge, by the loop's shortest time
+    // (880 ms of 1 s here). Before, it ran from the cast, and a full charge that came 0.4 s late paid nothing.
+    [TestCase(4, 5600, true)]
+    [TestCase(4, 8520, true)]
+    [TestCase(4, 8521, false)]
+    [TestCase(0, 5600, false)]
+    public void AFullChargesAttackPoint_HasTheChargesTime(int loopCount, int pointMs, bool taken) {
+        SetUp(cooldownSeconds: 8, continueSkill: true, loopCount: loopCount);
+        SkillRecord record = Cast();
+        // The client tells four loops; the ones after them are not of the charge and give it no more time.
+        for (int i = 1; i * 1000 < pointMs; i++) {
+            SyncForgets(record, i * 1000, i);
+        }
+        Assert.That(record.Hits.TakePoint(0, 4, held: true, count: 1, tick: 1_000_000 + pointMs), Is.EqualTo(taken));
     }
 
     // The ingest reads chargingSkill from the played client's <basic><combo> (made-up rows).

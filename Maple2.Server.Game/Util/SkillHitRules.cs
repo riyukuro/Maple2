@@ -844,7 +844,8 @@ public enum HitRefusal {
 // declared attack. In KMS2 each attack point is sent once per cast, a skill that continues while held sends it again
 // with the iteration one higher, and every target packet names an attack declared for its attack point, once
 // (a bouncing arrow once per target it can reach). The time window for these packets starts at the cast; each taken
-// iteration of a held skill starts it again, so a hold pays for as long as its iterations keep coming.
+// iteration of a held skill starts it again, so a hold pays for as long as its iterations keep coming, and each loop of
+// a charge moves it on by the loop's time (CountLoop).
 public sealed class SkillHitBudget {
     private long windowTick;
     private long syncTick; // the cast's tick, or the time the last sync taken was due (Sync)
@@ -902,13 +903,22 @@ public sealed class SkillHitBudget {
         syncTick = tick;
     }
 
-    // The cast's tick, or a held skill's last taken attack point packet's.
+    // The cast's tick, moved on by the loops of its charge, or a held skill's last taken attack point packet's.
     public long WindowTick => windowTick;
 
     // A loop of a held motion the client told with a tick sync, taken or not: its count is what the attack point packets
     // carry as their iteration (CSkillRecord::m_nSendCount, one more after each sync, skillrecord.cpp:441-450). A charged
     // skill fires its first attack point only after the loops it was held for, so that one starts at any count up to here.
-    public void CountLoop() => Loops++;
+    // Its time window then starts later by the loops it was charged for: the longest charge of a KR job skill, 11100314's
+    // eight loops of 0.5 s, fires 4.6 s after the cast at the earliest. loopCount: how many loops the motion has
+    // (SkillMetadataMotionProperty.LoopCount), the ones after them give no more time. intervalMs: the shortest time of
+    // one (SkillHitRules.HeldInterval), 0 when not known.
+    public void CountLoop(long tick = 0, long intervalMs = 0, int loopCount = 0) {
+        Loops++;
+        if (Loops <= loopCount) {
+            windowTick = Math.Max(windowTick, Math.Min(tick, windowTick + intervalMs));
+        }
+    }
 
     public int Loops { get; private set; }
 

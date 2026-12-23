@@ -31,7 +31,8 @@ namespace Maple2.Server.Game.Util;
 // (CSkillSystem::FUN_141769b70 and FUN_14176a8c0), so the server checks both alike. Only the cast timing is left out
 // for a state skill: the server keeps no cast time for one.
 public static class SkillCastCheck {
-    private static readonly ILogger Logger = Log.Logger.ForContext(typeof(SkillCastCheck));
+    // Read at each line (one a refused cast), so a test that sets the logger gets the reasons.
+    private static ILogger Logger => Log.Logger.ForContext(typeof(SkillCastCheck));
 
     // The home row that stops a first-motion cast of the main type for this player, or null. The client asks it on
     // the base skill (CreateSkillRecord); the server has the cast id, whose main type is the same for every KR combo.

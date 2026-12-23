@@ -93,11 +93,11 @@ public class SkillCastTimingWiringTests : TriggerTestBase {
         Assert.That(Counted(test.Session.Config.CastLog), Is.False);
     }
 
-    // The default refuses a cast on its cooldown and takes one that only comes before the last motion's end; log takes
-    // both, enforce neither. The refused cast is answered with SkillUseFailed and starts nothing.
+    // The default refuses a cast on its cooldown and one that comes before the last motion's end, as enforce does; cooldown
+    // takes the second, log both. The refused cast is answered with SkillUseFailed and starts nothing.
     [TestCase(CastCheckMode.LogOnly, false, false)]
-    [TestCase(CastCheckSetting.Default, true, false)]
-    [TestCase(CastCheckMode.Enforce, true, true)]
+    [TestCase(CastCheckMode.Cooldown, true, false)]
+    [TestCase(CastCheckSetting.Default, true, true)]
     public void ModeSaysWhichEarlyCastIsRefused(CastCheckMode mode, bool cooldown, bool motion) {
         CastCheckSetting.Mode = mode;
         SetUpSkill(skill => Cooldown(skill, 30));

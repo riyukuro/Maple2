@@ -23,9 +23,11 @@ using Maple2.Model.Game.Field;
 using Maple2.Model.Metadata;
 using Maple2.Model.Metadata.FieldEntity;
 using Maple2.PacketLib.Tools;
+using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Network;
 using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Manager.Field;
+using Maple2.Server.Game.Manager.Items;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Model.Skill;
 using Maple2.Server.Game.PacketHandlers;
@@ -42,7 +44,10 @@ namespace Maple2.Server.Tests.Ingest;
 // recorded client in its order, with the real skills, magic paths and npcs (body, kind) of the data pack, the player where its
 // last position sync put it and each npc where the original server last had it. A hit the original took and this server
 // refuses is written with its reason and the numbers that tell the cause. The field has no map collision, so a line of
-// sight refuses nothing here.
+// sight refuses nothing here. The caster holds the weapons the recorded one wore, so the casts go through the server's cast
+// check too; with no such row, ones that fit the skill, and the item, ride and field the cast asks for. A cast that is
+// refused is counted with its reason, and opened all the same so that its hits are looked at. An exception of the handler
+// fails the test.
 // Needs MS2_RECORDED_HITS (a folder with kms2.tsv for a KR pack, gms2.tsv for a NA one) and what the ingest takes
 // (MS2_DATA_FOLDER, LOCALE, MS2_FEATURE_ENV, MS2_PLAYED_CLIENT_XML): Assert.Ignore without them, so CI runs none of it.
 // MS2_RECORDED_HITS_OUT: the folder the rows are written to.
@@ -73,6 +78,14 @@ public class RecordedHitsDataTests : TriggerTestBase {
     private Dictionary<int, StoredSkillMetadata> stored = null!;
     private Dictionary<int, NpcMetadata> npcs = null!;
     private MagicPathTable paths = null!;
+    private WeaponActionTable weaponActions = null!;
+    private readonly Dictionary<int, bool> handItems = new(); // the recorded hand items, true for a skin
+    private (int Right, int Left)? hands; // the items the recorded player holds (0: none), null when the data does not say
+    private readonly Dictionary<string, int> exceptions = new();
+    private int casts, castsTaken;
+    private readonly Dictionary<string, int> castsRefused = new(); // by what refused them
+    private readonly StringBuilder castRows = new();
+    private ILogger logger = Log.Logger;
     private string set = "";
     private string recordedHits = "";
 
@@ -127,6 +140,15 @@ public class RecordedHitsDataTests : TriggerTestBase {
             npcs = MappedRows.Get("en", Path.Combine(root!, "Xml.m2d"), playedFile, language => new NpcMapper(reader, language, played))
                 .ToDictionary(npc => npc.Id);
             XmlDocument? client = ClientListedRows.PlayedTableForLocale(played, "magicpath.xml", Sanitizer.SanitizeMagicPath);
+            weaponActions = TableMapper.ReadWeaponAction(played?.Files.FirstOrDefault(entry => entry.Name.Equals("table/weaponaction.xml", StringComparison.OrdinalIgnoreCase)) is { } row
+                ? played.GetXmlDocument(row) : reader.GetXmlDocument(reader.GetEntry("table/weaponaction.xml")));
+            HashSet<int> worn = System.IO.File.ReadLines(recordedHits).Where(line => line.StartsWith("W\t"))
+                .SelectMany(line => line.Split('\t').Skip(2)).SelectMany(Ids).ToHashSet();
+            foreach (var item in new Maple2.File.Parser.ItemParser(reader, "en").Parse()) {
+                if (worn.Contains(item.Id)) {
+                    handItems[item.Id] = item.Data.property.skin;
+                }
+            }
             paths = TableMapper.MagicPaths(reader.GetString(reader.GetEntry("table/magicpath.xml")), client, PackTables.Locale, out _);
         } finally {
             FeatureLocaleFilter.Features = features;
@@ -137,10 +159,15 @@ public class RecordedHitsDataTests : TriggerTestBase {
     public void ReadNumbersAsWritten() {
         culture = CultureInfo.CurrentCulture;
         CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+        logger = Log.Logger;
+        Log.Logger = new LoggerConfiguration().MinimumLevel.Debug().WriteTo.Sink(log).CreateLogger();
     }
 
     [TearDown]
-    public void RestoreCulture() => CultureInfo.CurrentCulture = culture;
+    public void RestoreCulture() {
+        CultureInfo.CurrentCulture = culture;
+        Log.Logger = logger;
+    }
 
     [Test]
     public void TheServerTakesTheHitsTheOriginalTook() {
@@ -177,17 +204,22 @@ public class RecordedHitsDataTests : TriggerTestBase {
         arrowRows.Append("file\tt\tmap\tskill\tlevel\tmotion\tpoint\tvelocity\tdistance\tnoTargetMove\tlife\tdelay\ttrace\tcurve\tfixed\tbounce\tcount\tnonTarget\tray\tguide\tlink\thits\tstep\t"
             + "sinceDeclared\tsinceLast\tmoved\tgap\tlastFromCast\tlastFromOwner\tcurrentFromCast\tcurrentFromOwner\treach\twall\tgapWall\tstartWall\tsinceCast\tlast\tcurrent\tcast\towner\n");
         int hits = 0, refused = 0, refusedPaid = 0;
+        (casts, castsTaken, hands) = (0, 0, null);
+        castsRefused.Clear();
+        exceptions.Clear();
+        castRows.Clear().Append("file\tt\tskill\tlevel\tmotion\tright\tleft\treason\n");
         file = 0;
         foreach (string line in lines) {
             string[] f = line.Split('\t');
             if (f[0] == "F") {
                 file = int.Parse(f[1]);
+                hands = null;
                 continue;
             }
             now = StartTick + long.Parse(f[1]);
             if (f[0] == "E") {
-                Enter(f.Length > 3 ? int.Parse(f[3]) : 900);
                 map = int.Parse(f[2]);
+                Enter(f.Length > 3 ? int.Parse(f[3]) : 900);
                 entry++;
                 arrows.Clear();
                 typeof(FieldManager).GetField("<AccelerationStructure>k__BackingField", Any)!.SetValue(Field, Colliders(map));
@@ -212,7 +244,7 @@ public class RecordedHitsDataTests : TriggerTestBase {
                     if (packet[0] == 1 && packet[1] == 1) {
                         Target(packet, (uid, tag) => paid.GetValueOrDefault((file, uid, tag)), $"{file}\t{f[1]}", rows, ref hits, ref refused, ref refusedPaid);
                     } else {
-                        Send(packet);
+                        Send(packet, $"{file}\t{f[1]}");
                     }
                     test.TakeSent();
                     break;
@@ -220,16 +252,24 @@ public class RecordedHitsDataTests : TriggerTestBase {
         }
 
         string arrowLines = ArrowSteps(out int honestCut, out int forged, out int forgedCut);
-        string summary = $"{set}: hits {hits}, refused {refused}, of them paid by the original {refusedPaid}\n{arrowLines}"
+        string castLines = $"casts {casts}, taken {castsTaken}, refused {castsRefused.Values.Sum()}\n"
+            + string.Concat(castsRefused.OrderByDescending(cause => cause.Value).Select(cause => $"  {cause.Value} {cause.Key}\n"));
+        string summary = $"{set}: hits {hits}, refused {refused}, of them paid by the original {refusedPaid}\n{ExceptionLines()}{castLines}{arrowLines}"
             + string.Join('\n', notes.OrderByDescending(note => note.Value).Take(60).Select(note => $"  {note.Value} {note.Key}"));
         TestContext.Out.WriteLine(summary);
         if (Environment.GetEnvironmentVariable("MS2_RECORDED_HITS_OUT") is { Length: > 0 } output) {
             System.IO.File.WriteAllText(Path.Combine(output, $"recorded-hits-{set}.tsv"), rows.ToString());
             System.IO.File.WriteAllText(Path.Combine(output, $"recorded-hits-{set}.txt"), summary);
             System.IO.File.WriteAllText(Path.Combine(output, $"recorded-arrows-{set}.tsv"), arrowRows.ToString());
+            System.IO.File.WriteAllText(Path.Combine(output, $"recorded-hits-{set}-casts.tsv"), castRows.ToString());
             System.IO.File.WriteAllLines(Path.Combine(output, $"recorded-hits-{set}-wire.tsv"), wire.OrderBy(entry => entry.Key).Select(entry => $"{entry.Value}\t{entry.Key}"));
         }
         Assert.That(hits, Is.GreaterThan(0));
+        Assert.That(exceptions, Is.Empty, summary);
+        Assert.That(casts, Is.GreaterThan(0));
+        // The two in the KMS2 set are casts of 10400091, which wants the buff of 10400081 on its caster: the original server
+        // had put it on 0.6 s and 11.8 s before, but this data has no buffs.
+        Assert.That(castsRefused.Values.Sum(), Is.LessThanOrEqualTo(set == "kms2" ? 2 : 0), summary);
         Assert.That(honestCut, Is.EqualTo(0), summary);
         Assert.That(forgedCut, Is.GreaterThan(forged / 2), summary);
         // What is left in the GMS2 set: 11 hits for nothing on objects the recorded data never added, and 2 on targets that moved.
@@ -409,6 +449,9 @@ public class RecordedHitsDataTests : TriggerTestBase {
                 test.Session.Player.Rotation = new Vector3(0, 0, float.Parse(f[5]));
                 SyncTick.SetValue(test.Session.Player, now);
                 return true;
+            case "W":
+                hands = (Gear(f[2]), Gear(f[3]));
+                return true;
             case "N":
                 Add(int.Parse(f[2]), int.Parse(f[3]), At(f, 4), float.Parse(f[7]), int.Parse(f[8]));
                 return true;
@@ -481,6 +524,7 @@ public class RecordedHitsDataTests : TriggerTestBase {
             }
             now = StartTick + long.Parse(f[1]);
             if (f[0] == "E") {
+                map = int.Parse(f[2]);
                 Enter(f.Length > 3 ? int.Parse(f[3]) : 900);
                 continue;
             }
@@ -592,10 +636,12 @@ public class RecordedHitsDataTests : TriggerTestBase {
         typeof(FieldNpc).GetProperty(nameof(FieldNpc.IsCorpse), Any)!.SetValue(npc, true);
     }
 
-    // A new field with the recorded object id.
+    // A new field with the recorded object id and what the recorded map's data says of it; no PvP, as the other players and
+    // the party are not in the data.
     private void Enter(int self) {
         Start();
-        test.EnterMap(TestGameSession.Map(2000001) with { Limit = new MapMetadataLimit(0, 0, 0, 0, [], true, true, true, true, true, true, true) });
+        MapMetadata field = TestGameSession.Map(2000001);
+        test.EnterMap(field with { Property = MapPropertyDataTests.Load().Maps.TryGetValue(map, out MapMetadata? recorded) ? recorded.Property with { PkMode = false } : field.Property, Limit = new MapMetadataLimit(0, 0, 0, 0, [], true, true, true, true, true, true, true) });
         void SetField(string name, object value) => typeof(FieldManager).GetField(name, Any)!.SetValue(Field, value);
         SetField("<Navigation>k__BackingField", TriggerHallGameTests.FlatNavigation());
         SetField("<Mobs>k__BackingField", new ConcurrentDictionary<int, FieldNpc>());
@@ -608,8 +654,10 @@ public class RecordedHitsDataTests : TriggerTestBase {
         SetField("<NpcMetadata>k__BackingField", QuestConditionWiringTests.NpcTable());
         QuestConditionWiringTests.SetSkills(test, skills.Values.ToArray());
         test.SetTable(paths);
+        test.SetTable(weaponActions);
         FieldPlayer player = test.Session.Player;
         typeof(Actor<Player>).GetField("Logger", Any)!.SetValue(player, Log.ForContext<Player>());
+        typeof(FieldPlayer).GetField("regenClock", Any)!.SetValue(player, new RegenClock());
         typeof(Actor<Player>).GetField("<ObjectId>k__BackingField", Any)!.SetValue(player, self == 0 ? 900 : self);
         foreach (BasicAttribute attribute in new[] { BasicAttribute.Health, BasicAttribute.Spirit, BasicAttribute.Stamina }) {
             player.Stats.Values[attribute].AddTotal(1_000_000_000);
@@ -647,11 +695,73 @@ public class RecordedHitsDataTests : TriggerTestBase {
         seen[objectId] = new Seen { Npc = npc, NpcId = npcId, Pet = pet, Position = position, Told = now };
     }
 
-    // A Skill packet that is no target packet. A use carries the server's tick; when the cast's own check refuses it (gear,
-    // level, costs), which is not looked at here, the cast is opened as the handler opens a taken one.
-    private void Send(byte[] packet) {
+    private static IEnumerable<int> Ids(string list) => list.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(int.Parse);
+
+    // The weapon of a hand's recorded items: the skin worn over it holds no weapon action (PC::UpdateWeaponAction).
+    private int Gear(string list) => Ids(list).FirstOrDefault(id => !handItems[id]);
+
+    // Puts the recorded player's items in the hands, else ones that fit the skill's first weapon row.
+    private void Wear(int skillId, short level) {
+        (int Right, int Left) held = hands ?? (0, 0);
+        if (hands == null && skills.TryGetValue((skillId, level), out SkillMetadata? skill) && skill.Data.Condition.Weapon is { Length: > 0 } weapons) {
+            held = ((int) weapons[0].RightHand.Type * 100_000 + 10_000_000, (int) weapons[0].LeftHand.Type * 100_000 + 10_000_000);
+            Note("cast with a weapon made up");
+        }
+        foreach ((EquipSlot slot, int id) in new[] { (EquipSlot.RH, held.Right), (EquipSlot.LH, held.Left) }) {
+            if (id is 0 or 10_000_000) {
+                test.Session.Item.Equips.Gear.TryRemove(slot, out _);
+            } else if (!test.Session.Item.Equips.Gear.TryGetValue(slot, out Item? worn) || worn.Id != id) {
+                test.Session.Item.Equips.Gear[slot] = new Item(TestGameSession.Metadata(id, slot), initialize: false) { Uid = 10L * id + (int) slot };
+            }
+        }
+    }
+
+    // What else a cast's check reads and the recorded data does not give: the item of an item skill in the bag, a battle
+    // ride for the skills cast from one alone, pools a potion can fill. The casts' timing is left out, as the data has no
+    // attack speed and no cooldown the original server ended: RecordedCastsDataTests replays the same clients' casts with both.
+    private void Equip(int skillId, short level, long itemUid) {
+        skills.TryGetValue((skillId, level), out SkillMetadata? skill);
+        if (itemUid > 0) {
+            var bag = (Dictionary<InventoryType, ItemCollection>) typeof(InventoryManager).GetField("tabs", Any)!.GetValue(test.Session.Item.Inventory)!;
+            var item = new Item(TestGameSession.Metadata(20_000_000) with { Skill = new ItemMetadataSkill(skillId, level, 0, 0) }, amount: 100, initialize: false) { Uid = itemUid };
+            if (test.Session.Item.Inventory.Get(itemUid) is { } held) {
+                bag[held.Inventory].Remove(itemUid, out _);
+            }
+            bag[item.Inventory].Add(item);
+        }
+        test.Session.Ride.Ride = null;
+        if (skill != null && (skill.Data.Condition.OnlyOnBattleMount || skill.Property.RideSkillSets is { Length: > 0 })) {
+            var ride = new RideMetadata(1, "", new RideMetadataBasic(RideOnType.Battle, skill.Property.RideSkillSets?.FirstOrDefault() ?? 0, 0, 0, false, 0, 0),
+                new RideMetadataSpeed(1, 1, 1, 1), new Dictionary<BasicAttribute, long>());
+            test.Session.Ride.Ride = new Ride(test.Session.Player.ObjectId, ride, new RideOnActionBattle(ride.Id, 1, 0, 1));
+            Note("cast from a ride made up");
+        }
+        foreach (BasicAttribute attribute in new[] { BasicAttribute.Health, BasicAttribute.Spirit, BasicAttribute.Stamina }) {
+            test.Session.Player.Stats.Values[attribute].Current = test.Session.Player.Stats.Values[attribute].Total / 2;
+        }
+        test.Session.Config.ResetSkillCooldowns();
+        typeof(ConfigManager).GetField("lastMotion", Any)!.SetValue(test.Session.Config, null);
+        typeof(ConfigManager).GetField(nameof(ConfigManager.CastRefusedLog), Any)!.SetValue(test.Session.Config, new LogGate());
+    }
+
+    // A GMS2 client's use packet has no cooldown key before its last flag, which the server reads from a KMS2 one's.
+    private static byte[] WithCooldownKey(byte[] packet) =>
+        packet.Length == UseLength - 8 ? [.. packet[..CooldownKeyAt], .. new byte[8], .. packet[CooldownKeyAt..]] : packet;
+
+    private const int TailAt = 1 + 8 + 4 + 4 + 2 + 1 + 3 * 12 + 4;
+    private const int CooldownKeyAt = TailAt + 4 + 1 + 8;
+    private const int UseLength = CooldownKeyAt + 8 + 1;
+
+    // A Skill packet that is no target packet. A use carries the server's tick; when the cast's own check refuses it, the
+    // reason is counted and the cast is opened as the handler opens a taken one, so its hits are still looked at.
+    private void Send(byte[] packet, string at) {
         if (packet[0] == 0) {
+            packet = WithCooldownKey(packet);
             BitConverter.TryWriteBytes(packet.AsSpan(9), (int) now);
+            (int cast, short castLevel) = (BitConverter.ToInt32(packet, 13), BitConverter.ToInt16(packet, 17));
+            Wear(cast, castLevel);
+            Equip(cast, castLevel, SkillUseTail.Read(new ByteReader(packet, TailAt)).ItemUid);
+            test.TakeSent();
         }
         log.Events.Clear();
         Handle(packet);
@@ -663,8 +773,9 @@ public class RecordedHitsDataTests : TriggerTestBase {
         }
         var reader = new ByteReader(packet, 1);
         long uid = reader.ReadLong();
-        if (test.Session.Player.ActiveSkills.Get(uid) != null) {
-            Note("cast taken");
+        casts++;
+        if (!test.TakeSentOps().Contains(SendOp.SkillUseFailed) && test.Session.Player.ActiveSkills.Get(uid) != null) {
+            castsTaken++;
             return;
         }
         int tick = reader.ReadInt(), id = reader.ReadInt();
@@ -676,7 +787,9 @@ public class RecordedHitsDataTests : TriggerTestBase {
             Note($"cast of a skill not in the data: {id} {level}");
             return;
         }
-        Note("cast opened by the test");
+        string cause = log.Events.LastOrDefault()?.MessageTemplate.Text ?? "no line";
+        castsRefused[cause] = castsRefused.GetValueOrDefault(cause) + 1;
+        castRows.Append($"{at}\t{id}\t{level}\t{motion}\t{hands?.Right}\t{hands?.Left}\t{log.Events.LastOrDefault()?.RenderMessage() ?? cause}\n");
         record.SentPosition = record.Position;
         if (SkillHitRules.CastTooFar(record.Position, test.Session.Player.Position, test.Session.Player.SinceStateSync)) {
             Note("cast position too far");
@@ -694,9 +807,12 @@ public class RecordedHitsDataTests : TriggerTestBase {
         } catch (Exception e) {
             Exception inner = e.InnerException ?? e;
             string at = inner.StackTrace?.Split('\n').FirstOrDefault(line => line.Contains("Maple2.Server.Game"))?.Trim() ?? "";
-            Note($"exception {packet[0]}: {inner.GetType().Name} {at[..Math.Min(110, at.Length)]}");
+            string what = $"exception, packet {packet[0]}: {inner.GetType().Name} {at[..Math.Min(110, at.Length)]}";
+            exceptions[what] = exceptions.GetValueOrDefault(what) + 1;
         }
     }
+
+    private string ExceptionLines() => string.Concat(exceptions.OrderByDescending(what => what.Value).Select(what => $"{what.Value} {what.Key}\n"));
 
     private void Target(byte[] packet, Func<long, long, Dictionary<int, long>?> paidOf, string at, StringBuilder rows, ref int hits, ref int refused, ref int refusedPaid) {
         var reader = new ByteReader(packet, 2);
