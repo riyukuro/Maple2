@@ -381,6 +381,24 @@ public class PlaceHeldCubeTests {
         Assert.That(quest.Conditions[0].Counter, Is.EqualTo(1));
     }
 
+    // In the planner a cube is only shown, so neither a place nor a replace of it counts.
+    [Test]
+    public void InstallItem_InThePlanner_DoesNotCount() {
+        (GameSession session, Plot plot) = StartInHome();
+        Quest quest = test.StartQuest(TestGameSession.QuestData(90000661) with {
+            Conditions = [new ConditionMetadata(ConditionType.install_item, 1, new ConditionMetadata.Parameters(Integers: [RedCushion]), null)],
+        });
+        plot.SetPlannerMode(PlotMode.DecorPlanner);
+
+        Place(session, RedCushion, RedCushion);
+        Replace(session, OtherCube, OtherCube);
+        Replace(session, RedCushion, RedCushion);
+
+        Assert.That(plot.Cubes.Values.Select(cube => cube.ItemId), Is.EqualTo(new[] { RedCushion }));
+        Assert.That(quest.Conditions[0].Counter, Is.EqualTo(0));
+        Assert.That(test.Errors, Is.Empty);
+    }
+
     // The client sends a whole angle (cubecraft_2.cpp:991-995): a NaN or infinite one is refused with
     // s_ugcmap_null_cube_item_info and nothing is placed or paid. It was stored with the cube.
     [TestCase(float.NaN, TestName = "Place_NaNRotation_IsRefused")]

@@ -514,7 +514,10 @@ public class RequestCubeHandler : FieldPacketHandler {
                 },
             });
         }
-        session.ConditionUpdate(ConditionType.install_item, codeLong: cubeItem.ItemId);
+        // As for a place: a planner's cube is only shown, so it counts for nothing.
+        if (!plot.IsPlanner) {
+            session.ConditionUpdate(ConditionType.install_item, codeLong: cubeItem.ItemId);
+        }
     }
 
     private void HandleLiftupObject(GameSession session, IByteReader packet) {
@@ -796,6 +799,12 @@ public class RequestCubeHandler : FieldPacketHandler {
     }
 
     private void HandleEnablePermission(GameSession session, IByteReader packet) {
+        // The score is that of the plot's cubes, and a planner's cubes cost nothing.
+        if (plot.IsPlanner) {
+            session.Send(CubePacket.InteriorCheckInError(UgcMapError.s_err_cannot_use_in_design_home));
+            return;
+        }
+
         var permission = packet.Read<HomePermission>();
         bool enabled = packet.ReadBool();
         if (session.Field is null || !InOwnHome(session)) return;
