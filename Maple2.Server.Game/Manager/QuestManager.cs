@@ -2019,6 +2019,8 @@ public sealed class QuestManager {
         ConditionType.field_mission, ConditionType.quest_clear_by_chapter,
     ];
     private bool caughtUp;
+    // The completed quests the catch-up does not count (QuestRules.NotFromPlay), as they were at its start.
+    private HashSet<int> notFromPlay = [];
 
     // Once per session, in the first field that counts progress: what completed quests brought and a crash (or a failed
     // save) lost with the character's memory is made up from the stored quests. All of it is a comparison with what
@@ -2033,6 +2035,7 @@ public sealed class QuestManager {
         }
         caughtUp = true;
         CatchUpStep("levels", session.Exp.TakeStoredLevels);
+        notFromPlay = QuestRules.NotFromPlay(characterValues.Values.Concat(accountValues.Values));
         CatchUpStep("awakening", CatchUpAwakening);
         foreach (ConditionType type in CompletionTypes) {
             CatchUpStep(type.ToString(), () => session.Achievement.CatchUp(type, (condition, accountWide) => CompletedOnce(condition, accountWide)));
@@ -2084,7 +2087,7 @@ public sealed class QuestManager {
             if (job != from && job != change.ChangeJob) {
                 continue;
             }
-            if (!TryGetQuest(change.EndQuestId, out Quest? quest) || quest.State != QuestState.Completed || QuestRules.CompletedOutsidePlay(quest)
+            if (!TryGetQuest(change.EndQuestId, out Quest? quest) || quest.State != QuestState.Completed || notFromPlay.Contains(quest.Id)
                 || !session.Achievement.NeverCounted(ConditionType.subjob_change, (long) change.ChangeJob)) {
                 return;
             }
@@ -2112,11 +2115,12 @@ public sealed class QuestManager {
             ? condition.Codes.Integers.Distinct().Select(id => TryGetQuest(id, out Quest? quest) ? quest : null).OfType<Quest>()
             : characterValues.Values.Concat(accountValues.Values);
         return quests.Count(quest => quest.State == QuestState.Completed
-            && quest.EndTime > after
+            // A quest counts as accepted from its start on, not from its end.
+            && (condition.Type == ConditionType.quest_accept ? quest.StartTime : quest.EndTime) > after
             && quest.Metadata.Basic.Repeat == 0
             && (accountWide || quest.Metadata.Basic.Account == 0)
             && (condition.Type != ConditionType.field_mission || quest.Metadata.Basic.Type == QuestType.FieldMission)
-            && !QuestRules.CompletedOutsidePlay(quest)
+            && !notFromPlay.Contains(quest.Id)
             && condition.Check(session, codeLong: byChapter ? quest.Metadata.Basic.ChapterId : quest.Id));
     }
 

@@ -131,6 +131,41 @@ public partial class CompletionStoreTests {
         Assert.That(test.TrophyCounter(accountTrophy), Is.EqualTo(1));
     }
 
+    // Quests a level potion or a GM command ended before their stamp told it: five or more, each at most a second after
+    // the one before. They count for no trophy, awaken nobody and count for no started quest; three that play completed
+    // together (field missions that share a condition) count.
+    [TestCase(5, 1, false)]
+    [TestCase(3, 1, true)]
+    [TestCase(5, 2, true)]
+    public void QuestsCompletedInBulk_AreNotCounted(int quests, int apart, bool counts) {
+        Login(Awakening(), TestGameSession.Trophy(ManyTrophy, ConditionType.quest_clear, [9], codeRange: (QuestId, QuestId + 10)));
+        quest = Completed(Data(QuestId), end: 200);
+        for (int i = 1; i < quests; i++) {
+            Completed(Data(QuestId + 3 + i), end: 200 + i * apart);
+        }
+
+        session.Quest.CatchUpProgress();
+
+        Assert.That(test.TrophyCounter(ManyTrophy), Is.EqualTo(counts ? quests : (long?) null));
+        Assert.That(session.Player.Value.Character.Job, Is.EqualTo(counts ? Job.Knight : Job.Newbie));
+    }
+
+    // A condition on accepting a quest asks when that quest was started, not when it was completed.
+    [TestCase(150, 0)]
+    [TestCase(50, 1)]
+    public void AStartedQuest_CountsTheQuestsAcceptedAfterItsStart(long started, int counter) {
+        Login();
+        Completed(Data(Other), start: 100, end: 200);
+        QuestMetadata counting = Data(Counting, conditions: new ConditionMetadata(ConditionType.quest_accept, 1, new ConditionMetadata.Parameters(Integers: [Other]), null));
+        test.Register(counting);
+        Quest held = test.StartQuest(counting);
+        held.StartTime = started;
+
+        session.Quest.CatchUpProgress();
+
+        Assert.That(held.Conditions[0].Counter, Is.EqualTo(counter));
+    }
+
     // The catch-up runs while the player enters the field: a trophy row that cannot be made is left out, and the rest
     // of it and the entry go on.
     [Test]

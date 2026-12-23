@@ -138,6 +138,40 @@ public static class QuestRules {
     public static bool CompletedOutsidePlay(Quest quest) =>
         quest.CompletionCount <= 1 && quest.EndTime == EndTimeOutsidePlay(quest.StartTime);
 
+    // The quests done once that ended together with at least this many: each within a second of the one before it.
+    private const int BulkCompletions = 5;
+
+    // The completed quests that say nothing about what play counted: those stamped so (CompletedOutsidePlay), and those
+    // of a bulk completion. Before that stamp was given to quests the character held, a level potion or a GM's chapter
+    // command ended them all at its own time, 7 to 127 in the same second or two in the rows seen; play completed three
+    // together at most (field missions that share a condition). Quests that play did complete in such a number together
+    // are left out too: nothing is made up for them, as before.
+    public static HashSet<int> NotFromPlay(IEnumerable<Quest> quests) {
+        var found = new HashSet<int>();
+        var together = new List<Quest>();
+        foreach (Quest quest in quests.Where(quest => quest.State == QuestState.Completed).OrderBy(quest => quest.EndTime)) {
+            if (CompletedOutsidePlay(quest)) {
+                found.Add(quest.Id);
+            }
+            if (quest.Metadata.Basic.Repeat != 0) {
+                continue;
+            }
+            if (together.Count > 0 && quest.EndTime - together[^1].EndTime > 1) {
+                EndRun();
+            }
+            together.Add(quest);
+        }
+        EndRun();
+        return found;
+
+        void EndRun() {
+            if (together.Count >= BulkCompletions) {
+                found.UnionWith(together.Select(quest => quest.Id));
+            }
+            together.Clear();
+        }
+    }
+
     // A completed quest counts for quest_daily when it is a daily quest (repeat 2): every quest the quest_daily rows
     // list is one, and the row's codes pick which.
     public static bool CountsAsDaily(QuestMetadataBasic basic) => basic.Repeat == 2;
