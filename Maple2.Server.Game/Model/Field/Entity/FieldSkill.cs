@@ -136,7 +136,7 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
         Caster = caster;
         Points = points;
         Interval = interval;
-        spacing = SplashTiming.Spacing(interval);
+        spacing = interval > 0 ? interval : SplashTiming.FireStep;
         FireCount = int.MaxValue;
         NextTick = Field.FieldTick + interval;
     }
@@ -146,7 +146,7 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
         Caster = caster;
         Points = points;
         Interval = interval;
-        spacing = SplashTiming.Spacing(interval);
+        spacing = interval > 0 ? interval : SplashTiming.FireStep;
         FireCount = fireCount;
         NextTick = Field.FieldTick + interval;
     }

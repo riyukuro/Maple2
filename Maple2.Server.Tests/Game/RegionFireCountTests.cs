@@ -85,4 +85,14 @@ public class RegionFireCountTests {
         AreAt(Fires(Session(), Splash(0, 0, true), 1), 0);
         AreAt(Fires(Session(), Splash(0, 1_500, false), 1), 1_500);
     }
+
+    // An interval counts in whole steps of 100 ms: 10900154 (75, 14 fires), 10900156 (150, 7 fires), 99910195 (250 after
+    // a delay of 750, 8 fires).
+    [Test]
+    public void AnIntervalGoesUpToTheNextStep() {
+        AreAt(Fires(Session(), Splash(75, 0, true), 14), Enumerable.Range(0, 14).Select(i => i * 100L).ToArray());
+        AreAt(Fires(Session(), Splash(150, 0, true), 7), Enumerable.Range(0, 7).Select(i => i * 200L).ToArray());
+        AreAt(Fires(Session(), Splash(250, 750, false), 8), Enumerable.Range(0, 8).Select(i => 1_000L + i * 300).ToArray());
+        AreAt(Fires(Session(), Splash(500, 0, true), 6), 0, 500, 1_000, 1_500, 2_000, 2_500);
+    }
 }

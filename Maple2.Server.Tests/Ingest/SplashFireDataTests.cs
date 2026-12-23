@@ -105,4 +105,7 @@ public class SplashFireDataTests {
 
     [Test]
     public void EveryRowOfWholeStepsFiresItsWholeCount() => Check(row => OnSteps(row) && !PastInt(row));
+
+    [Test]
+    public void EveryRowBetweenStepsFiresOnTheNextStep() => Check(row => row.Splash.Interval > 0 && !OnSteps(row));
 }

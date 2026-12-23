@@ -23,8 +23,10 @@ public static class SplashTiming {
     // it is placed, 100.2 ms apart on average, and the 5 of 10500244 within 282 to 348 ms.
     public const int FireStep = 100;
 
-    // The time between two fires of a region, in ms.
-    public static int Spacing(int interval) => interval > 0 ? interval : FireStep;
+    // The time between two fires of a splash region, in ms: its interval, up to the next whole step. In GMS2 packets
+    // interval 75 fires every 101.5 ms (749 regions of 10900154), 150 every 197 (2,467 of 10900152 to 10900158) and
+    // 250 every 297 to 300 (13), while 100, 200, 300, 400, 500 and 1000 keep their own time.
+    public static int Spacing(int interval) => Math.Max(1, (interval + FireStep - 1) / FireStep) * FireStep;
 
     // Whether an immediateActive region's second fire comes with its first: its first one takes no interval, so with
     // interval 0 the next is due at once. In GMS2 packets the 5 fires of 10500244 go out at 0, 0, 100, 200 and 300 ms
