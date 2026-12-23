@@ -18,7 +18,7 @@ public static class ItemLooks {
         Customize customize = data.customize;
         LookSize[] sizes = slot.scale.Select(scale => new LookSize(scale.min, scale.max, scale.value ?? [])).ToArray();
         LookPlace[] places = slot.asset.SelectMany(asset => asset.custom).Select(custom => new LookPlace(custom.position, custom.rotation)).Distinct().ToArray();
-        var look = new ItemMetadataLook(customize.colorPalette, customize.color != 0);
+        var look = new ItemMetadataLook(customize.colorPalette, customize.color != 0 && customize.colorPalette != 0);
         switch (slot.name.ToUpperInvariant()) {
             case "HR":
                 return look with { Hair = new HairLook(sizes, places, customize.HR?.pony > 0) };

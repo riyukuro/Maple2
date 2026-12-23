@@ -177,6 +177,15 @@ public class OfferedLookIngestDataTests {
     }
 
     // The two sliders of a hair, the presets of its parts, and a dragged part of a ponytail.
+    // The client drops the color flag of an item without a palette (ItemModelHead::Load, itemdatastruct.cpp:944).
+    [Test]
+    public void AnItemWithoutAPalette_MixesNoColor() {
+        ItemMetadata[] none = items.Values.Where(item => item.Customize.Look!.ColorPalette == 0).ToArray();
+        TestContext.Out.WriteLine($"{locale}: {none.Length} items without a palette");
+        Assert.That(none, Is.Not.Empty);
+        Assert.That(none.Where(item => item.Customize.Look!.FreeColor).Select(item => item.Id), Is.Empty);
+    }
+
     [Test]
     public void EveryHair_TakesItsSlidersAndPlaces() {
         var wrong = new List<string>();

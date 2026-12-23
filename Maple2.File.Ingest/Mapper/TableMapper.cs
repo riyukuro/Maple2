@@ -2154,18 +2154,7 @@ public class TableMapper : TypeMapper<TableMetadata> {
 
         void Add(IEnumerable<(int Id, ColorPalette Palette)> palettes) {
             foreach ((int id, ColorPalette palette) in palettes) {
-                var rows = new Dictionary<int, ColorPaletteTable.Entry>();
-                foreach (ColorPalette.Color color in palette.color) {
-                    rows.Add(color.colorSN, new ColorPaletteTable.Entry(
-                        Primary: ParseColor(color.ch0),
-                        Secondary: ParseColor(color.ch1),
-                        Tertiary: ParseColor(color.ch2),
-                        AchieveId: color.achieveID,
-                        AchieveGrade: color.achieveGrade) {
-                        EyePrimary = color.ch0_eye.IsEmpty ? null : ParseColor(color.ch0_eye),
-                        EyeTertiary = color.ch2_eye.IsEmpty ? null : ParseColor(color.ch2_eye),
-                    });
-                }
+                Dictionary<int, ColorPaletteTable.Entry> rows = ColorRows(palette);
                 if (rows.Count > 0) {
                     results[id] = rows;
                 }
@@ -2173,7 +2162,25 @@ public class TableMapper : TypeMapper<TableMetadata> {
         }
     }
 
-    private Color ParseColor(System.Drawing.Color color) {
+    // The rows of a palette by their colorSN. The client keeps the last of two with one number (CColorPaletteInfo::AddColor,
+    // commonfiles/itemdatatable.cpp:303).
+    public static Dictionary<int, ColorPaletteTable.Entry> ColorRows(ColorPalette palette) {
+        var rows = new Dictionary<int, ColorPaletteTable.Entry>();
+        foreach (ColorPalette.Color color in palette.color) {
+            rows[color.colorSN] = new ColorPaletteTable.Entry(
+                Primary: ParseColor(color.ch0),
+                Secondary: ParseColor(color.ch1),
+                Tertiary: ParseColor(color.ch2),
+                AchieveId: color.achieveID,
+                AchieveGrade: color.achieveGrade) {
+                EyePrimary = color.ch0_eye.IsEmpty ? null : ParseColor(color.ch0_eye),
+                EyeTertiary = color.ch2_eye.IsEmpty ? null : ParseColor(color.ch2_eye),
+            };
+        }
+        return rows;
+    }
+
+    private static Color ParseColor(System.Drawing.Color color) {
         return new Color(color.B, color.G, color.R, color.A);
     }
 
