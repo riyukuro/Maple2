@@ -79,7 +79,7 @@ public class MigrationSaveRefusalTests {
         Assert.That(session.MigrationSave(), Is.False);
         Assert.Multiple(() => {
             Assert.That(session.MigrationSaved, Is.False, "the session's next save is made");
-            Assert.That(session.DropsPackets, Is.False);
+            Assert.That(session.DropsPackets, Is.True, "nothing more of the player is handled");
             Assert.That(Ended(session), Is.True);
         });
     }

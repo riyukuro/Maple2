@@ -2793,11 +2793,14 @@ public sealed partial class GameSession : Core.Network.Session {
                 // after the undo, as below (its LockedSave left the cut to here), so that Dispose finds it out of
                 // ChangeMap and tells the World the player is offline. Cut first, Dispose took it for a session that
                 // left for another server and the World was not told.
+                ending = true;
                 Cut();
                 return false;
         }
         Logger.Fatal("MigrationSave: not stored after a second try, the move is refused and the session is ended; the stored state is the last full save AccountId={AccountId} CharacterId={CharacterId}",
             AccountId, CharacterId);
+        // Nothing more of the player is handled from here on, not only once the close has begun.
+        ending = true;
         Cut();
         return false;
     }
