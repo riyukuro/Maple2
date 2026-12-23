@@ -79,6 +79,7 @@ public class InteractRewardTests {
     }
 
     private void End() {
+        session.InteractStartTick = session.Field!.FieldTick - 2000; // the row's cast is over
         new InteractObjectHandler().Handle(session, TestGameSession.Packet(writer => {
             writer.WriteByte(12);
             writer.WriteInt(1);

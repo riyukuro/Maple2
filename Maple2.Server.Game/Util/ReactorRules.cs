@@ -22,14 +22,16 @@ public static class ReactorRules {
     // state (0x3d), which casts that time (statereact.cpp:157-168, CReactor::GetReactorInfo) and sends StateReact when the
     // cast ends (statereact.cpp:302-314); with 0 the client sends at once. One state at a time, so a react's cast starts
     // after the last StateReact was sent. Server rule: a react that comes sooner than its cast after the last one, less
-    // ReactSlackMs for lag, is logged; casts of ReactSlackMs or less are not tested.
+    // ReactSlackMs for lag, is too early; casts of ReactSlackMs or less are not tested. lastSilence: how long the client
+    // was silent just before the last react, counted as cast (InteractRules.EndTiming).
     public const int ReactSlackMs = 500;
 
-    public static bool ReactTooSoon(long? lastReactTick, long now, int reactTimeMs) {
+    // The ms the react is too early by, 0 for none.
+    public static long ReactEarlyBy(long? lastReactTick, long now, int reactTimeMs, long lastSilence = 0) {
         if (reactTimeMs <= ReactSlackMs || lastReactTick is not { } last) {
-            return false;
+            return 0;
         }
-        return now - last < reactTimeMs - ReactSlackMs;
+        return Math.Max(0, reactTimeMs - ReactSlackMs - Math.Max(0, lastSilence) - (now - last));
     }
 
     public enum Step {

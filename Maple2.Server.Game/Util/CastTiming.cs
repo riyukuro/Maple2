@@ -40,6 +40,31 @@ public static class CastCheckSetting {
     }
 }
 
+// Whether the end of an interaction and a react on a reactor that come before their cast is over are refused.
+public enum InteractCheckMode {
+    LogOnly,
+    // The ends of objects that are not gathered are refused; those of gathered ones and the reacts are only logged:
+    // the recorded play the check was tried on holds neither.
+    Objects,
+    Enforce,
+}
+
+public static class InteractCheckSetting {
+    // Environment variable: "log" only logs what would be refused; "enforce" refuses gathers and reacts too; anything
+    // else, or unset, refuses the ends of objects that are not gathered.
+    public const string Option = "MS2_INTERACT_CHECKS";
+
+    public static readonly InteractCheckMode Mode = Parse(Environment.GetEnvironmentVariable(Option));
+
+    public static InteractCheckMode Parse(string? value) {
+        string? mode = value?.Trim();
+        if (string.Equals(mode, "log", StringComparison.OrdinalIgnoreCase)) {
+            return InteractCheckMode.LogOnly;
+        }
+        return string.Equals(mode, "enforce", StringComparison.OrdinalIgnoreCase) ? InteractCheckMode.Enforce : InteractCheckMode.Objects;
+    }
+}
+
 // A session's allowance for packets that arrive closer together than the client made them (a stall of the link
 // or of the client, after which the held-up packets come at once). The time a cast arrives too early by is drawn
 // from it, so one stall passes, and a client that keeps sending early is held to the arrival times once it is

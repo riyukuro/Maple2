@@ -91,27 +91,27 @@ public class MasteryHandler : FieldPacketHandler {
             return;
         }
 
-        // The claim is in the database before its box is given (as the premium club claim), so a crash between them
-        // cannot give the box twice. A failed save takes the mark back out and gives nothing.
+        // The claim and its box are stored in one transaction (as the premium club claim). Before, the claim had a store
+        // of its own, so a crash between the two lost the box. A failed save takes the mark back out and gives nothing.
         IDictionary<int, bool> claimed = session.Player.Value.Unlock.MasteryRewardsClaimed;
         bool marked = false;
-        if (!session.TrySavePurchase(db => {
+        StoredGift? gift = StoredGift.Store(session, [rewardItem], alsoSave: db => {
             marked = true;
             claimed[rewardBoxDetails] = true;
             return db.SaveMasteryRewardsClaimed(session.Player);
-        })) {
+        }, undo: () => {
             if (marked) {
                 claimed.Remove(rewardBoxDetails);
             }
+        });
+        if (gift == null) {
             Logger.Warning("Mastery: reward {RewardId} claim not stored, nothing given", rewardBoxDetails);
             session.Send(MasteryPacket.Error(MasteryError.s_mastery_error_unknown));
             return;
         }
 
         // The stored claim's box: to the inventory, or by mail when the inventory no longer takes it.
-        if (!session.Item.Inventory.Add(rewardItem, true, commit: true) && !session.Item.MailOrKeep(rewardItem)) {
-            Logger.Error("Mastery: claimed reward {RewardId} item {ItemId} x{Amount} neither added nor mailed", rewardBoxDetails, rewardItem.Id, rewardItem.Amount);
-        }
+        gift.Hand();
         session.Send(MasteryPacket.ClaimReward(rewardBoxDetails, new List<ItemComponent>() {
             new(entry.ItemId, (short) entry.ItemRarity, entry.ItemAmount, ItemTag.None),
         }));

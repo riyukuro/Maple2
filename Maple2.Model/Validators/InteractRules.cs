@@ -156,18 +156,29 @@ public static class InteractRules {
     // server sees is the cast less what the start was held up more than the end.
     public const int CastSlackMs = 500;
 
-    // Why an end came too soon, logged only: no start since the player came into the field, or less time since the
-    // last start than the cast less the slack. A cast within the slack is not tested.
+    // Why an end came too soon: no start since the player came into the field, or less time since the last start than
+    // the cast less the slack. A cast within the slack is not tested.
     public enum EarlyEnd { None, NoStart, Soon }
 
-    public static EarlyEnd EndTiming(long? startTick, long now, int castTime) {
+    // The ms an end is too early by go beside the reason (0 for none and for no start). startSilence: how long the client
+    // was silent just before the start. A start the link held up arrives right after such a silence, and no later than
+    // it lasted, so that time counts as cast, once (HeldUp). A client that keeps silent to use this gains nothing: it
+    // waited as long.
+    public static (EarlyEnd Early, long ByMs) EndTiming(long? startTick, long now, int castTime, long startSilence = 0) {
         if (castTime <= CastSlackMs) {
-            return EarlyEnd.None;
+            return (EarlyEnd.None, 0);
         }
         if (startTick is not { } start) {
-            return EarlyEnd.NoStart;
+            return (EarlyEnd.NoStart, 0);
         }
-        return now - start < castTime - CastSlackMs ? EarlyEnd.Soon : EarlyEnd.None;
+        long byMs = castTime - CastSlackMs - Math.Max(0, startSilence) - (now - start);
+        return byMs > 0 ? (EarlyEnd.Soon, byMs) : (EarlyEnd.None, 0);
+    }
+
+    // The part of a silence before a packet that can still be its wait: none of the time before castTick, the soonest
+    // the cast before it can have been over, so several casts cannot count the same silence.
+    public static long HeldUp(long silence, long arrival, long? castTick) {
+        return Math.Max(0, castTick is { } tick ? Math.Min(silence, arrival - tick) : silence);
     }
 
     // Server rule: an object's npc spawn list (interactobject spawn, which the client reads and never uses, so the

@@ -110,6 +110,24 @@ public class ItemExtractionHandlerTests {
         Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(new[] { Hex(ItemExtractionPacket.InsufficientAnvils()) }));
     }
 
+    // The anvil, the source's forge count and the result are stored together, at once.
+    [Test]
+    public void Extraction_IsStoredAtOnce() {
+        Start();
+
+        Extract();
+
+        Item result = session.Item.Inventory.Find(ResultId).Single();
+        using Maple2.Database.Storage.GameStorage.Request db = test.Storage.Context();
+        Assert.Multiple(() => {
+            Assert.That(source.GlamorForges, Is.Zero);
+            Assert.That(db.GetItem(source.Uid)!.GlamorForges, Is.Zero);
+            Assert.That(test.Row(anvil.Uid)!.OwnerId, Is.Zero);
+            Assert.That(test.Row(result.Uid)!.OwnerId, Is.EqualTo(test.CharacterId));
+            Assert.That(test.Errors, Is.Empty);
+        });
+    }
+
     // The result's row not stored: refused, no anvil spent, the source's forge count kept. Before, the anvils were
     // spent first and the handler threw.
     [Test]

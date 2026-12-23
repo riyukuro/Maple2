@@ -558,6 +558,7 @@ public sealed class TestGameSession {
             gate.SetValue(session.Config, new LogGate());
         }
         typeof(ConfigManager).GetField(nameof(ConfigManager.FallWatch))!.SetValue(session.Config, new FallHeightWatch());
+        typeof(ConfigManager).GetField(nameof(ConfigManager.InteractLag))!.SetValue(session.Config, new LagBudget());
         session.Quest = quest;
         var marriage = Uninitialized<MarriageManager>();
         typeof(MarriageManager).GetField("session", Any)!.SetValue(marriage, session);

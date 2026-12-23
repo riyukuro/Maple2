@@ -2,6 +2,7 @@
 using Maple2.Model.Game;
 using Maple2.Model.Game.Event;
 using Maple2.Model.Metadata;
+using Maple2.Model.Validators;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Model;
@@ -15,6 +16,8 @@ namespace Maple2.Server.Game.PacketHandlers;
 // CReactor::SendStateReact: the player finished the react cast on a reactor.
 public class StateReactHandler : FieldPacketHandler {
     public override RecvOp OpCode => RecvOp.StateReact;
+
+    internal InteractCheckMode Checks = InteractCheckSetting.Mode;
 
     private enum Command : byte {
         React = 2,
@@ -33,13 +36,18 @@ public class StateReactHandler : FieldPacketHandler {
         if (session.Field == null) {
             return;
         }
-        long now = session.Field.FieldTick;
-        long? lastReact = session.LastReactTick;
-        session.LastReactTick = now;
-        if (!session.Field.TryGetReactor(objectId, out FieldReactor? reactor)) {
+        (long now, long since) = packet.Times(session.Field.FieldTick);
+        // A refused react is not the last one: the time until the next is counted from the one before it.
+        if (session.Field.TryGetReactor(objectId, out FieldReactor? reactor) && RefuseTooSoon(session, reactor, now)) {
             return;
         }
-        LogTooSoon(session, reactor, lastReact, now);
+        // The soonest this react's cast can have been over: one cast after the last react's.
+        long? castTick = session.LastReactTick - session.LastReactSilence + (reactor?.Metadata.ReactTimeMs ?? 0);
+        session.LastReactTick = now;
+        session.LastReactSilence = InteractRules.HeldUp(now - since, now, castTick);
+        if (reactor == null) {
+            return;
+        }
         if (Vector3.Distance(session.Player.Position, reactor.Position) > reactor.Metadata.ReactDistance + DistanceSlack) {
             return;
         }
@@ -115,14 +123,18 @@ public class StateReactHandler : FieldPacketHandler {
     }
 
     // A react the client could not have sent yet: its cast bar runs the reactor's reactTimeMSec after the last react.
-    // Logged only until honest play shows none; the react is handled as before.
-    private void LogTooSoon(GameSession session, FieldReactor reactor, long? lastReact, long now) {
-        if (lastReact is not { } last || !ReactorRules.ReactTooSoon(last, now, reactor.Metadata.ReactTimeMs)) {
-            return;
+    // True when it is refused (InteractCheckSetting); the log line comes either way. A refused react gets no answer, as
+    // one on a reactor in another state: the client leaves its react state when it sends the packet.
+    private bool RefuseTooSoon(GameSession session, FieldReactor reactor, long now) {
+        long byMs = ReactorRules.ReactEarlyBy(session.LastReactTick, now, reactor.Metadata.ReactTimeMs, session.LastReactSilence);
+        if (byMs <= 0 || session.Config.InteractLag.TryDraw(byMs, now)) {
+            return false;
         }
+        bool refused = Checks == InteractCheckMode.Enforce;
         if (session.Config.ReactLog.Count(now) is > 0 and int unlogged) {
-            Logger.Information("StateReact before its cast (logged only): {Elapsed} ms since the last react, a {CastTime} ms cast, reactor {ReactorId} ({ObjectId}), {Unlogged} since the last line, character {CharacterId}",
-                now - last, reactor.Metadata.ReactTimeMs, reactor.Metadata.Id, reactor.ObjectId, unlogged, session.CharacterId);
+            Logger.Information("StateReact before its cast ({Outcome:l}): {Elapsed} ms since the last react, a {CastTime} ms cast, {Silence} ms silent before the last one, reactor {ReactorId} ({ObjectId}), {Unlogged} since the last line, character {CharacterId}",
+                refused ? "refused" : "logged only", now - session.LastReactTick, reactor.Metadata.ReactTimeMs, session.LastReactSilence, reactor.Metadata.Id, reactor.ObjectId, unlogged, session.CharacterId);
         }
+        return refused;
     }
 }

@@ -333,7 +333,8 @@ public sealed class QuestManager {
     /// <summary>
     /// Starts a new quest (or prexisting if repeatable).
     /// </summary>
-    public QuestError Start(int questId, bool bypassRequirements = false) {
+    /// <param name="take">The bag stacks the start uses up (the scroll that gives the quest), stored taken with the started quest.</param>
+    public QuestError Start(int questId, bool bypassRequirements = false, IReadOnlyList<(long Uid, int Amount)>? take = null) {
         // A quest already held is started again only when it is completed and its repeat allows it (CanStartAgain),
         // or when it is an event quest held from another run of its term (HeldFromAnotherTerm).
         TryGetQuest(questId, out Quest? held);
@@ -401,7 +402,7 @@ public sealed class QuestManager {
             Quest started = quest;
             Action? restore = null;
             bool grant = acceptItems.Count > 0;
-            acceptGift = StoredGift.Store(session, acceptItems, alsoSave: db => {
+            acceptGift = StoredGift.Store(session, acceptItems, take, alsoSave: db => {
                 (long lastStartTime, long lastEndTime, bool track, QuestState state, long startTime, long endTime,
                     SortedDictionary<int, Quest.Condition> conditions) = (started.LastStartTime, started.LastEndTime, started.Track,
                     started.State, started.StartTime, started.EndTime, started.Conditions);
@@ -443,15 +444,18 @@ public sealed class QuestManager {
 
             Quest made = quest;
             quest = null;
-            if (acceptItems.Count == 0) {
+            if (acceptItems.Count == 0 && take == null) {
                 // Without the account lock: a login may start many of these.
                 using GameStorage.Request db = session.GameStorage.Context();
                 quest = db.CreateQuest(ownerId, made);
             } else {
                 // The quest's row with the grant and the rows of its accept items, as above.
                 Quest? created = null;
-                acceptGift = StoredGift.Store(session, acceptItems, alsoSave: db => {
-                    db.StageQuestAcceptReward(ownerId, metadata.Id, completionCount, acceptTime);
+                bool grant = acceptItems.Count > 0;
+                acceptGift = StoredGift.Store(session, acceptItems, take, alsoSave: db => {
+                    if (grant) {
+                        db.StageQuestAcceptReward(ownerId, metadata.Id, completionCount, acceptTime);
+                    }
                     return (created = db.CreateQuest(ownerId, made)) != null;
                 });
                 quest = acceptGift == null ? null : created;

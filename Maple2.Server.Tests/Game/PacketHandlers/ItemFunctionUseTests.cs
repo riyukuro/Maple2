@@ -828,7 +828,9 @@ public class ItemFunctionUseTests {
         long before = session.Currency.Meret;
         test.TakeSentOps();
 
-        test.FailSave = TestGameSession.NewItem(90000020);
+        // The share is merets, which have no row: the envelope's own row with one taken is what fails.
+        test.FailSave = context => context.ChangeTracker.Entries<Maple2.Database.Model.Item>()
+            .Any(entry => entry.State == Microsoft.EntityFrameworkCore.EntityState.Modified && entry.Entity.ItemId == 20300964);
         Use(envelope);
         test.FailSave = null;
 

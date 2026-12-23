@@ -800,10 +800,15 @@ public abstract partial class Session : IDisposable {
             case SendOp.Insignia:
                 break;
             default:
-                Logger.Verbose("{Mode} ({Name} - {OpCode}): {Packet}", "SEND".ColorRed(), opcode, $"0x{op:X4}", packet.ToHexString(length, ' '));
+                Logger.Verbose("{Mode} ({Name} - {OpCode}): {Packet}", "SEND".ColorRed(), opcode, $"0x{op:X4}", SendText(packet, length));
                 break;
         }
     }
+
+    // What the packet log shows of a sent packet: its bytes, but only the length of the design upload address, which
+    // holds the account's upload token.
+    public static string SendText(byte[] packet, int length) =>
+        UgcPacket.IsEndpoint(packet.AsSpan(0, length)) ? $"{length} bytes (an upload address: not shown)" : packet.ToHexString(length, ' ');
 
     private void LogRecv(byte[] packet) {
         short op = (short) (packet[1] << 8 | packet[0]);

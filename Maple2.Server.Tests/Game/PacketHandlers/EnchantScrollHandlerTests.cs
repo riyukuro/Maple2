@@ -184,6 +184,25 @@ public class EnchantScrollHandlerTests {
         Assert.That(Sent(), Is.EqualTo(new[] { Convert.ToHexString(EnchantScrollPacket.Enchant(Held()).ToArray()) }));
     }
 
+    // The scroll and the grade are stored together, at once; a store that fails takes no scroll and keeps the grade.
+    [TestCase(false)]
+    [TestCase(true)]
+    public void Enchant_IsStoredWithItsScroll(bool fails) {
+        Start(Row());
+        test.FailSave = fails ? _ => true : null;
+
+        Send(2, scroll.Uid, gear.Uid);
+        test.FailSave = null;
+
+        using Maple2.Database.Storage.GameStorage.Request db = test.Storage.Context();
+        Assert.Multiple(() => {
+            Assert.That(Held().Enchant?.Enchants ?? 0, Is.EqualTo(fails ? 0 : 3));
+            Assert.That(db.GetItem(gear.Uid)!.Enchant?.Enchants ?? 0, Is.EqualTo(fails ? 0 : 3));
+            Assert.That(session.Item.Inventory.Get(scroll.Uid)!.Amount, Is.EqualTo(fails ? 3 : 2));
+            Assert.That(test.Row(scroll.Uid)!.Amount, Is.EqualTo(fails ? 3 : 2));
+        });
+    }
+
     // A raised grade drops the Peachy exp toward the next grade, as the client's level change does
     // (CItemEnchantInfo::IncreaseLevel clears the charge); a roll that keeps the grade keeps the exp.
     [TestCase(1, 3, 0)]

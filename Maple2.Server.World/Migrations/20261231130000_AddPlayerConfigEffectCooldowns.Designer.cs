@@ -2725,6 +2725,21 @@ namespace Maple2.Server.World.Migrations
                     b.ToTable("ugd-report", (string)null);
                 });
 
+            modelBuilder.Entity("Maple2.Database.Model.UploadToken", b =>
+                {
+                    b.Property<long>("AccountId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Token")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("varchar(32)");
+
+                    b.HasKey("AccountId");
+
+                    b.ToTable("upload-token", (string)null);
+                });
+
             modelBuilder.Entity("Maple2.Database.Model.WeddingHall", b =>
                 {
                     b.Property<long>("Id")
@@ -3302,6 +3317,15 @@ namespace Maple2.Server.World.Migrations
                     b.HasOne("Maple2.Database.Model.UgdPublished", null)
                         .WithMany()
                         .HasForeignKey("PublishedId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Maple2.Database.Model.UploadToken", b =>
+                {
+                    b.HasOne("Maple2.Database.Model.Account", null)
+                        .WithMany()
+                        .HasForeignKey("AccountId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });
