@@ -615,15 +615,15 @@ public class RequestCubeHandler : FieldPacketHandler {
 
     private void HandleSetHomeMessage(GameSession session, IByteReader packet) {
         string message = packet.ReadUnicodeString();
-        session.Housing.SetHomeMessage(message);
-    }
-
         // Checked with the name's mask. The client's dialog checks only the name (uihomeinfoeditdialog.cpp:191), so the
         // player gets the text that says why.
         if (BanWordStorage?.ContainsBannedWord(message, BanTextChecks.Text) == true) {
             session.Send(CubePacket.Error(UgcMapError.s_ugcmap_ban_word_included));
             return;
         }
+        session.Housing.SetHomeMessage(message);
+    }
+
     private void HandleClearCubes(GameSession session) {
         Plot? plot = session.Housing.GetOwnFieldPlot();
         if (plot == null) {
@@ -658,9 +658,24 @@ public class RequestCubeHandler : FieldPacketHandler {
             return;
         }
 
-        if (session.Housing.RequestLayout(layout, out (Dictionary<FurnishingCurrencyType, long> cubeCosts, int cubeCount) result)) {
+        SendLayoutBill(session, layout);
+    }
+
+    private static void SendLayoutBill(GameSession session, HomeLayout layout) {
+        if (session.Housing.ShowBill(layout, out (Dictionary<FurnishingCurrencyType, long> cubeCosts, int cubeCount) result)) {
             session.Send(CubePacket.BuyCubes(result.cubeCosts, result.cubeCount));
         }
+    }
+
+    // An apply that would now take more than the bill the player confirmed is refused before anything changes; a
+    // planner's apply takes nothing. The caller sends the new bill, which the client opens again with the new price
+    // (FUN_140ee8190 and FUN_140ee83f0, uiugccubebilldialog.cpp:229, :283).
+    private static bool BillHolds(GameSession session, Plot plot, HomeLayout layout) {
+        if (plot.IsPlanner || session.Housing.ConfirmBill(layout)) {
+            return true;
+        }
+        session.Send(CubePacket.Error(UgcMapError.s_ugcmap_not_for_sale)); // "You cannot purchase at this time."
+        return false;
     }
 
     private void HandleIncreaseArea(GameSession session) {
@@ -784,6 +799,12 @@ public class RequestCubeHandler : FieldPacketHandler {
             return;
         }
 
+        // The score is that of the plot's cubes, and a planner's cubes cost nothing.
+        if (plot.IsPlanner) {
+            session.Send(CubePacket.InteriorCheckInError(UgcMapError.s_err_cannot_use_in_design_home));
+            return;
+        }
+
         session.Housing.InteriorCheckIn(plot);
     }
 
@@ -799,12 +820,6 @@ public class RequestCubeHandler : FieldPacketHandler {
     }
 
     private void HandleEnablePermission(GameSession session, IByteReader packet) {
-        // The score is that of the plot's cubes, and a planner's cubes cost nothing.
-        if (plot.IsPlanner) {
-            session.Send(CubePacket.InteriorCheckInError(UgcMapError.s_err_cannot_use_in_design_home));
-            return;
-        }
-
         var permission = packet.Read<HomePermission>();
         bool enabled = packet.ReadBool();
         if (session.Field is null || !InOwnHome(session)) return;
@@ -988,6 +1003,11 @@ public class RequestCubeHandler : FieldPacketHandler {
             return;
         }
 
+        if (!BillHolds(session, plot, layout)) {
+            SendLayoutBill(session, layout);
+            return;
+        }
+
         session.Housing.StagedItemBlueprint = null;
         session.Housing.StagedBlueprintItemUid = 0;
         // The slot's look is applied with its cubes (isBlueprint is the look's switch).
@@ -1028,6 +1048,14 @@ public class RequestCubeHandler : FieldPacketHandler {
         if (layout is null) {
             Logger.Error("Failed to load layout for {AccountId}", session.AccountId);
             session.Send(CubePacket.Error(UgcMapError.s_ugcmap_db));
+            return;
+        }
+
+        // The blueprint stays staged, so the new bill can be confirmed.
+        if (!BillHolds(session, plot, layout)) {
+            if (session.Housing.ShowBill(layout, out (Dictionary<FurnishingCurrencyType, long> cubeCosts, int cubeCount) result)) {
+                session.Send(CubePacket.CalculateEstimate(result.cubeCosts, result.cubeCount, preview: false));
+            }
             return;
         }
 
@@ -1239,6 +1267,11 @@ public class RequestCubeHandler : FieldPacketHandler {
         HomeLayout? layout = home.Blueprints.FirstOrDefault(homeLayout => homeLayout.Id == slot);
         if (layout is null) {
             session.Send(CubePacket.Error(UgcMapError.s_ugcmap_db));
+            return;
+        }
+
+        // The client loads a slot only in the blueprint planner (SendRequestCubeMode65) and has no bill for it.
+        if (!BillHolds(session, plot, layout)) {
             return;
         }
 

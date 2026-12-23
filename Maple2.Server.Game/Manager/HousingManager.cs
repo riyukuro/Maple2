@@ -37,6 +37,8 @@ public class HousingManager {
     public ItemBlueprint? StagedItemBlueprint = null;
     // Uid of the blueprint item the staged blueprint came from; the client names it when it confirms the bill.
     public long StagedBlueprintItemUid;
+    // The last bill the player was shown to confirm, by the layout's uid.
+    private (long LayoutUid, Dictionary<FurnishingCurrencyType, long> Costs)? shownBill;
 
     public HousingManager(GameSession session, TableMetadataStorage tableMetadata) {
         this.session = session;
@@ -123,11 +125,11 @@ public class HousingManager {
         // the owner gets it again with the new type.
         session.Send(CubePacket.UpdateProfile(session.Player));
 
-        // A home set to private keeps no visitors: they leave the way a kicked visitor does. The owner can
-        // change the setting from any map, so the home is looked up when the owner is not standing in it.
         if (!HomeOpenRules.IsPrivate(passcode)) {
             return;
         }
+        // A home set to private keeps no visitors: they leave the way a kicked visitor does. The owner can
+        // change the setting from any map, so the home is looked up when the owner is not standing in it.
         HomeFieldManager? home = session.Field is HomeFieldManager here && here.OwnerId == session.AccountId
             ? here
             : session.FieldFactory.FindHome(session.AccountId);
@@ -2222,41 +2224,38 @@ public class HousingManager {
             : CubeEditRules.HomeBounds(position.X, position.Y, position.Z, Home.Area, Home.Height);
     }
 
+    // What a layout's cubes would cost now, chosen as the apply chooses them (LayoutItem, CheckPlace): each cube comes
+    // from the stack of its own design while that has pieces the cubes before it left, else it is bought, if it has no
+    // design and its shop row sells it. A cube that can be neither is not placed, so it is not on the bill.
     public bool RequestLayout(HomeLayout layout, out (Dictionary<FurnishingCurrencyType, long> cubeCosts, int cubeCount) result) {
-        Dictionary<int, int> groupedCubes = layout.Cubes.GroupBy(plotCube => plotCube.ItemId)
-            .ToDictionary(grouping => grouping.Key, grouping => grouping.Count()); // Dictionary<item id, count>
         int cubeCount = 0;
         Dictionary<FurnishingCurrencyType, long> cubeCosts = new() {
             { FurnishingCurrencyType.Meso, 0 },
             { FurnishingCurrencyType.Meret, 0 },
         };
+        var taken = new Dictionary<long, int>(); // pieces by stack uid
+        var shopEntries = new Dictionary<int, FurnishingShopTable.Entry?>();
 
-        foreach ((int id, int amount) in groupedCubes) {
-            tableMetadata.FurnishingShopTable.Entries.TryGetValue(id, out FurnishingShopTable.Entry? shopEntry);
-            session.ItemMetadata.TryGet(id, out ItemMetadata? saleItem);
-            shopEntry = SalePrice(shopEntry, saleItem);
-
-            Item? item = session.Item.Furnishing.GetItem(id);
-            if (item is null) {
-                if (shopEntry is null) {
-                    continue;
-                }
-                cubeCosts[shopEntry.FurnishingTokenType] += (long) shopEntry.Price * amount;
-                cubeCount += amount;
+        foreach (PlotCube cube in layout.Cubes) {
+            Item? item = session.Item.Furnishing.GetItem(cube.ItemId, cube.Template?.Url, taken);
+            if (item != null && item.Amount - taken.GetValueOrDefault(item.Uid) > 0) {
+                taken[item.Uid] = taken.GetValueOrDefault(item.Uid) + 1;
                 continue;
             }
-
-            if (item.Amount >= amount) {
+            if (!CubeEditRules.SameDesign(null, cube.Template)) {
                 continue;
             }
-
-            if (shopEntry is null) {
+            if (!shopEntries.TryGetValue(cube.ItemId, out FurnishingShopTable.Entry? shopEntry)) {
+                tableMetadata.FurnishingShopTable.Entries.TryGetValue(cube.ItemId, out shopEntry);
+                session.ItemMetadata.TryGet(cube.ItemId, out ItemMetadata? metadata);
+                shopEntry = metadata == null ? null : SalePrice(shopEntry, metadata);
+                shopEntries[cube.ItemId] = shopEntry;
+            }
+            if (shopEntry is not { Buyable: true }) {
                 continue;
             }
-
-            int missingCubes = amount - item.Amount;
-            cubeCosts[shopEntry.FurnishingTokenType] += (long) shopEntry.Price * missingCubes;
-            cubeCount += missingCubes;
+            cubeCosts[shopEntry.FurnishingTokenType] += Math.Max(shopEntry.Price, 0);
+            cubeCount++;
         }
 
         // Only the money types with a cost: the client's bill opens only for a bill with entries, and a bill of none
@@ -2264,6 +2263,24 @@ public class HousingManager {
         // uiugccubebilldialog.cpp:248, :297). A layout whose cubes are all in storage showed a bill of 0 meso.
         result = (cubeCosts.Where(entry => entry.Value > 0).ToDictionary(entry => entry.Key, entry => entry.Value), cubeCount);
         return true;
+    }
+
+    // The bill of a layout, sent to the player to confirm: the apply that follows takes no more than this.
+    public bool ShowBill(HomeLayout layout, out (Dictionary<FurnishingCurrencyType, long> cubeCosts, int cubeCount) result) {
+        if (!RequestLayout(layout, out result)) {
+            return false;
+        }
+        shownBill = (layout.Uid, result.cubeCosts);
+        return true;
+    }
+
+    // Whether applying the layout now costs no more than the bill shown for it. Storage and prices can change while the
+    // bill is open. With no bill shown for this layout only an apply that costs nothing passes. A bill is good for one apply.
+    public bool ConfirmBill(HomeLayout layout) {
+        Dictionary<FurnishingCurrencyType, long>? shown = shownBill is { } bill && bill.LayoutUid == layout.Uid ? bill.Costs : null;
+        shownBill = null;
+        return RequestLayout(layout, out (Dictionary<FurnishingCurrencyType, long> cubeCosts, int cubeCount) now)
+            && now.cubeCosts.All(cost => cost.Value <= (shown?.GetValueOrDefault(cost.Key) ?? 0));
     }
 
     // The function of a layout's cube on the plot, with a copy of the layout's portal and notice settings.

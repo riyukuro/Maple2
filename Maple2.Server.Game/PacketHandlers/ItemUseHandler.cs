@@ -349,7 +349,7 @@ public class ItemUseHandler : FieldPacketHandler {
             return;
         }
 
-        if (!session.Housing.RequestLayout(layout, out (Dictionary<FurnishingCurrencyType, long> cubeCosts, int cubeCount) result)) {
+        if (!session.Housing.ShowBill(layout, out (Dictionary<FurnishingCurrencyType, long> cubeCosts, int cubeCount) result)) {
             return;
         }
 
