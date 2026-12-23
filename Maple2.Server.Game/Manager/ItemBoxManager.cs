@@ -1,4 +1,5 @@
-﻿using Maple2.Model;
+﻿using Maple2.Database.Storage;
+using Maple2.Model;
 using Maple2.Model.Enum;
 using Maple2.Model.Error;
 using Maple2.Model.Game;
@@ -396,6 +397,51 @@ public class ItemBoxManager {
     // An OpenItemBox gives something: its individual box's rows, its global box's groups or its fixed item.
     public static bool OpenItemBoxGives(int individualRows, int globalGroups, bool fixedItem) =>
         individualRows > 0 || globalGroups > 0 || fixedItem;
+
+    // A box item that opens to nothing whatever its opener does: the drop box it names has no rows in the data and it has
+    // no fixed item (84 of the KR exchange scrolls make such a box, its rows being another region's). Its opening is
+    // refused, so it must not be sold for materials. An item that is no box, or a box of another function, is not judged.
+    public static bool GivesNothing(ItemMetadata box, ServerTableMetadataStorage tables, ItemMetadataStorage items) {
+        if (box.Function is not { } function || string.IsNullOrWhiteSpace(function.Parameters)) {
+            return false;
+        }
+
+        int globalBox = 0, individualBox, fixedItem = 0;
+        if (function.Type == ItemFunction.OpenItemBoxLimitedQuantity
+            || function.Type == ItemFunction.OpenItemBox && function.Parameters.TrimStart().StartsWith('<')) {
+            Dictionary<string, string> parameters = XmlParseUtil.GetParameters(function.Parameters);
+            int Value(string key) => parameters.TryGetValue(key, out string? text) && int.TryParse(text, out int value) ? value : 0;
+            individualBox = Value("individualDropBoxId");
+            globalBox = function.Type == ItemFunction.OpenItemBox ? Value("globalDropBoxId") : 0;
+        } else {
+            int[] args = ItemBoxRules.FunctionArgs(function.Parameters);
+            switch (function.Type) {
+                case ItemFunction.OpenItemBox:
+                    (globalBox, fixedItem, individualBox) = (ItemBoxRules.Arg(args, 0, 0), ItemBoxRules.Arg(args, 2, 0), ItemBoxRules.Arg(args, 3, 0));
+                    break;
+                case ItemFunction.SelectItemBox:
+                    individualBox = ItemBoxRules.Arg(args, 1, 0);
+                    break;
+                case ItemFunction.OpenItemBoxWithKey:
+                    // Its opening needs the drop box's rows, also with a fixed item.
+                    individualBox = ItemBoxRules.Arg(args, 5, 0);
+                    break;
+                default:
+                    return false;
+            }
+        }
+
+        int rows = tables.IndividualDropItemTable.Entries.TryGetValue(individualBox, out IDictionary<int, IndividualDropItemTable.Entry>? entries) ? entries.Count : 0;
+        int groups = 0;
+        if (globalBox > 0) {
+            // A global box the data lacks refuses the opening, whatever else the box names.
+            if (!tables.GlobalDropItemBoxTable.DropGroups.TryGetValue(globalBox, out Dictionary<int, IList<GlobalDropItemBoxTable.Group>>? dropGroups)) {
+                return true;
+            }
+            groups = dropGroups.Count;
+        }
+        return !OpenItemBoxGives(rows, groups, fixedItem > 0 && items.TryGet(fixedItem, out ItemMetadata? metadata) && PlayedClientItems.CanCreate(metadata));
+    }
 
     private ItemBoxError OpenItemBox(Item item, int globalDropBoxId, int unknownId, int itemId, int individualDropBoxId, int itemRequiredAmount, int count = 1,
             int effectId = 0, short effectLevel = 1) {

@@ -81,6 +81,15 @@ public class ItemExchangeScroll : FieldPacketHandler {
                 return;
             }
 
+            // A reward box that opens to nothing would take the materials for no item. The client has no text for
+            // it; the one of a scroll that is not valid fits best.
+            if (session.ItemMetadata.TryGet(scrollMetadata.RewardItem.ItemId, out ItemMetadata? rewardMetadata)
+                && ItemBoxManager.GivesNothing(rewardMetadata, session.ServerTableMetadata, session.ItemMetadata)) {
+                Logger.Warning("Refused exchange scroll {ScrollId}: its reward {ItemId} is a box without drops", scrollId, scrollMetadata.RewardItem.ItemId);
+                session.Send(ItemExchangeScrollPacket.Error(ItemExchangeScrollError.s_itemslot_exchange_scroll_invalid));
+                return;
+            }
+
             // The client bounds the count only by what the player holds; one past an int total of any amount is more.
             if (!ItemExchangeScrollRules.AmountsFit(scrollMetadata.RequiredItems.Select(item => item.Amount)
                     .Append(scrollMetadata.RecipeScroll.Amount).Append(scrollMetadata.RewardItem.Amount), quantity)) {
