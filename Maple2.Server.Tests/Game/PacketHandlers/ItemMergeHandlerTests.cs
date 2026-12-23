@@ -413,8 +413,7 @@ public class ItemMergeHandlerTests {
         test.TakeSent();
     }
 
-    private static object? Pending(GameSession session) => typeof(ItemMergeManager)
-        .GetField("pending", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(session.ItemMerge);
+    private static PendingItemResult? Pending(GameSession session) => session.PendingItem.Get(PendingItemKind.Merge);
 
     private void Choose(GameSession session, bool keepNew) => handler.Handle(session, TestGameSession.Packet(writer => {
         writer.WriteByte(4);
@@ -422,7 +421,7 @@ public class ItemMergeHandlerTests {
     }));
 
     // The dialog's load request (mode 0): no pending choice; a pending one with its roll; a pending one whose item
-    // left the bag is answered missing once and then dropped.
+    // left the bag is answered missing, and waits for the item to come back.
     [Test]
     public void Info_AnswersThePendingChoice() {
         GameSession session = Login();
@@ -430,17 +429,18 @@ public class ItemMergeHandlerTests {
         Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(new[] { Hex(ItemMergePacket.NoPendingChoice()) }));
 
         EmpowerTwice(session);
-        object pending = Pending(session)!;
-        var roll = (MergeRoll) pending.GetType().GetProperty("Roll")!.GetValue(pending)!;
+        MergeRoll roll = Pending(session)!.Roll;
         Send(session, 0);
         Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(new[] { Hex(ItemMergePacket.PendingChoice(gear.Id, gear.Uid, roll)) }));
 
-        Assert.That(session.Item.Inventory.Remove(gear.Uid, out _), Is.True);
+        Assert.That(session.Item.Inventory.Remove(gear.Uid, out Item? left), Is.True);
         test.TakeSent();
         Send(session, 0);
+        Assert.That(session.Item.Inventory.Add(left!, commit: true), Is.True);
+        Assert.That(Convert.ToHexString(test.TakeSent().First()), Is.EqualTo(Hex(ItemMergePacket.PendingItemMissing(gear.Id))));
         Send(session, 0);
         Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(new[] {
-            Hex(ItemMergePacket.PendingItemMissing(gear.Id)), Hex(ItemMergePacket.NoPendingChoice()),
+            Hex(ItemMergePacket.PendingChoice(gear.Id, gear.Uid, roll)),
         }));
     }
 
@@ -498,10 +498,8 @@ public class ItemMergeHandlerTests {
         });
     }
 
-    // A disconnect right after a merge: the merge is in memory only (nothing of it is written by the handler), and the
-    // close's save (the one the next login waits for) stores it whole with the session: the price, the crystal and
-    // the materials taken, and the merged item. Its rows are written in one transaction or not at all, as every
-    // session save (SessionSaveTransactionTests), so a save that fails leaves the merge undone, nothing taken.
+    // A merge is stored at once and whole: the price, the crystal and the materials taken, and the merged item. A
+    // session save after it writes the same.
     private void Saving(GameSession session) {
         test.SavingConfig(session);
         session.Survival = new SurvivalManager(session);
@@ -520,7 +518,7 @@ public class ItemMergeHandlerTests {
     }
 
     [Test]
-    public void Empower_TheSaveAfterItStoresTheMergeWhole() {
+    public void Empower_IsStoredWholeAtOnce() {
         GameSession session = Login();
         Saving(session);
         Assume.That(session.SessionSave(), Is.True, "the save before the merge");
@@ -530,6 +528,7 @@ public class ItemMergeHandlerTests {
 
         Send(session, 3, gear.Uid, crystal.Uid);
 
+        Assert.That(Stored(session), Is.EqualTo((900L, 1, 7, true)));
         Assert.That(session.SessionSave(), Is.True);
         Assert.That(Stored(session), Is.EqualTo((900L, 1, 7, true)));
     }

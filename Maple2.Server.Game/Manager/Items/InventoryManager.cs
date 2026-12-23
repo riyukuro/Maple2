@@ -694,8 +694,10 @@ public class InventoryManager {
     }
 
     // The stacks Consume(ingredients) takes and how many of each, or null when the bag does not hold them all.
-    // Entries naming the same tag add up (each stack is counted once, not once per entry).
-    public IReadOnlyList<(long Uid, int Amount)>? PlanConsume(ICollection<IngredientInfo> ingredients) {
+    // Entries naming the same tag add up (each stack is counted once, not once per entry). beside: what the same use
+    // takes besides (a crystal, a lock item), which does not count for the ingredients.
+    public IReadOnlyList<(long Uid, int Amount)>? PlanConsume(ICollection<IngredientInfo> ingredients,
+            IReadOnlyList<(long Uid, int Amount)>? beside = null) {
         lock (session.Item) {
             Dictionary<ItemTag, int> needed = new();
             foreach (IngredientInfo info in ingredients) {
@@ -709,7 +711,10 @@ public class InventoryManager {
             foreach ((ItemTag tag, int amount) in needed) {
                 int remaining = amount;
                 foreach (Item ingredient in Filter(item => item.Metadata.Property.Tag == tag && item.IsSpendable())) {
-                    int consume = Math.Min(remaining, ingredient.Amount);
+                    int consume = Math.Min(remaining, ingredient.Amount - (beside?.Where(part => part.Uid == ingredient.Uid).Sum(part => part.Amount) ?? 0));
+                    if (consume <= 0) {
+                        continue;
+                    }
                     plan.Add((ingredient.Uid, consume));
                     remaining -= consume;
                     if (remaining <= 0) {

@@ -203,6 +203,7 @@ public sealed partial class GameSession : Core.Network.Session {
     public BuffManager Buffs { get; set; } = null!;
     public ItemEnchantManager ItemEnchant { get; set; } = null!;
     public ItemMergeManager ItemMerge { get; set; } = null!;
+    public PendingItemManager PendingItem { get; set; } = null!;
     public ItemBoxManager ItemBox { get; set; } = null!;
     public BeautyManager Beauty { get; set; } = null!;
     public GameEventManager GameEvent { get; set; } = null!;
@@ -442,6 +443,7 @@ public sealed partial class GameSession : Core.Network.Session {
         Mail = new MailManager(this);
         ItemEnchant = new ItemEnchantManager(this);
         ItemMerge = new ItemMergeManager(this);
+        PendingItem = new PendingItemManager(db, this);
         ItemBox = new ItemBoxManager(this);
         Beauty = new BeautyManager(this);
         GameEvent = new GameEventManager(this);
