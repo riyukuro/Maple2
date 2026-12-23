@@ -124,6 +124,12 @@ public class EnchantScrollHandler : FieldPacketHandler {
                 }
             }
 
+            // The scroll says so before it is used (s_enchantscroll_desc_disable_break): the item can no longer be
+            // dismantled. The flag is part of the transfer, which the answer's item carries.
+            if (metadata.DisableBreak && item.Transfer != null) {
+                item.Transfer.DisableBreak = true;
+            }
+
             session.Send(EnchantScrollPacket.Enchant(item));
         }
     }
