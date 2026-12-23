@@ -122,10 +122,12 @@ builder.Host.ConfigureContainer<ContainerBuilder>(autofac => {
 
 WebApplication app = builder.Build();
 
-// Before anything of the World exists: its start changes rows (every character offline, the resets).
+// Both before anything of the World exists: its start changes rows (every character offline, the resets).
 var gameDb = app.Services.GetAutofacRoot().ResolveNamed<DbContextOptions>(GameDbModule.NAME);
 MigrationCheck migrations;
+WorldLock worldLock;
 using (var context = new Ms2Context(gameDb)) {
+    worldLock = new WorldLock(context.Database.GetConnectionString()!, Log.ForContext<WorldLock>());
     migrations = MigrationCheck.Of(context);
     if (migrations.Newer is { } newer) {
         Log.Error("{Newer}", newer);
@@ -136,6 +138,14 @@ using (var context = new Ms2Context(gameDb)) {
         Environment.Exit(1);
     }
 }
+if (!worldLock.Take()) {
+    Log.CloseAndFlush();
+    Environment.Exit(1);
+}
+worldLock.Watch(() => {
+    Environment.ExitCode = 1;
+    app.Lifetime.StopApplication();
+});
 
 app.Services.GetService<WorldServer>();
 app.UseRouting();
@@ -171,3 +181,6 @@ using (GameStorage.Request db = gameStorage.Context()) {
 }
 
 await app.RunAsync();
+// Last: the next World may start once nothing of this one writes any more. A process that ends any other way frees the
+// lock with its connection.
+worldLock.Dispose();
