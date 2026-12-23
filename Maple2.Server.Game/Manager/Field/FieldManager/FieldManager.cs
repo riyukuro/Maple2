@@ -321,6 +321,11 @@ public partial class FieldManager : IField {
         // The streak notices are the shadow world's (s_shadowworld_*): only on a field of that continent.
         if (Metadata.Property.Continent == Continent.ShadowWorld) {
             victim.PkStreak = 0;
+            // A dead player's dot can still kill (SkillUtils.HoldsFor): its streak ended with its death and starts with
+            // the kills after its revive.
+            if (killer.IsDead) {
+                return true;
+            }
             killer.PkStreak++;
             if (PkStreakNotice(killer.PkStreak, killer.Session.ServerTableMetadata.ConstantsTable) is { } notice) {
                 Broadcast(PlayerKillNoticePacket.Notice(new InterfaceText(notice, killerName)));
