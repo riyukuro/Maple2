@@ -108,17 +108,16 @@ public class DefaultMapleopolyBoardTests {
         (15, 40100050, 2000), (20, 20001752, 10), (25, 20303226, 1), (30, 20303212, 5), (35, 20303226, 1),
         (40, 40100050, 3000), (45, 40100051, 200), (50, 20303227, 2)];
 
-    // Real data-pack ingest: the table has a running board, and on KR it is 270005 with the retail packet's rewards.
-    // Skips when MS2_DATA_FOLDER is not set.
-    [Test]
-    public void Ingest_RunsABoard() {
+    // The game event table of a real data pack; `items` are in the client's item data at rank 1.
+    private static GameEventTable IngestTable(out string locale, params int[] items) {
+        locale = string.Empty;
         string? root = Environment.GetEnvironmentVariable("MS2_DATA_FOLDER");
         if (string.IsNullOrEmpty(root)
             || !System.IO.File.Exists(Path.Combine(root, "Server.m2d"))
             || !System.IO.File.Exists(Path.Combine(root, "Xml.m2d"))) {
             Assert.Ignore("MS2_DATA_FOLDER is not set to a data pack with Server.m2d and Xml.m2d");
         }
-        Assert.That(Maple2.Tools.Locale.TryRead(out string locale, out string localeError), Is.True, localeError);
+        Assert.That(Maple2.Tools.Locale.TryRead(out locale, out string localeError), Is.True, localeError);
         Assert.That(FeatureLevels.TryReadEnv(Environment.GetEnvironmentVariable(FeatureLevels.EnvOption), out string env), Is.True);
         string? played = ClientPriceConstants.PackOption(Environment.GetEnvironmentVariable("MS2_PLAYED_CLIENT_XML"));
         using var serverReader = new M2dReader(Path.Combine(root!, "Server.m2d"));
@@ -127,8 +126,28 @@ public class DefaultMapleopolyBoardTests {
         Filter.Load(clientReader, locale, env);
         FeatureLevels.Apply();
 
+        // The item ingest runs before this one and holds the client's items.
+        List<int> added = items.Where(item => ItemMapper.ItemMetadataById.TryAdd(item, ClientItem(item))).ToList();
         var mapper = new ServerTableMapper(serverReader, clientReader, playedReader);
-        var table = (GameEventTable) typeof(ServerTableMapper).GetMethod("ParseGameEventTable", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(mapper, null)!;
+        try {
+            return (GameEventTable) typeof(ServerTableMapper).GetMethod("ParseGameEventTable", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(mapper, null)!;
+        } finally {
+            foreach (int item in added) {
+                ItemMapper.ItemMetadataById.Remove(item);
+            }
+        }
+    }
+
+    private static ItemMetadata ClientItem(int id) {
+        ItemMetadata item = TestGameSession.Metadata(id);
+        return item with { Property = item.Property with { Rank = 1 } };
+    }
+
+    // Real data-pack ingest: the table has a running board, and on KR it is 270005 with the retail packet's rewards.
+    // Skips when MS2_DATA_FOLDER is not set.
+    [Test]
+    public void Ingest_RunsABoard() {
+        GameEventTable table = IngestTable(out string locale);
         GameEventMetadata board = table.Entries.Values.Single(gameEvent => gameEvent.Type == GameEventType.BlueMarble);
         var data = (BlueMarble) board.Data;
         Assert.Multiple(() => {
@@ -145,6 +164,110 @@ public class DefaultMapleopolyBoardTests {
                 Assert.That(board.Id, Is.EqualTo(270005));
                 Assert.That(data.Rounds.Select(round => (round.RoundCount, round.Item.ItemId, round.Item.Amount)), Is.EqualTo(Retail));
             }
+        });
+    }
+
+    private const int Ticket = 30001179;
+    private const int LoginMail = 120153;
+    private const int PlayTime = 160101;
+
+    private static DailyLoginReward TwoADay(int ticket = Ticket) => new(200926008, [new RewardItem(ticket, 1, 2)]);
+
+    private static DTReward OneOneTwo(int ticket = Ticket) => new([
+        new DTReward.Entry(0, 1200, 200926009, new RewardItem(ticket, 1, 1)),
+        new DTReward.Entry(0, 1200, 200926010, new RewardItem(ticket, 1, 1)),
+        new DTReward.Entry(0, 1200, 200926011, new RewardItem(ticket, 1, 2)),
+    ]);
+
+    // The rows that ran beside WithRounds and gave its ticket, a later login mail with the ticket, and one of the
+    // board's days with another item.
+    private static readonly GameEventMetadata Login = Row(LoginMail, TwoADay(), WithRounds.StartTime.AddHours(1), WithRounds.EndTime.AddHours(1), GameEventType.DailyLoginReward);
+    private static readonly GameEventMetadata Play = Row(PlayTime, OneOneTwo(), WithRounds.StartTime.AddHours(1), WithRounds.EndTime.AddHours(1), GameEventType.DTReward);
+    private static readonly GameEventMetadata LaterLogin = Row(120143, TwoADay(), WithRounds.EndTime.AddDays(60), WithRounds.EndTime.AddDays(90), GameEventType.DailyLoginReward);
+    private static readonly GameEventMetadata OtherItem = Row(120100, TwoADay(20000001), WithRounds.StartTime, WithRounds.EndTime, GameEventType.DailyLoginReward);
+    private static readonly GameEventMetadata[] AllEnded = [Plain, WithRounds, Login, Play, LaterLogin, OtherItem];
+
+    private static List<GameEventMetadata> Companions(IEnumerable<GameEventMetadata> running, Func<int, int>? clientRank = null) {
+        GameEventMetadata board = DefaultMapleopolyBoard.Rows(AllEnded, Now, new HashSet<int>()).Single();
+        Dictionary<int, GameEventMetadata> table = running.Append(board).ToDictionary(row => row.Id);
+        return DefaultMapleopolyBoard.Companions(board, AllEnded, table, clientRank ?? (_ => 1));
+    }
+
+    // The default board's ticket: the login mail and the play-time row of the board's own days run as long as it does,
+    // with their own amounts and mails.
+    [Test]
+    public void Companions_RunAsLongAsTheBoard() {
+        GameEventMetadata board = DefaultMapleopolyBoard.Rows(AllEnded, Now, new HashSet<int>()).Single();
+        List<GameEventMetadata> rows = Companions([]);
+        Assert.Multiple(() => {
+            Assert.That(rows.Select(row => row.Id), Is.EquivalentTo(new[] { LoginMail, PlayTime }));
+            Assert.That(rows.Select(row => (row.StartTime, row.EndTime)), Has.All.EqualTo((board.StartTime, board.EndTime)));
+            Assert.That(rows.Single(row => row.Id == LoginMail).Data, Is.EqualTo(Login.Data));
+            Assert.That(rows.Single(row => row.Id == PlayTime).Data, Is.EqualTo(Play.Data));
+        });
+    }
+
+    // A row of the data that gives the ticket now is not doubled; one of the other type still runs.
+    [Test]
+    public void Companions_ARunningRowIsNotDoubled() {
+        GameEventMetadata live = Row(120200, TwoADay(), Now.AddDays(-2), Now.AddDays(10), GameEventType.DailyLoginReward);
+        GameEventMetadata replayed = Login with { StartTime = Now.AddDays(-2), EndTime = Now.AddDays(10) };
+        GameEventMetadata otherItem = live with { Data = TwoADay(20000001) };
+        Assert.Multiple(() => {
+            Assert.That(Companions([live]).Select(row => row.Id), Is.EqualTo(new[] { PlayTime }));
+            Assert.That(Companions([replayed]).Select(row => row.Id), Is.EqualTo(new[] { PlayTime }));
+            Assert.That(Companions([otherItem]).Select(row => row.Id), Is.EquivalentTo(new[] { LoginMail, PlayTime }));
+        });
+    }
+
+    // A row still to come that gives the ticket: the companion of its type ends where it starts.
+    [Test]
+    public void Companions_EndWhereAComingRowStarts() {
+        GameEventMetadata coming = Row(120200, TwoADay(), Now.AddDays(5), Now.AddDays(10), GameEventType.DailyLoginReward);
+        List<GameEventMetadata> rows = Companions([coming]);
+        Assert.That(rows.Single(row => row.Id == LoginMail).EndTime, Is.EqualTo(coming.StartTime));
+        Assert.That(rows.Single(row => row.Id == PlayTime).EndTime, Is.GreaterThan(Now.AddYears(10)));
+    }
+
+    // A ticket the client's item data lacks is not mailed.
+    [Test]
+    public void Companions_ItemTheClientLacks_None() {
+        Assert.That(Companions([], item => item == Ticket ? 0 : 1), Is.Empty);
+    }
+
+    // The rows kept for a GM start: by ended board, at their own dates, without the boards that had none.
+    [Test]
+    public void ByBoard_KeepsTheRowsOfEachBoard() {
+        Dictionary<int, GameEventMetadata[]> byBoard = DefaultMapleopolyBoard.ByBoard([Plain, WithRounds], AllEnded, new Dictionary<int, GameEventMetadata>(), _ => 1);
+        Assert.That(byBoard.Keys, Is.EqualTo(new[] { WithRounds.Id }));
+        Assert.That(byBoard[WithRounds.Id], Is.EquivalentTo(new[] { Login, Play }));
+    }
+
+    // Both locales' data name the same two rows beside 270005: 2 tickets a day by the login mail, and 1, 1 and 2 for
+    // each further 20 minutes of play. Skips when MS2_DATA_FOLDER is not set.
+    [Test]
+    public void Ingest_TheBoardsTicketComesWithIt() {
+        GameEventTable table = IngestTable(out string locale, items: [Ticket]);
+        if (locale is not ("KR" or "NA")) {
+            Assert.Ignore($"{locale} runs another board");
+        }
+        GameEventMetadata board = table.Entries.Values.Single(gameEvent => gameEvent.Type == GameEventType.BlueMarble);
+        List<GameEventMetadata> givers = table.Entries.Values
+            .Where(row => MapleopolyStartRules.GivenItems(row.Data).Contains(((BlueMarble) board.Data).RequiredItem.ItemId)).ToList();
+        Assert.That(givers.Select(row => row.Id), Is.EquivalentTo(new[] { LoginMail, PlayTime }));
+        var login = (DailyLoginReward) table.Entries[LoginMail].Data;
+        var play = (DTReward) table.Entries[PlayTime].Data;
+        Assert.Multiple(() => {
+            Assert.That(((BlueMarble) board.Data).RequiredItem.ItemId, Is.EqualTo(Ticket));
+            Assert.That(givers.Select(row => (row.StartTime, row.EndTime)), Has.All.EqualTo((board.StartTime, board.EndTime)));
+            Assert.That((login.MailId, login.MinLevel), Is.EqualTo((200926008, 0)));
+            Assert.That(login.Items, Is.EqualTo(new[] { new RewardItem(Ticket, 1, 2) }));
+            Assert.That(play.Entries.Select(entry => (entry.StartDuration, entry.EndDuration, entry.MailContentId, entry.Item)), Is.EqualTo(new[] {
+                (0, 1200, 200926009, new RewardItem(Ticket, 1, 1)),
+                (0, 1200, 200926010, new RewardItem(Ticket, 1, 1)),
+                (0, 1200, 200926011, new RewardItem(Ticket, 1, 2)),
+            }));
+            Assert.That(table.BoardCompanions?.ContainsKey(board.Id) ?? false, Is.False);
         });
     }
 }

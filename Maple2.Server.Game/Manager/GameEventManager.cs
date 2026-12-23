@@ -24,6 +24,9 @@ public sealed class GameEventManager {
     // The packet handlers run on the field thread, but a partner's values are written from the other player's
     // handler (a game of two) and Save runs on logout; every access of eventValues takes this lock.
     private readonly object valuesLock = new();
+    // The events whose stored values were read (under valuesLock): the ones that ran at the login, and each later one
+    // on its first Get (ReadStored).
+    private readonly HashSet<int> storedRead = [];
     private long nextUpdateTick;
     // Set when the level, exp or job may have changed (and at login), so the next second step looks at the user
     // condition rows again.
@@ -67,6 +70,7 @@ public sealed class GameEventManager {
     private void GetUserValues() {
         IList<GameEvent> events = session.Events.ToList();
         long now = DateTime.Now.ToEpochSeconds();
+        storedRead.UnionWith(events.Select(gameEvent => gameEvent.Id));
 
         using GameStorage.Request db = session.GameStorage.Context();
         foreach (GameEventUserValue userValue in db.GetEventUserValues(session.CharacterId)) {
@@ -93,15 +97,50 @@ public sealed class GameEventManager {
                 db.RemoveAccountEventValue(userValue, session.AccountId);
             }
         }
+    }
 
-        void Add(GameEventUserValue loaded) {
-            if (!eventValues.TryGetValue(loaded.EventId, out Dictionary<GameEventUserValueType, GameEventUserValue>? valueDict)) {
-                eventValues.Add(loaded.EventId, new Dictionary<GameEventUserValueType, GameEventUserValue> {
-                    { loaded.Type, loaded },
-                });
-            } else {
-                valueDict.TryAdd(loaded.Type, loaded);
+    // False when a value of the event and type is held already; that one stays.
+    private bool Add(GameEventUserValue loaded) {
+        if (!eventValues.TryGetValue(loaded.EventId, out Dictionary<GameEventUserValueType, GameEventUserValue>? valueDict)) {
+            eventValues.Add(loaded.EventId, valueDict = new Dictionary<GameEventUserValueType, GameEventUserValue>());
+        }
+        return valueDict.TryAdd(loaded.Type, loaded);
+    }
+
+    // The stored values of an event that came on after the login (a GM start, a World start, a day or hour edge) are
+    // read before its first value is made: the account or character may hold a claim of it from another channel or an
+    // earlier login, and without it a day's mail would come a second time. The client gets the values read. A value
+    // past its own stored end is not read, also when the event's end is later: the World drops an old run's values as
+    // the event starts, and a read just before that would bring them back.
+    private void ReadStored(int eventId, long now) {
+        lock (valuesLock) {
+            if (storedRead.Contains(eventId)) {
+                return;
             }
+        }
+        if (session.FindEvent(eventId) == null) {
+            return;
+        }
+
+        IList<GameEvent> events = session.Events.ToList();
+        List<GameEventUserValue> stored;
+        using (GameStorage.Request db = session.GameStorage.Context()) {
+            stored = db.GetEventUserValues(session.CharacterId).Where(value => !AccountValue(value.Type))
+                .Concat(db.GetAccountEventValues(session.AccountId))
+                .Where(value => value.EventId == eventId && value.ExpirationTime >= now)
+                .ToList();
+        }
+        var added = new List<GameEventUserValue>();
+        lock (valuesLock) {
+            storedRead.Add(eventId);
+            foreach (GameEventUserValue value in stored) {
+                if (LoadValue(value, events, now) is { } loaded && Add(loaded)) {
+                    added.Add(loaded);
+                }
+            }
+        }
+        foreach (GameEventUserValue value in added) {
+            session.Send(GameEventUserValuePacket.Update(value));
         }
     }
 
@@ -924,6 +963,7 @@ public sealed class GameEventManager {
     // As above, with the value tested against `now` (epoch seconds): the time the expiration was taken from, so a
     // step across midnight does not find its own day's value run out and start it again.
     public GameEventUserValue Get(GameEventUserValueType type, int eventId, long expirationTime, long now) {
+        ReadStored(eventId, now);
         lock (valuesLock) {
             return GetLocked(type, eventId, expirationTime, now);
         }

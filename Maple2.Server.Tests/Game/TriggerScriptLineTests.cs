@@ -193,13 +193,43 @@ public class TriggerScriptLineTests : TriggerTestBase {
         Assert.That(SentHex(), Is.EqualTo(new[] { Hex(FieldPropertyPacket.Add(new FieldPropertyWeather { WeatherType = (WeatherType) 3 })) }));
     }
 
-    // user_tag_symbol: the two team symbols are sent as the field property.
+    // The properties the field keeps, which a player gets on entry (FieldPropertyPacket.Load).
+    private string KeptHex() => Hex(FieldPropertyPacket.Load(
+        ((ConcurrentDictionary<FieldProperty, IFieldProperty>) typeof(FieldManager).GetField("fieldProperties", Any)!.GetValue(Field)!).Values));
+
+    private static FieldPropertyUserTagSymbol Marks(string symbol1, string symbol2) => new() { Symbol1 = symbol1, Symbol2 = symbol2 };
+
+    // user_tag_symbol: the two team symbols are sent as the field property and kept for a player who arrives later; a
+    // second line replaces them.
     [Test]
-    public void UserTagSymbol_TheProperty() {
+    public void UserTagSymbol_ThePropertyIsKept() {
         Start();
+        FieldProperties();
 
         Action("""<action name="user_tag_symbol" symbol1="blue" symbol2="red" />""");
-        Assert.That(SentHex(), Is.EqualTo(new[] { Hex(FieldPropertyPacket.Add(new FieldPropertyUserTagSymbol { Symbol1 = "blue", Symbol2 = "red" })) }));
+        Assert.That(SentHex(), Is.EqualTo(new[] { Hex(FieldPropertyPacket.Add(Marks("blue", "red"))) }));
+        Assert.That(KeptHex(), Is.EqualTo(Hex(FieldPropertyPacket.Load([Marks("blue", "red")]))));
+
+        Action("""<action name="user_tag_symbol" symbol1="red" symbol2="blue" />""");
+        Assert.That(KeptHex(), Is.EqualTo(Hex(FieldPropertyPacket.Load([Marks("red", "blue")]))));
+    }
+
+    // guild_vs_game_end_game (66200001_gd LeaveAll, where every end of the match leads): the marks go for the players here and for later
+    // arrivals, once; the field's other properties stay.
+    [Test]
+    public void GuildVsGameEndGame_TheMarksGo() {
+        Start();
+        FieldProperties();
+        Action("""<action name="weather" weather_type="Rain" />""");
+        Action("""<action name="user_tag_symbol" symbol1="guild_game_blue" symbol2="guild_game_red" />""");
+        test.TakeSent();
+
+        Action("""<action name="guild_vs_game_end_game" />""");
+        Assert.That(SentHex(), Is.EqualTo(new[] { Hex(FieldPropertyPacket.Remove(FieldProperty.UserTagSymbol)) }));
+        Assert.That(KeptHex(), Is.EqualTo(Hex(FieldPropertyPacket.Load([new FieldPropertyWeather { WeatherType = (WeatherType) 3 }]))));
+
+        Action("""<action name="guild_vs_game_end_game" />""");
+        Assert.That(SentHex(), Is.Empty);
     }
 
     // notice: the script's text as a mint notice.

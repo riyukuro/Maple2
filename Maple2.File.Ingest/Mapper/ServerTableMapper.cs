@@ -1572,11 +1572,18 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
             results.Add(board.Id, board);
             defaultBoardId = board.Id;
             Console.WriteLine($"Mapleopoly: no board row runs; board {board.Id} runs from {board.StartTime:yyyy-MM-dd HH:mm}");
+            // The rows that give its ticket run with it.
+            foreach (GameEventMetadata companion in DefaultMapleopolyBoard.Companions(board, ended, results, ClientRank)) {
+                results.Add(companion.Id, companion);
+                Console.WriteLine($"Mapleopoly: {companion.Type} {companion.Id} runs with board {board.Id}, to {companion.EndTime:yyyy-MM-dd HH:mm}");
+            }
         }
-        // The ended Mapleopoly boards stay apart for the GM start.
+        // The ended Mapleopoly boards stay apart for the GM start, with the rows that gave their tickets.
+        Dictionary<int, GameEventMetadata> endedBoards = MapleopolyStartRules.Kept(ended, results.ContainsKey);
         return new GameEventTable(results) {
-            EndedBoards = MapleopolyStartRules.Kept(ended, results.ContainsKey),
+            EndedBoards = endedBoards,
             DefaultBoardId = defaultBoardId,
+            BoardCompanions = DefaultMapleopolyBoard.ByBoard(endedBoards.Values, ended, results, ClientRank),
         };
     }
 

@@ -444,6 +444,9 @@ public class FieldNpc : Actor<Npc> {
     public bool AlwaysFullHp => this is not FieldPet && Value.Metadata.Basic.HasPropertyTag("always_full_hp");
     // An npc with the immune_debuff property tag (the airship Balrog's crimson parts) takes no debuff (BuffManager.AddBuff).
     public bool ImmuneDebuff => this is not FieldPet && Value.Metadata.Basic.HasPropertyTag("immune_debuff");
+    // The no_regen_hp property tag (81 KR rows: gates, doors, eggs, portals, some bosses): out of battle the npc stays
+    // at the health it was left with. The client only parses the tag; the rule is the server's, read from its name.
+    public bool NoRegenHp => this is not FieldPet && Value.Metadata.Basic.HasPropertyTag("no_regen_hp");
     public bool KeepAlive { get; set; }
     // The health an AI MinimumHp node holds the npc at against damage (NpcTargetRules.FloorChange); 0 for none.
     // The AI MinimumHp node's percent (0 for none). The floor follows the npc's current full health, so a later
@@ -921,6 +924,8 @@ public class FieldNpc : Actor<Npc> {
     /// battle starts it over. At full health the fight is over: the earlier damage no longer counts for the kill's
     /// loot, exp and quest credit. Not a dead npc or a linked member (its health is the link's), nor a summoned pet.
     /// A summon that took over its summoner's health regains up to that health (ReturnHealth).
+    /// An npc with the no_regen_hp tag (NoRegenHp) takes no step: it keeps its health, and its dealers until something
+    /// else (its AI, a buff) has brought it back to full health.
     /// It runs under the health lock a hit takes (Actor.ApplyDamage, session thread): a hit lands before the step or
     /// after it, never in between, so a killing hit is not undone and a later hit is not overwritten.
     /// </summary>
@@ -958,8 +963,12 @@ public class FieldNpc : Actor<Npc> {
                 return;
             }
 
-            health.Current = Math.Min(full, health.Current + NpcTargetRules.RegenStep(health.Total, boss ? constants.NpcBossHpRegenPercent : constants.NpcHpRegenPercent));
             lastRegenTick = tickCount;
+            if (NoRegenHp) {
+                return;
+            }
+
+            health.Current = Math.Min(full, health.Current + NpcTargetRules.RegenStep(health.Total, boss ? constants.NpcBossHpRegenPercent : constants.NpcHpRegenPercent));
             Field.Broadcast(StatsPacket.Update(this, BasicAttribute.Health));
             if (health.Current >= full) {
                 regenPending = false;
@@ -1708,8 +1717,7 @@ public class FieldNpc : Actor<Npc> {
         // The running NpcEventDrop rows this npc matches: their drop boxes once for each dealer, not again for a world
         // boss kill's extra drops.
         NpcMetadataBasic basic = Value.Metadata.Basic;
-        int[] eventDropIds = NpcEventDropRules.DropIds(Field.ServerTableMetadata.GameEventTable.Entries.Values, Value.Metadata.Id,
-            basic.Level, basic.Class, Field.MapId, DateTime.Now);
+        int[] eventDropIds = EventDropIds();
         foreach (FieldPlayer player in CreditedPlayers()) {
             // One dealer's rewards that throw do not take the other dealers' away.
             try {
@@ -1720,6 +1728,7 @@ public class FieldNpc : Actor<Npc> {
         }
 
         void RewardDealer(FieldPlayer player) {
+            GiveRewardBuffs(player);
             DropGlobalLoot(player);
             DropIndividualLoot(player);
             DropIndividualLoot(player, eventDropIds);
@@ -1746,6 +1755,36 @@ public class FieldNpc : Actor<Npc> {
                 player.Session.ConditionUpdate(ConditionType.npc_race, codeString: race);
             }
             UpdateSpawner(player);
+        }
+    }
+
+    // The drop boxes of the running events this npc matches; none for one with the no_event_drop tag.
+    internal int[] EventDropIds() {
+        NpcMetadataBasic basic = Value.Metadata.Basic;
+        return basic.HasPropertyTag(NpcEventDropRules.NoEventDropTag) ? []
+            : NpcEventDropRules.DropIds(Field.ServerTableMetadata.GameEventTable.Entries.Values, Value.Metadata.Id,
+                basic.Level, basic.Class, Field.MapId, DateTime.Now);
+    }
+
+    // The npc data's additionalEffect rewardCodes: every living dealer gets each once, in the order of the list, cast by
+    // itself (the npc is gone). The client only loads the list. Chosen here: the dealers, as for the kill's exp and drops.
+    // Not everybody near: in the one room that has the list (02100001_bf) the second code takes the other kinds' stacks
+    // away, so a kill would undo the work of a bystander who gathers another kind. That second code lasts a second and
+    // keeps its end when it is given again (resetCondition 1), so it takes them once more by itself for each kill: kills
+    // of the kinds A, B and A within the second left stacks of both.
+    private void GiveRewardBuffs(FieldPlayer player) {
+        if (player.IsDead || Value.Metadata.Property?.RewardBuffs is not { Length: > 0 } buffs) {
+            return;
+        }
+        foreach (NpcMetadataBuff buff in buffs) {
+            if (!Field.SkillMetadata.TryGetEffect(buff.Id, (short) buff.Level, out _)) {
+                continue;
+            }
+            bool held = player.Buffs.HasBuff(buff.Id);
+            player.Buffs.AddBuff(player, player, buff.Id, (short) buff.Level, Field.FieldTick);
+            if (held) {
+                player.Buffs.CancelAgain(buff.Id);
+            }
         }
     }
 

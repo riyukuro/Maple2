@@ -13,6 +13,10 @@ public record GameEventTable(IReadOnlyDictionary<int, GameEventMetadata> Entries
     // The id of the board row the ingest added as the default (DefaultMapleopolyBoard), 0 when it added none. The GM
     // start replaces that row on its channel; a board the data itself runs is never replaced.
     public int DefaultBoardId { get; init; }
+
+    // By the id of an ended board: the ended play-time and daily login rows that gave its ticket while it ran, for the
+    // GM start. Boards without any are left out. Null in a table ingested before.
+    public IReadOnlyDictionary<int, GameEventMetadata[]>? BoardCompanions { get; init; }
 }
 
 public record GameEventMetadata(
