@@ -278,6 +278,16 @@ public class FieldNpc : Actor<Npc> {
         Value.Metadata.Property.Capsule.Height
     );
 
+    // What a skill's area hits the npc on (SkillUtils.HitShape): SkillHitRules.NpcBox of its data's <collision>.
+    // The capsule (Shape) is how it stands and walks: bosses have one of 1 or 10 there. A corpse, and an npc without a
+    // box (the client hits none), keep the capsule (chosen here).
+    public IPrism HitShape => BoxAt(Position, Rotation.Z) ?? Shape;
+
+    private IPrism? BoxAt(Vector3 position, float yaw) =>
+        !IsCorpse && Value.Metadata.Property.Collision is { Dimensions: { X: > 0, Y: > 0, Z: > 0 } } collision
+            ? SkillHitRules.NpcBox(position, yaw, collision, Value.Metadata.Model.Scale)
+            : null;
+
     public readonly AgentNavigation? Navigation;
     public readonly AnimationSequenceMetadata IdleSequenceMetadata;
     public readonly AnimationSequenceMetadata? JumpSequence;

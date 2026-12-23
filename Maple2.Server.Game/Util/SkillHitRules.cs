@@ -279,6 +279,19 @@ public static class SkillHitRules {
         SkillMetadataRange grown = range.Type == SkillRegion.HoleCylinder
             ? range with {
                 Width = MathF.Max(0, range.Width - TargetMargin),
+    // An npc's hit box as the client places it: width by depth and height high (CNpc::BuildCollision,
+    // unit_14108e1e0_npcactorandvibrate.cpp:1648), times the model's scale (CBoxCollision::vfunc_3 with GetScale(), the
+    // row's model scale, :2103), turned to the npc's facing, at its position moved by the collision's offsets, the depth
+    // offset ahead of it and none of them scaled (CNpc::vfunc_51, :2215, through GameObject::vfunc_50, gameobject.cpp:1031).
+    // Not known here: the lift of the playing animation (m_unk_108), a scale a buff changes, and the boxes on the model's
+    // nodes an npc with <nodeCollisions> is hit on instead (its whole box stands for them, chosen here).
+    public static IPrism NpcBox(Vector3 position, float yaw, NpcMetadataCollision collision, float scale) {
+        (float sin, float cos) = MathF.SinCos(yaw * MathF.PI / 180);
+        Vector3 offset = collision.Offset, size = collision.Dimensions * (scale > 0 ? scale : 1);
+        var center = new Vector2(position.X - cos * offset.X + sin * offset.Y, position.Y - sin * offset.X - cos * offset.Y);
+        return new Prism(new Rectangle(center, size.X, size.Y, yaw), position.Z + offset.Z, size.Z);
+    }
+
                 EndWidth = range.EndWidth + TargetMargin,
                 Height = range.Height + TargetMargin,
                 RangeAdd = range.RangeAdd + new Vector3(0, 0, TargetMargin),

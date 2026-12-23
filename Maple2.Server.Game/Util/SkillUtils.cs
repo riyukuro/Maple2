@@ -96,7 +96,7 @@ public static class SkillUtils {
     // here: attack areas (Filter, SkillHandler), npc areas and npc shots.
     public static IPrism HitShape(IActor entity) {
         if (entity is not FieldPlayer player) {
-            return entity.Shape;
+            return entity is FieldNpc npc ? npc.HitShape : entity.Shape;
         }
         RideMetadataCollision? box = RideBox(player);
         FieldPlayer holder = box == null ? player : RideHolder(player);
@@ -105,7 +105,11 @@ public static class SkillUtils {
 
     // The height of an actor's hit box (HitShape); a shot aims at its middle.
     public static float HitHeight(IActor entity) =>
-        entity is FieldPlayer player ? NpcProjectileRules.PlayerBoxHeight(RideBox(player)) : entity.Shape.Height.Max - entity.Shape.Height.Min;
+        entity switch {
+            FieldPlayer player => NpcProjectileRules.PlayerBoxHeight(RideBox(player)),
+            FieldNpc npc => npc.HitShape.Height.Max - npc.HitShape.Height.Min,
+            _ => entity.Shape.Height.Max - entity.Shape.Height.Min,
+        };
 
     // The box of the ride a player is on, a passenger's the owner's ride (the client's GetRidee); null when it rides
     // none. Field reads only, so a hit test allocates nothing for it.

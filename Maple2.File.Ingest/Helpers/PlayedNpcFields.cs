@@ -9,7 +9,7 @@ namespace Maple2.File.Ingest.Helpers;
 /// commonfiles/npcdata.cpp): level (:1458), propertyTags (:1500), the skill ids, levels and probabilities
 /// (:1564-1569), the additional effect codes and levels (:1571-1577) and the five drop box lists (:1694-1699).
 /// The other fields the server reads that still differ in the data are taken too: kind (:1452), the model kfm
-/// (:1519), the capsule (:1638-1643), the dead extendRoomTime (:1650-1659), the normal actions and movearea
+/// and its scale (:1519), the capsule (:1638-1643), the box an attack hits (&lt;collision&gt;), the dead extendRoomTime (:1650-1659), the normal actions and movearea
 /// (:1668-1685).
 /// The drop scatter (dropDistanceBase and dropDistanceRandom, :1703-1704) stays the pack's: the client scatters a drop at
 /// base plus a random part of random (dropitem.cpp:441-448), the server reads only random, as a half-width around the
@@ -45,6 +45,7 @@ public static class PlayedNpcFields {
         public int Kind;
         public int Model;
         public int Capsule;
+        public int Collision; // the hit box: <collision> or the model's scale it is multiplied by
         public int ExtendRoomTime;
         public int Actions;
         // The played row's AI path differs from the pack's and the server pack has the file: taken.
@@ -142,6 +143,9 @@ public static class PlayedNpcFields {
         if (pack.Property.Capsule != client.Property.Capsule) {
             counts.Capsule++;
         }
+        if (pack.Property.Collision != client.Property.Collision || pack.Model.Scale != client.Model.Scale) {
+            counts.Collision++;
+        }
         if (pack.Dead.ExtendRoomTime != client.Dead.ExtendRoomTime) {
             counts.ExtendRoomTime++;
         }
@@ -169,7 +173,7 @@ public static class PlayedNpcFields {
 
         return pack with {
             AiPath = aiPath,
-            Model = pack.Model with { Name = client.Model.Name },
+            Model = pack.Model with { Name = client.Model.Name, Scale = client.Model.Scale },
             Basic = basic with {
                 Kind = client.Basic.Kind,
                 Level = client.Basic.Level,
@@ -177,7 +181,7 @@ public static class PlayedNpcFields {
                 SummonNpcIds = summonIds,
             },
             Skill = pack.Skill with { Entries = skills },
-            Property = pack.Property with { Buffs = client.Property.Buffs, Capsule = client.Property.Capsule },
+            Property = pack.Property with { Buffs = client.Property.Buffs, Capsule = client.Property.Capsule, Collision = client.Property.Collision },
             Dead = pack.Dead with { ExtendRoomTime = client.Dead.ExtendRoomTime },
             Action = pack.Action with { Actions = client.Action.Actions, MoveArea = moveArea },
             DropInfo = drop with {
