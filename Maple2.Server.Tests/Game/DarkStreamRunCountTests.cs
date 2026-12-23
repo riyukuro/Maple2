@@ -6,6 +6,7 @@ using Maple2.Model.Enum;
 using Maple2.Model.Game.Dungeon;
 using Maple2.Model.Metadata;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
 using Microsoft.EntityFrameworkCore;
@@ -97,22 +98,42 @@ public class DarkStreamRunCountTests {
         return db.GetDungeonRecords(session.CharacterId).TryGetValue(Room, out DungeonRecord? record) ? record.TotalClears : 0;
     }
 
+    private const int FirstClearTrophy = 22000911;
+
+    private void FailRecords() =>
+        test.FailSave = context => context.ChangeTracker.Entries<Maple2.Database.Model.DungeonRecord>()
+            .Any(entry => entry.State is EntityState.Added or EntityState.Modified);
+
     private void FailEveryWrite() =>
         test.FailSave = context => context.ChangeTracker.Entries().Any(entry => entry.State is EntityState.Added or EntityState.Modified);
 
     // TakeDarkStreamRun: the count taken is in the database before the reward is given, so a crash after the reward
-    // cannot give it back; a count not stored gives no reward (the count stays taken in memory).
+    // cannot give it back; a count not stored gives no reward and is not used up, and the client gets the records as they
+    // are. A first clear it reported goes back too: the next run is the first.
     [Test]
     public void TakeRun_StoresTheCountBeforeTheReward() {
         GameSession session = Enter(rewardCount: 3);
         long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 
+        test.AddAchievement(TestGameSession.Trophy(FirstClearTrophy, ConditionType.dungeon_first_clear, [5], [Room]));
+
+        FailRecords();
+        Assert.That(session.Dungeon.TakeDarkStreamRun(session.Field, now), Is.False);
+        test.FailSave = null;
+        test.Errors.Clear();
+        session.Dungeon.Records.TryGetValue(Room, out DungeonRecord? record);
+        Assert.That((record?.TotalClears ?? 0, record?.UnionClears ?? 0), Is.EqualTo((0, 0)));
+        Assert.That(test.TrophyCounter(FirstClearTrophy) ?? 0, Is.Zero);
+        byte[] load = DungeonRoomPacket.Load(session.Dungeon.Records).ToArray();
+        Assert.That(test.TakeSent().Any(packet => packet.SequenceEqual(load)), Is.True);
+
         Assert.That(session.Dungeon.TakeDarkStreamRun(session.Field, now), Is.True);
         Assert.That(StoredTotalClears(session), Is.EqualTo(1));
+        Assert.That(test.TrophyCounter(FirstClearTrophy), Is.EqualTo(1));
 
-        FailEveryWrite();
+        FailRecords();
         Assert.That(session.Dungeon.TakeDarkStreamRun(session.Field, now + 1), Is.False);
-        Assert.That(session.Dungeon.Records[Room].TotalClears, Is.EqualTo(2));
+        Assert.That(session.Dungeon.Records[Room].TotalClears, Is.EqualTo(1));
         test.FailSave = null;
         Assert.That(StoredTotalClears(session), Is.EqualTo(1));
         test.Errors.Clear();
@@ -150,7 +171,7 @@ public class DarkStreamRunCountTests {
         test.TakeSent();
         (StoredPay taken, Action[] tell) = Pay();
         Assert.That(session.Dungeon.TakeDarkStreamRun(session.Field, now + 1, taken), Is.True);
-        Assert.That(crash, Is.EqualTo((2, 300L, 700L, 5L)));
+        Assert.That(crash, Is.EqualTo((1, 300L, 700L, 5L)));
         Assert.That(InMemory(), Is.EqualTo((300L, 700L, 5L)));
         Assert.That(test.TakeSentOps(), Does.Not.Contain(SendOp.ExpUp).And.Not.Contain(SendOp.Meso).And.Not.Contain(SendOp.CurrencyToken));
         foreach (Action step in tell) {
@@ -160,9 +181,8 @@ public class DarkStreamRunCountTests {
         Assert.That(test.TakeSentOps(), Does.Contain(SendOp.ExpUp).And.Contain(SendOp.Meso).And.Contain(SendOp.CurrencyToken));
     }
 
-    // The run's store stopped at its commit. before: neither the count nor the pay is stored or given (the count
-    // stays taken in memory, as for any refused store), and the next run pays its own; after: both are stored, and given
-    // once.
+    // The run's store stopped at its commit. before: neither the count nor the pay is stored or given, and the
+    // next run pays its own; after: both are stored, and given once.
     [TestCase(false)]
     [TestCase(true)]
     public void AStopAtTheCommit_PaysOnceWithTheCount(bool kept) {
@@ -188,7 +208,7 @@ public class DarkStreamRunCountTests {
             Assert.That((Stored(), InMemory()), Is.EqualTo(((before, 0L, 0L), (0L, 0L))));
             Assert.That(Take(), Is.True);
         }
-        Assert.That((Stored(), InMemory()), Is.EqualTo(((before + (kept ? 1 : 2), 300L, 700L), (300L, 700L))));
+        Assert.That((Stored(), InMemory()), Is.EqualTo(((before + 1, 300L, 700L), (300L, 700L))));
     }
 
     // Two mesos of one pay: the client shows each as the difference to the balance it holds.

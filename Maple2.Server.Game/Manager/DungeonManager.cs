@@ -867,23 +867,32 @@ public class DungeonManager {
     /// <summary>
     /// CountDarkStreamRun, with a count taken stored in the database (the records, with the session's currency, as a
     /// purchase) before the run's reward is given, so a crash after the reward's item rows cannot give the count
-    /// back. A count not stored pays nothing and stays taken in memory (the records are not rolled back; a store
-    /// refused by a running reset is rare). A run that took no count (outside the player's room) stores nothing.
+    /// back. A count not stored pays nothing and goes back as it was (UndoClear), so the run did not use it up. The
+    /// store waits for a reset being stored, as a clear's does (CompleteDungeon). A run that took no count (outside
+    /// the player's room) stores nothing.
     /// pay: the reward's exp, mesos and tokens, stored with the count, so a crash after it does not leave the count
     /// taken without them.
     /// </summary>
     /// <returns>Whether the run's reward is given.</returns>
     public bool TakeDarkStreamRun(FieldManager? field, long clearTimestamp, StoredPay? pay = null) {
-        if (!CountDarkStreamRun(field, clearTimestamp, out bool counted)) {
+        GameSession.ConditionMark firstClear = session.MarkCondition(ConditionType.dungeon_first_clear);
+        Dictionary<int, DungeonRecord> before = CopyRecords();
+        if (!CountDarkStreamRun(field, clearTimestamp, out bool taken)) {
             return false;
         }
-        if (!counted) {
+        if (!taken) {
             pay?.AddUnstored();
             return true;
         }
-        if (session.TrySavePurchase(db => Save(db) && pay?.Write(db) != false, undo: () => pay?.TakeBack())) {
+        Dictionary<int, DungeonRecord> counted = CopyRecords();
+        if (session.TrySavePurchase(db => Save(db) && pay?.Write(db) != false, undo: () => {
+                UndoClear(before, counted);
+                session.PutBackCondition(firstClear);
+                pay?.TakeBack();
+            }, ClearResetWait)) {
             return true;
         }
+        session.Send(DungeonRoomPacket.Load(Records));
         logger.Warning("Dark Stream run count of {CharacterId} not stored, no reward", session.CharacterId);
         return false;
     }
@@ -923,6 +932,7 @@ public class DungeonManager {
         // result anew, so a later end with no count left shows no earlier lines and fires no reward condition.
         UserRecord.ClearResult();
         List<Action> grants = [];
+        GameSession.ConditionMark firstClear = session.MarkCondition(ConditionType.dungeon_first_clear);
         Dictionary<int, DungeonRecord> before = CopyRecords();
         var pay = new StoredPay(session);
         CalculateRewards(clearTimestamp, withRookie, grants, pay);
@@ -930,8 +940,8 @@ public class DungeonManager {
         // The counts this clear took (the room's, its reward room's, the helper room's) are in the database before
         // any reward of it exists: the items are rows at once (Inventory.Add, a mail), and a crash before the next
         // session save kept the counts unspent, so the clear could be paid again. A refused store gives nothing:
-        // the counts go back as they were, and the result names no reward. Conditions the counting already fired
-        // (a first clear) stay. The clear's mesos and exp (its own, the rounds', the weekly step's) are stored with
+        // the counts go back as they were, and the result names no reward. A first clear the counting reported goes back
+        // with them (the next clear is the first again); a trophy grade or a quest it completed stays. The clear's mesos and exp (its own, the rounds', the weekly step's) are stored with
         // the counts: given after them, a crash in between kept the counts taken with nothing paid.
         // The store waits for a reset being stored (ClearResetWait) rather than refuse the clear: the dungeon field's
         // thread holds only the room's party, and a reset is stored in 1 to 5 s (30 s at most, its command timeout).
@@ -939,6 +949,7 @@ public class DungeonManager {
                 db => db.SaveDungeonRecords(session.AccountId, session.CharacterId, accountRooms, Records.Values.ToArray()) && pay.Write(db),
                 undo: () => {
                     UndoClear(before, counted);
+                    session.PutBackCondition(firstClear);
                     pay.TakeBack();
                 }, ClearResetWait)) {
             logger.Error("Dungeon {DungeonId}: the clear's records of {CharacterId} not stored, no reward given", Metadata.Id, session.CharacterId);

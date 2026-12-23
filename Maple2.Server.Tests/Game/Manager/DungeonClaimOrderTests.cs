@@ -141,9 +141,12 @@ public class DungeonClaimOrderTests {
     [Test]
     public void ARefusedCountStore_GivesNoReward() {
         StartInRoom();
+        const int firstClear = 22000912;
+        test.AddAchievement(TestGameSession.Trophy(firstClear, ConditionType.dungeon_first_clear, [5], [Room]));
         test.FailSave = Fails("DungeonRecord");
         Clear(250, DateTime.Now.ToEpochSeconds());
         test.FailSave = null;
+        Assert.That(test.TrophyCounter(firstClear) ?? 0, Is.Zero, "the next clear is the first");
 
         Assert.Multiple(() => {
             Assert.That(session.Currency.Meso, Is.EqualTo(0));
