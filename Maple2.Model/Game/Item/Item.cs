@@ -285,7 +285,8 @@ public class Item : IByteSerializable, IByteDeserializable {
     // The expiry a cube goes back to storage with: its row's. A row of 0 for an item with a lifetime is a cube placed
     // before the rows kept the expiry; it takes a new item's, as it did then (null).
     public static long? KeptExpiry(ItemMetadata metadata, long expiryTime) =>
-        expiryTime > 0 || metadata.Life is not { ExpirationDuration: > 0 } and not { ExpirationTimestamp: > 0 } ? expiryTime : null;
+        expiryTime > 0 || metadata.Life is not { ExpirationDuration: > 0 } and not { ExpirationTimestamp: > 0 }
+            and not { ExpirationType: 1 or 2 } and not { TermEnd: > 0 } ? expiryTime : null;
 
     // The expiry a stored item is loaded with. A row holding its item's past fixed end date loads with the expiry the
     // item is made with now (MadeExpiry), which its next save stores (the loaded values differ, so the row is not
