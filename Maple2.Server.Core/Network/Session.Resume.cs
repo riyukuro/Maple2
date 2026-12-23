@@ -252,7 +252,14 @@ public abstract partial class Session {
     private bool Enqueue(byte[] packet) {
         StartSendWorker();
         try {
+            long waiting = Interlocked.Add(ref waitingBytes, packet.Length);
             sendQueue.Add((packet, packet.Length));
+            if (waiting > MAX_WAITING_BYTES && Interlocked.Exchange(ref overfull, 1) == 0) {
+                Session target = served ?? this;
+                Logger.Warning("Closing {Session}: {Bytes} bytes wait for its client", target, waiting);
+                // Not here: the sender is a field's thread, and the close saves.
+                ThreadPool.QueueUserWorkItem(_ => target.Cut(nameof(Enqueue)));
+            }
             return true;
         } catch (InvalidOperationException) {
             // Queue was completed/disposed

@@ -172,6 +172,33 @@ public class SendWriteTests {
         Assert.That(closing.Join(10000), Is.True);
     }
 
+    // A client that reads slower than the server sends, but takes a little now and then, so no write times out.
+    [Test]
+    public void AClientThatFallsTooFarBehind_IsClosed() {
+        using var link = new Link();
+        link.Stream.Open.Reset();
+        byte[] packet = Packet(0, 64 * 1024);
+        int fits = CoreSession.MAX_WAITING_BYTES / packet.Length;
+        link.Session.Send(packet); // in the write that is held
+        Assert.That(link.Stream.Held.Wait(10000), Is.True);
+        for (int i = 0; i < fits; i++) link.Session.Send(packet);
+        Assert.That(SpinWait.SpinUntil(() => link.Session.Closed, 300), Is.False, "what fits waits");
+        link.Session.Send(packet);
+        Assert.That(SpinWait.SpinUntil(() => link.Session.Closed, 10000), Is.True);
+    }
+
+    // What was sent no longer counts.
+    [Test]
+    public void AClientThatKeepsUp_StaysHoweverMuchItGets() {
+        using var link = new Link();
+        byte[] packet = Packet(0, 64 * 1024);
+        for (int i = 0; i < 3 * CoreSession.MAX_WAITING_BYTES / packet.Length; i++) {
+            link.Session.Send(packet);
+            link.Next();
+        }
+        Assert.That(link.Session.Closed, Is.False);
+    }
+
     // The worker itself closes the session then: it does not wait for its own end.
     [TestCase(false)]
     [TestCase(true)]

@@ -34,6 +34,9 @@ public abstract partial class Session : IDisposable {
     // The send worker puts what waits in its queue into one write, up to about this much: about eleven full TCP packets,
     // and little enough that a slow line takes it within the time a write has.
     private const int WRITE_BYTES = 16 * 1024;
+    // The packets that may wait for a client (chosen here): many times the longest map entry, and more than a resume sends
+    // again. One that reads slower than this server sends, but never so slow that a write times out, would else fill the memory.
+    public const int MAX_WAITING_BYTES = 8 * 1024 * 1024;
 
     // A client frame starts with a header: its sequence (2 bytes) and the length of the packet after it (4 bytes).
     private const int FRAME_HEADER_SIZE = 6;
@@ -79,6 +82,8 @@ public abstract partial class Session : IDisposable {
     // Sends the queue; made with the first packet (StartSendWorker), so a connection that never logs in has none.
     private volatile Thread? sendWorkerThread;
     private readonly object sendWorkerLock = new();
+    private long waitingBytes;
+    private int overfull; // 1: too much waits, the close is on its way
 
     public long AccountId { get; protected set; }
     public long CharacterId { get; protected set; }
@@ -657,11 +662,12 @@ public abstract partial class Session : IDisposable {
         int written = 0;
         try {
             foreach ((byte[] packet, int length) in sendQueue.GetConsumingEnumerable()) {
+                Interlocked.Add(ref waitingBytes, -length);
                 if (disposed || sendFailed) break;
 
                 int bytes = 0;
                 (byte[] packet, int length) next = (packet, length);
-                do {
+                while (true) {
                     bool takes = !compressorFailed && Compresses && PacketCompressor.Takes(next.packet);
                     if (!takes || bytes + next.length > PacketCompressor.BATCH_BYTES) {
                         AddBatch();
@@ -673,7 +679,10 @@ public abstract partial class Session : IDisposable {
                     } else {
                         AddFrame(next.packet, next.length);
                     }
-                } while (written < WRITE_BYTES && !disposed && sendQueue.TryTake(out next));
+                    if (written >= WRITE_BYTES || disposed || !sendQueue.TryTake(out next)) break;
+
+                    Interlocked.Add(ref waitingBytes, -next.length);
+                }
                 AddBatch();
 
                 SendRaw(write, written);
