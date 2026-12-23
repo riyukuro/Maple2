@@ -1,4 +1,5 @@
 ﻿using System.Collections.Concurrent;
+using System.Numerics;
 using Maple2.Database.Storage;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
@@ -6,6 +7,7 @@ using Maple2.Model.Metadata;
 using Maple2.Model.Validators;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Model.Skill;
@@ -67,19 +69,21 @@ public class BreakableHandler : FieldPacketHandler {
             }
             // The tag's area met the breakable's box, so the breakable lies within the attack's reach of the cast
             // (SkillHitRules.BreakableTooFar). Before, any breakable of the map broke for any cast whose attack point
-            // breaks. A region's hit (its own position, placed by the server's region checks) and a skill level the
-            // server's data lacks are not checked.
+            // breaks. A skill level the server's data lacks has no attack to measure and is not checked.
             if (breaks == true && !fromRegion && record != null && skill != null) {
                 SkillMetadataAttack attack = skill.Data.Motions[motionPoint].Attacks[attackPoint];
-                IReadOnlyDictionary<long, IReadOnlyList<MagicPath>> paths = session.Field.TableMetadata.MagicPathTable.Entries;
-                paths.TryGetValue(attack.MagicPathId, out IReadOnlyList<MagicPath>? magicPaths);
-                paths.TryGetValue(attack.CubeMagicPathId, out IReadOnlyList<MagicPath>? cubePaths);
-                float boxReach = SkillHitRules.BreakableReach(breakable.Value.MoveDistance, breakable.Value.ShapeDimensions);
-                if (SkillHitRules.BreakableTooFar(breakable.Position, record.CastPosition, session.Player.Position, attack, magicPaths, cubePaths, boxReach)) {
+                if (TooFar(session.Field, breakable, attack, record.CastPosition, session.Player.Position)) {
                     Logger.Information("Breakable {EntityId} refused: at {Position}, past the reach of cast {SkillUid} skill {SkillId} point {MotionPoint},{AttackPoint} from {Cast} (player at {Player})",
                         entityId, breakable.Position, skillUid, skillId, motionPoint, attackPoint, record.CastPosition, session.Player.Position);
                     return;
                 }
+            }
+            // A region's hit comes from where the region stands: one of the player's regions of that skill has a point
+            // whose attack reaches the box (as for Vibrate).
+            if (breaks == true && fromRegion && !RegionReaches(session.Field, session.Player, breakable, skillId, level, motionPoint, attackPoint)
+                && session.Progress.Refuses(session, ProgressCheck.RegionBreak,
+                    $"breakable {entityId} at {breakable.Position} past the reach of region skill {skillId} level {level} point {motionPoint},{attackPoint}")) {
+                return;
             }
             if (breakable.Value.GlobalDropBoxId != 0) {
                 // At the field's level; a field with no level rolls at the character's, as an object at mapLevel does.
@@ -95,5 +99,26 @@ public class BreakableHandler : FieldPacketHandler {
         } else {
             Logger.Warning("Breakable {EntityId} does not exist on map {MapId}", entityId, session.Field.MapId);
         }
+    }
+
+    private static bool RegionReaches(FieldManager field, FieldPlayer player, FieldBreakable breakable, int skillId, short level, byte motionPoint, byte attackPoint) {
+        foreach (FieldSkill region in field.FieldSkillsOf(player, skillId, level)) {
+            if (region.Value.Data.Motions.ElementAtOrDefault(motionPoint)?.Attacks.ElementAtOrDefault(attackPoint) is not { } attack) {
+                continue;
+            }
+            Vector3[] points = region.Points.Length > 0 ? region.Points : [region.Position];
+            if (points.Any(point => !TooFar(field, breakable, attack, point, point))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static bool TooFar(FieldManager field, FieldBreakable breakable, SkillMetadataAttack attack, Vector3 from, Vector3 player) {
+        IReadOnlyDictionary<long, IReadOnlyList<MagicPath>> paths = field.TableMetadata.MagicPathTable.Entries;
+        paths.TryGetValue(attack.MagicPathId, out IReadOnlyList<MagicPath>? magicPaths);
+        paths.TryGetValue(attack.CubeMagicPathId, out IReadOnlyList<MagicPath>? cubePaths);
+        float boxReach = SkillHitRules.BreakableReach(breakable.Value.MoveDistance, breakable.Value.ShapeDimensions);
+        return SkillHitRules.BreakableTooFar(breakable.Position, from, player, attack, magicPaths, cubePaths, boxReach);
     }
 }

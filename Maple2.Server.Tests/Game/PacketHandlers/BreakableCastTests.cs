@@ -190,6 +190,39 @@ public class BreakableCastTests {
         Assert.That(Hit(scene, motionPoint: motionPoint, attackPoint: attackPoint), Is.Not.EqualTo(BreakableState.Break));
     }
 
+    private static void PlaceRegion(Scene scene, SkillMetadata metadata, Vector3 at) {
+        FieldManager field = scene.Test.Session.Field!;
+        var skills = new ConcurrentDictionary<int, FieldSkill>();
+        typeof(FieldManager).GetField("fieldSkills", Any)!.SetValue(field, skills);
+        typeof(FieldManager).GetField("removedSkills", Any)!.SetValue(field, new ConcurrentDictionary<int, (FieldSkill, long)>());
+        skills[900] = new FieldSkill(field, 900, scene.Test.Session.Player, metadata, 1000, at);
+    }
+
+    // A region's hit is measured from the region, with a cast's margin (1050 and 600), wherever the player stands.
+    // Before, a region broke a box anywhere on the map.
+    [TestCase(1600f, 0f, ExpectedResult = true)]
+    [TestCase(1600f, 9000f, ExpectedResult = true)]
+    [TestCase(5000f, 0f, ExpectedResult = false)]
+    public bool ABoxPastTheRegionsReachIsRefused(float regionAway, float playerAway) {
+        Scene scene = Start();
+        scene.Test.Session.Player.Position = new Vector3(playerAway, 0, 0);
+        PlaceRegion(scene, scene.Record.Metadata, new Vector3(regionAway, 0, 0));
+        return Hit(scene, 0) == BreakableState.Break;
+    }
+
+    [Test]
+    public void ABoxPastTheRegionsReach_LogOnly_Breaks() {
+        ProgressCheckMode mode = ProgressCheckSetting.Mode;
+        ProgressCheckSetting.Mode = ProgressCheckMode.LogOnly;
+        try {
+            Scene scene = Start();
+            PlaceRegion(scene, scene.Record.Metadata, new Vector3(5000, 0, 0));
+            Assert.That(Hit(scene, 0), Is.EqualTo(BreakableState.Break));
+        } finally {
+            ProgressCheckSetting.Mode = mode;
+        }
+    }
+
     // A region of a skill level the server's skill data lacks may be one the client has (the KR client's breaking
     // attacks of the skill levels the server pack lacks): taken, not refused.
     [Test]
