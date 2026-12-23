@@ -93,6 +93,7 @@ public partial class ChannelService {
                 return new PartyResponse { Error = (int) PartyError.s_party_err_cannot_invite };
             }
             // A party of one is kept until the invite is accepted (World replaces it then); a decline keeps it.
+            session.Party.Invited(partyId);
             session.Send(PartyPacket.Invite(partyId, invite.SenderName));
         }
 

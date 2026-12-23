@@ -58,6 +58,12 @@ public class PartySearchHandler : FieldPacketHandler {
             return;
         }
 
+        // "You cannot post a listing until you have dealt with the pending party invitation": also before a party is made.
+        if (session.Party.HasInvite) {
+            session.Send(PartySearchPacket.Error(PartySearchError.s_partysearch_err_server_party_invited));
+            return;
+        }
+
         int madePartyId = 0;
         if (session.Party.Party == null) {
             // Create new party

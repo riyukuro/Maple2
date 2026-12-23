@@ -361,4 +361,27 @@ public class PartySearchPathTests {
         Assert.That(session.Party.Party!.Search, Is.Not.Null);
         Assert.That(Sent(), Is.EqualTo(new[] { Hex(PartySearchPacket.Error(PartySearchError.s_partysearch_err_server_not_find_recruit, 1)) }));
     }
+
+    // A player with an invite to answer posts no listing ("...until you have dealt with the pending party invitation"),
+    // and no party is made for it; an answered or expired invite does not hold it.
+    [Test]
+    public void Add_WithAnOpenInvite_IsRefused() {
+        int parties = 0;
+        test.World.PartyWorld = _ => {
+            parties++;
+            return new PartyResponse { Party = PartyOf(listed: false) };
+        };
+        session.Party.Invited(8, -1);
+        session.Party.Invited(9);
+
+        Add("come");
+
+        Assert.That(Sent(), Is.EqualTo(new[] { Hex(PartySearchPacket.Error(PartySearchError.s_partysearch_err_server_party_invited)) }));
+        Assert.That((parties, test.World.PartySearches.Count, session.Party.Party), Is.EqualTo((0, 0, (Maple2.Model.Game.Party.Party?) null)));
+
+        session.Party.InviteAnswered(9);
+        Add("come");
+
+        Assert.That((parties, test.World.PartySearches.Count), Is.EqualTo((1, 1)));
+    }
 }

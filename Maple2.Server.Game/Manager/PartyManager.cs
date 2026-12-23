@@ -1,4 +1,5 @@
-﻿using Grpc.Core;
+﻿using System.Collections.Concurrent;
+using Grpc.Core;
 using Maple2.Database.Extensions;
 using Maple2.Model.Enum;
 using Maple2.Model.Error;
@@ -44,6 +45,16 @@ public class PartyManager : IDisposable {
     private static readonly TimeSpan[] ReloadDelays = [
         TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(3), TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(60),
     ];
+
+    // The invites shown to this player and not answered yet, by party, with the time World stops taking the answer
+    // (30 seconds, World's PartyManager.Invite). The client answers each, also one that runs out (reply 12).
+    private readonly ConcurrentDictionary<int, DateTime> invites = [];
+
+    internal void Invited(int partyId, int seconds = 30) => invites[partyId] = DateTime.UtcNow.AddSeconds(seconds);
+
+    internal void InviteAnswered(int partyId) => invites.TryRemove(partyId, out _);
+
+    internal bool HasInvite => invites.Values.Any(until => until > DateTime.UtcNow);
 
     // The reload that waits, null for none. A party that is set or left in the meantime drops it.
     private Action? pendingReload;

@@ -513,6 +513,19 @@ public class PartyTwoSessionTests {
         }));
     }
 
+    // The guest holds an open invite until it is answered.
+    [TestCase(PartyInviteResponse.RejectInvite)]
+    [TestCase(PartyInviteResponse.Accept)]
+    public void Invite_IsOpenUntilAnswered(PartyInviteResponse reply) {
+        Assert.That(guest.Party.HasInvite, Is.False);
+        Invite(guest.PlayerName);
+        Assert.That(guest.Party.HasInvite, Is.True);
+
+        Reply(reply);
+
+        Assert.That(guest.Party.HasInvite, Is.False);
+    }
+
     [Test]
     public void Invite_OfAPlayerInAFullerPartyIsRefused() {
         Assume.That(inviter.CharacterId, Is.Not.EqualTo(guest.CharacterId));

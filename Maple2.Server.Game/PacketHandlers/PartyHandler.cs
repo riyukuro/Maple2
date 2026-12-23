@@ -193,6 +193,7 @@ public class PartyHandler : FieldPacketHandler {
         string name = packet.ReadUnicodeString();
         PartyInviteResponse response = (PartyInviteResponse) packet.ReadByte();
         int partyId = packet.ReadInt();
+        session.Party.InviteAnswered(partyId);
 
         // A party of one (a search or recruit party, or a party whose others left) may answer: the client shows the
         // invite in any party (CPartyManager::OnPartyInvite) and World replaces that party on an accept.
