@@ -30,6 +30,7 @@ public enum ProgressCheck {
     CheerRate,
     TalkReach,
     StorageReach,
+    PickupHeight,
 }
 
 // A session's progress checks: one log gate for each, so a flood of one kind does not hide another.
