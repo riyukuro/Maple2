@@ -615,6 +615,12 @@ public class RequestCubeHandler : FieldPacketHandler {
         session.Housing.SetHomeMessage(message);
     }
 
+        // Checked with the name's mask. The client's dialog checks only the name (uihomeinfoeditdialog.cpp:191), so the
+        // player gets the text that says why.
+        if (BanWordStorage?.ContainsBannedWord(message, BanTextChecks.Text) == true) {
+            session.Send(CubePacket.Error(UgcMapError.s_ugcmap_ban_word_included));
+            return;
+        }
     private void HandleClearCubes(GameSession session) {
         Plot? plot = session.Housing.GetOwnFieldPlot();
         if (plot == null) {
