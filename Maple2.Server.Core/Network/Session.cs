@@ -535,6 +535,10 @@ public abstract partial class Session : IDisposable {
                     } finally {
                         packet.Dispose();
                     }
+                    // Closed by that packet, or meanwhile: the pipe has taken its memory back, so nothing more is read.
+                    if (disposed) {
+                        return;
+                    }
                     buffer = buffer.Slice(bytesRead);
                 }
 

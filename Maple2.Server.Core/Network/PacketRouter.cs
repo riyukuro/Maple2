@@ -81,6 +81,10 @@ public class PacketRouter<T> where T : Session {
         if (verdict == PacketBudget.Verdict.Handle) {
             return true;
         }
+        // Disconnected below, or closing for another reason: what the connection still had is not worth a line each.
+        if (PacketBudget.Enforce && session.Closing) {
+            return false;
+        }
 
         if (budget.Log.ShouldLog(DateTime.UtcNow, out int count) || verdict == PacketBudget.Verdict.Disconnect && PacketBudget.Enforce) {
             logger.Warning("Packet rate: {OpCode} is over the {Kind:l} budget ({Verdict:l}{LogOnly:l}) ({Session}, account {AccountId}, {Count} since the last line)",

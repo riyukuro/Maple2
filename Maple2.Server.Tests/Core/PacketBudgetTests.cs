@@ -240,6 +240,47 @@ public class PacketBudgetTests {
         });
     }
 
+    private sealed class Lines : Serilog.Core.ILogEventSink {
+        public readonly List<string> Seen = [];
+        public void Emit(Serilog.Events.LogEvent line) {
+            lock (Seen) {
+                Seen.Add(line.RenderMessage());
+            }
+        }
+    }
+
+    // What the connection still had when it was disconnected writes no lines.
+    [Test]
+    public void AfterTheDisconnect_NoMoreLines() {
+        var lines = new Lines();
+        Serilog.ILogger before = Serilog.Log.Logger;
+        Serilog.Log.Logger = new Serilog.LoggerConfiguration().WriteTo.Sink(lines).CreateLogger();
+        try {
+            (GameSession session, _, _) = Router();
+            var router = new PacketRouter<GameSession>([]);
+            // The last ten seconds were far over, and no position is left.
+            void Set(string field, object value) => typeof(PacketBudget).GetField(field, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                .SetValue(session.PacketBudget, value);
+            for (int i = 0; i < 2_000_000 && !session.Closing; i++) {
+                Set("second", Environment.TickCount64 / 1000);
+                Set("seconds", PacketBudget.FarOverSeconds);
+                router.OnPacket(session, TestGameSession.Packet(writer => writer.Write<RecvOp>(RecvOp.UserSync)));
+            }
+            Assert.That(session.Closing, Is.True);
+            int Rate() => lines.Seen.Count(line => line.StartsWith("Packet rate"));
+            int atTheCut = Rate();
+            for (int i = 0; i < 20_000; i++) {
+                router.OnPacket(session, TestGameSession.Packet(writer => writer.Write<RecvOp>(RecvOp.UserSync)));
+            }
+            Assert.Multiple(() => {
+                Assert.That(atTheCut, Is.GreaterThan(0));
+                Assert.That(Rate(), Is.EqualTo(atTheCut));
+            });
+        } finally {
+            Serilog.Log.Logger = before;
+        }
+    }
+
     // A session that closes meanwhile ends the wait, and the packet is not handled.
     [Test]
     public void ACloseEndsTheWait() {
