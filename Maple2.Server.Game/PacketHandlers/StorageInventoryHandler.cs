@@ -1,7 +1,9 @@
-﻿using Maple2.PacketLib.Tools;
+﻿using Maple2.Model.Error;
+using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Game.Manager.Items;
+using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
 
@@ -27,6 +29,13 @@ public class StorageInventoryHandler : FieldPacketHandler {
         // Items and mesos in and out of the account storage (shared by the account's characters): not from a design
         // lab room, whichever way the window was opened.
         if (command is Command.Deposit or Command.Withdraw or Command.Mesos && DesignLabRules.RefusesTransfer(session)) {
+            return;
+        }
+        // A bank npc's window is used at the npc. Away from it nothing is taken, stored or shown; the storage stays open
+        // and works again back at the npc.
+        if (command != Command.Close && session.BankPlace is { } place && place.Left(session.Player)
+            && session.Progress.Refuses(session, ProgressCheck.StorageReach, $"storage {command} from out of reach, {place.Describe(session.Player)}")) {
+            session.Send(StorageInventoryPacket.Error(StorageInventoryError.s_store_err_code));
             return;
         }
         switch (command) {

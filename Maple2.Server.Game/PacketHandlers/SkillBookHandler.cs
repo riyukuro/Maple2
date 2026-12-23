@@ -9,6 +9,7 @@ using Maple2.Server.Core.Packets;
 using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Maple2.Server.Game.Util;
 using Maple2.Tools.Extensions;
 
 namespace Maple2.Server.Game.PacketHandlers;
@@ -58,7 +59,7 @@ public class SkillBookHandler : FieldPacketHandler {
     // from the list and the stored book (:1966-2010).
     private void HandleSave(GameSession session, IByteReader packet) {
         Func<string, bool>? banned = BanWordStorage is { } words ? words.Checker(BanTextChecks.Text) : null;
-        if (!Save(session, packet, banned)) {
+        if (CharacterLimits.RefuseSave(session, Environment.TickCount64) || !Save(session, packet, banned)) {
             session.Config.Skill.LoadSkillBook();
         }
     }

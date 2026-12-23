@@ -182,7 +182,8 @@ public class MicrogameHandler : FieldPacketHandler {
         if (session.Field == null) {
             return;
         }
-        if (!CanPlay(session, inviteeId, out FieldPlayer? invitee) || !session.Field.Rps.Invite(session.CharacterId, inviteeId, session.Field.FieldTick)) {
+        if (!CanPlay(session, inviteeId, out FieldPlayer? invitee) || CharacterLimits.RefuseInvite(session, Environment.TickCount64)
+            || !session.Field.Rps.Invite(session.CharacterId, inviteeId, session.Field.FieldTick)) {
             session.Send(MicrogamePacket.Failed(inviteeId, RpsRules.ReasonPeerState));
             return;
         }

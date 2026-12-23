@@ -202,8 +202,13 @@ public sealed class TestLoginSession {
         // Thrown by AccountInfo: a world that cannot be asked.
         public Exception? AccountInfoError;
 
-        public override PlayerInfoResponse AccountInfo(PlayerInfoRequest request, CallOptions options) =>
-            AccountInfoError != null ? throw AccountInfoError : Account;
+        // Runs before AccountInfo answers, as something that happened since the caller's last read.
+        public Action? OnAccountInfo;
+
+        public override PlayerInfoResponse AccountInfo(PlayerInfoRequest request, CallOptions options) {
+            OnAccountInfo?.Invoke();
+            return AccountInfoError != null ? throw AccountInfoError : Account;
+        }
 
         // Runs at a Disconnect, as the ended game session's last save.
         public Action<DisconnectRequest>? OnDisconnect;

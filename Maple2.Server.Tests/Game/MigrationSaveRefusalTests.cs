@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Threading;
 using Maple2.Model.Enum;
 using Maple2.Server.Game;
 using Maple2.Server.Game.Manager;
@@ -23,6 +24,9 @@ public class MigrationSaveRefusalTests {
 
     private static bool Ended(GameSession session) =>
         (int) typeof(Maple2.Server.Core.Network.Session).GetField("disconnecting", Any)!.GetValue(session)! == 1;
+
+    // The quit ends the session on another thread, once the handler is over.
+    private static bool Ends(GameSession session) => SpinWait.SpinUntil(() => Ended(session), TimeSpan.FromSeconds(10));
 
     // A session whose saves run (TestGameSession marks the move's save as made).
     internal static GameSession Live(TestGameSession test) {
@@ -426,7 +430,7 @@ public class MigrationSaveRefusalTests {
 
         Assert.Multiple(() => {
             Assert.That(test.World.Moves, Is.Empty);
-            Assert.That(Ended(session), Is.True);
+            Assert.That(Ends(session), Is.True);
             Assert.That(character.MapId, Is.EqualTo(mapBefore), "the return map the quit set is put back");
         });
     }

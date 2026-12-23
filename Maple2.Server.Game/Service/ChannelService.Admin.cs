@@ -66,6 +66,7 @@ public partial class ChannelService {
     // The channel's own checks (names, titles, memos) take the new list at once too.
     private AdminResponse BanWord() {
         lock (DynamicBanwordPacket.Gate) {
+            DynamicBanwordPacket.Changed();
             banWords?.ReloadDynamicWords();
             List<DynamicBanWord> words;
             using (GameStorage.Request db = gameStorage.Context()) {

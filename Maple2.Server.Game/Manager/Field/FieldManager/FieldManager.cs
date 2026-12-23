@@ -321,6 +321,11 @@ public partial class FieldManager : IField {
         // The streak notices are the shadow world's (s_shadowworld_*): only on a field of that continent.
         if (Metadata.Property.Continent == Continent.ShadowWorld) {
             victim.PkStreak = 0;
+            // A dead player's dot can still kill (SkillUtils.HoldsFor): its streak ended with its death and starts with
+            // the kills after its revive.
+            if (killer.IsDead) {
+                return true;
+            }
             killer.PkStreak++;
             if (PkStreakNotice(killer.PkStreak, killer.Session.ServerTableMetadata.ConstantsTable) is { } notice) {
                 Broadcast(PlayerKillNoticePacket.Notice(new InterfaceText(notice, killerName)));
@@ -554,34 +559,95 @@ public partial class FieldManager : IField {
     /// </summary>
     public int FieldTickInt => FieldTick.Truncate32();
 
+    // Takes a packet for the next batch. The lock is only held for the list, never while a handler runs: a receive
+    // thread does not wait for the field here.
     public void QueuePacket(FieldPacketHandler handler, GameSession session, ByteReader reader) {
         lock (queuedPackets) {
-            queuedPackets.Add((handler, session, reader));
+            // A field that has ended handles nothing more.
+            if (!packetsEnded) {
+                session.QueuedForField.Add(FieldQueueLimit.Size(reader));
+                queuedPackets.Add((handler, session, reader));
+                return;
+            }
+        }
+        ArrayPool<byte>.Shared.Return(reader.Buffer);
+    }
+
+    // The packet waits no more: it was handled or is dropped.
+    private static void PacketDone(GameSession session, ByteReader reader) {
+        session.QueuedForField.Remove(FieldQueueLimit.Size(reader));
+        ArrayPool<byte>.Shared.Return(reader.Buffer);
+    }
+
+    // After the field's thread has ended: what still waits is dropped, and what comes later too.
+    private void EndPackets() {
+        // A field built without its constructor, as the tests make one.
+        if (queuedPackets is null) {
+            return;
+        }
+        lock (PacketBatchGate) {
+            lock (queuedPackets) {
+                packetsEnded = true;
+                foreach ((FieldPacketHandler _, GameSession session, ByteReader reader) in queuedPackets) {
+                    PacketDone(session, reader);
+                }
+                queuedPackets.Clear();
+            }
         }
     }
+
+    // Held while a batch of packets runs. Made on first use (a field built without its constructor, as the tests make one).
+    internal object PacketBatchGate => LazyInitializer.EnsureInitialized(ref packetBatchGate);
+    private object? packetBatchGate;
+    private bool packetsEnded;
+    // A number for each update that runs packets, of all fields (FieldQueueCount.TakeShare).
+    private static long packetUpdates;
+    private List<(FieldPacketHandler handler, GameSession session, ByteReader reader)>? packetBatch;
 
     // Runs action between two packet batches: a batch ProcessPackets runs ends first (up to timeout; false then, and
     // action is not run). On the field thread inside a batch it runs at once (the lock is its own).
     internal bool AfterPacketBatch(TimeSpan timeout, Action action) {
-        if (!Monitor.TryEnter(queuedPackets, timeout)) {
+        if (!Monitor.TryEnter(PacketBatchGate, timeout)) {
             return false;
         }
         try {
             action();
         } finally {
-            Monitor.Exit(queuedPackets);
+            Monitor.Exit(PacketBatchGate);
         }
         return true;
     }
 
+    // The look at a save that is written also runs its end and what waited for it (GameSession.SavePending), which may
+    // throw. Thrown out of the batch, the next update would handle all of it a second time.
+    private bool HoldsPackets(GameSession session) {
+        try {
+            return session.HoldsPackets();
+        } catch (Exception ex) {
+            (logger ?? Log.Logger).Error(ex, "The end of a save failed for account ID {AccountId}", session.AccountId);
+            return false;
+        }
+    }
+
     private void ProcessPackets() {
-        lock (queuedPackets) {
+        lock (PacketBatchGate) {
+            List<(FieldPacketHandler handler, GameSession session, ByteReader reader)> batch = packetBatch ??= [];
+            // Taken out first: what arrives while the handlers run is for the next batch.
+            lock (queuedPackets) {
+                batch.AddRange(queuedPackets);
+                queuedPackets.Clear();
+            }
+
             List<(FieldPacketHandler handler, GameSession session, ByteReader reader)>? held = null;
             HashSet<GameSession>? waiting = null;
-            foreach ((FieldPacketHandler handler, GameSession session, ByteReader reader) packet in queuedPackets) {
+            long update = Interlocked.Increment(ref packetUpdates);
+            foreach ((FieldPacketHandler handler, GameSession session, ByteReader reader) packet in batch) {
                 // Its save is being written or the map it moves to is being made: what the player asks next waits for
-                // the end, in order, so the field's thread never waits for either itself.
-                if (waiting?.Contains(packet.session) == true || packet.session.HoldsPackets()) {
+                // the end, in order, so the field's thread never waits for either itself. And past its share of this
+                // update (FieldQueueLimit.PerUpdate), for the next one; not when the player left for another field in this
+                // batch: the rest would be handled here beside what that field handles.
+                if (waiting?.Contains(packet.session) == true || HoldsPackets(packet.session)
+                    || !packet.session.QueuedForField.TakeShare(update) && packet.session.Field == this && PacketBudget.Enforce) {
                     (held ??= []).Add(packet);
                     (waiting ??= []).Add(packet.session);
                     continue;
@@ -607,13 +673,16 @@ public partial class FieldManager : IField {
                         logger.Error(ex, "Error processing handler {Handler} for account ID {AccountId}. Packet: {Packet}", packet.handler.OpCode, packet.session.AccountId, packet.ToString());
                     }
                 } finally {
-                    ArrayPool<byte>.Shared.Return(packet.reader.Buffer);
+                    PacketDone(packet.session, packet.reader);
                 }
             }
 
-            queuedPackets.Clear();
+            batch.Clear();
             if (held != null) {
-                queuedPackets.AddRange(held);
+                // Before what came meanwhile.
+                lock (queuedPackets) {
+                    queuedPackets.InsertRange(0, held);
+                }
             }
         }
     }
@@ -832,11 +901,36 @@ public partial class FieldManager : IField {
     // that is checked itself, and any other state is checked as before. The npc must be alive: a client whose hold target
     // is dead leaves the hold (StateHold::vfunc_3, stateholddata.cpp, IsDead -> fallback state) and a hold never starts on a
     // dead actor (WorldService::FindNearestActor, worldservice_1.cpp:5143), while a dead npc stays in the field until removed.
-    public bool IsHeldOnNpc(FieldPlayer player) {
-        int held = player.StateActorId;
-        return player.State == ActorState.Hold && held != 0
-            && (Npcs.TryGetValue(held, out FieldNpc? npc) || Mobs.TryGetValue(held, out npc)) && npc is { IsDead: false };
+    public bool IsHeldOnNpc(FieldPlayer player) => player.State == ActorState.Hold && LivingNpc(player.StateActorId) != null;
+
+    public FieldNpc? LivingNpc(int objectId) {
+        return objectId != 0 && (Npcs.TryGetValue(objectId, out FieldNpc? npc) || Mobs.TryGetValue(objectId, out npc)) && !npc.IsDead ? npc : null;
     }
+
+    // The skills that push or pull the players near them.
+    public ForceZones ForceZones => LazyInitializer.EnsureInitialized(ref forceZones);
+    private ForceZones? forceZones;
+
+    // How fast the map object goes that the client says it stands on; 0 for one the map does not have there.
+    public float ObjectSpeed(StateSync sync) =>
+        sync.Flag5Unknown2 is { Length: > 0 } name && fieldBreakables.TryGetValue(name, out FieldBreakable? stood)
+        && !MoveRules.TooFar(stood.Value.Position, sync.Position, Math.Abs(stood.Value.MoveDistance) + MoveRules.LongStep)
+            ? MoveRules.ObjectSpeed(stood.Value.MoveDistance, stood.Value.MoveDuration, stood.Value.MoveRoundType) : 0;
+
+    // Whether a place lies farther outside the map's box than any place of a map (MoveRules.FarOutside), to a side or above;
+    // below it a player falls, and is returned (EnsurePlayerPosition).
+    public bool FarOutside(Vector3 position) {
+        if (Entities.BoundingBox.Polygon is not { } box) {
+            return false;
+        }
+        Maple2.Tools.Collision.Range x = box.AxisProjection(Vector2.UnitX), y = box.AxisProjection(Vector2.UnitY);
+        float side = Math.Max(Math.Max(x.Min - position.X, position.X - x.Max), Math.Max(y.Min - position.Y, position.Y - y.Max));
+        return !(Math.Max(side, position.Z - Entities.BoundingBox.Height.Max) <= MoveRules.FarOutside);
+    }
+
+    // Whether a wall of the map's collision stands between two places, at the height of a player's body.
+    public bool WallBetween(Vector3 from, Vector3 to) =>
+        Navigation?.Collision is { IsEmpty: false } collision && collision.Blocked(from, to, radius: 10, bodyHeight: 100, step: 50, out _);
 
     public void EnsurePlayerPosition(FieldPlayer player) {
         // A rank duel onlooker is put at the zero point by its own client on Pvp 0x13 false
@@ -1065,6 +1159,7 @@ public partial class FieldManager : IField {
     }
 
     public ICollection<FieldInteract> EnumerateInteract() => fieldInteracts.Values;
+    public ICollection<FieldFunctionInteract> EnumerateFunctionInteract() => fieldFunctionInteracts.Values;
     public ICollection<FieldLiftable> EnumerateLiftables() => fieldLiftables.Values;
     public FieldInteract? FindBillboard(long boardUid) {
         return fieldAdBalloons.Values.FirstOrDefault(interact => interact.Object is InteractBillBoardObject billboard && billboard.BoardUid == boardUid);
@@ -1480,6 +1575,7 @@ public partial class FieldManager : IField {
 
             dummyNpc.SetPatrolData(patrolData);
             dummyNpc.MovementState.CleanupPatrolData(player);
+            player.ServerLeads(dummyNpc);
             player.Session.Send(FollowNpcPacket.FollowNpc(dummyNpc.ObjectId));
         }
     }
@@ -1716,6 +1812,7 @@ public partial class FieldManager : IField {
         }
         // The loop reads the token until it ends: it is disposed after the join.
         thread.Join();
+        EndPackets();
         cancel.Dispose();
         // The lab's script state and all it made go with the room. A failure there must not stop the rest of the
         // dispose (or the thread that disposes fields).

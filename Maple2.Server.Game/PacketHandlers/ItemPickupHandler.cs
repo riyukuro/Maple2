@@ -112,11 +112,11 @@ public class ItemPickupHandler : FieldPacketHandler {
     private static bool InReach(GameSession session, FieldItem fieldItem, int pickerId) {
         float reach = PickupRules.Reach(session.ServerTableMetadata.ConstantsTable.DropItemMaxLength);
         if (pickerId == 0) {
-            return PickupRules.InReach(session.Player.Position, fieldItem.Position, reach);
+            return PickupRules.Reaches(session, session.Player.Position, fieldItem.Position, reach);
         }
         // The pet's pickup is in the pet's range, not the player's.
         PetManager? pet = session.Pet;
         return pet != null && pickerId == pet.ObjectId
-               && PickupRules.InReach(pet.Position, fieldItem.Position, reach + pet.FollowDistance);
+               && PickupRules.Reaches(session, pet.Position, fieldItem.Position, reach + pet.FollowDistance);
     }
 }

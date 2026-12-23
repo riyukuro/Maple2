@@ -15,6 +15,7 @@ using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Session;
+using Maple2.Server.Game.Util;
 
 namespace Maple2.Server.Tests.Game.PacketHandlers;
 
@@ -146,6 +147,40 @@ public class FishingCatchStartTests {
 
         Assert.That(session.Fishing.Casting, Is.False);
         Assert.That(Errors(), Is.Empty);
+    }
+
+    // The caught fish joins the album; one that got away does not.
+    private bool Win(bool fight, long sinceBite) {
+        Begin();
+        session.Player.Value.Unlock.FishAlbum.Clear();
+        Cast();
+        typeof(FishingManager).GetField("bite", Any)!.SetValue(session.Fishing, true);
+        typeof(FishingManager).GetField("biteTick", Any)!.SetValue(session.Fishing, session.Field!.FieldTick - sinceBite);
+        typeof(FishingManager).GetField("fishFightGame", Any)!.SetValue(session.Fishing, fight);
+        test.TakeSent();
+
+        Catch(true);
+
+        Assert.That(session.Fishing.Casting, Is.False, "the cast ends either way");
+        Assert.That(test.TakeSentOps(), Does.Contain(SendOp.Fishing), "the client gets its answer either way");
+        return session.Player.Value.Unlock.FishAlbum.ContainsKey(10000001);
+    }
+
+    // A reel game lasts 5 s from the bite: a win right after it is a lost fish. A plain catch has no such time.
+    [TestCase(true, 100, ExpectedResult = false)]
+    [TestCase(true, 5000, ExpectedResult = true)]
+    [TestCase(false, 100, ExpectedResult = true)]
+    public bool Catch_AReelGameWonTooSoon_IsAMiss(bool fight, long sinceBite) => Win(fight, sinceBite);
+
+    [Test]
+    public void Catch_AReelGameWonTooSoon_LogOnly_IsACatch() {
+        ProgressCheckMode mode = ProgressCheckSetting.Mode;
+        ProgressCheckSetting.Mode = ProgressCheckMode.LogOnly;
+        try {
+            Assert.That(Win(true, 100), Is.True);
+        } finally {
+            ProgressCheckSetting.Mode = mode;
+        }
     }
 
     // With the guide put away the catch is dropped and the cast stays open.

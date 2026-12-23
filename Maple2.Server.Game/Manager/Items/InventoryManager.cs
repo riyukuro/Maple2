@@ -76,10 +76,16 @@ public class InventoryManager {
     // item. It now moves to a system mail of its own, as a reward that finds the bag full (ItemManager.MailItem); the
     // login's mail count (MailManager.Notify) shows it. When the mail is not made the row stays with the character,
     // out of the bag, and the next load tries again.
+    // The player did nothing to get this mail and its item was theirs before: it does not run out with the usual
+    // MailExpiryDays, which would delete the item (MailManager.DropExpired). The client hides a mail without an end and
+    // shows the days left of one with (GetDaysLeftString), so the end is a far one.
+    internal const int OverflowMailDays = 3650;
+
     private void MailOverflow(List<Item> overflow) {
         if (overflow.Count == 0) {
             return;
         }
+        long expiry = DateTimeOffset.UtcNow.AddDays(OverflowMailDays).ToUnixTimeSeconds();
         // Another request: the rows loaded above are tracked by the caller's context.
         using GameStorage.Request db = session.GameStorage.Context();
         foreach (Item item in overflow) {
@@ -90,6 +96,7 @@ public class InventoryManager {
                 Type = MailType.System,
                 ReceiverId = session.CharacterId,
                 Content = "50000000", // id from string/en/systemmailcontentna.xml
+                ExpiryTime = expiry,
             };
             mail.Items.Add(item);
             if (db.CreateMail(mail) is { } created) {
@@ -687,8 +694,10 @@ public class InventoryManager {
     }
 
     // The stacks Consume(ingredients) takes and how many of each, or null when the bag does not hold them all.
-    // Entries naming the same tag add up (each stack is counted once, not once per entry).
-    public IReadOnlyList<(long Uid, int Amount)>? PlanConsume(ICollection<IngredientInfo> ingredients) {
+    // Entries naming the same tag add up (each stack is counted once, not once per entry). beside: what the same use
+    // takes besides (a crystal, a lock item), which does not count for the ingredients.
+    public IReadOnlyList<(long Uid, int Amount)>? PlanConsume(ICollection<IngredientInfo> ingredients,
+            IReadOnlyList<(long Uid, int Amount)>? beside = null) {
         lock (session.Item) {
             Dictionary<ItemTag, int> needed = new();
             foreach (IngredientInfo info in ingredients) {
@@ -702,7 +711,10 @@ public class InventoryManager {
             foreach ((ItemTag tag, int amount) in needed) {
                 int remaining = amount;
                 foreach (Item ingredient in Filter(item => item.Metadata.Property.Tag == tag && item.IsSpendable())) {
-                    int consume = Math.Min(remaining, ingredient.Amount);
+                    int consume = Math.Min(remaining, ingredient.Amount - (beside?.Where(part => part.Uid == ingredient.Uid).Sum(part => part.Amount) ?? 0));
+                    if (consume <= 0) {
+                        continue;
+                    }
                     plan.Add((ingredient.Uid, consume));
                     remaining -= consume;
                     if (remaining <= 0) {
@@ -1028,6 +1040,7 @@ public class InventoryManager {
             return false;
         }
 
+        short newExpand;
         lock (session.Item) {
             if (!tabs.TryGetValue(type, out ItemCollection? items)) {
                 session.Send(ItemInventoryPacket.Error(s_item_err_not_active_tab));
@@ -1035,37 +1048,55 @@ public class InventoryManager {
             }
 
             session.Player.Value.Unlock.Expand.TryGetValue(type, out short expanded);
-            short newExpand = (short) (expanded + expandRowCount);
+            newExpand = (short) (expanded + expandRowCount);
             if (newExpand > MaxExpandSize(type)) {
                 // There is client side validation for this, but if the server side limits mismatch, use this error.
                 session.Send(NoticePacket.MessageBox(StringCode.s_inventory_err_expand_max));
                 return false;
             }
 
-            // Taken before the expand (which cannot be undone) and shown at the old place, after it.
-            if (charge && !session.Currency.TryTakeMeret(Constants.InventoryExpandPrice1Row, notify: false)) {
-                session.Send(ItemInventoryPacket.Error(s_cannot_charge_merat));
-                return false;
-            }
-
-            if (!items.Expand((short) (BaseSize(type) + newExpand))) {
-                if (charge) {
-                    session.Currency.ReturnMeret(Constants.InventoryExpandPrice1Row);
+            short size = (short) (BaseSize(type) + newExpand);
+            if (!charge) {
+                if (!items.Expand(size)) {
+                    return false;
                 }
+                session.Player.Value.Unlock.Expand[type] = newExpand;
+                session.Send(ItemInventoryPacket.ExpandCount(type, newExpand));
+                return true;
+            }
+            if (size <= items.Size) {
                 return false;
             }
-
-            if (charge) {
-                session.Currency.NotifyMeretTaken(Constants.InventoryExpandPrice1Row);
-            }
-            session.Player.Value.Unlock.Expand[type] = newExpand;
-
-            session.Send(ItemInventoryPacket.ExpandCount(type, newExpand));
-            if (charge) {
-                session.Send(ItemInventoryPacket.ExpandComplete());
-            }
-            return true;
         }
+
+        // The merets and the slots are stored together, outside the bag lock (the purchase save takes the account lock
+        // first). Before, both waited in memory: any store of the wallet meanwhile wrote the merets alone, and a crash
+        // before the next session save then lost the slots.
+        long price = Constants.InventoryExpandPrice1Row;
+        if (!session.Currency.TryTakeMeret(price, notify: false)) {
+            session.Send(ItemInventoryPacket.Error(s_cannot_charge_merat));
+            return false;
+        }
+        if (!session.TrySavePurchase(db => {
+                if (!db.SaveInventoryExpand(session.Player.Value, type, (short) expandRowCount)) {
+                    return false;
+                }
+                // Under the account lock: a session save after it writes the new count.
+                db.AfterCommit(() => {
+                    lock (session.Item) {
+                        session.Player.Value.Unlock.Expand[type] = newExpand;
+                        tabs[type].Expand((short) (BaseSize(type) + newExpand));
+                    }
+                });
+                return true;
+            }, undo: () => session.Currency.ReturnMeret(price))) {
+            session.Send(ItemInventoryPacket.Error(s_err_inventory));
+            return false;
+        }
+        session.Currency.NotifyMeretTaken(price);
+        session.Send(ItemInventoryPacket.ExpandCount(type, newExpand));
+        session.Send(ItemInventoryPacket.ExpandComplete());
+        return true;
     }
 
     public short FreeSlots(InventoryType type) {
@@ -1429,10 +1460,15 @@ public class InventoryManager {
     // holds it, so its row is written back to the character right after the commit. Before, the row stayed owner 0
     // until the next save, and a crash in that time lost the item. Chosen here: a crash between the commit and that
     // write still loses it, and a failed write is logged and left to the next save.
-    public void Save(GameStorage.Request db) {
+    public void Save(GameStorage.Request db) => SaveBeside(db, new HashSet<long>());
+
+    // Save without the items of written: the caller's transaction wrote them as they will be, not as memory has them.
+    // False when a write was refused.
+    public bool SaveBeside(GameStorage.Request db, IReadOnlySet<long> written) {
         lock (session.Item) {
             Item[] discarded = delete.ToArray();
-            if (discarded.Length > 0 && db.SaveItems(0, discarded)) {
+            bool saved = true;
+            if (discarded.Length > 0 && (saved = db.SaveItems(0, discarded))) {
                 long[] emptied = discarded.Where(item => item.Amount == 0).Select(item => item.Uid).Distinct().ToArray();
                 db.AfterCommit(() => {
                     // Emptied stacks (merged away) are deleted, not left at owner 0 for the sweep of unowned rows. Once the
@@ -1462,8 +1498,9 @@ public class InventoryManager {
                 });
             }
             foreach (ItemCollection tab in tabs.Values) {
-                db.SaveItems(session.CharacterId, tab.ToArray());
+                saved &= db.SaveItems(session.CharacterId, tab.Where(item => !written.Contains(item.Uid)).ToArray());
             }
+            return saved;
         }
     }
 

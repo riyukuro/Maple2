@@ -129,4 +129,35 @@ public static class PetRules {
     public static bool Pacified(int pointBefore, int pointAfter, int maxPoint) {
         return pointBefore < maxPoint && pointAfter >= maxPoint;
     }
+
+    // A wild pet's taming points as the original server played them (KMS2, seven feeds of the 1000 point candy
+    // 63000000): the first candy on a hungry pet brought it to 3000, though the hit counts 1000, and the points then
+    // fell by 100 a second (174 steps, all of 100, 1.01 s apart in the middle) until they were gone, 30 s later. No
+    // table holds either number (TamingPetEscapeRate is 0).
+    // STILL-OPEN: no pet was fed twice there, nor with the 2000 point candy: a later feed adds the points of its skill,
+    // but leaves the pet with no less than a first one would, so that a candy just before the pet is hungry is worth no
+    // less than one just after (chosen here).
+    public const int FirstFeedPoint = 3000;
+    public const int TamingFallPoint = 100;
+    public const int TamingFallMs = 1000;
+
+    public static int Fed(int pointBefore, int skillPoint, int maxPoint) {
+        if (skillPoint <= 0) {
+            return pointBefore;
+        }
+        return Math.Min(Math.Max(FirstFeedPoint, pointBefore + skillPoint), maxPoint);
+    }
+
+    // The points a snare that catches at once (forcedTaming) leaves. The one the original server played took a fed pet
+    // from 2900 to 2901, not by the 9000 of its skill row, and its hit counted 0: the client names a pet Docile and tells
+    // its tamer to use a snare when the sync brings a full gauge (petactor.cpp:555).
+    public const int SnarePoint = 1;
+
+    public static int Snared(int pointBefore, int maxPoint) => Math.Min(pointBefore + SnarePoint, maxPoint);
+
+    // The points after one second. A full gauge is held: a docile pet waits for its trap, which needs the full gauge.
+    // STILL-OPEN: how long the original server held it (no play shows a full gauge; TamingPetEscapeTime is 300).
+    public static int FallenTaming(int point, int maxPoint) {
+        return point >= maxPoint ? point : Math.Max(0, point - TamingFallPoint);
+    }
 }

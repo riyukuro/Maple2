@@ -93,7 +93,10 @@ Servers:
 | `MS2_SURVIVAL_CLIENT` | Game | on | `0` for stock KR clients: the survival lobby, season, queue state and survival game events are not sent. See [Maple Survival](FORK.md#maple-survival-mushking-royale). |
 | `MS2_SURVIVAL_PLAYERS` | Game | `20` | The players a Mushking Royale match takes, 1 to 20. A lower value lets a match start with fewer players. |
 | `MS2_CAST_CHECKS` | Game | log only | `enforce` makes the timing checks on casts and hits (motion, cooldown, hits per attack, held-skill timing) refuse. `cooldown` refuses only a cast on cooldown (or a recharge skill's with no use ready) and logs the rest. Otherwise they only log what they would refuse. The other cast checks always refuse. `enforce` is not yet a hard stop: it can refuse honest casts (see the risk list under "Attack speed and movement checks" in [Fixes so far](FORK.md#fixes-so-far-by-system)); `cooldown` is the safer switch. |
-| `MS2_MOVE_CHECKS` | Game | log only | `enforce` puts a player whose position syncs move further than the move speed allows back where the move started, and the move is not passed on. Otherwise such a move is only logged. Rides only log. `enforce` is not yet a hard stop: it can put honest players back (launch pads, dash skills, knockbacks and more; see the risk list under "Attack speed and movement checks" in [Fixes so far](FORK.md#fixes-so-far-by-system)). |
+| `MS2_MOVE_CHECKS` | Game | on | A player whose position syncs, on foot or on a mount, move further than the move speed, the ride or a known skill or push allows is put back where the move started, and the move is not passed on. `log` only logs such a move. Read when the server starts. See "Attack speed and movement checks" in [Fixes so far](FORK.md#fixes-so-far-by-system). |
+| `MS2_PROGRESS_CHECKS` | Game | refuse | The checks on what counts for a player's progress. A request the original client cannot send is refused and logged. `log` only logs it. See "Progress checks" in [Fixes so far](FORK.md#fixes-so-far-by-system). |
+| `MS2_PACKET_RATE` | Login, Game | on | `log` only logs what the packet budget of a connection and the bound on its packets waiting for a field would drop, hold back or disconnect. See "Packet budget" in [Fixes so far](FORK.md#fixes-so-far-by-system). |
+| `MS2_ARROW_CHECKS` | Game | on | An arrow's hit pays only as far as the arrow can have flown since it was fired, and not behind a wall it would have stopped at. `log` only logs such hits, and they pay. See "How far an arrow has flown" in [Fixes so far](FORK.md#fixes-so-far-by-system). |
 | `MS2_CHAT_BURST`, `MS2_CHAT_REFILL_MS` | Game | `10`, `1000` | The chat lines (not whispers) a character may type at once, and the milliseconds one more comes back in. A burst or a refill time of `0` turns the limit off. A refused line gets the client's own spam notice. See "Rate limits" in [Fixes so far](FORK.md#fixes-so-far-by-system). |
 | `MS2_WHISPER_BURST`, `MS2_WHISPER_REFILL_MS` | Game | `6`, `2000` | The same for whispers. |
 | `MS2_TRADE_BURST`, `MS2_TRADE_REFILL_MS` | Game | `3`, `10000` | The same for trade requests. A refused request gets the client's "already requested" answer (Trade mode 14). A declined request still counts. |
@@ -101,7 +104,10 @@ Servers:
 | `MS2_HOME_VISIT_BURST`, `MS2_HOME_VISIT_REFILL_MS` | Game | `15`, `2000` | The same for visits to a home (a visit request, a plot's door, a friend-home portal). A refused visit gets the client's "cannot visit" notice, or its move error at a friend-home portal. |
 | `MS2_HOME_PASSWORD_BURST`, `MS2_HOME_PASSWORD_REFILL_MS` | Game | `10`, `10000` | The same for passwords typed for another player's home. A refused one is answered as a wrong password. |
 | `MS2_HOME_LOAD_BURST`, `MS2_HOME_LOAD_REFILL_MS` | Game | `30`, `1000` | The same for loads of the home a character stands in, which the client asks for once per map load. A refused one is dropped. |
-| `MS2_ABUSE_GM_EXEMPT` | Game | on | `off` checks GM characters by the chat, whisper, trade, market search, home visit, home password and home load limits and `MS2_MOVE_CHECKS` like players (a test with GM accounts). |
+| `MS2_INVITE_BURST`, `MS2_INVITE_REFILL_MS` | Game | `30`, `2000` | The same for invites and mail to other players. A refused one gets the error its window has for an invite or a mail that fails. |
+| `MS2_LOOKUP_BURST`, `MS2_LOOKUP_REFILL_MS` | Game | `60`, `250` | The same for requests that read the database or ask the World server (player info, names, the party finder, guild lists, the meso market, the world map). A refused one gets the window's error or an empty list. |
+| `MS2_SAVE_BURST`, `MS2_SAVE_REFILL_MS` | Game | `60`, `500` | The same for a player's own changes that are stored at once (motto, title, home settings, layouts, skill book, guild settings). A refused change is not made. |
+| `MS2_ABUSE_GM_EXEMPT` | Game | on | `off` checks GM characters by the chat, whisper, trade, market search, home visit, home password, home load, invite, lookup and save limits and `MS2_MOVE_CHECKS` like players (a test with GM accounts). |
 | `MS2_DEBUG_FLOOD` | Game | off | `on` turns on the GM test hook `/debug flood`, which hands the server bursts of client packets to trigger these limits. Keep it off on a public server: a GM is not limited, so the hook could flood players. |
 | `MS2_CONTENT_SHUTDOWN` | Game | none | Content ids (1 to 116, comma separated, decimal or `0x` hex) that the client turns off. It changes only the client's windows: the server does not refuse a shut content's requests. |
 | `PCBANG_IP_RANGES` | Game | none | CIDR networks (comma separated) whose players get the PC bang bonus. |
@@ -111,6 +117,7 @@ Servers:
 | `LOGIN_TICKET_URL` | Login | unset | The `https` address of that ticket endpoint. When set, login connections offer the ticket login to clients that take extensions. An address that is not `https` is ignored. |
 | `PASSWORD_LOGIN` | Login | on | `false` refuses logins that carry a password (the original client's login dialog), so only ticket logins get in. |
 | `SESSION_HOLD_SECONDS` | Game | `60` | How long a character stays in the field after its connection was lost, so that its client can take the session back. Only for clients that take that extension (MS2Godot); `0` turns it off, at most `600`. |
+| `PACKET_COMPRESSION` | Game | on | `false` stops the offer of compressed packets to clients that take that extension (MS2Godot). On, such a player's packets take a quarter to a third of the traffic, for about 300 KB of memory and a little processor time each. |
 | `LOGIN_TRIES_PER_ADDRESS` | World | `60` | Wrong password tries taken from one address in 5 minutes, over both logins (dialog and ticket). `0` turns this limit off; the limits per account (10 from one address, 60 from all) stay. |
 | `NEW_ACCOUNTS_PER_ADDRESS` | World | `20` | Accounts one address may make in 24 hours by a first login with a new id. `0` turns the limit off. |
 | `TEST_ACCOUNTS` | World, Login | off | **For test servers only.** `true` makes every new account a GM with 9,999,999 merets, gives new characters 999,999,999 mesos, and takes logins with an empty id or password. The servers warn at start while it is on. |
@@ -144,6 +151,8 @@ Servers:
 - Wrong passwords and new accounts are limited per address. If every player reaches the server with one address (a proxy,
   Docker Desktop), set `LOGIN_TRIES_PER_ADDRESS` and `NEW_ACCOUNTS_PER_ADDRESS` to `0`, and raise
   `MAX_CONNECTIONS_PER_IP` and `MAX_WAITING_PER_IP`.
+- Web counts uploads, ranking requests, mentee searches and ticket logins per address, and reads no forwarded header. Behind a
+  proxy all players share one count (60, 120, 10 and 30 a minute): publish Web directly, or use a proxy that keeps the client's address.
 - Login and Game close a connection that does not log in, and limit the open ones (`LOGIN_WAIT_SECONDS`, `MAX_CONNECTIONS`).
   The defaults fit most servers; raise `MAX_CONNECTIONS` for more than 3000 players on one server process.
 - Give the servers time to stop: a Game server stores every player's last save first, normally in seconds, for up to 130 s when

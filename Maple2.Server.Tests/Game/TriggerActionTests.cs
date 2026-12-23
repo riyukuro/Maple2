@@ -69,9 +69,12 @@ public abstract class TriggerTestBase {
         test.TakeSent();
     }
 
-    protected void SetTriggers(params Ms2Trigger[] triggers) {
+    protected void SetTriggers(params Ms2Trigger[] triggers) => SetTriggers(null, triggers);
+
+    // entityIds: the trigger of a map entity, by the entity's id.
+    protected void SetTriggers(IReadOnlyDictionary<string, int>? entityIds, params Ms2Trigger[] triggers) {
         var entities = (MapEntityMetadata) RuntimeHelpers.GetUninitializedObject(typeof(MapEntityMetadata));
-        typeof(MapEntityMetadata).GetField("<Trigger>k__BackingField", Any)!.SetValue(entities, new TriggerStorage(triggers.ToList()));
+        typeof(MapEntityMetadata).GetField("<Trigger>k__BackingField", Any)!.SetValue(entities, new TriggerStorage(triggers.ToList(), entityIds));
         typeof(FieldManager).GetField("<Entities>k__BackingField", Any)!.SetValue(Field, entities);
         typeof(FieldManager).GetField(nameof(FieldManager.TriggerObjects), Any)!.SetValue(Field, new TriggerCollection(entities));
         // The test field skips the FieldManager ctor, so its timer table is made here.
@@ -270,6 +273,41 @@ public class TriggerFieldObjectTests : TriggerTestBase {
         Assert.That(Updates(), Is.Empty);
     }
 
+    // An effect turned on while it is on goes out again, as the client then starts it again: 51000003_dg's fog script
+    // turns 7010 on every round and never off. An effect turned off while it is off sends nothing.
+    [Test]
+    public void SetEffect_EachOnIsSent() {
+        Start(new Ms2TriggerEffect(601, false), new Ms2TriggerEffect(602, true));
+
+        const string on = """<action name="set_effect" trigger_ids="601,602" visible="1" />""";
+        Action(on);
+        Assert.That(Updates().Select(update => (update.Id, update.Visible)), Is.EqualTo(new[] { (601, true), (602, true) }));
+        Action(on);
+        Assert.That(Updates().Select(update => (update.Id, update.Visible)), Is.EqualTo(new[] { (601, true), (602, true) }));
+
+        const string off = """<action name="set_effect" trigger_ids="601" visible="0" />""";
+        Action(off);
+        Assert.That(Updates().Select(update => (update.Id, update.Visible)), Is.EqualTo(new[] { (601, false) }));
+        Action(off);
+        Assert.That(Updates(), Is.Empty);
+        Assert.That(Field.TriggerObjects.Effects[601].Visible, Is.False);
+    }
+
+    // A delayed "on" of an effect that is on by then is sent at its time too.
+    [Test]
+    public void SetEffect_DelayedOnIsSentAgain() {
+        Start(new Ms2TriggerEffect(601, false));
+        context.Events.Start();
+
+        Action("""<action name="set_effect" trigger_ids="601" visible="1" start_delay="50" interval="0" />""");
+        Action("""<action name="set_effect" trigger_ids="601" visible="1" />""");
+        Assert.That(Updates().Select(update => (update.Id, update.Visible)), Is.EqualTo(new[] { (601, true) }));
+
+        Thread.Sleep(100);
+        context.Events.InvokeAll();
+        Assert.That(Updates().Select(update => (update.Id, update.Visible)), Is.EqualTo(new[] { (601, true) }));
+    }
+
     // set_actor (6514): visibility and the sequence the actor plays, sent with it; an actor the map lacks sends nothing.
     [Test]
     public void SetActor_VisibleWithSequence() {
@@ -414,15 +452,37 @@ public class TriggerFieldObjectTests : TriggerTestBase {
         Assert.That(Updates().Select(update => (update.Id, update.Visible)), Is.EqualTo(new[] { (701, true) }));
     }
 
-    // set_mesh_animation (288): each named mesh that changes is sent once; one already in that state is not.
+    // set_mesh_animation (288): the animation flag of each named mesh, not whether it is shown; one that already has the
+    // flag is not sent.
     [Test]
-    public void SetMeshAnimation_ChangedMeshes() {
+    public void SetMeshAnimation_ChangesTheAnimationOnly() {
         Start(Mesh(1101), Mesh(1102, visible: true));
 
+        Action("""<action name="set_mesh_animation" trigger_ids="1101,1102,1199" visible="1" />""");
         Action("""<action name="set_mesh_animation" trigger_ids="1101,1102" visible="1" />""");
 
-        Assert.That(Field.TriggerObjects.Meshes[1101].Visible, Is.True);
-        Assert.That(Updates().Select(update => (update.Id, update.Visible)), Is.EqualTo(new[] { (1101, true) }));
+        Assert.That(Updates().Select(update => (update.Id, update.Visible, update.Body.ReadBool())),
+            Is.EqualTo(new[] { (1101, false, true), (1102, true, true) }));
+        Assert.That(Field.TriggerObjects.Meshes[1101].Visible, Is.False);
+    }
+
+    // The updates a recorded KMS2 server sent in map 52000135, whose script shows mesh 3000 with set_mesh and then
+    // set_mesh_animation, and later hides it the same way and shows 3001: shown, then animated; hidden while it is still
+    // animated, then stopped. The map data's minimap flag, true on every mesh, has no part in it.
+    [Test]
+    public void SetMeshAndItsAnimation_SendWhatTheRecordedServerSent() {
+        Start(new Ms2TriggerMesh(1, 3000, false, true), new Ms2TriggerMesh(1, 3001, false, true));
+
+        Action("""<action name="set_mesh" trigger_ids="3000" visible="1" />""");
+        Action("""<action name="set_mesh_animation" trigger_ids="3000" visible="1" />""");
+        Action("""<action name="set_mesh" trigger_ids="3000" visible="0" />""");
+        Action("""<action name="set_mesh_animation" trigger_ids="3000" visible="0" />""");
+        Action("""<action name="set_mesh" trigger_ids="3001" visible="1" />""");
+        Action("""<action name="set_mesh_animation" trigger_ids="3001" visible="1" />""");
+
+        Assert.That(Updates().Select(update => (update.Id, update.Visible, update.Body.ReadBool(), update.Body.ReadInt())), Is.EqualTo(new[] {
+            (3000, true, false, 3), (3000, true, true, 3), (3000, false, true, 3), (3000, false, false, 3), (3001, true, false, 3), (3001, true, true, 3),
+        }));
     }
 
     // set_random_mesh (361): the named meshes change (in a random order).
@@ -1310,7 +1370,9 @@ public class TriggerFieldStateTests : TriggerTestBase {
         var skills = new SkillMetadataStorage(new MetadataContext(new DbContextOptionsBuilder().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options));
         object cache = typeof(SkillMetadataStorage).BaseType!.GetField("Cache", Any)!.GetValue(skills)!;
         var property = (SkillMetadataProperty) RuntimeHelpers.GetUninitializedObject(typeof(SkillMetadataProperty));
-        cache.GetType().GetMethod("AddReplace")!.Invoke(cache, [(70000001, (short) 1), new SkillMetadata(70000001, 1, null, property, null!, null!)]);
+        var level = (SkillMetadataLevel) RuntimeHelpers.GetUninitializedObject(typeof(SkillMetadataLevel));
+        typeof(SkillMetadataLevel).GetField("<Motions>k__BackingField", Any)!.SetValue(level, Array.Empty<SkillMetadataMotion>());
+        cache.GetType().GetMethod("AddReplace")!.Invoke(cache, [(70000001, (short) 1), new SkillMetadata(70000001, 1, null, property, null!, level)]);
         typeof(FieldManager).GetField("<SkillMetadata>k__BackingField", Any)!.SetValue(Field, skills);
         var actor = (FieldActor) RuntimeHelpers.GetUninitializedObject(typeof(FieldActor));
         GC.SuppressFinalize(actor);
@@ -1368,6 +1430,12 @@ public class TriggerFieldStateTests : TriggerTestBase {
         FieldSkill region = Field.DebugFieldSkills.Single();
         region.Update(region.NextTick);
         Assert.That(region.NextTick, Is.EqualTo(long.MaxValue));
+        // It stands a little longer (SplashTiming.LingerMs), then goes.
+        long fired = Field.FieldTick;
+        typeof(FieldManager).GetField("<FieldTick>k__BackingField", Any)!.SetValue(Field, fired + SplashTiming.LingerMs);
+        region.Update(Field.FieldTick);
+        Assert.That(Field.DebugFieldSkills, Is.EqualTo(new[] { region }));
+        typeof(FieldManager).GetField("<FieldTick>k__BackingField", Any)!.SetValue(Field, fired + SplashTiming.LingerMs + 1);
         region.Update(Field.FieldTick);
         Assert.That(Field.DebugFieldSkills, Is.Empty);
         ByteReader removed = Sent(SendOp.RegionSkill).Single();

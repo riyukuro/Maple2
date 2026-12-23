@@ -12,6 +12,7 @@ using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Maple2.Server.Game.Util;
 using Maple2.Tools.Extensions;
 
 namespace Maple2.Server.Game.PacketHandlers;
@@ -158,6 +159,10 @@ public class WeddingHandler : FieldPacketHandler {
     private static void HandlePropose(GameSession session, IByteReader packet) {
         if (session.Field is null) return;
         string otherPlayerName = packet.ReadUnicodeString();
+        if (CharacterLimits.RefuseInvite(session, Environment.TickCount64)) {
+            session.Send(WeddingPacket.Error(WeddingError.s_wedding_result_err_same_field));
+            return;
+        }
 
         if (!session.Field.TryGetPlayer(otherPlayerName, out FieldPlayer? otherPlayer)) {
             session.Send(WeddingPacket.Error(WeddingError.s_wedding_result_err_same_field));
@@ -391,6 +396,11 @@ public class WeddingHandler : FieldPacketHandler {
             return;
         }
 
+        if (CharacterLimits.RefuseLookup(session, Environment.TickCount64)) {
+            session.Send(WeddingPacket.InvitationFound(0, 0, inviteeName));
+            return;
+        }
+
         (long AccountId, long CharacterId, string Name)? found;
         using (GameStorage.Request db = session.GameStorage.Context()) {
             found = string.IsNullOrWhiteSpace(inviteeName) ? null : db.FindCharacterByName(inviteeName);
@@ -406,6 +416,10 @@ public class WeddingHandler : FieldPacketHandler {
     // id is taken; the account is looked up.
     private static void HandleSendInvitation(GameSession session, IByteReader packet) {
         int inviteCount = packet.ReadInt();
+        if (CharacterLimits.RefuseInvite(session, Environment.TickCount64)) {
+            session.Send(WeddingPacket.Error(WeddingError.s_wedding_result_wedding_invitation_count));
+            return;
+        }
         if (inviteCount < 0 || inviteCount > session.ServerTableMetadata.ConstantsTable.WeddingInvitationMaxCount) {
             session.Send(WeddingPacket.Error(WeddingError.s_wedding_result_wedding_invitation_count));
             return;

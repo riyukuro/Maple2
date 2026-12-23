@@ -20,9 +20,8 @@ public static class MailRules {
         return isBanned(title) || isBanned(content);
     }
 
-    // CMailInfo::IsExpired: a mail is expired once the server time reaches its expiry.
     public static bool IsExpired(Mail mail, long now) {
-        return mail.ExpiryTime > 0 && now >= mail.ExpiryTime;
+        return mail.IsExpired(now);
     }
 
     // The badge counts what the list shows as unread: mails without a read time that are not expired.

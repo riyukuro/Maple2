@@ -4,6 +4,7 @@ using Maple2.Model.Enum;
 using Maple2.Model.Error;
 using Maple2.Model.Game.Party;
 using Maple2.Model.Metadata;
+using Maple2.Model.Validators;
 
 namespace Maple2.Server.World.Containers;
 
@@ -71,7 +72,7 @@ public class PartySearchLookup : IDisposable {
         }
 
         // Get entries by page
-        int offset = page * Constant.PartyFinderListingsPageCount - Constant.PartyFinderListingsPageCount;
+        int offset = (Math.Clamp(page, 1, PartySearchRules.MaxPage) - 1) * Constant.PartyFinderListingsPageCount;
         return entries.Skip(offset).Take(Constant.PartyFinderListingsPageCount).ToList();
     }
 

@@ -355,6 +355,22 @@ public class TriggerNpcSpawnTests : TriggerTestBase {
         Assert.That(sent.Count(packet => TestGameSession.Op(packet) == SendOp.FieldAddNpc), Is.EqualTo(1));
     }
 
+    // A talk goes on while the server moves its player (NpcPlace): a path the player walks counts, a path the map lacks
+    // does not.
+    [Test]
+    public void MoveUserPath_CountsAsAMoveOfTheServer() {
+        StartSpawns();
+        var patrol = new MS2PatrolData("uuid", "MS2PatrolData_101", false, 1, false,
+            [new MS2WayPoint("w1", true, new Vector3(500, 0, 0), Vector3.Zero, "", "", 0, false)]);
+        typeof(MapEntityMetadata).GetField("<Patrols>k__BackingField", Any)!.SetValue(Field.Entities, new List<MS2PatrolData> { patrol });
+        int moves = test.Session.Player.ServerMoves;
+
+        Action("""<action name="move_user_path" patrol_name="MS2PatrolData_102" />""");
+        Assert.That(test.Session.Player.ServerMoves, Is.EqualTo(moves));
+        Action("""<action name="move_user_path" patrol_name="MS2PatrolData_101" />""");
+        Assert.That(test.Session.Player.ServerMoves, Is.EqualTo(moves + 1));
+    }
+
     // patrol_condition_user (11 KR uses, effects 73000005-73000008): a player with the additional effect walks the path
     // behind a dummy npc, as move_user_path moves one; without the effect nobody moves.
     [Test]

@@ -123,4 +123,38 @@ public class MigrationPetCarryTests {
             Assert.That(entered.PetAttackOff, Is.EqualTo(attackOff));
         });
     }
+
+    // A channel change whose client keeps its field: the target gets the word, the map, the spot and the facing. Every
+    // other move carries no word.
+    [TestCase(true)]
+    [TestCase(false)]
+    public void GameMove_HandsTheTargetTheKeptField(bool kept) {
+        WorldService service = Service();
+        var request = new MigrateOutRequest {
+            AccountId = 1,
+            CharacterId = 11,
+            MachineId = Machine.ToString(),
+            Server = Maple2.Server.World.Service.Server.Game,
+            Channel = 2,
+            ExactChannel = true,
+        };
+        if (kept) {
+            (request.MapId, request.PositionX, request.PositionY, request.PositionZ) = (2000062, 150, -300, 75);
+            (request.KeptField, request.KeptRotation) = (true, 90);
+        }
+        ulong token = service.MigrateOut(request, null!).Result.Token;
+
+        MigrateInResponse entered = service.MigrateIn(new MigrateInRequest {
+            AccountId = 1,
+            Token = token,
+            MachineId = Machine.ToString(),
+        }, null!).Result;
+
+        Assert.Multiple(() => {
+            Assert.That(entered.KeptField, Is.EqualTo(kept));
+            Assert.That(entered.KeptRotation, Is.EqualTo(kept ? 90 : 0));
+            Assert.That(entered.MapId, Is.EqualTo(kept ? 2000062 : 0));
+            Assert.That((entered.PositionX, entered.PositionY, entered.PositionZ), Is.EqualTo(kept ? (150f, -300f, 75f) : (0f, 0f, 0f)));
+        });
+    }
 }

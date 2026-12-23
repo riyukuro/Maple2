@@ -222,7 +222,13 @@ public partial class TriggerContext {
         }
     }
 
+    // Every "on" goes out: the client starts the effect again on each one, also when it is on
+    // (TriggerObjectEffect::vfunc_2, triggeractioncli.cpp:785). An "off" of an effect that is off changes nothing.
+    // Chosen here, not known from the original server: the "on" of a state that goes straight back to itself is sent
+    // once, not again on each step. 02000337_bf and 02010087_bf turn an explosion on this way for as long as a player
+    // stands in the box, ten times a second.
     public void SetEffect(int[] triggerIds, bool visible, int startDelay, int interval) {
+        bool again = owner.Reentered;
         DebugLog("[SetEffect] triggerIds:{Ids}, visible:{Visible}, startDelay:{StartDelay}, interval:{Interval}", string.Join(", ", triggerIds), visible, startDelay, interval);
         for (int i = 0; i < triggerIds.Length; i++) {
             if (!Objects.Effects.TryGetValue(triggerIds[i], out TriggerObjectEffect? effect)) {
@@ -238,7 +244,7 @@ public partial class TriggerContext {
         }
 
         void UpdateEffect(TriggerObjectEffect effect) {
-            if (effect.Visible == visible) {
+            if (effect.Visible == visible && (!visible || again)) {
                 return;
             }
 
@@ -283,19 +289,31 @@ public partial class TriggerContext {
         UpdateMesh(triggerIds, visible, delay, interval, (int) fade);
     }
 
+    // Starts (visible 1) or stops the animations of the meshes; whether they are shown is set_mesh's. The recorded server
+    // answers a set_mesh and the set_mesh_animation after it with two updates of the mesh: shown, animation as before;
+    // then shown with the new animation (52000135: 1 0, 1 1 when it appears, 0 1, 0 0 when it goes). The fade stays the
+    // one of the mesh's set_mesh (02000312, mesh 1140: 10 in both).
     // examples: arg3=200, arg4=3
     public void SetMeshAnimation(int[] triggerIds, bool visible, int startDelay, int interval) {
         DebugLog("[SetMeshAnimation] triggerIds:{Ids}, visible:{Visible}, startDelay:{StartDelay}, interval:{Interval}", string.Join(", ", triggerIds), visible, startDelay, interval);
+        int wait = startDelay;
         foreach (int triggerId in triggerIds) {
             if (!Objects.Meshes.TryGetValue(triggerId, out TriggerObjectMesh? mesh)) {
                 continue;
             }
-            if (mesh.Visible == visible) {
-                continue;
+            wait += interval;
+            if (wait > 0) {
+                Events.Schedule(() => Animate(mesh), TimeSpan.FromMilliseconds(wait));
+            } else {
+                Animate(mesh);
             }
+        }
 
-            mesh.Visible = visible;
-            mesh.Fade = startDelay;
+        void Animate(TriggerObjectMesh mesh) {
+            if (mesh.Animate == visible) {
+                return;
+            }
+            mesh.Animate = visible;
             Broadcast(TriggerPacket.Update(mesh));
         }
     }

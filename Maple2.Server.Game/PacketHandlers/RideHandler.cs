@@ -57,7 +57,7 @@ public class RideHandler : FieldPacketHandler {
     }
 
     private void HandleStart(GameSession session, IByteReader packet) {
-        Logger.Information("RequestRide Start: map={Map} limitRide={Limit} alreadyRiding={Riding}", session.Field?.MapId, session.Field?.Metadata.Limit.Ride, session.Ride.Ride != null);
+        Logger.Debug("RequestRide Start: map={Map} limitRide={Limit} alreadyRiding={Riding}", session.Field?.MapId, session.Field?.Metadata.Limit.Ride, session.Ride.Ride != null);
         // The client asks the home's ground mount row before any ride item (WorldService::FUN_141bcb210).
         // A ride while stunned is logged, and refused only with the switch on (PlayerControlRules).
         if (session.Field == null || !RideShare.CanStart(session.Player.IsDead, session.Field.Metadata.Limit.Ride, session.Ride.Ride != null)
@@ -75,13 +75,13 @@ public class RideHandler : FieldPacketHandler {
         // client doesn't set this data?
         //var ugc = packet.ReadClass<UgcItemLook>();
 
-        Logger.Information("RequestRide Start: type={Type} rideId={Ride} itemUid={Uid}", type, rideId, itemUid);
+        Logger.Debug("RequestRide Start: type={Type} rideId={Ride} itemUid={Uid}", type, rideId, itemUid);
         if (type != RideOnType.Default) {
             return;
         }
 
         Item? item = session.Item.Inventory.Get(itemUid, InventoryType.Mount);
-        Logger.Information("RequestRide Start: item={Item} itemRide={ItemRide} expired={Expired}", item?.Id, item?.Metadata.Property.Ride, item?.IsExpired());
+        Logger.Debug("RequestRide Start: item={Item} itemRide={ItemRide} expired={Expired}", item?.Id, item?.Metadata.Property.Ride, item?.IsExpired());
         if (item == null) {
             session.Send(NoticePacket.MessageBox(StringCode.s_item_invalid_do_not_have));
             return;
@@ -123,7 +123,7 @@ public class RideHandler : FieldPacketHandler {
 
         // The client sends a typed ride-off action and continues it after the dismount.
         RideOffAction action = RideOffAction.Read(packet);
-        Logger.Information("RequestRide Stop: type={Type} forced={Forced} riding={Riding}", action.Type, action.Forced, session.Ride.Ride != null);
+        Logger.Debug("RequestRide Stop: type={Type} forced={Forced} riding={Riding}", action.Type, action.Forced, session.Ride.Ride != null);
         if (session.Ride.Ride == null) {
             // The client still rides while the server has no ride for it, and it sends no new Start while it rides,
             // so dropping the request would leave it on the mount for good. It gets off only on a Stop for its own

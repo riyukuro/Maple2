@@ -189,60 +189,7 @@ public static class SkillUtils {
             if (!SkillCastRules.ProcHolds(condition.Probability, probabilityFactor, Random.Shared.NextDouble())) {
                 return false;
             }
-            if (!condition.AllowDead && caster.IsDead) {
-                return false;
-            }
-            if (condition.OnlyShadowWorld && caster.Field.Metadata.Property.Type != MapType.Shadow) {
-                return false;
-            }
-            if (condition.OnlyFlyableMap && !caster.Field.Metadata.Property.CanFly) {
-                return false;
-            }
-            if (!condition.AllowOnSurvival && (caster.Field.Metadata.Property.Type is MapType.SurvivalTeam or MapType.SurvivalSolo)) {
-                return false;
-            }
-            if (player.Value.Character.Level < condition.Level) {
-                return false;
-            }
-            if (player.Session.Currency.Meso < condition.Mesos) {
-                return false;
-            }
-            if (condition.Gender != Gender.All && player.Value.Character.Gender != condition.Gender) {
-                return false;
-            }
-            if (condition.JobCode.Length > 0 && !condition.JobCode.Contains(player.Value.Character.Job.Code())) {
-                return false;
-            }
-            if (condition.Weapon?.Length > 0) {
-                if (!condition.Weapon.Any(weapon => weapon.Check(player))) {
-                    return false;
-                }
-            }
-            foreach ((BasicAttribute stat, long value) in condition.Stat) {
-                if (player.Stats.Values[stat].Total < value) {
-                    return false;
-                }
-            }
-            if (condition.DurationWithoutMoving > 0) {
-                if (player.PositionTick.Duration < condition.DurationWithoutMoving) {
-                    return false;
-                }
-            }
-            if (condition.Maps.Length > 0 && !condition.Maps.Contains(caster.Field.MapId)) {
-                return false;
-            }
-            if (condition.MapTypes.Length > 0 && !condition.MapTypes.Contains(caster.Field.Metadata.Property.Type)) {
-                return false;
-            }
-            if (condition.Continents.Length > 0 && !condition.Continents.Contains(caster.Field.Metadata.Property.Continent)) {
-                return false;
-            }
-            if (condition.DungeonGroupType.Length > 0 &&
-                (caster.Field is not DungeonFieldManager dungeonFieldManager ||
-                 !condition.DungeonGroupType.Contains(dungeonFieldManager.DungeonMetadata.GroupType))) {
-                return false;
-            }
-            if (condition.ActiveSkill.Length > 0 && condition.ActiveSkill.All(id => owner.Animation.Current?.Skill?.Id != id)) {
+            if (!FieldHolds(condition, caster.Field) || !PlayerHolds(condition, player, owner)) {
                 return false;
             }
             if (condition.OnlyOnBattleMount && player.Session.Ride.Ride?.Metadata.Basic.Type != RideOnType.Battle) {
@@ -253,7 +200,98 @@ public static class SkillUtils {
             }
         }
 
-        ownedBy ??= caster;
+        return SubConditionsHold(condition, caster, owner, target, ownedBy ?? caster, eventType, eventSkillId, eventBuffId);
+    }
+
+    // Whether a held buff's own condition holds (Buff.Enabled). A buff another actor gave is tested on its holder: its
+    // caster's death, stance, mount, map or logout switches nothing off. In the original's packets none of the 36 buffs on
+    // monsters whose caster died was switched off before it ran out or its caster revived, while the caster's own buffs
+    // were (409 of them), and a buff an npc had put on a player went off with that player's death and on with the revive.
+    // The holder's battle mount is left to Buff.Suspended, as in the client (AdditionalCli::Update). A player's
+    // buff on an npc is tested on the map; an npc's buff on a player, never tested on its caster, now on the player's
+    // death. No effect given to a target tests its caster's level, job, weapon, stats or movement.
+    public static bool HoldsFor(this BeginCondition condition, IActor caster, IActor holder) {
+        if (caster.ObjectId == holder.ObjectId) {
+            return condition.Check(caster, holder, holder);
+        }
+        if (condition.PvpZone != PvpZoneApply.Everywhere && !PvpZoneHolds(condition.PvpZone, holder.Field.Metadata.Property.Type)) {
+            return false;
+        }
+        var player = holder as FieldPlayer;
+        if (caster is FieldPlayer) {
+            if (!FieldHolds(condition, holder.Field) || player != null && !PlayerHolds(condition, player, player)) {
+                return false;
+            }
+            if (condition.OnlyOnBattleMount && player != null && player.Session.Ride.Ride?.Metadata.Basic.Type != RideOnType.Battle) {
+                return false;
+            }
+        } else if (player is { IsDead: true } && !condition.AllowDead) {
+            return false;
+        }
+        return SubConditionsHold(condition, caster, holder, holder, caster, EventConditionType.Activate, 0, 0);
+    }
+
+    // The tests of the map.
+    private static bool FieldHolds(BeginCondition condition, FieldManager field) {
+        if (condition.OnlyShadowWorld && field.Metadata.Property.Type != MapType.Shadow) {
+            return false;
+        }
+        if (condition.OnlyFlyableMap && !field.Metadata.Property.CanFly) {
+            return false;
+        }
+        if (!condition.AllowOnSurvival && (field.Metadata.Property.Type is MapType.SurvivalTeam or MapType.SurvivalSolo)) {
+            return false;
+        }
+        if (condition.Maps.Length > 0 && !condition.Maps.Contains(field.MapId)) {
+            return false;
+        }
+        if (condition.MapTypes.Length > 0 && !condition.MapTypes.Contains(field.Metadata.Property.Type)) {
+            return false;
+        }
+        if (condition.Continents.Length > 0 && !condition.Continents.Contains(field.Metadata.Property.Continent)) {
+            return false;
+        }
+        return condition.DungeonGroupType.Length == 0 ||
+               field is DungeonFieldManager dungeon && condition.DungeonGroupType.Contains(dungeon.DungeonMetadata.GroupType);
+    }
+
+    // The tests of a player's own state; ActiveSkill is looked for on casting.
+    private static bool PlayerHolds(BeginCondition condition, FieldPlayer player, IActor casting) {
+        if (!condition.AllowDead && player.IsDead) {
+            return false;
+        }
+        if (player.Value.Character.Level < condition.Level) {
+            return false;
+        }
+        if (player.Session.Currency.Meso < condition.Mesos) {
+            return false;
+        }
+        if (condition.Gender != Gender.All && player.Value.Character.Gender != condition.Gender) {
+            return false;
+        }
+        if (condition.JobCode.Length > 0 && !condition.JobCode.Contains(player.Value.Character.Job.Code())) {
+            return false;
+        }
+        if (condition.Weapon?.Length > 0) {
+            if (!condition.Weapon.Any(weapon => weapon.Check(player))) {
+                return false;
+            }
+        }
+        foreach ((BasicAttribute stat, long value) in condition.Stat) {
+            if (player.Stats.Values[stat].Total < value) {
+                return false;
+            }
+        }
+        if (condition.DurationWithoutMoving > 0) {
+            if (player.PositionTick.Duration < condition.DurationWithoutMoving) {
+                return false;
+            }
+        }
+        return condition.ActiveSkill.Length == 0 || !condition.ActiveSkill.All(id => casting.Animation.Current?.Skill?.Id != id);
+    }
+
+    private static bool SubConditionsHold(BeginCondition condition, IActor caster, IActor owner, IActor target, IActor ownedBy,
+            EventConditionType eventType, int eventSkillId, int eventBuffId) {
         // The event belongs to the sub-condition that names it. A sibling without eventCondition (0) then holds for
         // that event too: 90000296 has eventCondition 6 on owner and only NpcRanks on target. Chosen here; before,
         // such a target required event 0 and the proc never fired.
@@ -280,6 +318,9 @@ public static class SkillUtils {
     // buff's caster. The client only loads the flag; its one reader of the same field family, the range select's
     // targetHasBuffOwner, takes a buff cast by the searching actor (CBaseCollision, HasEnabledWithIdAndCaster). Before,
     // the test compared the holder's object id with 0 and never failed.
+    // checkActivateBuff (OnlyEnabledBuffs): a buff held but switched off (Buff.Enabled) counts only without the flag. In the
+    // original's packets 120020213 (no flag) stays on through every switch of the 10900271 it names, and 11000332 (with
+    // the flag) goes off within 0.2 s of each time its 11000241 does.
     private static bool Check(this BeginConditionTarget? condition, IActor target, IActor ownedBy, EventConditionType eventType = EventConditionType.Activate, int eventSkillId = 0, int eventBuffId = 0, bool eventNamedElsewhere = false) {
         if (condition == null) {
             return true;
@@ -297,6 +338,9 @@ public static class SkillUtils {
                     continue;
                 }
                 if (owned && buff.Caster.ObjectId != ownedBy.ObjectId) {
+                    continue;
+                }
+                if (condition.OnlyEnabledBuffs && !buff.Enabled) {
                     continue;
                 }
 
@@ -346,7 +390,9 @@ public static class SkillUtils {
 
         // hasNotBuffOwner (HasNotBuffOwned): only a buff ownedBy cast fails the test, as hasBuffOwner counts only one.
         // Only an enabled copy fails it, as the client's buff tests count only enabled records (HasEnabledWithId /
-        // HasEnabledWithIdAndCaster, basecollision.cpp:333-336) and as RangeTargetSelect.Excludes does.
+        // HasEnabledWithIdAndCaster, basecollision.cpp:333-336) and as RangeTargetSelect.Excludes does. That holds with and
+        // without checkActivateBuff: the original's packets show it only for a test with the flag (11100291 stays on beside
+        // a 11100302 that is switched off).
         if (condition.HasNotBuffIds.Length > 0 && condition.HasNotBuffIds.Any(id => BuffManager.CopyFromHandler(() => target.Buffs.EnumerateBuffs(id))
                 .Any(buff => buff.Enabled && (!condition.HasNotBuffOwned || buff.Caster.ObjectId == ownedBy.ObjectId)))) {
             return false;

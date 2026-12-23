@@ -140,6 +140,26 @@ public class OwnedBuffConditionTests {
         Assert.That((Passes(2), Passes(3), Passes(4)), Is.EqualTo((vsTwo, vsThree, vsFour)));
     }
 
+    // checkActivateBuff (OnlyEnabledBuffs): a held buff that is switched off counts for 120020213 (no flag: it stays on
+    // while the 10900271 it names is off) and not for 11000332 (with it: it goes off with its 11000241).
+    [Test]
+    public void ASwitchedOffBuffCounts_OnlyWithoutTheFlag() {
+        var ta = new TestGameSession();
+        ta.Start();
+        FieldPlayer a = Player(ta, 1);
+        BeginCondition held = Condition(null, Test(owned: false));
+        BeginCondition switchedOn = Condition(null, Test(owned: false) with { OnlyEnabledBuffs = true });
+        Assert.That(held.Check(a, a, a) || switchedOn.Check(a, a, a), Is.False, "not held");
+        Give(a, a);
+        Assert.That(held.Check(a, a, a) && switchedOn.Check(a, a, a), Is.True, "held and on");
+        var buffs = (ConcurrentDictionary<int, List<Buff>>) typeof(BuffManager).GetField("buffs", Any)!.GetValue(a.Buffs)!;
+        typeof(Buff).GetField("<Enabled>k__BackingField", Any)!.SetValue(buffs[BuffId][0], false);
+        Assert.Multiple(() => {
+            Assert.That(held.Check(a, a, a), Is.True, "held and off, without the flag");
+            Assert.That(switchedOn.Check(a, a, a), Is.False, "held and off, with the flag");
+        });
+    }
+
     // A caster test with hasBuffOwner takes the buff the caster gave itself, not one another player gave it.
     [Test]
     public void CasterTest_TakesTheBuffTheCasterGaveItself() {

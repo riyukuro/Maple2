@@ -216,6 +216,9 @@ public class ChangeAttributesScrollHandler : FieldPacketHandler {
             session.ChangeAttributesScrollItem = null;
             session.Send(ChangeAttributesScrollPacket.SelectItem(item));
         }
+        // The kept options, the scroll and the lock item used up are one store: they were written at different times
+        // before.
+        session.SavePurchase(session.Item.Inventory.Save);
     }
 
     // Puts the kept options on the item and tells whether the owner's totals must be recounted: here the summoned

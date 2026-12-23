@@ -1,5 +1,4 @@
-﻿using System.Numerics;
-using Maple2.Model.Enum;
+﻿using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Validators;
 using Maple2.PacketLib.Tools;
@@ -54,30 +53,9 @@ public class UserSyncHandler : FieldPacketHandler {
             ticks[i] = packet.ReadInt(); // ClientTicks
         }
 
-        // A move further than a player goes in that time (MoveWindow, with the bound of the player's move speed) is
-        // logged; with MS2_MOVE_CHECKS=enforce the records are not passed on and the player is put back where the
-        // window started (a GM only logs, CharacterLimits.Exempt). The window starts again from that place, so
-        // the next positions must be near it; the move itself is sent at most once in MoveRules.PullBackEveryMs.
+        // A place the player cannot have come to is not passed on, and the player is put back (MoveCheck).
         long now = Environment.TickCount64;
-        float maxDistance = MoveRules.FootMaxDistance(session.Player.Stats.Values[BasicAttribute.MovementSpeed].Total);
-        Vector3? pullBack = null;
-        for (int i = 0; i < segments; i++) {
-            if (session.Config.SyncClock.Add(ticks[i], now)) {
-                Logger.Information("Fast clock: the position ticks of {Player} ({CharacterId}) run ahead of the server's time", session.PlayerName, session.CharacterId);
-            }
-            if (session.Player.Moves.Add(ticks[i], stateSyncs[i].Position, now, session.Config.MoveLag, session.Config.SyncClock.IsFast(now), maxDistance) is { } from) {
-                pullBack ??= from;
-                if (session.Player.Moves.CountFast(now) is > 0 and int count) {
-                    Logger.Information("Fast move: player {Player} ({CharacterId}) from {From} to {To} in state {State} beyond {Max} ({Count} since the last line)",
-                        session.PlayerName, session.CharacterId, from, stateSyncs[i].Position, stateSyncs[i].State, maxDistance, count);
-                }
-            }
-        }
-        if (pullBack is { } back && MoveCheckSetting.Enforce && !CharacterLimits.Exempt(session.Player.AdminPermissions)) {
-            if (session.Player.Moves.PullBackDue(now)) {
-                session.Send(PortalPacket.MoveByPortal(session.Player, back, session.Player.Rotation));
-            }
-            session.Player.Moves.PulledBack(back, now);
+        if (!MoveCheck.Takes(session, stateSyncs, ticks, Logger)) {
             return;
         }
         FallDamageHandler.LogExcess(Logger, session, session.Config.FallWatch.Seen(stateSyncs.Select(stateSync => stateSync.Position), now), now);

@@ -7,6 +7,20 @@ using Maple2.Model.Validators;
 namespace Maple2.Server.Game.Util;
 
 public static class ShopRules {
+    // A shop with a reset draws its products by weight: a row's probability is its share of the rows not drawn yet
+    // (CNpcShopData gives the rows to an ItemDropPicker, npcshopdata.cpp:1285; ItemDropPicker::Register and its pick,
+    // itemdroptable.h:27-60), and a row of weight 0 is never drawn. The rows come in the order they are drawn: each gets
+    // an exponential time with its weight as the rate, which gives the same odds as drawing them one after another.
+    public static IEnumerable<ShopItemMetadata> RollOrder(IEnumerable<ShopItemMetadata> rows, Random random) {
+        return rows.Where(row => row.Probability > 0)
+            .OrderBy(row => -Math.Log(1 - random.NextDouble()) / row.Probability);
+    }
+
+    // How many products the draw gives, from the restock's min to its max.
+    public static int RollCount(int min, int max, Random random) {
+        return min >= max ? min : random.Next(min, max + 1);
+    }
+
     // The client refuses to send a purchase of less than one item, so such a request is not a player's.
     // The total is checked in 64 bits: a product that does not fit an int would wrap to a small or negative price.
     public static bool TryTotalPrice(int unitPrice, int quantity, out int total) {

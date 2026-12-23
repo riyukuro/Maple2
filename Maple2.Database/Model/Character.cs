@@ -230,6 +230,13 @@ internal class Profile {
     public float DispatchX { get; set; }
     public float DispatchY { get; set; }
     public float DispatchZ { get; set; }
+
+    // A copy with another picture: every other value is kept, one added later too.
+    public Profile WithPicture(string picture) {
+        var copy = (Profile) MemberwiseClone();
+        copy.Picture = picture;
+        return copy;
+    }
 }
 
 internal class Cooldown {

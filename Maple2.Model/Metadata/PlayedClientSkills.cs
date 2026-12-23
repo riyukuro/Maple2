@@ -319,7 +319,7 @@ public static partial class PlayedClientSkills {
                         .Select(attack => attack.GetAttribute("point")));
                     result[(id, value, motionIndex++)] = new MotionTiming(motion.GetAttribute("sequenceName"), Real(motion, "sequenceSpeed", 1f),
                         Real(motion, "movedistance"), Number(motion, "splashLifeTick"), points, motions.Length, Real(motion, "keyMove"), Real(motion, "moveangle"),
-                        Number(motion, "loopCount"));
+                        Number(motion, "loopCount"), Math.Abs(Real(motion, "pushCylinderVelH")), Real(motion, "pushCylinderOuter"));
                 }
             }
         }
@@ -327,7 +327,7 @@ public static partial class PlayedClientSkills {
     }
 
     public record MotionTiming(string SequenceName, float SequenceSpeed, float MoveDistance, int SplashLifeTick, string Points, int Motions,
-        float KeyMove = 0, float MoveAngle = 0, int LoopCount = 0);
+        float KeyMove = 0, float MoveAngle = 0, int LoopCount = 0, float PushSpeed = 0, float PushReach = 0);
 
     // A client motion pairs with the data pack's at the same place when the motion has the same attack points in order
     // and either both levels have as many motions or both name the same sequence there: a motion put in or taken out

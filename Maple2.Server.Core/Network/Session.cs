@@ -34,6 +34,9 @@ public abstract partial class Session : IDisposable {
     // The send worker puts what waits in its queue into one write, up to about this much: about eleven full TCP packets,
     // and little enough that a slow line takes it within the time a write has.
     private const int WRITE_BYTES = 16 * 1024;
+    // The packets that may wait for a client (chosen here): many times the longest map entry, and more than a resume sends
+    // again. One that reads slower than this server sends, but never so slow that a write times out, would else fill the memory.
+    public const int MAX_WAITING_BYTES = 8 * 1024 * 1024;
 
     // A client frame starts with a header: its sequence (2 bytes) and the length of the packet after it (4 bytes).
     private const int FRAME_HEADER_SIZE = 6;
@@ -79,6 +82,8 @@ public abstract partial class Session : IDisposable {
     // Sends the queue; made with the first packet (StartSendWorker), so a connection that never logs in has none.
     private volatile Thread? sendWorkerThread;
     private readonly object sendWorkerLock = new();
+    private long waitingBytes;
+    private int overfull; // 1: too much waits, the close is on its way
 
     public long AccountId { get; protected set; }
     public long CharacterId { get; protected set; }
@@ -215,7 +220,12 @@ public abstract partial class Session : IDisposable {
         // Drain the send queue before disposing — ensures queued packets (e.g. migration)
         // are delivered to the client before the connection is closed.
         try { sendQueue.CompleteAdding(); } catch (ObjectDisposedException) { }
-        try { sendWorkerThread?.Join(STOP_TIMEOUT); } catch (Exception ex) {
+        try {
+            // A write that failed closes the session from the worker itself, which would only wait for itself.
+            if (Thread.CurrentThread != sendWorkerThread) {
+                sendWorkerThread?.Join(STOP_TIMEOUT);
+            }
+        } catch (Exception ex) {
             Logger.Debug(ex, "SendWorker drain join failed");
         }
 
@@ -278,6 +288,9 @@ public abstract partial class Session : IDisposable {
         return Interlocked.CompareExchange(ref channelLoadAt, now, last) == last;
     }
 
+    // The client has no copy of the balance tables whose hash it got (ExtensionCommand.BalanceTables).
+    public virtual void OnBalanceAsk() { }
+
     // False for an op the session takes no packet of yet (PacketRouter drops it): a game session before its login.
     public virtual bool AcceptsPacket(RecvOp op) => true;
     private static readonly IReadOnlySet<RecvOp> NoOps = new HashSet<RecvOp>();
@@ -288,6 +301,20 @@ public abstract partial class Session : IDisposable {
     // Made on first use (a session built without its constructor, as the tests make one, has it too).
     protected internal object InlineGate => LazyInitializer.EnsureInitialized(ref inlineGate);
     private object? inlineGate;
+
+    // The packets this connection may send (PacketRouter). Made on first use, as the gate above.
+    public PacketBudget PacketBudget => LazyInitializer.EnsureInitialized(ref packetBudget);
+    private PacketBudget? packetBudget;
+
+    // The earliest time the packet that is handled now can have been made at (SendGap), LastReceivedMs without a silence
+    // before it. For the receive thread.
+    public long ReceivedSince { get; private set; } = Environment.TickCount64;
+    private readonly SendGap sendGap = new();
+
+    private void MarkPacket(long now) {
+        ReceivedSince = sendGap.Take(now);
+        MarkReceived(now);
+    }
 
     public void MarkReceived(long now) {
         Interlocked.Exchange(ref lastReceivedMs, now);
@@ -531,6 +558,10 @@ public abstract partial class Session : IDisposable {
                     } finally {
                         packet.Dispose();
                     }
+                    // Closed by that packet, or meanwhile: the pipe has taken its memory back, so nothing more is read.
+                    if (disposed) {
+                        return;
+                    }
                     buffer = buffer.Slice(bytesRead);
                 }
 
@@ -629,31 +660,48 @@ public abstract partial class Session : IDisposable {
         }
     }
 
+    // Compressed from the client's login on: what comes before it is small, and a connection that never logs in should
+    // not cost the memory. A connection that carries a resumed session is as good as logged in.
+    private bool Compresses => Extensions.Has(ServerExtension.PacketCompression) && !WaitsForLogin;
+
+    protected virtual PacketCompressor NewCompressor() => new();
+
     // Nothing is waited for, so no packet goes out later. The socket sends each write at once (Server.Accept): with a write
-    // for each packet, a burst would be as many TCP packets, and a client whose line loses some would wait for them.
+    // for each packet, a burst would be as many TCP packets, and a client whose line loses some would wait for them. A
+    // client that takes compressed packets gets those that wait together in one frame.
     private void SendWorker() {
+        PacketCompressor? compressor = null;
+        bool compressorFailed = false;
+        var batch = new List<byte[]>();
         byte[] write = [];
+        int written = 0;
         try {
             foreach ((byte[] packet, int length) in sendQueue.GetConsumingEnumerable()) {
+                Interlocked.Add(ref waitingBytes, -length);
                 if (disposed || sendFailed) break;
 
-                int written = 0;
+                int bytes = 0;
                 (byte[] packet, int length) next = (packet, length);
-                do {
-                    PoolByteWriter encryptedPacket;
-                    lock (sendCipher) {
-                        if (disposed) return;
-                        encryptedPacket = sendCipher.Encrypt(next.packet, 0, next.length);
+                while (true) {
+                    bool takes = !compressorFailed && Compresses && PacketCompressor.Takes(next.packet);
+                    if (!takes || bytes + next.length > PacketCompressor.BATCH_BYTES) {
+                        AddBatch();
+                        bytes = 0;
                     }
-                    using (encryptedPacket) {
-                        if (write.Length < written + encryptedPacket.Length) {
-                            Array.Resize(ref write, Math.Max(written + encryptedPacket.Length, Math.Min(write.Length * 2 + 1024, 2 * WRITE_BYTES)));
-                        }
-                        Buffer.BlockCopy(encryptedPacket.Buffer, 0, write, written, encryptedPacket.Length);
-                        written += encryptedPacket.Length;
+                    if (takes) {
+                        batch.Add(next.packet);
+                        bytes += next.length;
+                    } else {
+                        AddFrame(next.packet, next.length);
                     }
-                } while (written < WRITE_BYTES && sendQueue.TryTake(out next));
+                    if (written >= WRITE_BYTES || disposed || !sendQueue.TryTake(out next)) break;
+
+                    Interlocked.Add(ref waitingBytes, -next.length);
+                }
+                AddBatch();
+
                 SendRaw(write, written);
+                written = 0;
                 if (write.Length > 2 * WRITE_BYTES) {
                     write = [];
                 }
@@ -661,6 +709,66 @@ public abstract partial class Session : IDisposable {
         } catch (Exception ex) {
             if (!disposed) {
                 Logger.Error(ex, "SendWorker exception account={AccountId} char={CharacterId}", AccountId, CharacterId);
+            }
+            // Nobody sends this connection's packets any more: it ends, or they would pile up behind an open one.
+            sendFailed = true;
+            try {
+                LinkEnded(true);
+            } catch (Exception end) {
+                Logger.Error(end, "The end of {Session} failed", this);
+            }
+        } finally {
+            DropCompressor();
+        }
+        return;
+
+        // It holds memory outside the runtime's. Its end writes the stream's last bytes, which can fail like any write to
+        // it, and an exception on this thread would end the whole server.
+        void DropCompressor() {
+            try {
+                compressor?.Dispose();
+            } catch (Exception ex) {
+                Logger.Debug(ex, "The end of a compressed stream failed");
+            }
+            compressor = null;
+        }
+
+        void AddBatch() {
+            if (batch.Count == 0) return;
+
+            (byte[] Buffer, int Length)? frame = null;
+            if (!compressorFailed && (batch.Count > 1 || batch[0].Length >= PacketCompressor.MIN_BYTES)) {
+                try {
+                    frame = (compressor ??= NewCompressor()).Pack(batch);
+                } catch (Exception ex) {
+                    // The client reads plain packets at any time; only the stream cannot go on.
+                    compressorFailed = true;
+                    Logger.Warning(ex, "Packets to {Session} go on uncompressed", this);
+                    DropCompressor();
+                }
+            }
+            if (frame is { } packed) {
+                AddFrame(packed.Buffer, packed.Length);
+            } else {
+                foreach (byte[] plain in batch) {
+                    AddFrame(plain, plain.Length);
+                }
+            }
+            batch.Clear();
+        }
+
+        void AddFrame(byte[] frame, int length) {
+            // Encrypted in the order it is sent
+            PoolByteWriter encrypted;
+            lock (sendCipher) {
+                encrypted = sendCipher.Encrypt(frame, 0, length);
+            }
+            using (encrypted) {
+                if (write.Length < written + encrypted.Length) {
+                    Array.Resize(ref write, Math.Max(written + encrypted.Length, Math.Min(write.Length * 2 + 1024, 2 * WRITE_BYTES)));
+                }
+                Buffer.BlockCopy(encrypted.Buffer, 0, write, written, encrypted.Length);
+                written += encrypted.Length;
             }
         }
     }

@@ -15,7 +15,13 @@ namespace Maple2.Server.Game.Util;
 // - searches of the Meret market and the Black Market (a page, a tab or a text asked for): 30 at once, then two a second;
 // - visits to a home (the visit request, a plot's door, a friend-home portal): 15 at once, then one each 2 s;
 // - passwords typed for another player's home: 10 at once, then one each 10 s (the client waits 10 s after 5 wrong ones);
-// - loads of the home the player stands in, which the client asks for once per map load: 30 at once, then one a second.
+// - loads of the home the player stands in, which the client asks for once per map load: 30 at once, then one a second;
+// - invites and mail to other players (party, guild, club, group chat, friend, mentor, home, wedding, duet and mini game
+//   invites, a guild application, a guild mail): 30 at once, then one each 2 s;
+// - lookups that read the database or ask the World server (a player's info, a name, the party finder, guild lists, the
+//   meso market, the world map): 60 at once, then four a second;
+// - changes of the player's own that are stored or passed on at once (motto, title, home settings, saved layouts, home
+//   block list, skill book, guild settings, design lab projects): 60 at once, then two a second.
 // A GM (AdminLevel 50 and up) is not limited by these (MS2_ABUSE_GM_EXEMPT=off limits one); the spam restriction holds for everyone.
 public static class AbuseLimitSetting {
     public const string ChatBurst = "MS2_CHAT_BURST";
@@ -32,6 +38,12 @@ public static class AbuseLimitSetting {
     public const string HomePasswordRefillMs = "MS2_HOME_PASSWORD_REFILL_MS";
     public const string HomeLoadBurst = "MS2_HOME_LOAD_BURST";
     public const string HomeLoadRefillMs = "MS2_HOME_LOAD_REFILL_MS";
+    public const string InviteBurst = "MS2_INVITE_BURST";
+    public const string InviteRefillMs = "MS2_INVITE_REFILL_MS";
+    public const string LookupBurst = "MS2_LOOKUP_BURST";
+    public const string LookupRefillMs = "MS2_LOOKUP_REFILL_MS";
+    public const string SaveBurst = "MS2_SAVE_BURST";
+    public const string SaveRefillMs = "MS2_SAVE_REFILL_MS";
 
     public const int DefaultChatBurst = 10;
     public const long DefaultChatRefillMs = 1000;
@@ -47,6 +59,14 @@ public static class AbuseLimitSetting {
     public const long DefaultHomePasswordRefillMs = 10000;
     public const int DefaultHomeLoadBurst = 30;
     public const long DefaultHomeLoadRefillMs = 1000;
+    // In recorded play the most in a minute are 8 mails, 3 guild packets and 2 friend packets, any kind of them.
+    public const int DefaultInviteBurst = 30;
+    public const long DefaultInviteRefillMs = 2000;
+    // The most in a second is one of each kind, of the guild's two.
+    public const int DefaultLookupBurst = 60;
+    public const long DefaultLookupRefillMs = 250;
+    public const int DefaultSaveBurst = 60;
+    public const long DefaultSaveRefillMs = 500;
 
     // "off" checks a GM as a player is checked, by these limits and the move check (a test with GM accounts);
     // anything else, or nothing, keeps a GM exempt.
@@ -69,6 +89,9 @@ public static class AbuseLimitSetting {
     public static readonly (int Burst, long RefillMs) HomeVisit = Read(HomeVisitBurst, HomeVisitRefillMs, DefaultHomeVisitBurst, DefaultHomeVisitRefillMs);
     public static readonly (int Burst, long RefillMs) HomePassword = Read(HomePasswordBurst, HomePasswordRefillMs, DefaultHomePasswordBurst, DefaultHomePasswordRefillMs);
     public static readonly (int Burst, long RefillMs) HomeLoad = Read(HomeLoadBurst, HomeLoadRefillMs, DefaultHomeLoadBurst, DefaultHomeLoadRefillMs);
+    public static readonly (int Burst, long RefillMs) Invite = Read(InviteBurst, InviteRefillMs, DefaultInviteBurst, DefaultInviteRefillMs);
+    public static readonly (int Burst, long RefillMs) Lookup = Read(LookupBurst, LookupRefillMs, DefaultLookupBurst, DefaultLookupRefillMs);
+    public static readonly (int Burst, long RefillMs) Save = Read(SaveBurst, SaveRefillMs, DefaultSaveBurst, DefaultSaveRefillMs);
 
     private static (int, long) Read(string burstName, string refillName, int burst, long refillMs) =>
         (Parse(Environment.GetEnvironmentVariable(burstName), burst), Parse(Environment.GetEnvironmentVariable(refillName), refillMs));
@@ -93,6 +116,9 @@ public sealed class CharacterLimits {
     public readonly TokenBucket HomeVisits;
     public readonly TokenBucket HomePasswords;
     public readonly TokenBucket HomeLoads;
+    public readonly TokenBucket Invites;
+    public readonly TokenBucket Lookups;
+    public readonly TokenBucket Saves;
     // The lines on what the limits dropped, at most one in LogGate.EveryMs with the count since the last one.
     public readonly LogGate FloodLog = new();
     public readonly LogGate TradeLog = new();
@@ -100,17 +126,22 @@ public sealed class CharacterLimits {
     public readonly LogGate HomeVisitLog = new();
     public readonly LogGate HomePasswordLog = new();
     public readonly LogGate HomeLoadLog = new();
+    public readonly LogGate InviteLog = new();
+    public readonly LogGate LookupLog = new();
+    public readonly LogGate SaveLog = new();
     internal long LastUsed;
 
-    // A limit was asked (a line, a whisper, a trade request, a market search, a home visit, password or load): the entry is kept ForgetAfterMs from now.
+    // A limit was asked (a line, a whisper, a trade request, a market search, a home visit and so on): the entry is kept ForgetAfterMs from now.
     public void Used(long now) => Interlocked.Exchange(ref LastUsed, now);
 
     public CharacterLimits() : this(AbuseLimitSetting.Chat, AbuseLimitSetting.Whisper, AbuseLimitSetting.Trade, AbuseLimitSetting.MarketSearch,
-        AbuseLimitSetting.HomeVisit, AbuseLimitSetting.HomePassword, AbuseLimitSetting.HomeLoad) { }
+        AbuseLimitSetting.HomeVisit, AbuseLimitSetting.HomePassword, AbuseLimitSetting.HomeLoad,
+        AbuseLimitSetting.Invite, AbuseLimitSetting.Lookup, AbuseLimitSetting.Save) { }
 
     public CharacterLimits((int Burst, long RefillMs) chat, (int Burst, long RefillMs) whisper, (int Burst, long RefillMs) trade,
                            (int Burst, long RefillMs) marketSearch, (int Burst, long RefillMs) homeVisit, (int Burst, long RefillMs) homePassword,
-                           (int Burst, long RefillMs) homeLoad) {
+                           (int Burst, long RefillMs) homeLoad, (int Burst, long RefillMs) invite, (int Burst, long RefillMs) lookup,
+                           (int Burst, long RefillMs) save) {
         ChatLines = new TokenBucket(chat.Burst, chat.RefillMs);
         Whispers = new TokenBucket(whisper.Burst, whisper.RefillMs);
         TradeRequests = new TokenBucket(trade.Burst, trade.RefillMs);
@@ -118,6 +149,9 @@ public sealed class CharacterLimits {
         HomeVisits = new TokenBucket(homeVisit.Burst, homeVisit.RefillMs);
         HomePasswords = new TokenBucket(homePassword.Burst, homePassword.RefillMs);
         HomeLoads = new TokenBucket(homeLoad.Burst, homeLoad.RefillMs);
+        Invites = new TokenBucket(invite.Burst, invite.RefillMs);
+        Lookups = new TokenBucket(lookup.Burst, lookup.RefillMs);
+        Saves = new TokenBucket(save.Burst, save.RefillMs);
     }
 
     // The rate limit on market searches (MarketSearches), which read the whole list of listings each: true when this
@@ -141,6 +175,21 @@ public sealed class CharacterLimits {
     public static bool RefuseHomeLoad(GameSession session, long now) =>
         Refuse(session, now, session.Limits.HomeLoads, session.Limits.HomeLoadLog, "Home load");
 
+    // The rate limit on what reaches another player (Invites): true when this one is past it, and nothing is sent to the
+    // other player; the sender gets the error its window knows. A GM is not limited.
+    public static bool RefuseInvite(GameSession session, long now) =>
+        Refuse(session, now, session.Limits.Invites, session.Limits.InviteLog, "Invite or mail");
+
+    // The rate limit on lookups (Lookups), which read the database or ask the World server each: true when this one is
+    // past it, and it is answered as one that found nothing. A GM is not limited.
+    public static bool RefuseLookup(GameSession session, long now) =>
+        Refuse(session, now, session.Limits.Lookups, session.Limits.LookupLog, "Lookup");
+
+    // The rate limit on the player's own changes that are stored or passed on at once (Saves): true when this one is past
+    // it, and nothing changes. A GM is not limited.
+    public static bool RefuseSave(GameSession session, long now) =>
+        Refuse(session, now, session.Limits.Saves, session.Limits.SaveLog, "Save");
+
     private static bool Refuse(GameSession session, long now, TokenBucket bucket, LogGate log, string what) {
         if (Exempt(session.Player.AdminPermissions)) {
             return false;
@@ -150,8 +199,8 @@ public sealed class CharacterLimits {
             return false;
         }
         if (log.Count(now) is > 0 and int count) {
-            Serilog.Log.Logger.ForContext<CharacterLimits>().Information("{What:l} dropped by the rate limit: {Player} ({CharacterId}) ({Count} since the last line)",
-                what, session.PlayerName, session.CharacterId, count);
+            Serilog.Log.Logger.ForContext<CharacterLimits>().Information("{What:l} dropped by the rate limit: character {CharacterId} ({Count} since the last line)",
+                what, session.CharacterId, count);
         }
         return true;
     }

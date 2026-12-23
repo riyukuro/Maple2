@@ -221,9 +221,10 @@ public class NpcHitBoxTests : TriggerTestBase {
         Assert.That(SkillHitRules.HitPlaces(flyer, 0).Select(at => at.Position.Z - flyer.Position.Z), Is.EqualTo(new[] { 0f, 450f }));
     }
 
-    // CPet::vfunc_52 (unit_140b0f4c0_petactor.cpp:346): a pet that is being tamed is drawn twice as large.
+    // CPet::vfunc_52 (unit_140b0f4c0_petactor.cpp:346): a pet that is being tamed is drawn twice as large, and hit so by
+    // the server's own searches too; a hungry one is not. A client may still draw it large in the moment after.
     [Test]
-    public void AWildPetIsHitOnTwiceItsBox() {
+    public void AWildPetIsHitOnTwiceItsBox_WhileItIsTamed() {
         FieldManagerSetUp();
         NpcMetadata row = AiStateTests.Npc(3);
         NpcMetadata metadata = row with {
@@ -234,9 +235,22 @@ public class NpcHitBoxTests : TriggerTestBase {
         };
         var pet = new FieldPet(Field, 950, Field.Navigation.AddAgent(metadata, new Vector3(0, -100, 0)), new Npc(metadata, null),
             new Item(TestGameSession.Metadata(30000071)), petMetadata, string.Empty) { Origin = Vector3.Zero };
-        Assert.That(SkillHitRules.Reaches(Beside(pet, 80), pet, 0), Is.True);
-        Assert.That(SkillHitRules.Reaches(Beside(pet, 120), pet, 0), Is.False);
-        Assert.That(Beside(pet, 80).Intersects(SkillUtils.HitShape(pet)), Is.False);
+        (bool Named, bool Searched) At(float x, long tick) =>
+            (SkillHitRules.Reaches(Beside(pet, x), pet, tick), Beside(pet, x).Intersects(SkillUtils.HitShape(pet)));
+        long now = Field.FieldTick;
+        Assert.That(At(80, now), Is.EqualTo((false, false)), "hungry");
+
+        typeof(FieldPet).GetField("tamer", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(pet, test.Session.Player);
+        Assert.Multiple(() => {
+            Assert.That(At(80, now), Is.EqualTo((true, true)), "tamed");
+            Assert.That(At(120, now), Is.EqualTo((false, false)));
+        });
+
+        pet.EndTaming();
+        Assert.Multiple(() => {
+            Assert.That(At(80, now + 500), Is.EqualTo((true, false)), "hungry again a moment ago");
+            Assert.That(At(80, now + 1500), Is.EqualTo((false, false)));
+        });
     }
 
     // A small area on the ground to the side of an actor, without any margin.

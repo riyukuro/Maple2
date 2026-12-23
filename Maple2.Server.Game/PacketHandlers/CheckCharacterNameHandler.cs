@@ -9,6 +9,7 @@ using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Core.Packets;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Maple2.Server.Game.Util;
 
 namespace Maple2.Server.Game.PacketHandlers;
 
@@ -35,6 +36,12 @@ public class CheckCharacterNameHandler : FieldPacketHandler {
             // The game scene reads no CharacterCreate packet; a message box is what it shows.
             (StringCode code, string[] args) = NameChangeRules.Text(refusal, characterName);
             session.Send(NoticePacket.MessageBox(new InterfaceText(code, args)));
+            return;
+        }
+
+        // Past the rate limit the name counts as taken, so the window goes on and no name is changed.
+        if (CharacterLimits.RefuseLookup(session, Environment.TickCount64)) {
+            session.Send(CheckCharacterNamePacket.Result(true, characterName, itemUid));
             return;
         }
 

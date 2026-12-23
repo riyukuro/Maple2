@@ -42,6 +42,10 @@ public enum ExpMessageCode : ushort {
     petTaming = 3200,
     [Description("You got {0} experience.")]
     guildUserExp = 3301,
+    // A level set by a user command or a level potion (the client's GameReason_UserCommandSvr); KMS2 sends it with a
+    // gain of 0.
+    [Description("You got {0} experience.")]
+    userCommand = 59002,
     [Description("You got {0} experience.")]
     monster = 60001,
     [Description("You got {0} experience from fishing.")]

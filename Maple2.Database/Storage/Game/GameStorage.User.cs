@@ -120,6 +120,12 @@ public partial class GameStorage {
             return (model, characters);
         }
 
+        // The highest level stored for the account's characters, 0 without one.
+        public short GetHighestLevel(long accountId) {
+            return Context.Character.Where(character => character.AccountId == accountId)
+                .Max(character => (short?) character.Level) ?? 0;
+        }
+
         public int CountCharacters(long accountId) {
             return Context.Character.Count(character => character.AccountId == accountId);
         }
@@ -890,6 +896,31 @@ public partial class GameStorage {
             return true;
         }
 
+        // Adds the bought slots of one bag tab to the stored ones (the unlock row's Expand), in the transaction that
+        // stores their merets. Slots a coupon added in memory are left to the session save, which stores the coupon as
+        // used with them. Callers hold the account lock.
+        public bool SaveInventoryExpand(Player player, InventoryType type, short bought) {
+            Context.ChangeTracker.QueryTrackingBehavior = QueryTrackingBehavior.TrackAll;
+
+            CharacterUnlock? unlock = Context.CharacterUnlock.Find(player.Character.Id);
+            if (unlock == null) {
+                return false;
+            }
+
+            Dictionary<InventoryType, short> stored = CharacterUnlock.FromExpand(unlock.Expand);
+            stored[type] = (short) (stored.GetValueOrDefault(type) + bought);
+            unlock.Expand = CharacterUnlock.ToExpand(stored);
+            if (!Context.TrySaveChanges()) {
+                return false;
+            }
+
+            (DateTime CharacterLastModified, DateTime AccountLastModified, DateTime UnlockLastModified)? updated = GetLastModifiedTimestamps(player.Character.Id);
+            if (updated != null) {
+                player.Unlock.LastModified = updated.Value.UnlockLastModified;
+            }
+            return true;
+        }
+
         // The character's skin color, as given, in the transaction that stores its fee (Beauty 6). Callers hold the
         // account lock.
         public bool SaveSkinColor(Player player, Maple2.Model.Common.SkinColor color) {
@@ -1100,20 +1131,7 @@ public partial class GameStorage {
             if (row == null) {
                 return false;
             }
-            row.Profile = new Model.Profile {
-                Motto = row.Profile.Motto,
-                Picture = picture,
-                Title = row.Profile.Title,
-                Insignia = row.Profile.Insignia,
-                SkinTabStart = row.Profile.SkinTabStart,
-                SkinTabEnd = row.Profile.SkinTabEnd,
-                ChampionSeasonId = row.Profile.ChampionSeasonId,
-                ChampionGuildId = row.Profile.ChampionGuildId,
-                ChampionGuildName = row.Profile.ChampionGuildName,
-                ReturnX = row.Profile.ReturnX,
-                ReturnY = row.Profile.ReturnY,
-                ReturnZ = row.Profile.ReturnZ,
-            };
+            row.Profile = row.Profile.WithPicture(picture);
             if (!Context.TrySaveChanges()) {
                 return false;
             }

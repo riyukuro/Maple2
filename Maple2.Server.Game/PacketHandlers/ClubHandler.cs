@@ -13,6 +13,7 @@ using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Maple2.Server.Game.Util;
 using Maple2.Server.World.Service;
 using WorldClient = Maple2.Server.World.Service.World.WorldClient;
 using ClubResponse = Maple2.Server.World.Service.ClubResponse;
@@ -94,6 +95,11 @@ public class ClubHandler : FieldPacketHandler {
 
     private void HandleCreate(GameSession session, IByteReader packet) {
         string clubName = packet.ReadUnicodeString();
+        // Each party member is asked.
+        if (CharacterLimits.RefuseInvite(session, Environment.TickCount64)) {
+            session.Send(ClubPacket.Error(ClubError.s_club_err_unknown));
+            return;
+        }
 
         if (string.IsNullOrWhiteSpace(clubName)) {
             session.Send(ClubPacket.Error(ClubError.s_club_err_name_value));
@@ -175,6 +181,10 @@ public class ClubHandler : FieldPacketHandler {
     private void HandleInvite(GameSession session, IByteReader packet) {
         long clubId = packet.ReadLong();
         string name = packet.ReadUnicodeString();
+        if (CharacterLimits.RefuseInvite(session, Environment.TickCount64)) {
+            session.Send(ClubPacket.Error(ClubError.s_club_err_unknown));
+            return;
+        }
 
         if (!session.Clubs.TryGetValue(clubId, out ClubManager? club) || club.Club == null) {
             session.Send(ClubPacket.Error(ClubError.s_club_err_null_club));

@@ -109,10 +109,10 @@ public enum NpcTalkAction : byte {
     MovePlayer = 3,
     OpenDialog = 4,
     RewardItem = 5,
-    RewardMeret = 6,
+    RewardExp = 6,
     RewardMeso = 7,
-    RewardExp = 8,
-    RewardAffinity = 9,
+    MaidMood = 8,
+    MaidAffinity = 9,
     Cutscene = 10,
 }
 
