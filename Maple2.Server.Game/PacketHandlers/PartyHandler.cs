@@ -366,6 +366,12 @@ public class PartyHandler : FieldPacketHandler {
             session.Send(PartyPacket.Error(PartyError.s_party_err_already));
             return;
         }
+        // To a listing with approval each join puts a line in the leader's messenger, as an invite does. Type 1: 0 would
+        // end the wait of a register that is under way.
+        if (CharacterLimits.RefuseInvite(session, Environment.TickCount64)) {
+            session.Send(PartySearchPacket.Error(PartySearchError.s_partysearch_err_server_lastaction, 1));
+            return;
+        }
 
         PartyResponse? response = TryParty(session, new PartyRequest {
             RequestorId = session.CharacterId,

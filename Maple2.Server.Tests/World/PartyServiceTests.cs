@@ -254,7 +254,7 @@ public class PartyServiceTests {
         Assert.That(partySearch.TryGetByPartyId(partyId, out PartySearchManager? listing), Is.True);
         channel.Searches.Clear();
 
-        PartySearchResponse removed = world.PartySearch(new PartySearchRequest { Id = listing!.PartySearch.Id, Remove = new PartySearchRequest.Types.Remove() }, null!)
+        PartySearchResponse removed = world.PartySearch(new PartySearchRequest { Id = listing!.PartySearch.Id, Remove = new PartySearchRequest.Types.Remove { RequestorId = Leader } }, null!)
             .GetAwaiter().GetResult();
 
         Assert.That(removed.Error, Is.Zero);
@@ -367,6 +367,50 @@ public class PartyServiceTests {
 
         Assert.That(Respond(partyId, Guest, PartyInviteResponse.Accept).Error, Is.EqualTo((int) PartyError.s_party_err_cannot_invite));
         Assert.That(lookup.TryGet(partyId, out PartyManager? manager) && manager!.Party.Members.ContainsKey(Guest), Is.False);
+    }
+
+    private PartySearchResponse Unlist(long listingId, long requestorId) => world.PartySearch(new PartySearchRequest {
+        Id = listingId,
+        Remove = new PartySearchRequest.Types.Remove { RequestorId = requestorId },
+    }, null!).GetAwaiter().GetResult();
+
+    // The channel asks its own copy of the party who leads and how many there are; the World asks again.
+    [Test]
+    public void PartySearchCreate_AsksTheWorldsParty() {
+        int partyId = Create();
+        Assert.That(Invite(partyId, Leader, Guest).Error, Is.Zero);
+        Assert.That(Respond(partyId, Guest, PartyInviteResponse.Accept).Error, Is.Zero);
+        PartySearchResponse Add(long requestor, int size) => world.PartySearch(new PartySearchRequest {
+            PartyId = partyId,
+            Create = new PartySearchRequest.Types.Create { Name = "come", Size = size, RequestorId = requestor },
+        }, null!).GetAwaiter().GetResult();
+
+        Assert.That(Add(Guest, 4).Error, Is.EqualTo((int) PartySearchError.s_partysearch_err_server_not_chief));
+        Assert.That(Add(Leader, 2).Error, Is.EqualTo((int) PartySearchError.s_partysearch_err_server_max_member));
+        Assert.That(partySearch.TryGetByPartyId(partyId, out _), Is.False);
+        Assert.That(Add(Leader, 4).Error, Is.Zero);
+    }
+
+    // Only the leader takes the listing down, and the party stays: alone too, as someone may have joined it on the World
+    // a moment before. A listing gone already is answered with the error the client has for it (106, request type 1).
+    [Test]
+    public void PartySearchRemove_ByTheLeaderOnly_KeepsTheParty() {
+        int partyId = Create();
+        Assert.That(List(partyId).Error, Is.Zero);
+        Assert.That(partySearch.TryGetByPartyId(partyId, out PartySearchManager? listing), Is.True);
+        long listingId = listing!.PartySearch.Id;
+        channel.Requests.Clear();
+
+        Assert.That(Unlist(listingId, Guest).Error, Is.EqualTo((int) PartySearchError.s_partysearch_err_server_not_chief));
+        Assert.That(partySearch.TryGetByPartyId(partyId, out _), Is.True);
+
+        Assert.That(Unlist(listingId, Leader).Error, Is.Zero);
+        Assert.That(partySearch.TryGetByPartyId(partyId, out _), Is.False);
+        Assert.That(lookup.TryGet(partyId, out PartyManager? kept) && kept!.Party.Members.ContainsKey(Leader), Is.True);
+        Assert.That(channel.Requests, Is.Empty);
+
+        PartySearchResponse again = Unlist(listingId, Leader);
+        Assert.That((again.Error, again.ErrorCategory), Is.EqualTo(((int) PartySearchError.s_partysearch_err_server_not_find_recruit, 1)));
     }
 
     // Invites nobody answered go with the next one.

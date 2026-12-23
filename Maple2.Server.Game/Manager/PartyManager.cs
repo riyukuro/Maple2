@@ -67,6 +67,22 @@ public class PartyManager : IDisposable {
 
     internal bool HasInvite => invites.Values.Any(until => until > DateTime.UtcNow);
 
+    // The finder search the client pages through and the listings it was given for it: it adds each page to the ones
+    // before, until a first page starts anew. The World leaves these out of the next page (PartySearchLookup.FetchEntries).
+    private (string Text, byte Sort) finderSearch = ("", 0);
+    private readonly HashSet<long> finderShown = [];
+
+    // For a page of this search, before it is asked for.
+    internal IReadOnlyCollection<long> ShownListings(string text, byte sort, int page) {
+        if (page <= 1 || finderSearch != (text, sort)) {
+            finderShown.Clear();
+            finderSearch = (text, sort);
+        }
+        return finderShown;
+    }
+
+    internal void ListingsShown(IEnumerable<long> listingIds) => finderShown.UnionWith(listingIds);
+
     // The reload that waits, null for none. A party that is set or left in the meantime drops it.
     private Action? pendingReload;
 

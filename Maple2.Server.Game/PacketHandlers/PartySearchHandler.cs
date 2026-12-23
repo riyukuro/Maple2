@@ -79,21 +79,28 @@ public class PartySearchHandler : FieldPacketHandler {
                 return;
             }
 
+            // The client registers nothing more until it hears of this one: PartySearch Add, or an error with request
+            // type 0 (SendMatchPartyMode0 and OnMatchPartyError, partymanager.cpp:1592, :1689). A party error alone
+            // left its Register button dead until a relog.
             var error = (PartyError) partyResponse.Error;
             if (error != PartyError.none) {
-                session.Send(PartyPacket.Error(error));
+                session.Send(PartySearchPacket.Error(error == PartyError.s_party_err_already
+                    ? PartySearchError.s_partysearch_err_server_in_party
+                    : PartySearchError.s_partysearch_err_server_db));
                 return;
             }
 
             if (!session.Party.SetParty(partyResponse.Party, joinNotify: true) || session.Party.Party == null) {
-                return; // SetParty told the player why
+                // SetParty told the player why; this ends the wait.
+                session.Send(PartySearchPacket.Error(PartySearchError.s_partysearch_err_server_db));
+                return;
             }
             madePartyId = partyResponse.Party.Id;
         }
 
         // Held for the rest: the World can end the party on another thread between two of these checks.
         if (session.Party.Party is not { } party) {
-            session.Send(PartyPacket.Error(PartyError.s_party_err_not_found));
+            session.Send(PartySearchPacket.Error(PartySearchError.s_partysearch_err_server_db));
             return;
         }
 
@@ -171,7 +178,7 @@ public class PartySearchHandler : FieldPacketHandler {
 
         long partySearchId = search.Id;
         PartySearchResponse? response = TryPartySearch(session, new PartySearchRequest {
-            Remove = new PartySearchRequest.Types.Remove(),
+            Remove = new PartySearchRequest.Types.Remove { RequestorId = session.CharacterId },
             PartyId = party.Id,
             Id = search.Id,
         });
@@ -184,21 +191,8 @@ public class PartySearchHandler : FieldPacketHandler {
             return;
         }
 
+        // A leader alone keeps the party of one: retail sends no Party 7 for it, and the client counts it as none.
         session.Send(PartySearchPacket.Remove(partySearchId));
-
-        if (party.Members.Count <= 1) {
-            // The listing is gone already; a party left behind by an unreachable world is only logged.
-            try {
-                World.Party(new PartyRequest {
-                    RequestorId = session.CharacterId,
-                    Leave = new PartyRequest.Types.Leave {
-                        PartyId = party.Id,
-                    },
-                });
-            } catch (RpcException ex) {
-                Logger.Error(ex, "Party search: leaving the listing's party failed for {CharacterId}", session.CharacterId);
-            }
-        }
     }
 
     private void HandleLoad(GameSession session, IByteReader packet) {
@@ -237,6 +231,7 @@ public class PartySearchHandler : FieldPacketHandler {
                 Page = pageNumber,
                 SearchString = searchString,
                 SortBy = sort,
+                ShownIds = { session.Party.ShownListings(searchString, sort, pageNumber) },
             },
         });
         if (response == null) {
@@ -261,6 +256,7 @@ public class PartySearchHandler : FieldPacketHandler {
             Size = info.Size,
         }).ToList();
 
+        session.Party.ListingsShown(entries.Select(entry => entry.Id));
         session.Send(PartySearchPacket.Load(entries));
     }
 

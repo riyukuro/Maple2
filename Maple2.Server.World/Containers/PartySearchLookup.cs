@@ -41,7 +41,11 @@ public class PartySearchLookup : IDisposable {
         return false;
     }
 
-    public ICollection<PartySearch> FetchEntries(PartySearchSort sortBy, string searchString, int page) {
+    // shown: the listings of the search's earlier pages. The client adds each page under the ones before it
+    // (uipartysearchdialog.cpp, cleared at page 1 only), so a page is the next listings it has not got: cut at a fixed
+    // place, a listing that came or went meanwhile showed another one twice or not at all. Without them (a page asked
+    // for by itself) the page is cut at its place.
+    public ICollection<PartySearch> FetchEntries(PartySearchSort sortBy, string searchString, int page, ICollection<long>? shown = null) {
         ICollection<PartySearch> entries = new List<PartySearch>();
         foreach (PartySearchManager manager in partySearches.Values) {
             if (!string.IsNullOrEmpty(searchString) && !manager.PartySearch.Name.Contains(searchString, StringComparison.OrdinalIgnoreCase)) {
@@ -55,20 +59,26 @@ public class PartySearchLookup : IDisposable {
             entries.Add(manager.PartySearch);
         }
 
-        // Sort entries
+        // Sort entries; listings that are equal in it by their id (a later listing has a higher one), as the table they
+        // come from has no order.
         switch (sortBy) {
             case PartySearchSort.Newest:
-                entries = entries.OrderByDescending(entry => entry.CreationTime).ToList();
+                entries = entries.OrderByDescending(entry => entry.CreationTime).ThenByDescending(entry => entry.Id).ToList();
                 break;
             case PartySearchSort.Oldest:
-                entries = entries.OrderBy(entry => entry.CreationTime).ToList();
+                entries = entries.OrderBy(entry => entry.CreationTime).ThenBy(entry => entry.Id).ToList();
                 break;
             case PartySearchSort.LeastMembers:
-                entries = entries.OrderBy(entry => entry.MemberCount).ToList();
+                entries = entries.OrderBy(entry => entry.MemberCount).ThenBy(entry => entry.Id).ToList();
                 break;
             case PartySearchSort.MostMembers:
-                entries = entries.OrderByDescending(entry => entry.MemberCount).ToList();
+                entries = entries.OrderByDescending(entry => entry.MemberCount).ThenBy(entry => entry.Id).ToList();
                 break;
+        }
+
+        if (page > 1 && shown is { Count: > 0 }) {
+            HashSet<long> known = shown.ToHashSet();
+            return entries.Where(entry => !known.Contains(entry.Id)).Take(Constant.PartyFinderListingsPageCount).ToList();
         }
 
         // Get entries by page
