@@ -3,6 +3,7 @@ using System.Linq;
 using System.Text.Json;
 using System.Xml;
 using M2dXmlGenerator;
+using Maple2.Database.Extensions;
 using Maple2.File.Ingest.Helpers;
 using Maple2.Model.Metadata;
 
@@ -55,7 +56,7 @@ public class EnabledBuffTestsTests {
     // A table from before the flag has no such value: its tests count every held buff, as before it.
     [Test]
     public void ATableWithoutTheFlag_CountsEveryHeldBuff() {
-        var test = JsonSerializer.Deserialize<BeginConditionTarget>("""{"Buff":[{"Id":11000241,"Level":0,"Owned":false,"Count":0,"Compare":0}]}""")!;
+        var test = JsonSerializer.Deserialize<BeginConditionTarget>("""{"Buff":[{"Id":11000241,"Level":0,"Owned":false,"Count":0,"Compare":0}]}""", PropertyBuilderExtensions.Options)!;
         Assert.That((test.Buff.Single().Id, test.OnlyEnabledBuffs), Is.EqualTo((11000241, false)));
     }
 

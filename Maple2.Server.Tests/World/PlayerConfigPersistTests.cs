@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
+using Maple2.Database.Extensions;
 using Maple2.Model.Game;
 using Maple2.Server.World.Containers;
 using Maple2.Server.World.Service;
@@ -15,7 +16,7 @@ public class PlayerConfigPersistTests {
     private const int Skill = 10200001;
     private const int Buff = 70000001;
 
-    // The db in the test: the save goes through JSON, like the json columns of character-player-config.
+    // The db in the test: the save goes through JSON, with the options of the json columns of character-player-config.
     private sealed class JsonStore : IPlayerConfigStore {
         public readonly Dictionary<long, string> Rows = [];
         public int Loads;
@@ -27,14 +28,14 @@ public class PlayerConfigPersistTests {
             if (FailLoad) {
                 throw new InvalidOperationException("db down");
             }
-            return Rows.TryGetValue(characterId, out string? json) ? JsonSerializer.Deserialize<PlayerConfigSave>(json) : null;
+            return Rows.TryGetValue(characterId, out string? json) ? JsonSerializer.Deserialize<PlayerConfigSave>(json, PropertyBuilderExtensions.Options) : null;
         }
 
         public bool Store(long characterId, PlayerConfigSave save) {
             if (Fail) {
                 throw new InvalidOperationException("db down");
             }
-            Rows[characterId] = JsonSerializer.Serialize(save);
+            Rows[characterId] = JsonSerializer.Serialize(save, PropertyBuilderExtensions.Options);
             return true;
         }
     }
@@ -139,7 +140,7 @@ public class PlayerConfigPersistTests {
     // A row written before the shield's rest and the proc cooldowns were kept.
     [Test]
     public void AnOldRow_HasNoShieldRestAndNoProcCooldowns() {
-        var old = JsonSerializer.Deserialize<PlayerConfigBuff>("""{"Id":1,"Level":1,"MsRemaining":5000,"StopTime":1000,"Enabled":true,"Stacks":1}""")!;
+        var old = JsonSerializer.Deserialize<PlayerConfigBuff>("""{"Id":1,"Level":1,"MsRemaining":5000,"StopTime":1000,"Enabled":true,"Stacks":1}""", PropertyBuilderExtensions.Options)!;
         Assert.That(old.ShieldHealth, Is.Null);
         Assert.That(new PlayerConfigSave().EffectCooldowns, Is.Empty);
     }
