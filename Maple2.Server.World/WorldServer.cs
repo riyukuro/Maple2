@@ -535,7 +535,7 @@ public class WorldServer : ILoginGate {
         if (!shouldSpawn) {
             logger.Debug("WorldBoss {Id} roll failed (probability {Probability}%) — skipping spawn, next at {NextSpawn:HH:mm:ss} UTC",
                 metadata.Id, metadata.Probability, nextSpawn.ToUniversalTime());
-        } else if (worldBossLookup.TryGet(metadata.Id, out _)) {
+        } else if (worldBossLookup.TryGet(metadata.Id, out WorldBossManager? running) && !running.Closed) {
             logger.Debug("WorldBoss {Id} still active from previous cycle — skipping spawn", metadata.Id);
         } else if (StartWorldBossRun(metadata, nextSpawnTimestamp, out int eventId)) {
             logger.Information("WorldBoss {Id} (NpcId: {NpcId}) spawned — eventId: {EventId}, alive for {LifeTime:mm\\:ss}, next spawn at {NextSpawn:HH:mm:ss} UTC",
@@ -578,8 +578,8 @@ public class WorldServer : ILoginGate {
                 warnManager.WarnChannels();
             }
             await Task.Delay(TimeEventRules.BossLeaveDelay, token);
-            worldBossLookup.Dispose(metadataId);
-            logger.Information("WorldBoss {Id} lifetime expired — despawning", metadataId);
+            worldBossLookup.Close(metadataId);
+            logger.Information("WorldBoss {Id} lifetime expired — closing", metadataId);
         } catch (OperationCanceledException) {
             // Server shutting down — do not despawn or log as error
         } catch (Exception ex) {

@@ -25,6 +25,7 @@ public partial class FieldManager {
             npc.KeepAlive = true;
             npc.PlayerDamageCallback = (player, amount) => field.WorldChampionDamaged(npc, player, amount);
             field.Broadcast(FieldPacket.AddNpc(npc));
+            field.Broadcast(ProxyObjectPacket.AddNpc(npc));
             return (npc.ObjectId, npc.Stats.Values[BasicAttribute.Health].Total);
         }
 

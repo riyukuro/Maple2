@@ -273,7 +273,7 @@ public class LabCostTests {
 
     [Test]
     public void LogIsCappedPerTick() {
-        using var lab = new LabHarness(LabBudget.Default with { TickWallMs = 1_000 });
+        using var lab = new LabHarness();
         lab.PlayOk("function chatty() for i = 1, 150 do log(i) end end");
         lab.Script.BeginTick();
         for (int i = 0; i < 3; i++) {

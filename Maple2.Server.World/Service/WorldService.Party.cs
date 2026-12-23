@@ -10,12 +10,23 @@ namespace Maple2.Server.World.Service;
 
 public partial class WorldService {
     public override Task<PartyInfoResponse> PartyInfo(PartyInfoRequest request, ServerCallContext context) {
-        if (!(request.PartyId != 0 && partyLookup.TryGet(request.PartyId, out PartyManager? manager)) && !(request.CharacterId != 0 && partyLookup.TryGetByCharacter(request.CharacterId, out manager))) {
-            return Task.FromResult(new PartyInfoResponse());
-        }
+        // One step: a leave hands the lead over and then takes the member out, and an answer read in between named a
+        // leader who is no member, which a channel cannot load.
+        return Task.FromResult(partyLookup.DungeonMatchStep(() => {
+            if (!(request.PartyId != 0 && partyLookup.TryGet(request.PartyId, out PartyManager? manager)) && !(request.CharacterId != 0 && partyLookup.TryGetByCharacter(request.CharacterId, out manager))) {
+                return new PartyInfoResponse();
+            }
 
-        return Task.FromResult(new PartyInfoResponse { Party = ToPartyInfo(manager.Party) });
+            return new PartyInfoResponse { Party = ToPartyInfo(manager.Party) };
+        }));
     }
+
+    // The answer to a join that was made: the party the player is in now. The join itself can have moved it into
+    // another one (a searching party that now fits a larger group), and it can be over before the answer is made.
+    private PartyResponse JoinedParty(long characterId) => partyLookup.DungeonMatchStep(() =>
+        partyLookup.TryGetByCharacter(characterId, out PartyManager? manager)
+            ? new PartyResponse { Party = ToPartyInfo(manager.Party) }
+            : new PartyResponse { Error = (int) PartyError.s_party_err_not_found });
 
     public override Task<PartyResponse> Party(PartyRequest request, ServerCallContext context) {
         switch (request.PartyCase) {
@@ -107,7 +118,9 @@ public partial class WorldService {
             return new PartyResponse { Error = (int) error };
         }
 
-        return new PartyResponse { PartyId = invite.PartyId };
+        // The party as it is now: a party made for this invite is set on the inviter's channel only from this answer,
+        // and the invitee may have joined it already.
+        return new PartyResponse { Party = ToPartyInfo(manager.Party) };
     }
 
     private PartyResponse RespondInviteParty(long characterId, PartyRequest.Types.RespondInvite respond) {
@@ -139,17 +152,13 @@ public partial class WorldService {
                     }
                     replacing = own.Party.Id;
                 }
-                PartyError joined = manager.Join(info, replacing: replacing);
-                if (joined == PartyError.none && replacing != 0) {
-                    partyLookup.Disband(replacing);
-                }
-                return joined;
+                return partyLookup.JoinReplacing(manager, info, replacing);
             });
             if (error != PartyError.none) {
                 return new PartyResponse { Error = (int) error };
             }
 
-            return new PartyResponse { Party = ToPartyInfo(manager.Party) };
+            return JoinedParty(characterId);
         }
 
         manager.Broadcast(new ChannelPartyRequest {
@@ -248,11 +257,8 @@ public partial class WorldService {
         if (error != PartyError.none) {
             return new PartyResponse { Error = (int) error, LeaderName = leaderName };
         }
-        if (!partyLookup.TryGet(joinByPartySearch.PartyId, out PartyManager? manager)) {
-            return new PartyResponse { Error = (int) PartyError.s_party_err_not_found };
-        }
 
-        return new PartyResponse { Party = ToPartyInfo(manager.Party) };
+        return JoinedParty(requestorId);
     }
 
     private PartyResponse SetDungeon(long requestorId, PartyRequest.Types.SetDungeon setDungeon) {
@@ -348,13 +354,10 @@ public partial class WorldService {
         if (error != PartyError.none) {
             return new PartyResponse { Error = (int) error };
         }
-        if (!partyLookup.TryGet(join.PartyId, out PartyManager? manager)) {
-            return new PartyResponse { Error = (int) PartyError.s_party_err_not_found };
-        }
-        return new PartyResponse { Party = ToPartyInfo(manager.Party) };
+        return JoinedParty(requestorId);
     }
 
-    private PartyInfo ToPartyInfo(Party party) => PartyInfoOf(party, partyLookup.DungeonMatch.KindOf(party.Id));
+    private PartyInfo ToPartyInfo(Party party) => partyLookup.DungeonMatchStep(() => PartyInfoOf(party, partyLookup.DungeonMatch.KindOf(party.Id)));
 
     // The party as a channel loads it. The listing goes with it: a member whose session is made again (a map change
     // through migration, a channel change, a relog) loads the party from here, and the Load's listing row is what the

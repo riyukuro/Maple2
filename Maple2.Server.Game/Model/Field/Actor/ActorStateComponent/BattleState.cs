@@ -100,6 +100,7 @@ public class BattleState {
     // The hit and the damage exchange that restart the time run on the hitter's thread (Hit, Exchanged): engagedTick,
     // Abandoned and outOfReachFrom are shared with the field's update.
     private long engagedTick;
+    public long EngagedTick => Volatile.Read(ref engagedTick);
     private long unreachableSince;
     private long nextReachCheckTick;
     private const int ReachCheckMs = 500;

@@ -283,13 +283,24 @@ public class LabBudgetTests {
 
     [Test]
     public void BeginTickRefillsTheWallTime() {
-        using var lab = new LabHarness();
-        lab.PlayOk("function quick() local x = 0 for i = 1, 100 do x = x + i end end");
-        for (int i = 0; i < 1000; i++) {
+        // Each call takes three quarters of the tick's time: one a tick always runs, a second one in the same tick
+        // finds a quarter left and stops.
+        var budget = LabBudget.Default with { TickWallMs = 2, HookPeriod = 100, CallbackInstructions = long.MaxValue };
+        var clock = new FakeTicks();
+        var api = new LabApi();
+        api.Register("busy", _ => {
+            clock.AdvanceMs(1.5);
+            return null;
+        });
+        using var lab = new LabHarness(budget, api, clock: clock);
+        lab.PlayOk("function quick() local x = 0 for i = 1, 1000 do x = x + i end busy() for i = 1, 1000 do x = x + i end end");
+        for (int i = 0; i < 100; i++) {
             lab.Script.BeginTick();
             LabResult result = lab.Script.CallHandler("quick");
-            Assert.That(result.Status, Is.EqualTo(LabStatus.Ok), result.Message);
+            Assert.That(result.Status, Is.EqualTo(LabStatus.Ok), $"tick {i}: {result.Message}");
         }
+        LabResult second = lab.Script.CallHandler("quick");
+        Assert.That((second.Status, second.Stop), Is.EqualTo((LabStatus.Stopped, LabStop.WallTime)), second.Message);
     }
 
     [Test]

@@ -207,6 +207,10 @@ public partial class FieldManager {
     public IEnumerable<FieldSkill> DebugCubeSkills => cubeSkills.Values;
 
     private int worldBossObjectId;
+    // The time event row and run of that boss; run 0 is the debug command's spawn on this field alone.
+    private (int MetadataId, int EventId) worldBossRun;
+    // Environment.TickCount64 until which that run keeps the field open without players (TimeEventRules.BossHoldsField).
+    private long worldBossHoldEnd;
 
     private string? background;
     private readonly ConcurrentDictionary<FieldProperty, IFieldProperty> fieldProperties = new();
@@ -1260,6 +1264,11 @@ public partial class FieldManager {
         }
 
         if (metadata.Unique && worldBossObjectId != 0) {
+            // The boss that stands here (still fought from the run before, or the debug command's) is this run's boss: the
+            // World lists this channel for the new run, and hears of that run when the boss goes.
+            if (eventId != 0 && worldBossRun.MetadataId == metadata.Id && GetWorldBossNpc() != null) {
+                HoldForRun(metadata, eventId);
+            }
             logger.Warning("[WorldBoss] Unique boss {Id} already present in map {MapId}, skipping spawn", metadata.Id, MapId);
             return null;
         }
@@ -1280,27 +1289,30 @@ public partial class FieldManager {
             return null;
         }
 
+        HoldForRun(metadata, eventId);
         worldBossObjectId = npc.ObjectId;
-        npc.WorldBossDeathCallback = killedNpc => {
-            worldBossObjectId = 0;
-            // The kill notice (s_hunting_kill_boss) is the boss kill message every field boss death sends
-            // (FieldNpc.SendKillNotices); a second notice here showed it twice.
-            // Notify World to remove this channel from the boss's alive channel list (for world map accuracy)
-            try {
-                FieldFactory.World.TimeEvent(new WorldTimeEventRequest {
-                    WorldBossKilled = new WorldTimeEventRequest.Types.WorldBossKilled {
-                        MetadataId = metadata.Id,
-                        EventId = eventId,
-                        Channel = GameServer.GetChannel(),
-                    },
-                });
-            } catch (Exception ex) {
-                logger.Error(ex, "[WorldBoss] Failed to notify world of boss {MetadataId} kill on channel {Channel}", metadata.Id, GameServer.GetChannel());
-            }
-        };
+        // The kill notice (s_hunting_kill_boss) is the boss kill message every field boss death sends
+        // (FieldNpc.SendKillNotices); a second notice here showed it twice.
+        npc.WorldBossDeathCallback = _ => ForgetWorldBoss();
         Broadcast(FieldPacket.AddNpc(npc));
+        // The client's minimap makes its icons from the proxy objects.
+        Broadcast(ProxyObjectPacket.AddNpc(npc));
         logger.Information("[WorldBoss] Spawned {NpcId} (objectId={ObjectId}) for event {EventId} in map {MapId}", metadata.NpcIds[0], npc.ObjectId, eventId, MapId);
         return npc;
+    }
+
+    private void HoldForRun(WorldBossMetadata metadata, int eventId) {
+        worldBossRun = (metadata.Id, eventId);
+        worldBossHoldEnd = Environment.TickCount64 + (long) (metadata.LifeTime + Constant.WorldBossLeaveDelay + Constant.WorldBossMonitorInterval).TotalMilliseconds;
+    }
+
+    // The boss died, left or goes with its field: the World hears of it once. Returns its object id, 0 when it was gone.
+    internal int ForgetWorldBoss() {
+        int objectId = Interlocked.Exchange(ref worldBossObjectId, 0);
+        if (objectId != 0) {
+            ReportWorldBossGone(worldBossRun.MetadataId, worldBossRun.EventId);
+        }
+        return objectId;
     }
 
     public FieldNpc? GetWorldBossNpc() {
@@ -1312,11 +1324,39 @@ public partial class FieldManager {
     // Called from World calls and the idle monitor (other threads): the boss id is taken once, so two despawns that
     // meet remove the boss once.
     public void DespawnWorldBoss() {
-        int objectId = Interlocked.Exchange(ref worldBossObjectId, 0);
+        int objectId = ForgetWorldBoss();
         if (objectId != 0) {
             RemoveNpc(objectId);
         }
     }
+
+    // The boss of a run died, left or is not here at the run's close: the World takes this channel off the boss's list
+    // (the world map's marks and its portal).
+    internal void ReportWorldBossGone(int metadataId, int eventId) {
+        if (eventId == 0) {
+            return; // the debug command's boss: the World does not list it
+        }
+        try {
+            FieldFactory.World.TimeEvent(new WorldTimeEventRequest {
+                WorldBossGone = new WorldTimeEventRequest.Types.WorldBossGone {
+                    MetadataId = metadataId,
+                    EventId = eventId,
+                    Channel = GameServer.GetChannel(),
+                },
+            });
+        } catch (Exception ex) {
+            logger.Error(ex, "[WorldBoss] Failed to tell the World that boss {MetadataId} is gone on channel {Channel}", metadataId, GameServer.GetChannel());
+        }
+    }
+
+    // Whether the field stays open without players: a player's ad balloon that still runs, or the living boss of a run.
+    // The boss is announced to every player for its LifeTime, and only the announce spawns it: a field closed in between
+    // came back without it. Only for the run's time and while the boss is fought: a World that stopped during the run
+    // never closes it, and the empty field would stay until the next run.
+    private bool StaysOpen => fieldAdBalloons.Values.Any(fieldInteract => fieldInteract.Object is InteractBillBoardObject billboard
+                                                                          && DateTime.Now.ToEpochSeconds() < billboard.ExpirationTime)
+                              || worldBossRun.EventId != 0 && GetWorldBossNpc() is { } boss
+                                                             && TimeEventRules.BossHoldsField(worldBossHoldEnd, boss.LastDamageTick, Environment.TickCount64);
 
     public void ToggleNpcSpawnPoint(int spawnId) {
         List<FieldSpawnPointNpc> spawns = fieldSpawnPointNpcs.Values.Where(spawn => spawn.Value.SpawnPointId == spawnId).ToList();

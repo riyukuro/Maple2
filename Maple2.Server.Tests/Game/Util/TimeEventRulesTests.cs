@@ -81,6 +81,16 @@ public class TimeEventRulesTests {
         Assert.That(TimeEventRules.BossLeavesAtClose(lastDamageTick, nowTick, TimeSpan.FromMinutes(4), WorldRules.BossLeaveDelay), Is.EqualTo(expected));
     }
 
+    // The boss keeps its empty field until the run's close is due, and after it for as long as the idle monitor lets a
+    // boss that was hit stay (5 min and one check, 30 s).
+    [TestCase(1_000_001, 0, true)]
+    [TestCase(1_000_000, 0, false)]
+    [TestCase(900_000, 1_000_000 - 329_999, true)]
+    [TestCase(900_000, 1_000_000 - 330_000, false)]
+    public void BossHoldsField_UntilTheCloseAndWhileItIsFought(long holdEnd, long lastDamageTick, bool expected) {
+        Assert.That(TimeEventRules.BossHoldsField(holdEnd, lastDamageTick, 1_000_000), Is.EqualTo(expected));
+    }
+
     // One "boss appeared" row per channel the World server named, in channel order; none named is this channel alone.
     [Test]
     public void BossRowChannels_OnePerAnnouncedChannel() {

@@ -15,8 +15,8 @@ public partial class WorldService {
                 return Task.FromResult(GetGlobalPortal(request.GetGlobalPortal));
             case TimeEventRequest.TimeEventOneofCase.GetActiveWorldBosses:
                 return Task.FromResult(GetActiveWorldBosses());
-            case TimeEventRequest.TimeEventOneofCase.WorldBossKilled:
-                return Task.FromResult(OnWorldBossKilled(request.WorldBossKilled));
+            case TimeEventRequest.TimeEventOneofCase.WorldBossGone:
+                return Task.FromResult(OnWorldBossGone(request.WorldBossGone));
             case TimeEventRequest.TimeEventOneofCase.JoinFieldWar:
                 return Task.FromResult(new TimeEventResponse {
                     FieldWarInfo = fieldWarLookup.Join(request.JoinFieldWar.EventId, request.JoinFieldWar.CharacterId),
@@ -45,8 +45,8 @@ public partial class WorldService {
         };
     }
 
-    private TimeEventResponse OnWorldBossKilled(TimeEventRequest.Types.WorldBossKilled kill) {
-        worldBossLookup.RemoveChannel(kill.MetadataId, (short) kill.Channel);
+    private TimeEventResponse OnWorldBossGone(TimeEventRequest.Types.WorldBossGone gone) {
+        worldBossLookup.RemoveChannel(gone.MetadataId, gone.EventId, gone.Channel);
         return new TimeEventResponse();
     }
 
