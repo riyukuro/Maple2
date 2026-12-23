@@ -1650,7 +1650,10 @@ public class ItemUseHandler : FieldPacketHandler {
         if (session.Player.Value.Character.Level < level) {
             return;
         }
-        if (session.Quest.Start(questId) != QuestError.none) {
+        // A refused start is answered with the quest's own text, as a quest scroll's is.
+        QuestError error = session.Quest.Start(questId);
+        if (error != QuestError.none) {
+            session.Send(QuestPacket.Error(error));
             return;
         }
 
