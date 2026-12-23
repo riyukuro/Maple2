@@ -292,8 +292,14 @@ public class FieldNpc : Actor<Npc> {
 
     private IPrism HitShapeAt(Vector3 position, float yaw) =>
         !IsCorpse && Value.Metadata.Property.Collision is { Dimensions: { X: > 0, Y: > 0, Z: > 0 } } collision
-            ? SkillHitRules.NpcBox(position, yaw, collision, Value.Metadata.Model.Scale)
+            ? SkillHitRules.NpcBox(position, yaw, collision, ModelScale * TamedScale)
             : CapsuleAt(position);
+
+    private float ModelScale => Value.Metadata.Model.Scale > 0 ? Value.Metadata.Model.Scale : 1;
+
+    // How much larger a wild pet is for being tamed (FieldPet): now, and as a client may still draw it.
+    protected virtual float TamedScale => 1;
+    protected virtual float DrawnTamedScale(long tick) => 1;
 
     // Written by the field's update and read by the packet handlers of its players, so each is one object, never changed.
     private sealed record Place(Vector3 Position, float Yaw, long Tick);
@@ -336,8 +342,8 @@ public class FieldNpc : Actor<Npc> {
     // The other places and shapes the client may draw the npc with and so name a hit on, none of them known here for sure.
     // Only for the hits a client names (SkillHitRules.HitPlaces); the server's own searches take HitShape alone.
     // - where it stood before it jumped (LeftShape);
-    // - as large as its buffs draw it (BuffManager.GrownScale), twice that for a pet without an owner, which the client
-    //   draws so while it is tamed (CPet::vfunc_52, unit_140b0f4c0_petactor.cpp:346);
+    // - as large as its buffs draw it (BuffManager.GrownScale), twice that for a wild pet that is being tamed or was a
+    //   moment ago (CPet::vfunc_52, unit_140b0f4c0_petactor.cpp:346);
     // - at each height an animation of its model lifts it to (SkillHitRules.Lifts): the client's animation runs apart from
     //   the server's, so any of them counts;
     // - on its capsule when the data sinks the box under the ground (21421527: 1,000 down). The original named hits on
@@ -352,8 +358,8 @@ public class FieldNpc : Actor<Npc> {
             yield break;
         }
 
-        float model = Value.Metadata.Model.Scale > 0 ? Value.Metadata.Model.Scale : 1;
-        float grown = Buffs.GrownScale(tick) * (this is FieldPet { OwnerId: 0 } ? 2 : 1);
+        float model = ModelScale;
+        float grown = Buffs.GrownScale(tick) * DrawnTamedScale(tick);
         float yaw = Rotation.Z;
         if (grown > 1) {
             yield return (position, SkillHitRules.NpcBox(position, yaw, collision, model * grown));

@@ -430,9 +430,17 @@ public sealed class FieldPet : FieldNpc {
             }
             TamingPoint = 0;
             tamer = null;
+            tamedUntil = Field.FieldTick + BuffManager.GrownKeepMs;
             Field.Broadcast(PetPacket.SyncTaming(0, this));
         }
     }
+
+    // Twice the size while the pet has a tamer, as the client draws it and hits it (CPet::vfunc_52).
+    protected override float TamedScale => tamer != null ? TamedSize : 1;
+    // For the hits a client names: also in the moment after, while the client may still draw it so.
+    protected override float DrawnTamedScale(long tick) => tamer != null || tick < tamedUntil ? TamedSize : 1;
+    private const float TamedSize = 2;
+    private long tamedUntil;
 
     // FieldAddPet has no tamer: a client that gets a pet someone has fed learns it from the sync.
     public void SendTaming(FieldPlayer player) {
