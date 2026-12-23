@@ -29,7 +29,8 @@ public class SkillEffectRowTests {
     private TestGameSession test = null!;
     private FieldManager Field => test.Session.Field!;
     private FieldPlayer Player => test.Session.Player;
-    private FieldActor Other => Field.FieldActor;
+    // As an IActor: FieldActor has a Buffs of its own, which hides the one effects are added to.
+    private IActor Other => Field.FieldActor;
 
     private static BeginCondition Always => new(0, 0, Gender.All, [], 1, 0, 0, 0, false, false, false, true, false, true, [],
         new Dictionary<BasicAttribute, long>(), [], [], [], [], null, null, null, null);
@@ -63,7 +64,7 @@ public class SkillEffectRowTests {
     }
 
     [TearDown]
-    public void TearDown() => Other.Dispose();
+    public void TearDown() => Field.FieldActor.Dispose();
 
     private static SkillEffectMetadata Row(int buffId, SkillTargetType owner, SkillTargetType target) =>
         new(0, [new SkillEffectMetadata.Skill(buffId, 1)], new SkillEffectMetadataCondition(Always, owner, target, 0, false), null);
