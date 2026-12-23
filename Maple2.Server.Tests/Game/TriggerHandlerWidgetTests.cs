@@ -80,6 +80,23 @@ public class TriggerHandlerWidgetTests {
         Assert.That(movie.Check("IsStop", "2"), Is.True, "started again");
     }
 
+    // The field starts the movie again while the answer to the first start is on its way: both answers count.
+    [Test]
+    public void AMovieStartedAgainBeforeTheAnswer_TakesBothAnswers() {
+        SceneMovieWidget movie = Movie();
+        test.Session.Field!.MovieStarts.Start(2);
+        test.Session.Field.MovieStarts.Start(2);
+
+        SendWidget((byte) WidgetType.SceneMovie, 2);
+        movie.Action("Clear", 0, "");
+        SendWidget((byte) WidgetType.SceneMovie, 2);
+        Assert.That(movie.Check("IsStop", "2"), Is.True, "the answer to the second start");
+
+        movie.Action("Clear", 0, "");
+        SendWidget((byte) WidgetType.SceneMovie, 2);
+        Assert.That(movie.Conditions, Is.Empty, "a third answer to two starts does not count");
+    }
+
     [Test]
     public void AMovieNotStarted_DoesNotCount_ButIsAnswered() {
         SceneMovieWidget movie = Movie();
