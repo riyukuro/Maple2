@@ -78,6 +78,17 @@ public class NpcAiPaceTests : NpcCastFixture {
         Assert.That(Gaps(casts, 1).Select(gap => gap / 1000.0), Is.All.EqualTo(recorded).Within(0.25));
     }
 
+    // A skill node's limit does not cut its cast: the stand under the node starts when the cast is over. Recorded:
+    // 32002701's skill 2 (limit 2.5 s, a cast of 3.13 s, a stand of 0.5 s), seen to its end at 3.12 s both times.
+    [TestCase(3.717, TestName = "TheLimitOfASkillNodeDoesNotCutTheCast(32002701, the first gap)")]
+    [TestCase(3.839, TestName = "TheLimitOfASkillNodeDoesNotCutTheCast(32002701, the second gap)")]
+    public void TheLimitOfASkillNodeDoesNotCutTheCast(double recorded) {
+        List<(long Tick, int Skill, float Distance)> casts = FightWith(60_000, [3.125f],
+            new SkillNode("skill", [Standby(500)], 1, 0, 100, false, Vector3.Zero, 1, 0, 0, 0, 2500, false));
+        Assert.That(Gaps(casts, 1), Has.Length.GreaterThan(4));
+        Assert.That(Gaps(casts, 1).Select(gap => gap / 1000.0), Is.All.EqualTo(recorded).Within(0.15));
+    }
+
     // A standby node's cooltime runs from the end of its stand, and the skill under it runs inside the cooltime.
     [Test]
     public void TheCooltimeOfAStandRunsFromItsEnd() {

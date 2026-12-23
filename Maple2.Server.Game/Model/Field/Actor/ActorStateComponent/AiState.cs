@@ -680,7 +680,9 @@ public class AiState {
             HoldBattle();
         }
 
-        SetNodeTask(task, node.Limit);
+        // The node's Limit does not cut the cast: 32002701's skill 2 (Limit 2500, a cast of 3.13 s) plays to its end in both
+        // recorded casts, and the stand under the node comes after it. What the value is for is not known.
+        SetNodeTask(task);
     }
 
     // A cast that is over in the update it starts in (its skill names no motion, or one the npc's model lacks) from a node
