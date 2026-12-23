@@ -232,8 +232,8 @@ public class SkillHandler : FieldPacketHandler {
                 session.Config.HeldInterval(record.Motion.MotionProperty, record.CastUid), session.Config.Lag, CastCheckSetting.Enforce);
         if (!taken) {
             if (session.Config.PointDroppedLog.Count(session.Field.FieldTick) is > 0 and int dropped) {
-                Logger.Information("Attack point dropped, skill {SkillId} of {Player}: AttackPoint={AttackPoint} iteration={Iteration} count={Count} ({Dropped} since the last line)",
-                    record.SkillId, session.PlayerName, attackPoint, iterations, count, dropped);
+                Logger.Information("Attack point dropped, skill {SkillId} of character {CharacterId}: AttackPoint={AttackPoint} iteration={Iteration} count={Count} ({Dropped} since the last line)",
+                    record.SkillId, session.CharacterId, attackPoint, iterations, count, dropped);
             }
             Logger.Debug("Attack point dropped: AttackPoint={AttackPoint} iteration={Iteration} count={Count} at {Position}: {Record}",
                 attackPoint, iterations, count, position, record);

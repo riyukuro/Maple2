@@ -235,7 +235,7 @@ public static class SkillCastCheck {
         }
         if (CastCheckSetting.RefusesCast(CastCheckSetting.Mode, early)) {
             if (session.Config.CastRefusedLog.Count(tick) is > 0 and int refused) {
-                Logger.Information("Cast refused (timing), skill {SkillId} of {Player}, {Reason} ({Count} since the last line)", record.SkillId, session.PlayerName, early, refused);
+                Logger.Information("Cast refused (timing), skill {SkillId} of character {CharacterId}, {Reason} ({Count} since the last line)", record.SkillId, session.CharacterId, early, refused);
             }
             return false;
         }

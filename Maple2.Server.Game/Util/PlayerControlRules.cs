@@ -144,8 +144,8 @@ public static class PlayerControlRules {
             }
         }
         if (player.StunLog.Count(tick) is > 0 and int lines) {
-            Logger.Information("{Request} {Id} motion {Motion} from {Name} while stunned: state {State} sub {SubState}, stun effect {StunId} (stun {Stun}) held for {Held} ms, {Outcome} ({Lines} since the last line)",
-                request, id, motion, player.Value.Character.Name, player.State, player.SubState, held.StunId, held.Stun, held.Stunned ? tick - held.StunTick : 0, refused ? "refused" : "taken", lines);
+            Logger.Information("{Request} {Id} motion {Motion} from character {CharacterId} while stunned: state {State} sub {SubState}, stun effect {StunId} (stun {Stun}) held for {Held} ms, {Outcome} ({Lines} since the last line)",
+                request, id, motion, player.Value.Character.Id, player.State, player.SubState, held.StunId, held.Stun, held.Stunned ? tick - held.StunTick : 0, refused ? "refused" : "taken", lines);
         }
         return refused;
     }
