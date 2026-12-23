@@ -125,8 +125,15 @@ public class ItemExchangeScrollHandlerTests {
             Assert.That(Rewards(session) + test.Mailed(RewardId), Is.Zero);
         });
 
+        // A group without items (they are all another region's) gives as little: 4 scrolls of the GMS2 data.
         test.SetServerTable(new IndividualDropItemTable(new Dictionary<int, IDictionary<int, IndividualDropItemTable.Entry>> {
-            [555] = TestGameSession.DropBox([(MaterialId, 1)]),
+            [555] = TestGameSession.DropBox(new (int, int)[0]),
+        }));
+        Exchange(session, scroll.Uid, 1);
+        Assert.That(Held(session, scroll) && Held(session, material) && session.Currency.Meso == 1000, Is.True, "a group without items");
+
+        test.SetServerTable(new IndividualDropItemTable(new Dictionary<int, IDictionary<int, IndividualDropItemTable.Entry>> {
+            [555] = TestGameSession.DropBox(new (int, int)[0], [(MaterialId, 1)]),
         }));
         Exchange(session, scroll.Uid, 1);
         Assert.That(Rewards(session) + test.Mailed(RewardId), Is.EqualTo(1));

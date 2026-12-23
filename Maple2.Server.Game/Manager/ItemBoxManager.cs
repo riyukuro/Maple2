@@ -394,13 +394,18 @@ public class ItemBoxManager {
     // The box item ids whose missing individual drop box was logged.
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<int, byte> MissingBoxLogged = new();
 
-    // An OpenItemBox gives something: its individual box's rows, its global box's groups or its fixed item.
+    // The groups of an individual drop box that hold an item, 0 for a box the data lacks. A group whose items are all
+    // another region's is stored without any (226 boxes of the GMS2 data have only such groups) and gives nothing.
+    public static int IndividualGroups(IndividualDropItemTable table, int boxId) =>
+        table.Entries.TryGetValue(boxId, out IDictionary<int, IndividualDropItemTable.Entry>? groups) ? groups.Values.Count(group => group.Items.Count > 0) : 0;
+
+    // An OpenItemBox gives something: its individual box's groups, its global box's groups or its fixed item.
     public static bool OpenItemBoxGives(int individualRows, int globalGroups, bool fixedItem) =>
         individualRows > 0 || globalGroups > 0 || fixedItem;
 
-    // A box item that opens to nothing whatever its opener does: the drop box it names has no rows in the data and it has
-    // no fixed item (84 of the KR exchange scrolls make such a box, its rows being another region's). Its opening is
-    // refused, so it must not be sold for materials. An item that is no box, or a box of another function, is not judged.
+    // A box item that opens to nothing whatever its opener does: the drop box it names holds no item in the data and it
+    // has no fixed item (127 of the 1446 KR exchange scrolls and 109 of the 1352 of the GMS2 data make such a box, its
+    // rows being another region's). Its opening is refused, so it must not be sold for materials. An item that is no box, or a box of another function, is not judged.
     public static bool GivesNothing(ItemMetadata box, ServerTableMetadataStorage tables, ItemMetadataStorage items) {
         if (box.Function is not { } function || string.IsNullOrWhiteSpace(function.Parameters)) {
             return false;
@@ -431,7 +436,7 @@ public class ItemBoxManager {
             }
         }
 
-        int rows = tables.IndividualDropItemTable.Entries.TryGetValue(individualBox, out IDictionary<int, IndividualDropItemTable.Entry>? entries) ? entries.Count : 0;
+        int rows = IndividualGroups(tables.IndividualDropItemTable, individualBox);
         int groups = 0;
         if (globalBox > 0) {
             // A global box the data lacks refuses the opening, whatever else the box names.
@@ -457,11 +462,9 @@ public class ItemBoxManager {
         // individual box 0) has no individual table row; it was refused before its item was given.
         // A nonzero individual box the data lacks also counts as empty (the client never reads the parameters), logged
         // once per box item.
-        int individualCount = 0;
-        if (session.ServerTableMetadata.IndividualDropItemTable.Entries.TryGetValue(individualDropBoxId,
-                out IDictionary<int, IndividualDropItemTable.Entry>? entryDic)) {
-            individualCount = entryDic.Count;
-        } else if (individualDropBoxId != 0 && MissingBoxLogged.TryAdd(item.Id, 0)) {
+        int individualCount = IndividualGroups(session.ServerTableMetadata.IndividualDropItemTable, individualDropBoxId);
+        if (individualDropBoxId != 0 && !session.ServerTableMetadata.IndividualDropItemTable.Entries.ContainsKey(individualDropBoxId)
+                && MissingBoxLogged.TryAdd(item.Id, 0)) {
             logger.Warning("Item box {ItemId} names individual drop box {BoxId}, which the data does not have", item.Id, individualDropBoxId);
         }
 
@@ -531,11 +534,7 @@ public class ItemBoxManager {
         }
 
         // Check if the boxId is in the drop table
-        if (!session.ServerTableMetadata.IndividualDropItemTable.Entries.TryGetValue(boxId, out IDictionary<int, IndividualDropItemTable.Entry>? entryDict)) {
-            return ItemBoxError.s_err_cannot_open_multi_itembox_inventory_fail;
-        }
-
-        if (entryDict.Count == 0) {
+        if (IndividualGroups(session.ServerTableMetadata.IndividualDropItemTable, boxId) == 0) {
             return ItemBoxError.s_err_cannot_open_multi_itembox_inventory_fail;
         }
 

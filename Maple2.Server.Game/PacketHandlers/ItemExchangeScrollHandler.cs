@@ -51,6 +51,9 @@ public class ItemExchangeScroll : FieldPacketHandler {
         }
     }
 
+    // The scrolls whose empty reward box was logged: once each, however often a player asks.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<int, byte> EmptyRewardLogged = new();
+
     // The dialog takes its row only from an item of the ItemExchangeScroll function (FUN_140f53a70,
     // uiitemexchangescrolldialog.cpp:601): another item's parameter names no exchange.
     private static bool IsScroll([NotNullWhen(true)] Item? item) {
@@ -85,7 +88,9 @@ public class ItemExchangeScroll : FieldPacketHandler {
             // it; the one of a scroll that is not valid fits best.
             if (session.ItemMetadata.TryGet(scrollMetadata.RewardItem.ItemId, out ItemMetadata? rewardMetadata)
                 && ItemBoxManager.GivesNothing(rewardMetadata, session.ServerTableMetadata, session.ItemMetadata)) {
-                Logger.Warning("Refused exchange scroll {ScrollId}: its reward {ItemId} is a box without drops", scrollId, scrollMetadata.RewardItem.ItemId);
+                if (EmptyRewardLogged.TryAdd(scrollId, 0)) {
+                    Logger.Warning("Refused exchange scroll {ScrollId}: its reward {ItemId} is a box without drops", scrollId, scrollMetadata.RewardItem.ItemId);
+                }
                 session.Send(ItemExchangeScrollPacket.Error(ItemExchangeScrollError.s_itemslot_exchange_scroll_invalid));
                 return;
             }

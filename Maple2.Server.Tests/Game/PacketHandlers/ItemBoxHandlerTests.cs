@@ -197,6 +197,20 @@ public class ItemBoxHandlerTests {
         Assert.That(test.TakeSent(), Is.Empty);
     }
 
+    // A drop box whose groups hold no item (226 boxes of the GMS2 data: their items are all another region's) gives
+    // nothing, so the box and the key stay. Before, both were taken for nothing.
+    [TestCase(ItemFunction.OpenItemBox, "0,1,0,100,1")]
+    [TestCase(ItemFunction.OpenItemBoxWithKey, "20300002,1,0,0,0,100")]
+    public void ABoxOfGroupsWithoutItems_IsKept(ItemFunction function, string parameters) {
+        GameSession session = Login(function, parameters, amount: 1, keys: 1);
+        test.SetServerTable(new IndividualDropItemTable(new Dictionary<int, IDictionary<int, IndividualDropItemTable.Entry>> {
+            [DropBoxId] = TestGameSession.DropBox(new (int, int)[0]),
+        }));
+        Use(session);
+        Assert.That(Held(session, BoxId), Is.EqualTo(1));
+        Assert.That(Held(session, KeyId), Is.EqualTo(1));
+    }
+
     // The item box meso rate (SpecialAttribute.ItemBoxRewardMeso, +100% here) raises the mesos a box gives; its
     // items are unchanged.
     [Test]
