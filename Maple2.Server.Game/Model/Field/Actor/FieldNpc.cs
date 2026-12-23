@@ -1601,6 +1601,7 @@ public class FieldNpc : Actor<Npc> {
         }
 
         void RewardDealer(FieldPlayer player) {
+            GiveRewardBuffs(player);
             DropGlobalLoot(player);
             DropIndividualLoot(player);
             DropIndividualLoot(player, eventDropIds);
@@ -1627,6 +1628,21 @@ public class FieldNpc : Actor<Npc> {
                 player.Session.ConditionUpdate(ConditionType.npc_race, codeString: race);
             }
             UpdateSpawner(player);
+        }
+    }
+
+    // The npc data's additionalEffect rewardCodes: every living dealer gets each once, in the order of the list, cast by
+    // itself (the npc is gone). The client only loads the list. Chosen here: the dealers, as for the kill's exp and drops.
+    // Not everybody near: in the one room that has the list (02100001_bf) the second code takes the other kinds' stacks
+    // away, so a kill would undo the work of a bystander who gathers another kind.
+    private void GiveRewardBuffs(FieldPlayer player) {
+        if (player.IsDead || Value.Metadata.Property?.RewardBuffs is not { Length: > 0 } buffs) {
+            return;
+        }
+        foreach (NpcMetadataBuff buff in buffs) {
+            if (Field.SkillMetadata.TryGetEffect(buff.Id, (short) buff.Level, out _)) {
+                player.Buffs.AddBuff(player, player, buff.Id, (short) buff.Level, Field.FieldTick);
+            }
         }
     }
 
