@@ -14,7 +14,7 @@ using NUnit.Framework;
 
 namespace Maple2.Server.Tests.Game;
 
-// A region with dependOnCasterState, shaped on Rune Blader 10900152 (7 fires, 150 ms apart, the first as it is placed),
+// A region with dependOnCasterState, shaped on Rune Blader 10900152 (7 fires, the first as it is placed, 200 ms apart: its interval of 150 in packets),
 // ends at its next fire once its caster left the skill state. GMS2 packets show it on the state the client syncs: a
 // caster who goes on to the next cast keeps the region, one who walks on, jumps or is hit loses it.
 public class CasterStateRegionTests {
@@ -53,7 +53,7 @@ public class CasterStateRegionTests {
 
     private FieldSkill Place(bool depends = true) {
         SetTick(1_000);
-        var splash = new SkillEffectMetadataSplash(Interval: 150, Delay: 0, RemoveDelay: 300, UseDirection: true,
+        var splash = new SkillEffectMetadataSplash(Interval: 200, Delay: 0, RemoveDelay: 300, UseDirection: true,
             ImmediateActive: true, NonTargetActive: false, OnlySensingActive: false, DependOnCasterState: depends, Independent: false, Chain: null);
         var region = new FieldSkill(Field, 905, Caster, Skill(), 7, splash, Vector3.Zero) { Position = Vector3.Zero };
         Held[905] = region;
@@ -83,13 +83,13 @@ public class CasterStateRegionTests {
         Sync(ActorState.PcSkill);
         FieldSkill region = Place();
         Run(region, 1_000);
-        Run(region, 1_150);
+        Run(region, 1_200);
         Assert.That(region.FireCount, Is.EqualTo(5));
 
         Sync(state);
-        Run(region, 1_200);
+        Run(region, 1_250);
         Assert.That(Held, Contains.Key(905), "no fire is due yet");
-        Run(region, 1_300);
+        Run(region, 1_400);
         Assert.That(Held, Does.Not.ContainKey(905));
         Assert.That(region.FireCount, Is.EqualTo(5), "no fire after the caster left");
     }
@@ -102,9 +102,9 @@ public class CasterStateRegionTests {
         // The client syncs the walk between two casts and casts in the same moment.
         Sync(ActorState.Walk);
         Caster.CastTaken();
-        Run(region, 1_150);
+        Run(region, 1_200);
         Sync(ActorState.PcSkill);
-        Run(region, 1_300);
+        Run(region, 1_400);
         Assert.That(Held, Contains.Key(905));
         Assert.That(region.FireCount, Is.EqualTo(4));
     }
@@ -114,14 +114,14 @@ public class CasterStateRegionTests {
     public void ANormalEndLeavesItItsLife() {
         Sync(ActorState.PcSkill);
         FieldSkill region = Place();
-        for (long tick = 1_000; tick <= 1_900; tick += 150) {
+        for (long tick = 1_000; tick <= 2_200; tick += 200) {
             Run(region, tick);
         }
         Assert.That(region.FireCount, Is.EqualTo(0));
         Sync(ActorState.Idle);
-        Run(region, 2_100);
-        Assert.That(Held, Contains.Key(905));
         Run(region, 2_400);
+        Assert.That(Held, Contains.Key(905));
+        Run(region, 2_700);
         Assert.That(Held, Does.Not.ContainKey(905));
     }
 
@@ -132,7 +132,7 @@ public class CasterStateRegionTests {
         FieldSkill region = Place();
         Run(region, 1_000);
         Assert.That(region.FireCount, Is.EqualTo(6));
-        Run(region, 1_150);
+        Run(region, 1_200);
         Assert.That(Held, Does.Not.ContainKey(905));
     }
 
@@ -142,7 +142,7 @@ public class CasterStateRegionTests {
         FieldSkill region = Place(depends: false);
         Run(region, 1_000);
         Sync(ActorState.Idle);
-        Run(region, 1_150);
+        Run(region, 1_200);
         Assert.That(region.FireCount, Is.EqualTo(5));
         Assert.That(Held, Contains.Key(905));
     }
