@@ -1125,7 +1125,7 @@ public class RequestCubeHandler : FieldPacketHandler {
             // Taken here without a packet (another thread can take merets too: a wedding hall paid by the partner),
             // given back when a row cannot be made, and shown where the take was before.
             if (!session.Currency.TryTakeMeret(blueprintCost, notify: false)) {
-                session.Send(CubePacket.Error(UgcMapError.s_err_ugcmap_not_enough_meso_balance));
+                session.Send(CubePacket.Error(UgcMapError.s_err_ugcmap_not_enough_merat_balance));
                 return false;
             }
         }
