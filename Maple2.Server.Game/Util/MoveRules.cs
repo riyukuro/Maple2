@@ -137,10 +137,16 @@ public static class MoveCheckSetting {
 // The positions a client synced within the last MoveRules.WindowMs. Locked: the server's own moves can come from
 // another thread than the syncs.
 public sealed class MoveWindow {
+    // More than a client sends in the time a line stands still (one with each frame at the most): ticks that do not go on
+    // keep no more, and the oldest is then the one measured from.
+    private const int MaxSamples = 4096;
+
     private readonly object mutex = new();
     private long nextLog = long.MinValue;
     private int unlogged;
     private int fast;
+
+    internal int Count => samples.Count; // the positions kept, for the tests
 
     // How many positions were further than the bound so far.
     public int Fast {
@@ -403,7 +409,8 @@ public sealed class MoveWindow {
         }
         lastTick = tick;
         lastNow = now;
-        while (samples.Count > 0 && unchecked(tick - samples.Peek().Tick) > MoveRules.WindowMs && Leaves(samples.Peek().Now, now, lag, clockFast)) {
+        while (samples.Count > 0 && (samples.Count >= MaxSamples
+                   || unchecked(tick - samples.Peek().Tick) > MoveRules.WindowMs && Leaves(samples.Peek().Now, now, lag, clockFast))) {
             (int Tick, Vector3 Position, long Now) left = samples.Dequeue();
             if (samples.Count == 0) {
                 quiet = left;

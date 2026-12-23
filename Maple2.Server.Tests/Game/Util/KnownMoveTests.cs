@@ -120,4 +120,15 @@ public class KnownMoveTests {
         Assert.That(window.Add(2200, new Vector3(5100, 0, 0), 2200), Is.Null);
         Assert.That(window.Add(2300, new Vector3(0, 0, 0), 2300), Is.Not.Null);
     }
+
+    // A client whose ticks stand still: its positions never leave the window by their ticks.
+    [Test]
+    public void TicksThatStandStill_DoNotKeepEveryPosition() {
+        var window = new MoveWindow();
+        for (int i = 0; i < 10_000; i++) {
+            Assert.That(window.Add(1000, new Vector3(i % 2, 0, 0), i * 10, new LagBudget()), Is.Null);
+        }
+        Assert.That(window.Count, Is.LessThanOrEqualTo(4096));
+        Assert.That(window.Add(1000, new Vector3(3000, 0, 0), 100_010, new LagBudget()), Is.Not.Null);
+    }
 }
