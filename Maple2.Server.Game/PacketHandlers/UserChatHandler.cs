@@ -15,6 +15,7 @@ using Maple2.Server.Core.Packets;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
+using Serilog;
 using WorldClient = Maple2.Server.World.Service.World.WorldClient;
 
 namespace Maple2.Server.Game.PacketHandlers;
@@ -142,6 +143,11 @@ public class UserChatHandler : FieldPacketHandler {
                 return true;
             }
         }
+        return RefuseRate(session, type, now);
+    }
+
+    // The rate limit of the line's type alone. Group chat lines take from the chat one as well (GroupChatHandler).
+    internal static bool RefuseRate(GameSession session, ChatType type, long now) {
         if (CharacterLimits.Exempt(session.Player.AdminPermissions)) {
             return false;
         }
@@ -151,7 +157,7 @@ public class UserChatHandler : FieldPacketHandler {
         session.Limits.Used(now);
         if (!bucket.TryTake(now, out long waitMs)) {
             if (session.Limits.FloodLog.Count(now) is > 0 and int count) {
-                Logger.Information("Chat line dropped by the rate limit: {Player} ({CharacterId}), type {Type} ({Count} since the last line)",
+                Log.Logger.ForContext<UserChatHandler>().Information("Chat line dropped by the rate limit: {Player} ({CharacterId}), type {Type} ({Count} since the last line)",
                     session.PlayerName, session.CharacterId, type, count);
             }
             session.Send(NoticePacket.Message(new InterfaceText(StringCode.s_chat_restrict_addtime, ((waitMs + 999) / 1000).ToString())));
