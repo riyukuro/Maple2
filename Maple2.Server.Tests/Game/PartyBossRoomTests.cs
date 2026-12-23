@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
@@ -44,6 +45,9 @@ public class PartyBossRoomTests : NpcCastFixture {
         NpcMetadata metadata = AiStateTests.Npc(CasterId);
         CasterMetadata = metadata with { Basic = metadata.Basic with { Class = npcClass, Friendly = 0 } };
         StartCaster(["Idle_A", "Attack_Idle_A", "Dead_A"]);
+        // The field's tick is the machine's, as on a running server (FieldManager.Update); the fixture sets a fixed one.
+        typeof(FieldManager).GetField("<FieldTick>k__BackingField", Any)!.SetValue(Field, Environment.TickCount64);
+        LastExchange(0);
 
         asked.Clear();
         test.World.PartyWorld = request => {
@@ -167,7 +171,69 @@ public class PartyBossRoomTests : NpcCastFixture {
         DungeonFieldManager stage = test.AddRoomField(90000512);
         typeof(FieldManager).GetField("<Mobs>k__BackingField", Any)!.SetValue(stage, Field.Mobs);
         typeof(FieldManager).GetField("<Mobs>k__BackingField", Any)!.SetValue(Field, new ConcurrentDictionary<int, FieldNpc>());
+        typeof(FieldManager).GetField("<Players>k__BackingField", Any)!.SetValue(stage, Field.Players);
 
         AssertRefused();
+
+        // The players left that field: it runs no more, and its boss keeps the target it had.
+        asked.Clear();
+        typeof(FieldManager).GetField("<Players>k__BackingField", Any)!.SetValue(stage, new ConcurrentDictionary<int, FieldPlayer>());
+
+        AssertAllowed();
+    }
+
+    private void LastExchange(int msAgo) =>
+        typeof(BattleState).GetField("engagedTick", Any)!.SetValue(npc.BattleState, Environment.TickCount64 - msAgo);
+
+    // A boss with a target it cannot reach or hit, and no one hits it: the party is held for the fight time only.
+    [Test]
+    public void ABossThatHangs_HoldsThePartyForTheFightTimeOnly() {
+        StartWith(npcClass: 3);
+        LastExchange(DungeonFieldManager.BossFightMs - 5000);
+        AssertRefused();
+
+        LastExchange(DungeonFieldManager.BossFightMs + 1000);
+        AssertAllowed();
+        asked.Clear();
+
+        // The next hit makes it a fight again.
+        npc.BattleState.Hit();
+        AssertRefused();
+    }
+
+    // A hurt boss that stays in battle until its death (keep_battle), with nobody fighting it any more.
+    [Test]
+    public void AHurtBossThatNeverLeavesBattle_HoldsThePartyForTheFightTimeOnly() {
+        StartWith(npcClass: 3);
+        SetTarget(null);
+        npc.BattleState.KeepBattle = true;
+        npc.Stats.Values[BasicAttribute.Health].Add(-1);
+        LastExchange(DungeonFieldManager.BossFightMs + 1000);
+
+        AssertAllowed();
+    }
+
+    // Everyone on the boss's field is dead.
+    [Test]
+    public void ABossOverADeadParty_Allows() {
+        StartWith(npcClass: 3);
+        typeof(FieldPlayer).GetField("isDead", Any)!.SetValue(test.Session.Player, true);
+
+        AssertAllowed();
+    }
+
+    // The boss walked home and is hurt still, or was taken off the field.
+    [TestCase(true)]
+    [TestCase(false)]
+    public void ABossThatWasResetOrIsGone_Allows(bool reset) {
+        StartWith(npcClass: 3);
+        if (reset) {
+            npc.Stats.Values[BasicAttribute.Health].Add(-1);
+            SetTarget(null);
+        } else {
+            Field.Mobs.TryRemove(npc.ObjectId, out _);
+        }
+
+        AssertAllowed();
     }
 }
