@@ -2,6 +2,7 @@
 using System.Net;
 using Autofac;
 using Autofac.Extensions.DependencyInjection;
+using Maple2.Database.Context;
 using Maple2.Database.Storage;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Modules;
@@ -15,6 +16,7 @@ using Maple2.Tools;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -119,6 +121,22 @@ builder.Host.ConfigureContainer<ContainerBuilder>(autofac => {
 });
 
 WebApplication app = builder.Build();
+
+// Before anything of the World exists: its start changes rows (every character offline, the resets).
+var gameDb = app.Services.GetAutofacRoot().ResolveNamed<DbContextOptions>(GameDbModule.NAME);
+MigrationCheck migrations;
+using (var context = new Ms2Context(gameDb)) {
+    migrations = MigrationCheck.Of(context);
+    if (migrations.Newer is { } newer) {
+        Log.Error("{Newer}", newer);
+    }
+    if (migrations.Pending is { } pending) {
+        Log.Fatal("{Pending}", pending);
+        Log.CloseAndFlush();
+        Environment.Exit(1);
+    }
+}
+
 app.Services.GetService<WorldServer>();
 app.UseRouting();
 app.MapGet("/", () => "Communication with gRPC endpoints must be made through a gRPC client.");
