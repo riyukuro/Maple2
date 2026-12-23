@@ -70,7 +70,9 @@ public partial class TriggerContext {
 
     public void UserTagSymbol(string symbol1, string symbol2) {
         DebugLog("[UserTagSymbol] symbol1:{Symbol1}, symbol2:{Symbol2}", symbol1, symbol2);
-        Broadcast(FieldPropertyPacket.Add(new FieldPropertyUserTagSymbol { Symbol1 = symbol1, Symbol2 = symbol2 }));
+        // Kept for players who arrive later: 66200001_gd sets the marks once, as soon as one player is in. They go at the
+        // end of the match (GuildVsGameEndGame).
+        Field.AddFieldProperty(new FieldPropertyUserTagSymbol { Symbol1 = symbol1, Symbol2 = symbol2 });
     }
 
     public void VisibleMyPc(bool visible) {

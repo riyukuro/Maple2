@@ -1820,6 +1820,14 @@ public partial class FieldManager {
         Broadcast(FieldPropertyPacket.Remove(fieldProperty));
     }
 
+    // Takes the teams' name tag marks away when the field has them (a field built without its properties, as in tests,
+    // has none).
+    public void ClearUserTagSymbol() {
+        if (fieldProperties?.ContainsKey(FieldProperty.UserTagSymbol) == true) {
+            RemoveFieldProperty(FieldProperty.UserTagSymbol);
+        }
+    }
+
     // The sight radius of the field's SightRange property, or null when sight is not limited (no default is added; a
     // field built without its properties, as in tests, has none).
     public float? SightRange => fieldProperties != null && fieldProperties.TryGetValue(FieldProperty.SightRange, out IFieldProperty? property)
