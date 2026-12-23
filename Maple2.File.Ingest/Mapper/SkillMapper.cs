@@ -501,8 +501,12 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
         return played.Unride;
     }
 
-    // The played client's type where it has the attack at that place with the same point, else the data pack's.
-    private int AttackMethod(int id, short level, int motion, int attack, string point, int pack) {
+    // The played client's type where it has the attack at that place with the same point, else the data pack's. Without a
+    // played client the clients read the pack's own skill files, by the rule of those files (PackAttackMethod).
+    private int AttackMethod(int id, short level, int motion, int attack, string point, int pack, string? arrowEffect) {
+        if (clientAttackMethods.Count == 0) {
+            return PackAttackMethod(pack, arrowEffect);
+        }
         if (!clientAttackMethods.TryGetValue((id, level, motion, attack), out (int Method, string Point) played)) {
             return pack;
         }
@@ -512,6 +516,12 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
         }
         return played.Method;
     }
+
+    // The attack type of a per-skill file (skill/<nn>/<id>.xml): those files give attackMethodType for one attack or two only,
+    // and the client that reads them (GMS2, its test at 0x140467120) flies an attack as an arrow when the type is 1 or the
+    // arrow has an effect. In the recorded GMS2 packets every hit of an attack with an effect is written by the arrow writer
+    // (1710) and every hit of one without by the region writer (13138).
+    internal static int PackAttackMethod(int method, string? arrowEffect) => string.IsNullOrEmpty(arrowEffect) ? method : 1;
 
     // The played client's damage rate where it has the attack at that place with the same point, else the data pack's.
     private float DamageRate(int id, short level, int motion, int attack, string point, float pack) {
@@ -789,7 +799,7 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
             SkillsOnDamage: attack.conditionSkill.Where(skill => skill.dependOnDamageCount).Select(skill => skill.Convert()).ToArray(),
             GrabTargetType: attack.grabTargetType,
             Direction: directions.Get(id, level, motionIndex, packIndex),
-            AttackMethodType: AttackMethod(id, level, motionIndex, attackIndex, attack.point, (int) attack.attackMethodType),
+            AttackMethodType: AttackMethod(id, level, motionIndex, attackIndex, attack.point, (int) attack.attackMethodType, attack.arrowProperty.effect),
             SplashActiveSkillIds: SplashActive(id, level, motionIndex, attackIndex, attack.point),
             UnrideOnHit: Unride(id, level, motionIndex, attackIndex, attack.point),
             KeepObjectWeaponOnHit: attack.releaseObjectWeaponOnHit == 0,
