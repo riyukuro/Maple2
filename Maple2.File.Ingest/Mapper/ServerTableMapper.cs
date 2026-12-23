@@ -984,6 +984,16 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
         };
     }
 
+    // An eventField of a global portal: "map,portal". The massive hide and seek (80030, 80031) lists six pairs. Chosen
+    // here: the first is taken. The client reads no global portal of this table (its table exporter asks only for the
+    // npc and interact events, tableexporter.cpp:843-890), so it does not say which map of the six an entry leads to.
+    internal static GlobalPortalMetadata.Field PortalField(int eventId, string name, int[] field, ICollection<string> more) {
+        if (field.Length > 2) {
+            more.Add($"{eventId}: {field.Length / 2}");
+        }
+        return new GlobalPortalMetadata.Field(Name: name, MapId: field.ElementAtOrDefault(0), PortalId: field.ElementAtOrDefault(1));
+    }
+
     private TimeEventTable ParseTimeEventTable() {
         var globalPortals = new Dictionary<int, GlobalPortalMetadata>();
         var worldBosses = new Dictionary<int, WorldBossMetadata>();
@@ -995,6 +1005,7 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
         int fieldInteractDuplicates = 0;
         int fieldInteractSkipped = 0;
         int fieldTriggerSkipped = 0;
+        var morePortals = new List<string>();
         foreach ((int id, TimeEventData data) in parser.ParseTimeEventData()) {
             // Type 7: the field war (rows 85000 and 85001, every 2 hours, open 5 minutes). The parser keeps no
             // feature for these rows; the wars of fieldwardata are filtered by theirs, so a locale without them opens none.
@@ -1113,18 +1124,9 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
             switch (data.type) {
                 case TimeEventType.GlobalEvent: {
                         var entries = new GlobalPortalMetadata.Field[3]; // UI only supports 3 fields
-                        entries[0] = new GlobalPortalMetadata.Field(
-                            Name: data.eventName1,
-                            MapId: data.eventField1.Length == 0 ? 0 : data.eventField1[0],
-                            PortalId: data.eventField1.Length == 0 ? 0 : data.eventField1[1]);
-                        entries[1] = new GlobalPortalMetadata.Field(
-                            Name: data.eventName2,
-                            MapId: data.eventField2.Length == 0 ? 0 : data.eventField2[0],
-                            PortalId: data.eventField2.Length == 0 ? 0 : data.eventField2[1]);
-                        entries[2] = new GlobalPortalMetadata.Field(
-                            Name: data.eventName3,
-                            MapId: data.eventField3.Length == 0 ? 0 : data.eventField3[0],
-                            PortalId: data.eventField3.Length == 0 ? 0 : data.eventField3[1]);
+                        entries[0] = PortalField(id, data.eventName1, data.eventField1, morePortals);
+                        entries[1] = PortalField(id, data.eventName2, data.eventField2, morePortals);
+                        entries[2] = PortalField(id, data.eventName3, data.eventField3, morePortals);
                         int[] startTimeArray = ParseTimeToArray(data.startTime);
                         int[] endTimeArray = ParseTimeToArray(data.endTime);
                         int[] cycleArray = ParseTimeToArray(data.cycleTime);
@@ -1170,6 +1172,7 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
                     }
             }
         }
+        DroppedRows.Log("timeEventData.xml", "event fields list more than one map and portal, the first is taken", morePortals);
         Dictionary<int, FieldWarMetadata> fieldWars = ParseFieldWarData();
         Console.WriteLine($"timeEventData: {fieldWarEvents.Count} field war events, {fieldWars.Count} field wars, "
                           + $"{fieldInteractEvents.Count} field interact events ({fieldInteractDuplicates} ids kept twice, the last row wins; "
@@ -1634,7 +1637,7 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
             EndTime: AttendGiftReplay.ParseTime(data.eventEnd),
             StartPartTime: partTimeStart,
             EndPartTime: partTimeEnd,
-            ActiveDays: data.dayOfWeek.Length == 0 ? [] : data.dayOfWeek.Select(ParseDayOfWeek).ToArray(),
+            ActiveDays: ParsedDays.Read(data.dayOfWeek, $"GameEvent.xml {id}").Select(ParsedDays.Of).ToArray(),
             Data: eventData,
             Value1: data.value1,
             Value2: data.value2,
@@ -1653,19 +1656,6 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
             }
         }
         return windows.ToArray();
-    }
-
-    private static DayOfWeek ParseDayOfWeek(Maple2.File.Parser.Enum.DayOfWeek dayofWeek) {
-        return dayofWeek switch {
-            Maple2.File.Parser.Enum.DayOfWeek.sun => DayOfWeek.Sunday,
-            Maple2.File.Parser.Enum.DayOfWeek.mon => DayOfWeek.Monday,
-            Maple2.File.Parser.Enum.DayOfWeek.tue => DayOfWeek.Tuesday,
-            Maple2.File.Parser.Enum.DayOfWeek.wed => DayOfWeek.Wednesday,
-            Maple2.File.Parser.Enum.DayOfWeek.thu => DayOfWeek.Thursday,
-            Maple2.File.Parser.Enum.DayOfWeek.fri => DayOfWeek.Friday,
-            Maple2.File.Parser.Enum.DayOfWeek.sat => DayOfWeek.Saturday,
-            _ => DayOfWeek.Sunday,
-        };
     }
 
     private static (TimeSpan, TimeSpan) ParsePartTime(string partTimeString) {
@@ -3015,11 +3005,13 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
         var results = new Dictionary<int, Dictionary<int, ShopItemMetadata>>();
         HashSet<int>? known = PlayedItemIds();
         var count = new PlayedClientItems.Count();
+        var noMetadata = new List<string>();
         foreach ((int shopId, ShopGame data) in parser.ParseShopGame()) {
             var shopResults = new Dictionary<int, ShopItemMetadata>();
             foreach (ShopGame.Item item in data.item) {
                 // Check if item exists in ItemMetadataById
                 if (!ItemMapper.ItemMetadataById.TryGetValue(item.id, out ItemMetadata? itemMeta)) {
+                    noMetadata.Add($"{item.id} in shop {shopId}");
                     continue;
                 }
                 if (known != null && !PlayedClientItems.KnownShopItem(item.id, item.paymentItemID, known, ref count)) {
@@ -3071,7 +3063,7 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
                         buyTimeOfDays.Add(new BuyTimeOfDay((int) startPartTime.TotalSeconds, (int) endPartTime.TotalSeconds));
                     }
                     restrictedBuyData = new RestrictedBuyData {
-                        Days = item.dayOfWeek.Length == 0 ? [] : Array.ConvertAll(item.dayOfWeek, day => (ShopBuyDay) day),
+                        Days = Array.ConvertAll(ParsedDays.Read(item.dayOfWeek, $"shop_game.xml shop {shopId} item {item.sn}"), day => (ShopBuyDay) day),
                         TimeRanges = buyTimeOfDays,
                         StartTime = string.IsNullOrEmpty(item.startDate) ? 0 : DateTime.ParseExact(item.startDate, "yyyy-MM-dd-HH-mm-ss", CultureInfo.InvariantCulture).ToEpochSeconds(),
                         EndTime = string.IsNullOrEmpty(item.endDate) ? 0 : DateTime.ParseExact(item.endDate, "yyyy-MM-dd-HH-mm-ss", CultureInfo.InvariantCulture).ToEpochSeconds()
@@ -3122,6 +3114,7 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
         if (known != null) {
             Console.WriteLine($"shop_game: {count} (items not in the played client's item data)");
         }
+        DroppedRows.Log("shop_game.xml", "products left out, their item has no data", noMetadata);
         return new ShopItemTable(results);
     }
 

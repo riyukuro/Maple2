@@ -247,30 +247,40 @@ public class TableMapper : TypeMapper<TableMetadata> {
 
     private GemstoneUpgradeTable ParseItemGemstoneUpgrade() {
         var results = new Dictionary<int, GemstoneUpgradeTable.Entry>();
+        var dropped = new List<string>();
         foreach ((int itemId, ItemGemstoneUpgrade upgrade) in parser.ParseItemGemstoneUpgrade()) {
             var ingredients = new List<GemstoneUpgradeTable.Ingredient>();
-            AddGemstoneUpgradeIngredient(ingredients, upgrade.IngredientItemID1, upgrade.IngredientCount1);
-            AddGemstoneUpgradeIngredient(ingredients, upgrade.IngredientItemID2, upgrade.IngredientCount2);
-            AddGemstoneUpgradeIngredient(ingredients, upgrade.IngredientItemID3, upgrade.IngredientCount3);
-            AddGemstoneUpgradeIngredient(ingredients, upgrade.IngredientItemID4, upgrade.IngredientCount4);
+            Add(upgrade.IngredientItemID1, upgrade.IngredientCount1);
+            Add(upgrade.IngredientItemID2, upgrade.IngredientCount2);
+            Add(upgrade.IngredientItemID3, upgrade.IngredientCount3);
+            Add(upgrade.IngredientItemID4, upgrade.IngredientCount4);
+
+            void Add(string[]? value, int count) {
+                if (!AddGemstoneUpgradeIngredient(ingredients, value, count)) {
+                    dropped.Add($"{itemId}: {string.Join(':', value!)} x {count}");
+                }
+            }
 
             results.Add(itemId, new GemstoneUpgradeTable.Entry(upgrade.GemLevel, upgrade.NextItemID, ingredients, upgrade.EquipPart));
         }
 
+        DroppedRows.Log("itemgemstoneupgrade.xml", "ingredients left out, of no count or no item", dropped);
         return new GemstoneUpgradeTable(results);
     }
 
     // "id:Tag" or a bare item id (CItemGemStoneUpgradeTable splits at ':', the id first, then the tag if any).
-    private static void AddGemstoneUpgradeIngredient(List<GemstoneUpgradeTable.Ingredient> ingredients, string[]? value, int count) {
-        if (count <= 0 || value == null || value.Length == 0) {
-            return;
+    // False when the row names an ingredient that cannot be asked for.
+    private static bool AddGemstoneUpgradeIngredient(List<GemstoneUpgradeTable.Ingredient> ingredients, string[]? value, int count) {
+        if (value == null || value.All(string.IsNullOrWhiteSpace)) {
+            return true;
         }
         int.TryParse(value[0], out int itemId);
         ItemTag tag = value.Length > 1 ? Enum.Parse<ItemTag>(value[1]) : ItemTag.None;
-        if (tag == ItemTag.None && itemId == 0) {
-            return;
+        if (count <= 0 || tag == ItemTag.None && itemId == 0) {
+            return false;
         }
         ingredients.Add(new GemstoneUpgradeTable.Ingredient(tag, count, itemId));
+        return true;
     }
 
     private ItemExtractionTable ParseItemExtraction() {
@@ -1330,9 +1340,13 @@ public class TableMapper : TypeMapper<TableMetadata> {
         var rates = new Dictionary<BasicAttribute, List<ItemVariationTable.Range<float>>>();
         var specialValues = new Dictionary<SpecialAttribute, List<ItemVariationTable.Range<int>>>();
         var specialRates = new Dictionary<SpecialAttribute, List<ItemVariationTable.Range<float>>>();
+        var unknownOptions = new List<string>();
         foreach (ItemOptionVariation.Option option in optionParser.ParseVariation()) {
             string name = option.OptionName;
-            if (name.StartsWith("sid")) continue; // Don't know what stat this maps to.
+            if (name.StartsWith("sid")) { // Don't know what stat this maps to.
+                unknownOptions.Add(name);
+                continue;
+            }
 
             if (option.OptionValueVariation != 0) {
                 var variation = new ItemVariationTable.Range<int>(
@@ -1376,6 +1390,8 @@ public class TableMapper : TypeMapper<TableMetadata> {
                 }
             }
         }
+
+        DroppedRows.Log("itemoptionvariation.xml", "options left out, of no known stat", unknownOptions);
 
         Dictionary<BasicAttribute, ItemVariationTable.Range<int>[]> valuesArray = values.ToDictionary(kvp => kvp.Key, kvp => kvp.Value.ToArray());
         Dictionary<BasicAttribute, ItemVariationTable.Range<float>[]> ratesArray = rates.ToDictionary(kvp => kvp.Key, kvp => kvp.Value.ToArray());
@@ -2950,7 +2966,7 @@ public class TableMapper : TypeMapper<TableMetadata> {
                     MinLevel: rules.MinLevel,
                     RequiredAchievementId: dungeon.limitAchieveID,
                     VipOnly: dungeon.limitVIP,
-                    DayOfWeeks: dungeon.limitDayOfWeeks.Length == 0 ? [] : dungeon.limitDayOfWeeks.Select(ParseDayOfWeek).ToArray(),
+                    DayOfWeeks: ParsedDays.Read(dungeon.limitDayOfWeeks, $"dungeonroom.xml {id}").Select(ParsedDays.Of).ToArray(),
                     ClearDungeonIds: dungeon.limitClearDungeon,
                     Buffs: dungeon.limitAdditionalEffects,
                     DisableMeretRevival: rules.DisableMeretRevival,
@@ -2985,19 +3001,6 @@ public class TableMapper : TypeMapper<TableMetadata> {
         }
 
         return new DungeonRoomTable(dungeons);
-
-        DayOfWeek ParseDayOfWeek(Maple2.File.Parser.Enum.DayOfWeek dayofWeek) {
-            return dayofWeek switch {
-                Maple2.File.Parser.Enum.DayOfWeek.sun => DayOfWeek.Sunday,
-                Maple2.File.Parser.Enum.DayOfWeek.mon => DayOfWeek.Monday,
-                Maple2.File.Parser.Enum.DayOfWeek.tue => DayOfWeek.Tuesday,
-                Maple2.File.Parser.Enum.DayOfWeek.wed => DayOfWeek.Wednesday,
-                Maple2.File.Parser.Enum.DayOfWeek.thu => DayOfWeek.Thursday,
-                Maple2.File.Parser.Enum.DayOfWeek.fri => DayOfWeek.Friday,
-                Maple2.File.Parser.Enum.DayOfWeek.sat => DayOfWeek.Saturday,
-                _ => DayOfWeek.Sunday,
-            };
-        }
     }
 
     private DungeonRankRewardTable ParseDungeonRankReward() {
@@ -3290,7 +3293,12 @@ public class TableMapper : TypeMapper<TableMetadata> {
 
     private SmartPushTable ParseSmartPushTable() {
         var results = new Dictionary<int, SmartPushMetadata>();
+        var unknownTypes = new List<string>();
         foreach ((int id, SmartPush smartPush) in parser.ParseSmartPush()) {
+            if (!Enum.TryParse(smartPush.actionType, out SmartPushType type)) {
+                unknownTypes.Add($"{id}: {smartPush.actionType}");
+                type = SmartPushType.none;
+            }
             (int requiredItemId, string requiredTagName, int requiredAmount) = SmartPushRules.ParseRequiredItem(smartPush.requireItem);
             ItemTag requiredItemTag = Enum.TryParse(requiredTagName, out ItemTag tag) ? tag : ItemTag.None;
             var requiredItem = new IngredientInfo(requiredItemTag, requiredAmount);
@@ -3298,12 +3306,13 @@ public class TableMapper : TypeMapper<TableMetadata> {
             results.Add(id, new SmartPushMetadata(
                 Id: id,
                 Content: smartPush.content,
-                Type: Enum.TryParse(smartPush.actionType, out SmartPushType type) ? type : SmartPushType.none,
+                Type: type,
                 Value: smartPush.actionValue,
                 MeretCost: smartPush.requireMerat,
                 RequiredItem: requiredItem,
                 RequiredItemId: requiredItemId));
         }
+        DroppedRows.Log("smartpush.xml", "pushes of an unknown actionType, they do nothing", unknownTypes);
         return new SmartPushTable(results);
     }
 
