@@ -1520,18 +1520,21 @@ public partial class FieldManager {
         return !target.IsScriptMarker && NpcTargetRules.FightsNpc(own.Friendly, own.AttackGroup, other.Friendly, other.DefenseGroup);
     }
 
+    private static bool SidesWithPlayers(FieldNpc npc) => npc.Value.Metadata.Basic.Friendly == 1 && !npc.IsScriptMarker && !npc.IsCorpse;
+
     // The players a skill can reach: every player but a rank duel's onlookers.
     private IEnumerable<FieldPlayer> TargetPlayers => Players.Values.Where(player => !IsOnlooker(player));
 
     private bool IsOnlooker(FieldPlayer player) => RankDuel?.IsOnlooker(player.Value.Character.Id) == true;
 
     // The living actors on the center's hostile or friendly side (as its skills pick them, GetTargetPool) whose
-    // position lies between minRange and maxRange of its own; the center itself is not counted (chosen here).
+    // position lies between minRange and maxRange of its own; the center itself is not counted, nor the npcs on a
+    // player's side (both chosen here).
     public int CountAround(IActor center, float minRange, float maxRange, bool hostile) {
         Vector3 origin = center.Position;
         var prism = new Prism(new Circle(new Vector2(origin.X, origin.Y), maxRange), origin.Z - maxRange, maxRange * 2);
         return GetTargetPool(center, [prism], hostile ? ApplyTargetType.Hostile : ApplyTargetType.Friendly, int.MaxValue, [center])
-            .Count(actor => !actor.IsDead && actor.ObjectId != center.ObjectId &&
+            .Count(actor => !actor.IsDead && actor.ObjectId != center.ObjectId && (hostile || center is not FieldPlayer || actor is not FieldNpc { Value.Metadata.Basic.Friendly: 1 }) &&
                             Vector3.Distance(origin, actor.Position) is var distance && distance >= minRange && distance <= maxRange);
     }
 
@@ -1588,7 +1591,10 @@ public partial class FieldManager {
             bool friendly = targetType is ApplyTargetType.Player1 or ApplyTargetType.RegionBuff2 or ApplyTargetType.Player4;
             IEnumerable<IActor> pools = hostile ? TargetKinds(caster, ApplyTargetType.Hostile) : [];
             if (friendly) {
-                pools = pools.Concat(TargetKinds(caster, ApplyTargetType.Friendly));
+                // A range of both kinds is one that harms (the lifted cubes' weapons): it leaves out the npcs on the
+                // players' side, as before (chosen here).
+                pools = pools.Concat(TargetKinds(caster, ApplyTargetType.Friendly)
+                    .Where(actor => targetType is ApplyTargetType.RegionBuff2 || actor is not FieldNpc));
             }
             return pools.DistinctBy(actor => actor.ObjectId);
         }
@@ -1603,10 +1609,11 @@ public partial class FieldManager {
                     IEnumerable<FieldPlayer> friends = PkField
                         ? TargetPlayers.Where(player => !PlayerHostile(friendlyPlayer, player))
                         : TargetPlayers;
-                    if ((force & 1) != 0) {
-                        return friends.Cast<IActor>().Concat(Mobs.Values);
-                    }
-                    return friends;
+                    // The filter also takes the npcs of the players' own team (its friendly value is 1; one of 2 is never a
+                    // target, PCBase::vfunc_116): the original's packets name an escorted npc in a priest's holy region.
+                    // The players come first, so an npc takes no place of theirs in the target count (chosen here).
+                    IEnumerable<IActor> side = friends.Cast<IActor>().Concat(Npcs.Values.Where(SidesWithPlayers));
+                    return (force & 1) != 0 ? side.Concat(Mobs.Values) : side;
                 }
                 Log.Debug("Unhandled ApplyTargetType:{Entity} for {caster.GetType()}", targetType, caster.GetType());
                 return [];

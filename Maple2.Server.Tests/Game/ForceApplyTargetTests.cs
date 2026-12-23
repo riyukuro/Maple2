@@ -38,6 +38,7 @@ public class ForceApplyTargetTests {
         tb.Start();
         FieldManager field = a.Session.Field!;
         typeof(FieldManager).GetField("<Mobs>k__BackingField", Any)!.SetValue(field, new ConcurrentDictionary<int, FieldNpc>());
+        typeof(FieldManager).GetField("<Npcs>k__BackingField", Any)!.SetValue(field, new ConcurrentDictionary<int, FieldNpc>());
         typeof(Actor<Player>).GetField("<ObjectId>k__BackingField", Any)!.SetValue(tb.Session.Player, 2);
         field.Players[2] = tb.Session.Player;
         tb.Session.Field = field;
@@ -123,6 +124,32 @@ public class ForceApplyTargetTests {
             Assert.That(Pool(scene, scene.A, ApplyTargetType.Friendly), Is.EquivalentTo(new[] { scene.B.ObjectId, scene.Mob.ObjectId }));
             Assert.That(Pool(scene, scene.A, ApplyTargetType.Hostile), Is.EqualTo(new[] { scene.Mob.ObjectId }));
         });
+    }
+
+    // Recorded (KMS2 and GMS2, a priest's holy regions): the original names an escorted npc of friendly 1 in a player's
+    // friendly region. One of friendly 2 is never a target, and a range of both kinds takes neither.
+    [Test]
+    public void APlayersFriendlySkillsTakeTheNpcsOfItsSide() {
+        Scene scene = Start();
+        FieldNpc ally = Npc(scene.Field, 11, 1);
+        Npc(scene.Field, 12, 2);
+        Assert.Multiple(() => {
+            Assert.That(Pool(scene, scene.A, ApplyTargetType.Friendly), Is.EqualTo(new[] { scene.B.ObjectId, ally.ObjectId }), "the players first");
+            Assert.That(Pool(scene, scene.A, ApplyTargetType.RegionBuff2), Is.EqualTo(new[] { scene.B.ObjectId, ally.ObjectId }));
+            Assert.That(Pool(scene, scene.A, ApplyTargetType.Hostile), Is.EqualTo(new[] { scene.Mob.ObjectId }));
+            Assert.That(Pool(scene, scene.A, ApplyTargetType.Player1), Is.EquivalentTo(new[] { scene.Mob.ObjectId, scene.B.ObjectId }));
+            Assert.That(scene.Field.CountAround(scene.A, 0, 500, hostile: false), Is.EqualTo(1), "a count of friends stays the players");
+        });
+    }
+
+    private static FieldNpc Npc(FieldManager field, int objectId, int friendly) {
+        FieldNpc npc = Mob(field, objectId, 100);
+        field.Mobs.TryRemove(objectId, out _);
+        field.Npcs[objectId] = npc;
+        NpcMetadata full = AiStateTests.Npc(objectId);
+        typeof(NpcMetadata).GetField("<Basic>k__BackingField", Any)!.SetValue(npc.Value.Metadata, full.Basic with { Friendly = friendly });
+        typeof(NpcMetadata).GetField("<Model>k__BackingField", Any)!.SetValue(npc.Value.Metadata, full.Model);
+        return npc;
     }
 
     // The window ends with the buff: once it is gone (or disabled), the pool is the plain one again.
