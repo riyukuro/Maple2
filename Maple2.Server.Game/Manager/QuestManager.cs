@@ -12,6 +12,7 @@ using Maple2.Model.Metadata;
 using Maple2.Model.Validators;
 using Maple2.Server.Game.LuaFunctions;
 using Maple2.Server.Game.Manager.Field;
+using Maple2.Server.Game.Manager.Items;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
@@ -136,6 +137,8 @@ public sealed class QuestManager {
     private static readonly TimeSpan CompleteRetryDelay = TimeSpan.FromSeconds(2);
     private HashSet<int>? completeRetries;
     private bool completeResetRefused;
+    // The last Complete was refused because the bag does not hold the quest's items (it sent the answer).
+    private bool completeItemsMissing;
 
     // CQuestManager m_field180: a dungeon or mini game result was shown on this field. The client sets it when the
     // result window (UIDungeonRewardDialog) closes (MarkField180, questmanager_2.cpp:1664, called from its vfunc_67,
@@ -1047,8 +1050,11 @@ public sealed class QuestManager {
             return claim;
         }
 
-        // The checks above leave Complete only the full inventory to refuse (it answers that itself).
-        return Complete(quest!) ? QuestRules.RemoteClaim.Done : QuestRules.RemoteClaim.InventoryFull;
+        // The checks above leave Complete only the quest's items and the full inventory to refuse (it answers both itself).
+        if (Complete(quest!)) {
+            return QuestRules.RemoteClaim.Done;
+        }
+        return completeItemsMissing ? QuestRules.RemoteClaim.ItemsMissing : QuestRules.RemoteClaim.InventoryFull;
     }
 
     // The essentialJobItem rows of a reward that go to the character's job (QuestRules.IsRewardForJob); an unknown item
@@ -1077,17 +1083,32 @@ public sealed class QuestManager {
     /// <summary>
     /// Gives the player the rewards for completing the quest.
     /// </summary>
-    // consume: bag stacks (uid, amount) the completion takes (completion tickets). Their rows are stored in the
-    // completion's own purchase save, so the quest is stored completed only with them taken, and they leave the bag
-    // once it commits; the save takes the account lock before the bag lock, as the session save does.
+    // The items of the quest's item_exist conditions are taken, each by its amount (QuestRules.ItemsTaken): in KMS2 the
+    // stacks' ItemInventory packets come right before the quest's complete packet, for every item_exist quest completed.
+    // They are taken in the completion's own store (StoredGift), so the quest is stored completed only with them taken,
+    // and the slot they free counts for the reward. Not held in full by stacks that may be taken (locked and expired
+    // ones and the summoned pet are not): refused with the client's text, nothing taken or given, and the quest stays
+    // started with its count as held. bypassConditions (a GM command, a trigger): what the bag holds of them is taken.
+    // consume: bag stacks (uid, amount) the completion takes in place of the conditions (completion tickets); the
+    // quest's items stay then.
     public bool Complete(Quest quest, bool bypassConditions = false, IReadOnlyList<(long Uid, int Amount)>? consume = null) {
         completeResetRefused = false;
+        completeItemsMissing = false;
         // A quest the played client lacks is not completed (no reward, no packet), also not with bypassConditions.
         if (quest.State == QuestState.Completed || !PlayedClientQuests.Known(quest.Metadata.Basic)) {
             return false;
         }
 
         if (!bypassConditions && !quest.Conditions.All(condition => condition.Value.Counter >= condition.Value.Metadata.Value)) {
+            return false;
+        }
+
+        List<(int ItemId, int Amount)> questItems = consume == null ? QuestRules.ItemsTaken(quest.Conditions.Values.Select(condition => condition.Metadata)) : [];
+        IReadOnlyList<(long Uid, int Amount)>? take = consume ?? session.Item.Inventory.PlanQuestItems(questItems, partial: bypassConditions);
+        if (take == null) {
+            session.Item.Inventory.UpdateHeld(questItems.Select(item => item.ItemId));
+            completeItemsMissing = true;
+            session.Send(QuestPacket.Error(QuestError.s_quest_error_consume_fail));
             return false;
         }
 
@@ -1125,7 +1146,10 @@ public sealed class QuestManager {
             }
         }
 
-        if (!session.Item.Inventory.CanAdd(rewards) && !Constant.MailQuestItems) {
+        // The room the taken items leave counts, as the store below counts it. Chosen here: the KMS2 order (the items gone
+        // first, the reward added after) fits it, but no completion with a full bag is known.
+        Dictionary<long, int> takenAmounts = InventoryManager.MergeTake(take).ToDictionary(part => part.Uid, part => part.Amount);
+        if (!session.Item.Inventory.TakesAll(rewards, takenAmounts) && !Constant.MailQuestItems) {
             session.Send(ItemInventoryPacket.Error(ItemInventoryError.s_err_inventory));
             return false;
         }
@@ -1185,8 +1209,6 @@ public sealed class QuestManager {
         (long Meso, long Meret, long GameMeret) addedMeso = default;
         CurrencyManager.Added addedTreva = default, addedRue = default, addedMentee = default;
         long menteeMentorId = 0;
-        bool consumeTaken = true;
-        var consumeHeld = new List<int>();
         // The items and points of a chapter this quest ends are part of the same store.
         List<ChapterBookTable.Entry> chapters = ChaptersEnded(quest.Id);
         rewards.AddRange(ChapterItems(chapters));
@@ -1194,7 +1216,7 @@ public sealed class QuestManager {
         bool pointsAdded = false;
         Action? reopen = null;
         bool completedMeanwhile = false;
-        StoredGift? gift = StoredGift.Store(session, rewards, out completeResetRefused, alsoSave: db => {
+        StoredGift? gift = StoredGift.Store(session, rewards, out completeResetRefused, take: take, alsoSave: db => {
                 // Another thread (a field's completion beside the client's request) completed it before this store had
                 // the lock.
                 if (quest.State == QuestState.Completed) {
@@ -1222,18 +1244,6 @@ public sealed class QuestManager {
                     pointsAdded = true;
                     session.Config.Save(db);
                 }
-                if (consume != null) {
-                    foreach ((long uid, int amount) in consume) {
-                        if (!session.Item.Inventory.SaveConsumed(db, uid, amount)) {
-                            return false;
-                        }
-                    }
-                    db.AfterCommit(() => {
-                        foreach ((long uid, int amount) in consume) {
-                            consumeTaken &= session.Item.Inventory.ConsumeStored(uid, amount, consumeHeld);
-                        }
-                    });
-                }
                 return true;
             }, undo: () => {
                 reopen?.Invoke();
@@ -1245,15 +1255,18 @@ public sealed class QuestManager {
                     AddChapterPoints(chapters, -1);
                     pointsAdded = false;
                 }
-            }, refused: () => completedMeanwhile);
+            // The items are written before the quest: completed by another thread, they may be gone already (reopen is not
+            // set then).
+            }, refused: () => completedMeanwhile || reopen == null && quest.State == QuestState.Completed);
         if (gift == null) {
-            return false;
-        }
-        if (consume != null) {
-            session.Item.Inventory.UpdateHeld(consumeHeld);
-            if (!consumeTaken) {
-                logger.Error("Quest {QuestId} stored with its items taken, but one left the bag before the commit", quest.Id);
+            // A stack that left the bag while the quest was marked did not move its count, and the player gets the answer
+            // of missing items.
+            session.Item.Inventory.UpdateHeld(questItems.Select(item => item.ItemId));
+            if (quest.State != QuestState.Completed && session.Item.Inventory.PlanQuestItems(questItems, partial: bypassConditions) == null) {
+                completeItemsMissing = true;
+                session.Send(QuestPacket.Error(QuestError.s_quest_error_consume_fail));
             }
+            return false;
         }
         session.Send(QuestPacket.Complete(quest));
         OfferDispatch(quest, QuestDispatchType.MonologueComplete);

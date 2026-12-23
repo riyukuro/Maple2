@@ -278,11 +278,21 @@ public static class QuestRules {
         quests.Where(quest => quest.State != QuestState.Completed && PlayedClientQuests.Known(quest.Metadata.Basic)
                               && quest.Conditions.Values.Any(condition => condition.Metadata.Type == type)).ToList();
 
-    // item_exist (and item_inven, which KR does not use): the client's progress is the count of the item the player
-    // holds (CQuestManager::UpdateQuestProgress counts the item's inventory tab, the first code only), not a count
+    // item_exist (and item_inven, which only 90000794 uses, in KR): the client's progress is the count of the item the
+    // player holds (CQuestManager::UpdateQuestProgress counts the item's inventory tab, the first code only), not a count
     // of pickups; it keeps no progress the server sends for them. The item counted, or 0 for other conditions.
     public static int HeldItem(ConditionMetadata metadata) =>
         metadata is { Type: ConditionType.item_exist or ConditionType.item_inven, Codes.Integers: [var item, ..] } ? item : 0;
+
+    // The items a completion takes: those of the item_exist conditions, each by its condition's value, in the order of
+    // the conditions. An item two conditions name (none does) is taken once, by the larger value, as one held count
+    // meets both. item_inven takes none: KR 90000794 asks for the pet 61000002 with it where NA has item_exist, and no
+    // completion of it is known. Chosen here: the pet, which may be a raised one, stays.
+    public static List<(int ItemId, int Amount)> ItemsTaken(IEnumerable<ConditionMetadata> conditions) =>
+        conditions.Where(condition => condition.Type == ConditionType.item_exist && HeldItem(condition) != 0 && condition.Value > 0)
+            .GroupBy(HeldItem)
+            .Select(group => (group.Key, (int) Math.Min(int.MaxValue, group.Max(condition => condition.Value))))
+            .ToList();
 
     // meso_donation (the funding quests 93000073, 93000139-93000142): the client's progress is the meso the player
     // has (CQuestManager::UpdateQuestProgress case 0x49 reads the character's meso), up or down.
@@ -368,6 +378,7 @@ public static class QuestRules {
         NotListed,
         NotInClient,
         Unmet,
+        ItemsMissing,
         InventoryFull,
     }
 
@@ -426,9 +437,10 @@ public static class QuestRules {
     // The answer of a refused claim: Quest mode 0 with error 2, "failed to complete the quest" (string 0x5ef,
     // CQuestManager::ShowQuestErrorMessage, questmanager_2.cpp:1187). A full inventory has its own answer already
     // (ItemInventory s_err_inventory from QuestManager.Complete), and a claim of a quest just completed is a second
-    // click before the Complete packet came, which needs no box.
+    // click before the Complete packet came, which needs no box. Complete answers missing items itself too, with the same
+    // text.
     public static bool AnswersRefusal(RemoteClaim claim) =>
-        claim is not (RemoteClaim.Done or RemoteClaim.InventoryFull or RemoteClaim.Completed);
+        claim is not (RemoteClaim.Done or RemoteClaim.InventoryFull or RemoteClaim.ItemsMissing or RemoteClaim.Completed);
 
     // The quests the client asks to start by itself (Quest, sub-type 8) when it enters a field: a quest that is
     // not an exploration quest, starts by itself and is not locked, or an exploration quest whose first
