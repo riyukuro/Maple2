@@ -90,6 +90,13 @@ public class TriggerHandler : FieldPacketHandler {
                 break;
             case WidgetType.SceneMovie:
                 if (session.Field.Widgets.TryGetValue(widgetType.ToString(), out Widget? sceneMovieWidget)) {
+                    // Only a movie the field started counts, once for each start and player. The client is answered either
+                    // way, so its movie always closes.
+                    if (!session.Field.MovieStarts.TryAnswer(arg, session.CharacterId)
+                        && session.Progress.Refuses(session, ProgressCheck.MovieAnswer, $"movie {arg} was not started or is answered already")) {
+                        session.Send(TriggerPacket.UiSkipMovie(arg));
+                        break;
+                    }
                     if (sceneMovieWidget is SceneMovieWidget movie) {
                         movie.Stop(session.CharacterId, arg);
                     } else {

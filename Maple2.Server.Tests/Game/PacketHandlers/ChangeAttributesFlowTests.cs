@@ -2,11 +2,13 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using Maple2.Database.Storage;
 using Maple2.Model.Enum;
 using Maple2.Model.Error;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
 using Maple2.PacketLib.Tools;
+using Maple2.Server.Game.Manager.Items;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
@@ -72,6 +74,8 @@ public class ChangeAttributesFlowTests {
             .Handle(session, TestGameSession.Packet(write));
     }
 
+    private PendingItemResult? Waiting => session.PendingItem.Get(PendingItemKind.GearOption);
+
     private void Change() {
         Handle(writer => {
             writer.WriteByte(0);
@@ -79,7 +83,7 @@ public class ChangeAttributesFlowTests {
             writer.WriteLong(0);
             writer.WriteByte(0);
         });
-        Assert.That(session.ChangeAttributesItem?.Uid, Is.EqualTo(item.Uid), "the change is pending");
+        Assert.That(Waiting?.ItemUid, Is.EqualTo(item.Uid), "the change is pending");
         test.TakeSent();
     }
 
@@ -113,15 +117,15 @@ public class ChangeAttributesFlowTests {
     [Test]
     public void KeepingTheChange_PutsItsOptionsOnTheEarring() {
         Change();
-        Item pending = session.ChangeAttributesItem!;
         Handle(writer => {
             writer.WriteByte(2);
             writer.WriteLong(item.Uid);
         });
         Assert.Multiple(() => {
-            Assert.That(session.ChangeAttributesItem, Is.Null);
+            Assert.That(Waiting, Is.Null);
             Assert.That(item.Stats![ItemStats.Type.Random].Basic[BasicAttribute.Strength].Value, Is.EqualTo(5));
-            Assert.That(item.Stats[ItemStats.Type.Random], Is.SameAs(pending.Stats![ItemStats.Type.Random]));
+            Assert.That(item.Stats[ItemStats.Type.Random].Basic[BasicAttribute.Health].Value, Is.EqualTo(5));
+            Assert.That(item.TimeChangedOption, Is.EqualTo(1));
             Assert.That(Sent(), Does.Contain(Hex(ChangeAttributesPacket.SelectItem(item))));
         });
     }
@@ -134,7 +138,7 @@ public class ChangeAttributesFlowTests {
             writer.WriteLong(item.Uid + 1000);
         });
         Assert.Multiple(() => {
-            Assert.That(session.ChangeAttributesItem?.Uid, Is.EqualTo(item.Uid));
+            Assert.That(Waiting?.ItemUid, Is.EqualTo(item.Uid));
             Assert.That(item.Stats![ItemStats.Type.Random].Basic[BasicAttribute.Strength].Value, Is.EqualTo(1));
             Assert.That(Sent(), Is.EqualTo(new[] { Hex(ChangeAttributesPacket.Error(ChangeAttributesError.s_itemremake_error_server_fail_apply_option)) }));
         });
@@ -144,7 +148,7 @@ public class ChangeAttributesFlowTests {
     public void Reopening_ShowsThePendingChange() {
         Change();
         Reopen();
-        Assert.That(Sent(), Is.EqualTo(new[] { Hex(ChangeAttributesPacket.PendingItem(session.ChangeAttributesItem!)) }));
+        Assert.That(Sent(), Is.EqualTo(new[] { Hex(ChangeAttributesPacket.PendingItem(Waiting!.PutOn(item))) }));
     }
 
     [Test]
@@ -163,19 +167,59 @@ public class ChangeAttributesFlowTests {
         });
         Assert.Multiple(() => {
             Assert.That(Sent(), Is.EqualTo(new[] { Hex(ChangeAttributesPacket.NoPending()) }));
-            Assert.That(session.ChangeAttributesItem?.Uid, Is.EqualTo(item.Uid));
+            Assert.That(Waiting?.ItemUid, Is.EqualTo(item.Uid));
         });
     }
 
+    // The dialog says the earring is gone; the change waits for it to come back (from the storage, a trade).
     [Test]
-    public void ReopeningWithTheEarringGone_DropsThePendingChange() {
+    public void ReopeningWithTheEarringGone_KeepsTheChangeForItsReturn() {
         Change();
-        Assert.That(session.Item.Inventory.Remove(item.Uid, out _), Is.True);
+        Assert.That(session.Item.Inventory.Remove(item.Uid, out Item? left), Is.True);
         test.TakeSent();
         Reopen();
+        Assert.That(Sent(), Is.EqualTo(new[] { Hex(ChangeAttributesPacket.PendingItemGone(EarringId)) }));
+
+        Assert.That(session.Item.Inventory.Add(left!, commit: true), Is.True);
+        test.TakeSent();
+        Reopen();
+        Assert.That(Sent(), Is.EqualTo(new[] { Hex(ChangeAttributesPacket.PendingItem(Waiting!.PutOn(item))) }));
+    }
+
+    // The next login (a relog, a channel change, a restart) reads the change from the database: the dialog shows it and
+    // the keep puts it on the earring, once.
+    [Test]
+    public void ALaterSession_ShowsAndKeepsTheChange() {
+        Change();
+        using (GameStorage.Request db = test.Storage.Context()) {
+            session.PendingItem = new PendingItemManager(db, session);
+        }
+        Reopen();
+        Assert.That(Sent(), Is.EqualTo(new[] { Hex(ChangeAttributesPacket.PendingItem(Waiting!.PutOn(item))) }));
+
+        Handle(writer => {
+            writer.WriteByte(2);
+            writer.WriteLong(item.Uid);
+        });
+        using (GameStorage.Request db = test.Storage.Context()) {
+            Assert.That(db.GetPendingItemResults(session.CharacterId), Is.Empty);
+            Assert.That(db.GetItem(item.Uid)!.Stats![ItemStats.Type.Random].Basic[BasicAttribute.Strength].Value, Is.EqualTo(5));
+        }
+    }
+
+    // The old options kept (3): nothing waits any more, in memory and stored.
+    [Test]
+    public void KeepingTheOldOptions_DropsTheChange() {
+        Change();
+        Handle(writer => {
+            writer.WriteByte(3);
+            writer.WriteByte(1);
+        });
+        using GameStorage.Request db = test.Storage.Context();
         Assert.Multiple(() => {
-            Assert.That(Sent(), Is.EqualTo(new[] { Hex(ChangeAttributesPacket.PendingItemGone(EarringId)) }));
-            Assert.That(session.ChangeAttributesItem, Is.Null);
+            Assert.That(Waiting, Is.Null);
+            Assert.That(db.GetPendingItemResults(session.CharacterId), Is.Empty);
+            Assert.That(item.Stats![ItemStats.Type.Random].Basic[BasicAttribute.Strength].Value, Is.EqualTo(1));
         });
     }
 }

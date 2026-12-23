@@ -7,9 +7,13 @@ using Maple2.Database.Storage;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
+using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Core.Packets;
+using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.PacketHandlers;
+using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 
 namespace Maple2.Server.Tests.Game.PacketHandlers;
@@ -330,6 +334,65 @@ public class MaidHandlerTests {
         SendDebug(10, 0, -3600);
 
         Assert.That(Stored().ExpiryTime, Is.EqualTo(2000000000));
+    }
+
+    // The function of a maid's talk page (maidMoodUp, maidAffinityUp), run on the talker's thread: what is sent before
+    // the field thread has run comes before the page.
+    private List<byte[]> TalkFunction(int mood, int exp) {
+        const int npcId = 1000;
+        var function = new ScriptFunctionMetadata(npcId, 21, ScriptType.Npc, 1, false, 0, "", "", "", 0, 0, "", "", [], [], 0, "", "", "",
+            0, 0, mood, exp, false);
+        var state = new ScriptState(21, ScriptStateType.Script, false, null, [new CinematicContent("", NpcTalkButton.Close, 1, [], [])]);
+        var script = new ScriptMetadata(npcId, ScriptType.Npc, new Dictionary<int, ScriptState> { [21] = state });
+        var manager = new NpcScriptManager(session, null, script, state, NpcTalkType.Talk);
+        typeof(NpcScriptManager).GetMethod("MaidFunction", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(manager, [function, maidUid]);
+        return test.TakeSent();
+    }
+
+    private static string[] Hex(params ByteWriter[] packets) => packets.Select(packet => Convert.ToHexString(packet.ToArray())).ToArray();
+
+    [Test]
+    public void Talk_SendsTheMoodAndTheClosenessBeforeThePage() {
+        Login();
+
+        string[] sent = TalkFunction(-10, 20).Select(Convert.ToHexString).ToArray();
+
+        Assert.Multiple(() => {
+            Assert.That(sent, Is.EqualTo(Hex(NpcTalkPacket.MaidMood(-10), NpcTalkPacket.MaidAffinity(20, false))));
+            Assert.That(maid.Mood, Is.EqualTo(50), "the field thread changes the maid");
+            test.RunFieldQueue();
+            Assert.That((Stored().Mood, Stored().Exp), Is.EqualTo((40, 20)));
+        });
+    }
+
+    [Test]
+    public void Talk_ARankUpSendsTheMaidWithItsNewRankFirst() {
+        Login();
+        Maid ranked = maid.Copy();
+        (ranked.Level, ranked.Exp) = (2, 20);
+
+        string[] sent = TalkFunction(0, 120).Select(Convert.ToHexString).ToArray();
+
+        Assert.That(sent, Is.EqualTo(Hex(FieldMaidPacket.Add(ranked), NpcTalkPacket.MaidAffinity(120, true))));
+    }
+
+    [Test]
+    public void Talk_AtTheEndOfAScaleShowsWhatIsGained() {
+        Login();
+        (maid.Mood, maid.Level) = (95, 3); // 3: the top rank
+
+        string[] sent = TalkFunction(10, 20).Select(Convert.ToHexString).ToArray();
+        Assert.That(sent, Is.EqualTo(Hex(NpcTalkPacket.MaidMood(5))));
+
+        maid.Mood = 100;
+        Assert.That(TalkFunction(10, 20), Is.Empty);
+    }
+
+    [Test]
+    public void Talk_OfAnotherAccountsMaidSendsNothing() {
+        Login(ownerOffset: 1);
+
+        Assert.That(TalkFunction(10, 20), Is.Empty);
     }
 
     [Test]

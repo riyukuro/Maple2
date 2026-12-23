@@ -64,16 +64,27 @@ public static class UgcPacket {
     // "cn" changes anything: the download cache layout), then the SOAP mode (CSoapClient::FUN_14176fcf0).
     // The mode is not a locale: 2 keeps the url's path (the url less "ws.asmx?wsdl"), any other value
     // clears it, so it stays 2 under every LOCALE.
-    public static ByteWriter SetEndpoint(Uri uri) {
+    // The path the upload token follows in the address below; the Web server has its request pages under it too.
+    public const string UploadTokenPath = "u";
+
+    // The client cuts the last 12 characters ("ws.asmx?wsdl") off the first address and puts the page it posts to
+    // behind the rest (CSoapClient, soapclient.cpp:66-78, 210, 273, 327), so a query part would be lost and a path part
+    // comes back with every upload. token: GameStorage.NewUploadToken, null for an address without one.
+    public static ByteWriter SetEndpoint(Uri uri, string? token = null) {
+        string path = token == null ? "" : $"{UploadTokenPath}/{token}/";
         var pWriter = Packet.Of(SendOp.Ugc);
         pWriter.Write<Command>(Command.SetEndpoint);
-        pWriter.WriteUnicodeString($"{uri.Scheme}://{uri.Authority}/ws.asmx?wsdl");
+        pWriter.WriteUnicodeString($"{uri.Scheme}://{uri.Authority}/{path}ws.asmx?wsdl");
         pWriter.WriteUnicodeString($"{uri.Scheme}://{uri.Authority}");
         pWriter.WriteUnicodeString(Target.LOCALE.ToLower());
         pWriter.WriteByte(2);
 
         return pWriter;
     }
+
+    // Whether the packet is SetEndpoint's.
+    public static bool IsEndpoint(ReadOnlySpan<byte> packet) =>
+        packet.Length > 2 && (SendOp) (short) (packet[1] << 8 | packet[0]) == SendOp.Ugc && packet[2] == (byte) Command.SetEndpoint;
 
     public static ByteWriter ProfilePicture(Player player) {
         var pWriter = Packet.Of(SendOp.Ugc);

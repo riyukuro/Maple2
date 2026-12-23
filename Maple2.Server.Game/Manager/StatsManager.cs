@@ -11,6 +11,7 @@ using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Maple2.Server.Game.Util;
 using Serilog;
 
 namespace Maple2.Server.Game.Manager;
@@ -31,6 +32,20 @@ public class StatsManager {
     private bool givingLineEffects;
 
     public Stats Values { get; init; }
+
+    // The two stats a player's cast timing is measured by, as the client was last told them and a moment before.
+    private readonly RecentHighest attackSpeed = new();
+    private readonly RecentHighest reduceCooldown = new();
+
+    // The client reads the current value (stat 0xd of row 2, PCBase::vfunc_98). A rebuild that runs on the field's
+    // thread leaves Current as it was until it ends (Stats.EndReset).
+    public long RecentAttackSpeed(long tick) {
+        Stat speed = Values[BasicAttribute.AttackSpeed];
+        return Math.Max(Math.Max(speed.Current, speed.Total), attackSpeed.Highest(tick));
+    }
+
+    // In thousandths (Stat.Multiplier).
+    public long RecentReduceCooldown(long tick) => Math.Max(Values[SpecialAttribute.ReduceCooldown].Total, reduceCooldown.Highest(tick));
 
     public StatsManager(IActor actor, UserStatTable userStatsMetadata) {
         Actor = actor;
@@ -221,6 +236,8 @@ public class StatsManager {
             rebuilding = false;
         }
 
+        attackSpeed.Set(Values[BasicAttribute.AttackSpeed].Current, Actor.Field.FieldTick);
+        reduceCooldown.Set(Values[SpecialAttribute.ReduceCooldown].Total, Actor.Field.FieldTick);
         player.Session.Send(StatsPacket.Init(player));
         Actor.Field.Broadcast(StatsPacket.Update(player), player.Session);
 

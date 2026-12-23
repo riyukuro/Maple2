@@ -183,6 +183,12 @@ public class BattleState {
             return;
         }
 
+        // A wild pet that has grown hungry again (FieldPet.UpdateTaming) lets go of the player who fed it.
+        if (TargetId != 0 && actor is FieldPet { OwnerId: 0, TamingPoint: <= 0 }) {
+            Target = null;
+            LostReason = "hungry again";
+        }
+
         bool gone = TargetId != 0 && TargetGone();
         bool outOfRange = TargetId != 0 && !ShouldKeepTarget();
         if (TargetId != 0 && NpcTargetRules.LosesTarget(gone, outOfRange || !CanBattle, KeepBattle)) {
@@ -190,7 +196,7 @@ public class BattleState {
             Target = null;
             LostReason = gone ? "target gone" : CanBattle ? "target out of range" : "cannot battle";
             if (actor is FieldPet { OwnerId: 0 } pet) {
-                actor.Field.Broadcast(PetPacket.SyncTaming(0, pet));
+                pet.EndTaming();
             }
         }
         // A battle pet whose owner turned its attack off leaves the fight.
@@ -288,6 +294,11 @@ public class BattleState {
         }
         // A battle pet fights only what stands within its battleTraceDistance of its owner.
         if (actor is FieldPet { Battles: true } battlePet && !battlePet.InBattleRange(target.Position)) {
+            return false;
+        }
+        // A fed wild pet is with the player who fed it (the original server sent one tamer until the points were gone),
+        // not with another who stands nearer.
+        if (actor is FieldPet { OwnerId: 0, TamerId: not 0 } fedPet && target.ObjectId != fedPet.TamerId) {
             return false;
         }
         if (npcFoe && acquiring && actor.Field.Navigation is { AgentsOn: true } navigation

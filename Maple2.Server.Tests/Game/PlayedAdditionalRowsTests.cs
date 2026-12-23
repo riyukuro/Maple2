@@ -81,6 +81,37 @@ public class PlayedAdditionalRowsTests {
         });
     }
 
+    // An owner range with one count is the pack's count of the holder's allies: 40600060 (over 1, "get away from the
+    // other party members") holds from 1 on, 40600070 (less 1, "gather with the other party members") under 1. Before,
+    // both effects were left out for it.
+    [TestCase("ownerRange=\"575\" ownerRangeCountOver=\"1\"", "575", "GreaterEquals")]
+    [TestCase("ownerRange=\"400\" ownerRangeCountLess=\"1\"", "400", "Less")]
+    public void WritesTheOwnerRange(string attributes, string range, string sign) {
+        (XmlElement row, List<string> unread) = Pack($"""
+            <additional id="40600060" isDebuff="1"><level level="1">
+              <Basic durationTick="3000" intervalTick="3000" dotCondition="1" />
+              <Additional level="1" skillID="40600061" skillTarget="1" skillOwner="3" activeByIntervalTick="1" {attributes} />
+            </level></additional>
+            """);
+        XmlElement owner = row["conditionSkill"]!["beginCondition"]!["owner"]!;
+        Assert.Multiple(() => {
+            Assert.That(unread, Is.Empty);
+            Assert.That(owner.GetAttribute("targetCheckRange"), Is.EqualTo(range));
+            Assert.That(owner.GetAttribute("targetInRangeCount"), Is.EqualTo("1"));
+            Assert.That(owner.GetAttribute("targetFriendly"), Is.EqualTo("2"));
+            Assert.That(owner.GetAttribute("targetCountSign"), Is.EqualTo(sign));
+        });
+    }
+
+    // A range without a count, or with both, is no single check: its attributes stay unread and the effect left out.
+    [TestCase("ownerRange=\"575\"", new[] { "Additional.ownerRange" })]
+    [TestCase("ownerRange=\"575\" ownerRangeCountOver=\"1\" ownerRangeCountLess=\"3\"",
+        new[] { "Additional.ownerRange", "Additional.ownerRangeCountOver", "Additional.ownerRangeCountLess" })]
+    public void ListsAnOwnerRangeThatIsNotOneCount(string attributes, string[] expected) {
+        List<string> unread = Pack($"""<additional id="1"><level level="1"><Additional level="1" skillID="2" {attributes} /></level></additional>""").Unread;
+        Assert.That(unread, Is.EquivalentTo(expected));
+    }
+
     // <Skill> to a splash skill; a chainDistance is the pack's chain="1" with it.
     [Test]
     public void WritesTheSplashSkill() {

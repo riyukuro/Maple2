@@ -60,6 +60,19 @@ public class CubeFixedExpiryTests {
         Assert.That(FurnishingManager.KeptExpiry(metadata, loaded.ExpiryTime), Is.Null);
     }
 
+    // An item with a life of calendar weeks or months, or of a term, is one with a lifetime too: a cube placed before the
+    // rows kept the expiry goes back with a new item's, not without an end.
+    [TestCase(1, 0)]
+    [TestCase(2, 0)]
+    [TestCase(0, PastEnd + 60)]
+    public void CubeWithoutAnExpiry_OfAnItemWithALifetime_GoesBackAsANewItem(int expirationType, long termEnd) {
+        ItemMetadata metadata = Metadata(0) with { Life = new ItemMetadataLife(0, 0, expirationType, 1, termEnd > 0 ? "term" : "", termEnd) };
+
+        Assert.That(FurnishingManager.KeptExpiry(metadata, 0), Is.Null);
+        Assert.That(FurnishingManager.KeptExpiry(metadata, PastEnd + 60), Is.EqualTo(PastEnd + 60));
+        Assert.That(FurnishingManager.KeptExpiry(metadata with { Life = new ItemMetadataLife(0, 0) }, 0), Is.Zero);
+    }
+
     [Test]
     public void CubeOfAnotherExpiry_KeepsIt() {
         ItemMetadata metadata = Metadata(Week);

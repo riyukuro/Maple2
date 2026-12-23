@@ -1772,10 +1772,12 @@ public class ShopHandlerTests {
     [Test]
     public void Login_BeforeTheRestock_KeepsTheRolledListAndItsBuys() {
         const int NewProductId = 30;
-        restockData = new ShopRestockData(ResetType.Day, ShopCurrencyType.Meso, ShopCurrencyType.Meso, 1, 20, 0, false, false, false);
+        // As many rows as the list has or more, so the roll holds every product.
+        restockData = new ShopRestockData(ResetType.Day, ShopCurrencyType.Meso, ShopCurrencyType.Meso, 20, 20, 0, false, false, false);
         enableReset = true;
         GameSession session = Login(meso: 100000);
         Buy(session, StockProductId, 50);
+        Assert.That(Purchased(session, StockProductId), Is.EqualTo(50));
 
         // A product the table gets after the roll (it would be in a new roll).
         Dictionary<int, ShopItemMetadata> products = test.Session.ServerTableMetadata.ShopItemTable.Entries[ShopId];

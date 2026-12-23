@@ -1,6 +1,7 @@
 using System.Globalization;
 using Maple2.Model.Enum;
 using Maple2.Model.Metadata;
+using Maple2.Model.Validators;
 
 namespace Maple2.File.Ingest.Helpers;
 
@@ -47,27 +48,23 @@ public static class AttendGiftReplay {
     ];
 
     // The item a round of the event takes: the RPS ticket, the bingo's daily pencil, the time run's start item
-    // (a quest scroll of its quests); 0 for an event that takes none.
+    // (a quest scroll of its quests), the Mapleopoly board's ticket; 0 for an event that takes none.
     public static int PlayItem(GameEventData? data) {
         return data switch {
             Rps rps => rps.GameTicketId,
             BingoEvent bingo => bingo.PencilItemId,
             TimeRunEvent timeRun => timeRun.StartItemId,
+            BlueMarble board => board.RequiredItem.ItemId,
             _ => 0,
         };
     }
 
     // The items a play-time or daily login row gives.
-    public static IEnumerable<int> GivenItems(GameEventData? data) {
-        return data switch {
-            DTReward dtReward => dtReward.Entries.Select(entry => entry.Item.ItemId),
-            DailyLoginReward daily => daily.Items.Select(item => item.ItemId),
-            _ => [],
-        };
-    }
+    public static IEnumerable<int> GivenItems(GameEventData? data) => MapleopolyStartRules.GivenItems(data);
 
     // The ended DTReward and DailyLoginReward rows that give the event's play item and run during it, in id order
-    // (KR 900090's tickets come from 120105, 900600's pencils from 160087 on weekdays and 160088 on weekends).
+    // (KR 900090's tickets come from 120105, 900600's pencils from 160087 on weekdays and 160088 on weekends, board
+    // 270005's tickets from 120153 and 160101).
     public static GameEventMetadata[] Companions(GameEventMetadata gameEvent, IEnumerable<GameEventMetadata> ended) {
         int playItem = PlayItem(gameEvent.Data);
         if (playItem == 0) {

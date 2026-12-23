@@ -72,6 +72,15 @@ public class PetPaymentHandlerTests {
 
     private static long Owned(GameSession session, ItemTag tag) => session.Item.Inventory.Find(tag).Sum(item => (long) item.Amount);
 
+    // A gear item in the bag: a change is stored with the item, which the character must hold.
+    private Item AddGear(GameSession session) {
+        ItemMetadata metadata = TestGameSession.Metadata(11300001, EquipSlot.CL);
+        test.Register(metadata);
+        Assert.That(session.Item.Inventory.Add(new Item(metadata, rarity: 4), commit: true), Is.True);
+        test.TakeSent();
+        return session.Item.Inventory.Find(11300001).Single();
+    }
+
     private bool Pay(GameSession session) => ChangeAttributesHandler.PayChange(session, pet, ChangeAttributesHandler.GetIngredients(pet), null);
 
     private bool PayOnSale(GameSession session) => ChangeAttributesHandler.PayChange(session, pet,
@@ -195,7 +204,7 @@ public class PetPaymentHandlerTests {
     [Test]
     public void GearChange_LackingFragmentsArePaidInMeso() {
         GameSession session = Login(meso: 10_000_000, fragments: 1, stones: 999, cells: 999);
-        Item gear = new(TestGameSession.Metadata(11300001, EquipSlot.CL), rarity: 4);
+        Item gear = AddGear(session);
         List<IngredientInfo> price = ChangeAttributesHandler.GetIngredients(gear);
         int need = price.Single(info => info.Tag == ItemTag.CrystalPiece).Amount;
         Assert.That(need, Is.GreaterThan(1));
@@ -211,7 +220,7 @@ public class PetPaymentHandlerTests {
     [Test]
     public void GearChange_WithoutAnyFragmentIsPaidInMeso() {
         GameSession session = Login(meso: 10_000_000, fragments: 0, stones: 999, cells: 999);
-        Item gear = new(TestGameSession.Metadata(11300001, EquipSlot.CL), rarity: 4);
+        Item gear = AddGear(session);
         List<IngredientInfo> price = ChangeAttributesHandler.GetIngredients(gear);
         int need = price.Single(info => info.Tag == ItemTag.CrystalPiece).Amount;
 
@@ -227,7 +236,7 @@ public class PetPaymentHandlerTests {
     [Test]
     public void GearChange_RefusedWhenTheMesoLacks() {
         GameSession session = Login(meso: 999, fragments: 0, stones: 999, cells: 999);
-        Item gear = new(TestGameSession.Metadata(11300001, EquipSlot.CL), rarity: 4);
+        Item gear = AddGear(session);
 
         Assert.That(ChangeAttributesHandler.PayChange(session, gear, ChangeAttributesHandler.GetIngredients(gear), null), Is.False);
 
@@ -241,7 +250,7 @@ public class PetPaymentHandlerTests {
     [Test]
     public void GearChange_LockedMaterialsAreNotCounted_TheMesoStays() {
         GameSession session = Login(meso: 10_000_000, fragments: 0, stones: 999, cells: 999);
-        Item gear = new(TestGameSession.Metadata(11300001, EquipSlot.CL), rarity: 4);
+        Item gear = AddGear(session);
         List<IngredientInfo> price = ChangeAttributesHandler.GetIngredients(gear);
         ItemTag[] others = price.Select(info => info.Tag).Where(tag => tag != ItemTag.CrystalPiece).ToArray();
         Assert.That(others, Is.Not.Empty);
@@ -257,11 +266,11 @@ public class PetPaymentHandlerTests {
     }
 
     // The materials leave between the fee and their take (another thread uses them while the meso packet goes out):
-    // the take refuses and the fee comes back. Before, the fee was kept with nothing changed.
+    // the change is given up and the fee comes back. Before, the fee was kept with nothing changed.
     [Test]
     public void GearChange_MaterialsGoneAfterTheFee_TheFeeComesBack() {
         GameSession session = Login(meso: 10_000_000, fragments: 0, stones: 999, cells: 999);
-        Item gear = new(TestGameSession.Metadata(11300001, EquipSlot.CL), rarity: 4);
+        Item gear = AddGear(session);
         List<IngredientInfo> price = ChangeAttributesHandler.GetIngredients(gear);
         ItemTag[] others = price.Select(info => info.Tag).Where(tag => tag != ItemTag.CrystalPiece).ToArray();
         Assert.That(others, Is.Not.Empty);
@@ -272,8 +281,8 @@ public class PetPaymentHandlerTests {
             }
             used = true;
             foreach (ItemTag tag in others) {
-                foreach (Item material in session.Item.Inventory.Find(tag)) {
-                    material.IsLocked = true;
+                foreach (Item material in session.Item.Inventory.Find(tag).ToList()) {
+                    session.Item.Inventory.Consume(material.Uid, material.Amount);
                 }
             }
         };
@@ -282,7 +291,7 @@ public class PetPaymentHandlerTests {
 
         Assert.That(used, Is.True);
         Assert.That(session.Currency.Meso, Is.EqualTo(10_000_000));
-        Assert.That(Owned(session, ItemTag.RedCrystal), Is.EqualTo(999));
+        Assert.That(gear.TimeChangedOption, Is.EqualTo(0));
     }
 
     private Item AddLockItem(GameSession session) {
@@ -299,7 +308,7 @@ public class PetPaymentHandlerTests {
         GameSession session = Login(meso: 10_000_000, fragments: 0, stones: 999, cells: 999);
         Item lockItem = AddLockItem(session);
         lockItem.ExpiryTime = DateTimeOffset.UtcNow.AddDays(-1).ToUnixTimeSeconds();
-        Item gear = new(TestGameSession.Metadata(11300001, EquipSlot.CL), rarity: 4);
+        Item gear = AddGear(session);
         test.TakeSent();
 
         Assert.That(ChangeAttributesHandler.PayChange(session, gear, ChangeAttributesHandler.GetIngredients(gear), lockItem), Is.False);
@@ -315,7 +324,7 @@ public class PetPaymentHandlerTests {
     public void GearChange_LockItemGoneAfterTheFee_TakesNothing() {
         GameSession session = Login(meso: 10_000_000, fragments: 0, stones: 999, cells: 999);
         Item lockItem = AddLockItem(session);
-        Item gear = new(TestGameSession.Metadata(11300001, EquipSlot.CL), rarity: 4);
+        Item gear = AddGear(session);
         test.TakeSent();
         bool used = false;
         test.OnSend = packet => {

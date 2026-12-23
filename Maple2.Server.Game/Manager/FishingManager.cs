@@ -10,6 +10,7 @@ using Maple2.Server.Game.Model;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Maple2.Server.Game.Util;
 using Maple2.Tools;
 using Maple2.Tools.Extensions;
 using Serilog;
@@ -32,6 +33,9 @@ public class FishingManager {
     // The cast in progress: whether its fish bites, and the field tick of the bite.
     private bool bite;
     private long biteTick;
+    private const long FightWinWindowMs = 3600 * 1000;
+    private readonly Queue<long> fightWins = new();
+    private readonly LogGate fightWinGate = new();
     // The lure buffs held at the cast: the catch's size and lure boxes are theirs, though a buff ends during the wait.
     private IReadOnlyList<FishTable.Lure> castLures = [];
     private IDictionary<Vector3, FishingTile> tiles = new Dictionary<Vector3, FishingTile>();
@@ -475,6 +479,16 @@ public class FishingManager {
 
         // KMS2 order: mastery, the catch, the items, the tile again, then exp and conditions.
         success = FishingRules.IsCatch(success, bite, session.Field.FieldTick, biteTick);
+        if (success && fishFightGame) {
+            // The client runs the game and reports a win only at its end, so a win has a shortest time.
+            long sinceBite = session.Field.FieldTick - biteTick;
+            if (FishingRules.IsFightTooShort(session.Field.FieldTick, biteTick)
+                && session.Progress.Refuses(session, ProgressCheck.FishingTime, $"a reel game won {sinceBite} ms after the bite")) {
+                success = false;
+            } else {
+                LogFightWin(sinceBite);
+            }
+        }
         if (success) {
             Action report = AddFish(fishSize, hasAutoFish);
             CatchItem(spotMetadata, selectedFish);
@@ -489,6 +503,19 @@ public class FishingManager {
         EndCast();
 
         return FishingError.none;
+    }
+
+    // The wins of the last hour, for the log.
+    private void LogFightWin(long sinceBite) {
+        long now = Environment.TickCount64;
+        fightWins.Enqueue(now);
+        while (now - fightWins.Peek() > FightWinWindowMs) {
+            fightWins.Dequeue();
+        }
+        if (fightWinGate.Count(now) > 0) {
+            logger.Information("Reel game won {SinceBite} ms after the bite by character {CharacterId}: {Wins} in the last hour",
+                sinceBite, session.CharacterId, fightWins.Count);
+        }
     }
 
     // A catch made while auto fishing is on (the catch packet's auto flag) counts for auto_fishing (23100181, no code).

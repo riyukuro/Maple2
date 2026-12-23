@@ -346,6 +346,26 @@ public class PkFieldTests {
         });
     }
 
+    // The dot of a killer who is dead by then: the kill counts, its streak (which ended with its death) does not start.
+    [Test]
+    public void Kill_ByADeadPlayersDot_StartsNoStreak() {
+        Scene scene = Start(pk: true);
+        scene.TestA.SetServerTable(new ConstantsTable(userKillSlayerCount: 1, userKillRulerCount: 2));
+        string killer = scene.A.Value.Character.Name;
+        string slayer = Convert.ToHexString(PlayerKillNoticePacket.Notice(new InterfaceText(StringCode.s_shadowworld_player_kill_slayer, killer)).ToArray());
+        string kill = Convert.ToHexString(PlayerKillNoticePacket.Kill(killer, scene.B.Value.Character.Name).ToArray());
+        typeof(FieldPlayer).GetField("isDead", Any)!.SetValue(scene.A, true);
+        scene.B.PkStreak = 3;
+        scene.TestB.TakeSent();
+        Assert.That(scene.Field.PkKill(scene.A, scene.B), Is.True);
+        List<string> sent = scene.TestB.TakeSent().Select(Convert.ToHexString).ToList();
+        Assert.Multiple(() => {
+            Assert.That(sent, Does.Contain(kill).And.Not.Contain(slayer));
+            Assert.That((scene.A.PkStreak, scene.B.PkStreak), Is.EqualTo((0, 0)));
+            Assert.That(scene.TestA.TrophyCounter(KillTrophy), Is.EqualTo(1));
+        });
+    }
+
     // A dot tick of the other player that takes the last health is that player's pk kill, as a hit is (Buff.ApplyDotDamage
     // -> FieldPlayer.PkKilledBy): kill line, trophy and streak. A tick that leaves health is none.
     [Test]

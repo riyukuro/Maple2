@@ -1,4 +1,6 @@
-﻿using System.Text.Json;
+﻿using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using Maple2.Database.Extensions;
 using Maple2.Database.Model;
 using Maple2.Model.Enum;
@@ -118,6 +120,12 @@ public partial class GameStorage {
             }
 
             return (model, characters);
+        }
+
+        // The highest level stored for the account's characters, 0 without one.
+        public short GetHighestLevel(long accountId) {
+            return Context.Character.Where(character => character.AccountId == accountId)
+                .Max(character => (short?) character.Level) ?? 0;
         }
 
         public int CountCharacters(long accountId) {
@@ -367,6 +375,32 @@ public partial class GameStorage {
             } finally {
                 Context.Database.CloseConnection();
             }
+        }
+
+        // A new token for the account's upload address (UploadToken), random and in place of the one of its last login.
+        public string NewUploadToken(long accountId) {
+            string token = Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
+            if (Context.Database.IsRelational()) {
+                Context.Database.ExecuteSqlRaw(
+                    "INSERT INTO `upload-token` (`AccountId`, `Token`) VALUES ({0}, {1}) ON DUPLICATE KEY UPDATE `Token` = {1}", accountId, token);
+                return token;
+            }
+            Model.UploadToken? row = Context.UploadToken.Find(accountId);
+            if (row == null) {
+                Context.UploadToken.Add(new Model.UploadToken { AccountId = accountId, Token = token });
+            } else {
+                row.Token = token;
+                Context.UploadToken.Update(row);
+            }
+            Context.SaveChanges();
+            return token;
+        }
+
+        // Whether the token is the one of the account's last login.
+        public bool IsUploadToken(long accountId, string token) {
+            string? stored = Context.UploadToken.AsNoTracking().Where(row => row.AccountId == accountId).Select(row => row.Token).FirstOrDefault();
+            return stored != null
+                && CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(stored), Encoding.UTF8.GetBytes(token));
         }
 
         // A character of the account that is in a game channel now: the game entry stamps the account online and the
@@ -890,6 +924,31 @@ public partial class GameStorage {
             return true;
         }
 
+        // Adds the bought slots of one bag tab to the stored ones (the unlock row's Expand), in the transaction that
+        // stores their merets. Slots a coupon added in memory are left to the session save, which stores the coupon as
+        // used with them. Callers hold the account lock.
+        public bool SaveInventoryExpand(Player player, InventoryType type, short bought) {
+            Context.ChangeTracker.QueryTrackingBehavior = QueryTrackingBehavior.TrackAll;
+
+            CharacterUnlock? unlock = Context.CharacterUnlock.Find(player.Character.Id);
+            if (unlock == null) {
+                return false;
+            }
+
+            Dictionary<InventoryType, short> stored = CharacterUnlock.FromExpand(unlock.Expand);
+            stored[type] = (short) (stored.GetValueOrDefault(type) + bought);
+            unlock.Expand = CharacterUnlock.ToExpand(stored);
+            if (!Context.TrySaveChanges()) {
+                return false;
+            }
+
+            (DateTime CharacterLastModified, DateTime AccountLastModified, DateTime UnlockLastModified)? updated = GetLastModifiedTimestamps(player.Character.Id);
+            if (updated != null) {
+                player.Unlock.LastModified = updated.Value.UnlockLastModified;
+            }
+            return true;
+        }
+
         // The character's skin color, as given, in the transaction that stores its fee (Beauty 6). Callers hold the
         // account lock.
         public bool SaveSkinColor(Player player, Maple2.Model.Common.SkinColor color) {
@@ -1100,20 +1159,7 @@ public partial class GameStorage {
             if (row == null) {
                 return false;
             }
-            row.Profile = new Model.Profile {
-                Motto = row.Profile.Motto,
-                Picture = picture,
-                Title = row.Profile.Title,
-                Insignia = row.Profile.Insignia,
-                SkinTabStart = row.Profile.SkinTabStart,
-                SkinTabEnd = row.Profile.SkinTabEnd,
-                ChampionSeasonId = row.Profile.ChampionSeasonId,
-                ChampionGuildId = row.Profile.ChampionGuildId,
-                ChampionGuildName = row.Profile.ChampionGuildName,
-                ReturnX = row.Profile.ReturnX,
-                ReturnY = row.Profile.ReturnY,
-                ReturnZ = row.Profile.ReturnZ,
-            };
+            row.Profile = row.Profile.WithPicture(picture);
             if (!Context.TrySaveChanges()) {
                 return false;
             }

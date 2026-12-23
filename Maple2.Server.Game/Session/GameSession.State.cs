@@ -19,7 +19,19 @@ public partial class GameSession {
     public bool DismantleOpened = false;
     // The server opened a storage window in this field (StorageInventoryHandler.HandleLoad): a bank npc's talk, the
     // home or inventory bank, the bank pass, or a storage cube taken into use. Taken by the load that opens the storage.
-    public bool BankOpened;
+    public bool BankOpened {
+        get => bankOpened;
+        set {
+            bankOpened = value;
+            // A new window has no place until its opener gives one.
+            if (value) {
+                BankPlace = null;
+            }
+        }
+    }
+    private bool bankOpened;
+    // Where the player opened the storage at a bank npc; null for a window that is not bound to a place.
+    public NpcPlace? BankPlace;
     public byte DismantleType;
     // The donation box (the Ui object whose page is ItemBreakDonationDialog) was used in this field: the client opens
     // the donation dialog only from that object, so the server takes one dialog open (type 2) per use.
@@ -37,9 +49,9 @@ public partial class GameSession {
     public Item? StagedScoreItem = null;
     public bool EnsembleReady = false;
 
-    // The result to keep of the item dialog (ChangeAttributes) and of the remake scroll dialog (ChangeAttributesScroll):
-    // each dialog keeps or resumes only its own.
-    public Item? ChangeAttributesItem = null;
+    // The result to keep of the remake scroll dialog (ChangeAttributesScroll). It lives with the session: the client's
+    // scroll dialog never asks for a waiting result, so it could not show one again. The item dialog's result
+    // (ChangeAttributes) is stored (PendingItemManager).
     public Item? ChangeAttributesScrollItem = null;
 
     public TradeManager? Trade;
@@ -57,6 +69,8 @@ public partial class GameSession {
     // The guide of this player's last magicControl cast (SkillMagicControlGuide), apart from GuideObject: the client
     // keeps it in its own guide slot (PC::GetGuide(2), stateskill.cpp:557) beside a fishing or construction guide.
     public FieldGuideObject? MagicGuide;
+    // The checks on what counts for the player's progress (MS2_PROGRESS_CHECKS).
+    public readonly ProgressChecks Progress = new();
     public HeldCube? HeldCube;
 
     public LiftupWeapon? HeldLiftup;

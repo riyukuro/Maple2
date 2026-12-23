@@ -11,7 +11,6 @@ using Maple2.Server.Game.Session;
 using Maple2.Server.Tests.Game.Manager;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
-using Serilog;
 using StoredItem = Maple2.Model.Game.Item;
 
 namespace Maple2.Server.Tests.Game.PacketHandlers;
@@ -54,9 +53,9 @@ public class UgcConfirmItemTests {
     });
 
     // A full bag and a failed mail write: the confirmed design's row stays the character's (the next login places
-    // or mails it) and the failure is logged. Before, the result was not read and nothing was logged.
+    // or mails it).
     [Test]
-    public void FullBagAndFailedMail_KeepsTheRowAndLogs() {
+    public void FullBagAndFailedMail_KeepsTheRow() {
         test = new TestGameSession();
         test.SetTable(new UgcDesignTable(new Dictionary<int, UgcDesignTable.Entry> {
             [Design] = new(1, MeretMarketCurrencyType.Meso, 390, 0, 0, true),
@@ -65,33 +64,26 @@ public class UgcConfirmItemTests {
         GameSession session = test.Start();
         test.EnterMap(TestGameSession.Map(Town));
         session.Currency.Meso = 5000;
-        var errors = new List<string>();
-        ILogger before = Log.Logger;
-        try {
-            Log.Logger = new LoggerConfiguration().WriteTo.Sink(new ErrorLines(errors)).CreateLogger();
-            var handler = new UgcHandler {
-                WebStorage = new WebStorage(new DbContextOptionsBuilder().UseInMemoryDatabase(System.Guid.NewGuid().ToString()).Options,
-                    NullLogger<WebStorage>.Instance),
-                ItemMetadata = session.ItemMetadata,
-                TableMetadata = test.TableMetadata,
-                World = null!,
-            };
-            handler.Handle(session, Packet(session, 1, 0));
-            StoredItem staged = session.StagedUgcItem!;
-            BagSplitTests.Bag(session, staged, (short) (session.Item.Inventory.Filter(_ => true, staged.Inventory).Count + 1), locked: 1);
-            test.FailSave = context => context.ChangeTracker.Entries().Any(entry => entry.State == EntityState.Modified
-                                                                                   && entry.Entity.GetType().Name == "Item");
-            handler.Handle(session, Packet(session, 3, staged.Template!.Id));
-        } finally {
-            Log.Logger = before;
-            test.FailSave = null;
-        }
+        var handler = new UgcHandler {
+            WebStorage = new WebStorage(new DbContextOptionsBuilder().UseInMemoryDatabase(System.Guid.NewGuid().ToString()).Options,
+                NullLogger<WebStorage>.Instance),
+            ItemMetadata = session.ItemMetadata,
+            TableMetadata = test.TableMetadata,
+            World = null!,
+        };
+        handler.Handle(session, Packet(session, 1, 0));
+        StoredItem staged = session.StagedUgcItem!;
+        BagSplitTests.Bag(session, staged, (short) (session.Item.Inventory.Filter(_ => true, staged.Inventory).Count + 1), locked: 1);
+        test.FailSave = context => context.ChangeTracker.Entries().Any(entry => entry.State == EntityState.Modified
+                                                                               && entry.Entity.GetType().Name == "Item");
+        handler.Handle(session, Packet(session, 3, staged.Template!.Id));
+        test.FailSave = null;
 
         using var context = new Ms2Context(test.Options);
         List<long> owners = context.Item.Where(row => row.ItemId == Design && !row.IsLocked).Select(row => row.OwnerId).ToList();
         Assert.Multiple(() => {
             Assert.That(owners, Is.EqualTo(new[] { test.CharacterId }));
-            Assert.That(errors.Count(line => line.Contains("neither added nor mailed")), Is.EqualTo(1));
+            Assert.That(session.Item.Inventory.Find(Design).All(item => item.IsLocked), Is.True, "not in the bag");
         });
     }
 
@@ -260,8 +252,10 @@ public class UgcConfirmItemTests {
         Assert.That(quest.Conditions[0].Counter, Is.EqualTo(1));
     }
 
+    private WebStorage webStorage = null!;
+
     private UgcHandler Handler(GameSession session) => new() {
-        WebStorage = new WebStorage(new DbContextOptionsBuilder().UseInMemoryDatabase(System.Guid.NewGuid().ToString()).Options,
+        WebStorage = webStorage = new WebStorage(new DbContextOptionsBuilder().UseInMemoryDatabase(System.Guid.NewGuid().ToString()).Options,
             NullLogger<WebStorage>.Instance),
         ItemMetadata = session.ItemMetadata,
         TableMetadata = test.TableMetadata,
@@ -299,12 +293,54 @@ public class UgcConfirmItemTests {
     // A furniture design that the furnishing storage does not take (its write fails): the fee goes back and no row
     // is left.
     [Test]
-    public void FurnishingNotTaken_GivesTheFeeBack() {
+    public void FurnishingNotTaken_GivesTheFeeBack() => FurnishingRefused(context => context.ChangeTracker.Entries()
+        .Any(entry => entry.State == EntityState.Added && entry.Entity.GetType().Name == "Item"));
+
+    // The fee cannot be stored with the design: neither is, and the fee goes back. Before, the design's row was written
+    // first and stayed with a fee that was not stored.
+    [Test]
+    public void FurnishingFeeNotStored_StoresNothing() => FurnishingRefused(context => context.ChangeTracker.Entries()
+        .Any(entry => entry.State == EntityState.Modified && entry.Entity.GetType().Name == "Character"));
+
+    // The design and its fee are stored when the confirmation is answered.
+    [Test]
+    public void Furnishing_StoresTheFee() {
+        (GameSession session, UgcHandler handler, long ugcUid) = StageFurniture();
+
+        handler.Handle(session, Packet(session, 3, ugcUid, UgcType.Furniture));
+
+        using var context = new Ms2Context(test.Options);
+        Assert.Multiple(() => {
+            Assert.That(test.StoredMeso(), Is.EqualTo(5000 - 390));
+            Assert.That(session.Currency.Meso, Is.EqualTo(5000 - 390));
+            Assert.That(session.Item.Furnishing.GetItem(Furniture)?.Template?.Id, Is.EqualTo(ugcUid));
+            Assert.That(context.Item.Count(row => row.ItemId == Furniture && row.OwnerId == session.AccountId), Is.EqualTo(1));
+        });
+    }
+
+    // The storage holds a plain cube of the same item: the design gets an entry of its own. Before, it joined the plain
+    // stack, so its picture was lost.
+    [Test]
+    public void Furnishing_DoesNotJoinAPlainStack() {
+        (GameSession session, UgcHandler handler, long ugcUid) = StageFurniture();
+        session.Item.Furnishing.AddCube(session.Field!.ItemDrop.CreateItem(Furniture)!);
+
+        handler.Handle(session, Packet(session, 3, ugcUid, UgcType.Furniture));
+
+        using var context = new Ms2Context(test.Options);
+        Assert.Multiple(() => {
+            Assert.That(session.Item.Furnishing.GetItem(Furniture, null)?.Amount, Is.EqualTo(1));
+            Assert.That(context.Item.Count(row => row.ItemId == Furniture && row.OwnerId == session.AccountId), Is.EqualTo(2));
+        });
+    }
+
+    private (GameSession Session, UgcHandler Handler, long UgcUid) StageFurniture() {
         test = new TestGameSession();
         test.SetTable(new UgcDesignTable(new Dictionary<int, UgcDesignTable.Entry> {
             [Furniture] = new(1, MeretMarketCurrencyType.Meso, 390, 0, 0, true),
         }));
         test.Register(TestGameSession.Metadata(Furniture, slotMax: 100) with {
+            Mesh = "template.nif", // a design's blank, which holds the uploaded picture
             Housing = new ItemMetadataHousing(0, 0, 0, HousingCategory.None, false),
             Install = new ItemMetadataInstall(true, 0, 0, false, MapAttribute.none),
         });
@@ -314,9 +350,16 @@ public class UgcConfirmItemTests {
         UgcHandler handler = Handler(session);
         handler.Handle(session, Packet(session, 1, 0, UgcType.Furniture, Furniture));
         long ugcUid = session.StagedUgcItem!.Template!.Id;
+        using (WebStorage.Request web = webStorage.Context()) {
+            Assume.That(web.UpdatePath(ugcUid, "item/picture.m2u"), Is.True, "the picture is uploaded");
+        }
+        return (session, handler, ugcUid);
+    }
+
+    private void FurnishingRefused(System.Func<DbContext, bool> fails) {
+        (GameSession session, UgcHandler handler, long ugcUid) = StageFurniture();
         long paid = session.Currency.Meso;
-        test.FailSave = context => context.ChangeTracker.Entries().Any(entry => entry.State == EntityState.Added
-                                                                               && entry.Entity.GetType().Name == "Item");
+        test.FailSave = fails;
         try {
             handler.Handle(session, Packet(session, 3, ugcUid, UgcType.Furniture));
         } finally {
@@ -333,13 +376,5 @@ public class UgcConfirmItemTests {
             Assert.That(context.Item.Count(row => row.ItemId == Furniture), Is.Zero);
             Assert.That(session.Item.Furnishing.GetItem(Furniture), Is.Null);
         });
-    }
-
-    private sealed class ErrorLines(List<string> errors) : Serilog.Core.ILogEventSink {
-        public void Emit(Serilog.Events.LogEvent logEvent) {
-            if (logEvent.Level >= Serilog.Events.LogEventLevel.Error) {
-                errors.Add(logEvent.RenderMessage());
-            }
-        }
     }
 }

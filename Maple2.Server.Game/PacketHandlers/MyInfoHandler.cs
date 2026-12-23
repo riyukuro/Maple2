@@ -7,6 +7,7 @@ using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Maple2.Server.Game.Util;
 
 namespace Maple2.Server.Game.PacketHandlers;
 
@@ -42,6 +43,12 @@ public class MyInfoHandler : FieldPacketHandler {
         // The client's own refusal for a banned motto: it shows s_ban_check_err_any_word with the text.
         if (MyInfoRules.MottoBanned(motto, BanWordStorage.Checker(BanTextChecks.Text))) {
             session.Send(MyInfoPacket.BanMotto(session.Player.ObjectId, motto));
+            return;
+        }
+
+        // Past the rate limit the player is shown the motto that stays.
+        if (CharacterLimits.RefuseSave(session, Environment.TickCount64)) {
+            session.Send(MyInfoPacket.UpdateMotto(session.Player));
             return;
         }
 

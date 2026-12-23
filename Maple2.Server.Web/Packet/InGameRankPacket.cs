@@ -10,10 +10,28 @@ using Maple2.Tools.Extensions;
 namespace Maple2.Server.Web.Packet;
 
 public static class InGameRankPacket {
+    // A board without rows: the header every board has (type, 0, the time) and a count of 0.
+    public static ByteWriter NoRows(GameRankingType type) {
+        var pWriter = new ByteWriter();
+        pWriter.Write<GameRankingType>(type);
+        pWriter.WriteInt(0);
+        pWriter.WriteUnicodeStringWithLength(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
+        pWriter.WriteInt(0);
+
+        return pWriter;
+    }
+
+    // The header and the count have one size on every board, so anything past it is a row.
+    public static bool HasRows(ByteWriter board) => board.Length > NoRows(default).Length;
+
+    // The rank is the last int of every personal answer (PersonalRank, SurvivalPersonalRank): 0 is no rank.
+    public static bool HasPersonalRank(ByteWriter answer) => BitConverter.ToInt32(answer.Buffer, answer.Length - sizeof(int)) > 0;
+
     public static ByteWriter Trophy(IList<TrophyRankInfo> rankInfos) {
         var pWriter = new ByteWriter();
         pWriter.Write<GameRankingType>(GameRankingType.Trophy);
-        pWriter.WriteInt(1); // Mode ?
+        // The client keeps this int as the answer's result (GameRanking::IResponse, gamerankingcli.cpp:1574): 0 on every board.
+        pWriter.WriteInt(0);
         pWriter.WriteUnicodeStringWithLength(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
         pWriter.WriteInt(rankInfos.Count);
         foreach (TrophyRankInfo info in rankInfos) {

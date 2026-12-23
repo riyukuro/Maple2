@@ -11,6 +11,7 @@ using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Core.Packets;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Maple2.Server.Game.Util;
 
 namespace Maple2.Server.Game.PacketHandlers;
 
@@ -86,28 +87,28 @@ public class PremiumClubHandler : FieldPacketHandler {
             return;
         }
 
-        // The claim is in the database before its item is given (as the PC bang claim, PcBangManager.Store), so a crash
-        // between them cannot give the benefit twice. It is added inside the save, after any daily reset the save takes
+        // The claim and its item are stored in one transaction (StoredGift). Before, the claim had a store of its own, so
+        // a crash between the two lost the item. The claim is added inside the save, after any daily reset the save takes
         // first (which clears the list), so a reset taken there does not drop it; a failed save takes it back out.
         IList<int> claimed = session.Player.Value.Account.PremiumRewardsClaimed;
         bool added = false;
-        if (!session.TrySavePurchase(db => {
+        StoredGift? gift = StoredGift.Store(session, [item], alsoSave: db => {
             added = true;
             claimed.Add(benefitId);
             return db.SavePremiumRewardsClaimed(session.Player);
-        })) {
+        }, undo: () => {
             if (added) {
                 claimed.Remove(benefitId);
             }
+        });
+        if (gift == null) {
             Logger.Warning("PremiumClub: benefit {BenefitId} claim not stored, nothing given", benefitId);
             session.Send(NoticePacket.MessageBox(new InterfaceText(StringCode.s_item_err_code, premiumMetadata.Id.ToString())));
             return;
         }
 
         // The stored claim's item: to the inventory, or by mail when the inventory no longer takes it.
-        if (!session.Item.Inventory.Add(item, true, commit: true) && !session.Item.MailOrKeep(item)) {
-            Logger.Error("PremiumClub: claimed benefit {BenefitId} item {ItemId} x{Amount} neither added nor mailed", benefitId, item.Id, item.Amount);
-        }
+        gift.Hand();
         session.Send(PremiumCubPacket.ClaimItem(benefitId));
     }
 

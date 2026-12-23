@@ -77,7 +77,7 @@ public static class PortalPacket {
     }
 
     public static ByteWriter MoveByPortal(IActor actor, Portal portal) {
-        (actor as FieldPlayer)?.ServerMoved(Environment.TickCount64);
+        (actor as FieldPlayer)?.ServerMoved(Environment.TickCount64, portal.Position);
         var pWriter = Packet.Of(SendOp.UserMoveByPortal);
         pWriter.WriteInt(actor.ObjectId);
         pWriter.Write<Vector3>(portal.Position + new Vector3(0, 0, 25)); // Always seems to be offset by 25
@@ -91,7 +91,7 @@ public static class PortalPacket {
     // for movement trophies (TrophyMoveBudget). flyCamera is the client's bFlyCamera (MyPC::FUN_141528e50, mypc.cpp:2738):
     // the original server sets it for a portal the player walked through on the same map.
     public static ByteWriter MoveByPortal(IActor actor, Vector3 position, Vector3 rotation, bool flyCamera = false) {
-        (actor as FieldPlayer)?.ServerMoved(Environment.TickCount64);
+        (actor as FieldPlayer)?.ServerMoved(Environment.TickCount64, position);
         var pWriter = Packet.Of(SendOp.UserMoveByPortal);
         pWriter.WriteInt(actor.ObjectId);
         pWriter.Write<Vector3>(position + new Vector3(0, 0, 25)); // Always seems to be offset by 25

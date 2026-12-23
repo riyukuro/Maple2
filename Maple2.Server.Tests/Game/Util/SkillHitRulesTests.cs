@@ -280,11 +280,12 @@ public class SkillHitRulesTests {
 
     [Test]
     public void FastMovesAreLoggedOnceInTenSeconds() {
-        var window = new MoveWindow();
-        Assert.That(window.CountFast(1000), Is.EqualTo(1));
-        Assert.That(window.CountFast(1100), Is.EqualTo(0));
-        Assert.That(window.CountFast(10999), Is.EqualTo(0));
-        Assert.That(window.CountFast(11000), Is.EqualTo(3));
+        var log = new MoveLog();
+        Assert.That(log.Count(MoveFinding.InASecond, 1000), Is.EqualTo(1));
+        Assert.That(log.Count(MoveFinding.InASecond, 1100), Is.EqualTo(0));
+        Assert.That(log.Count(MoveFinding.InTenSeconds, 1200), Is.EqualTo(1), "each kind on its own");
+        Assert.That(log.Count(MoveFinding.InASecond, 10999), Is.EqualTo(0));
+        Assert.That(log.Count(MoveFinding.InASecond, 11000), Is.EqualTo(3));
     }
 
     [Test]

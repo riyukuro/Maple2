@@ -217,6 +217,8 @@ public static partial class PlayedClientSkills {
                 MoveDistance: Real(motion, "movedistance"),
                 MoveAngle: Real(motion, "moveangle"),
                 LoopCount: Number(motion, "loopCount"),
+                PushSpeed: Math.Abs(Real(motion, "pushCylinderVelH")),
+                PushReach: Real(motion, "pushCylinderOuter"),
                 FaceTarget: Number(motion, "faceTarget", 1) != 0,
                 MoveType: Number(motion, "movetype"),
                 SplashLifeTick: Number(motion, "splashLifeTick"),

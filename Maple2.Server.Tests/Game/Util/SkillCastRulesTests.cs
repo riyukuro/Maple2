@@ -161,6 +161,9 @@ public class SkillCastRulesTests {
         Assert.That(SkillCastRules.RequiredGap(450, 50), Is.EqualTo(675), "50 plays the motion at half speed");
         Assert.That(SkillCastRules.RequiredGap(450, 200), Is.EqualTo(225), "200 is capped at 1.5");
         Assert.That(SkillCastRules.RequiredGap(8000, 140), Is.EqualTo(7500), "1 s or more is not cut");
+        Assert.That(SkillCastRules.RequiredGap(10_000, 150, shown: false), Is.EqualTo(6166), "one not shown runs at the motion's speed");
+        Assert.That(SkillCastRules.RequiredGap(10_000, 100, shown: false), Is.EqualTo(9500));
+        Assert.That(SkillCastRules.RequiredGap(10_000, 150, 1f, SkillCastRules.UnscaledMoveType, shown: false), Is.EqualTo(9500));
         // 10500001 (0.45 s, motion speed 1): the client's cooldown is 450 ms at 100 and 412 ms at 109.
         Assert.That(SkillCastRules.RequiredGap(450, 100), Is.EqualTo(337));
         Assert.That(SkillCastRules.RequiredGap(450, 109), Is.EqualTo(309));

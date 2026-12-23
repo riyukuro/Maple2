@@ -103,6 +103,39 @@ public class SkillRuleDataTests {
         return stored.Motions[motion].Attacks[attack];
     }
 
+    // checkActivateBuff, which the parser drops: from the pack, and from the played client's row where it gives the level's
+    // condition. The played client has it on the two halves of a set that ask for the buff of standing still (90050852);
+    // the packs do not.
+    [Test]
+    public void OnlyEnabledBuffs_AreTheRowsOfTheData() {
+        HashSet<int> flagged = data!.MappedEffects.Values.Where(effect => effect.Condition.Owner?.OnlyEnabledBuffs == true).Select(effect => effect.Id).ToHashSet();
+        TestContext.Out.WriteLine(string.Join(", ", flagged.Order()));
+        Assert.That(flagged, Is.SupersetOf(new[] { 10500292, 11000332, 11000335, 11100291, 11100302 }));
+        Assert.That(flagged, Does.Not.Contain(120020213));
+        Assert.That(flagged.IsSupersetOf([90050853, 90050855]), Is.EqualTo(data.PlayedEffects.Count > 0));
+    }
+
+    // A buff that reads another's switch (hasNotBuffID, or hasBuffID with checkActivateBuff) is switched again when that one
+    // is. Two that read each other, or a longer ring, could switch on and off with every update: no ring over all effects.
+    [Test]
+    public void NoEffectsReadEachOthersSwitchInARing() {
+        var reads = new Dictionary<int, HashSet<int>>();
+        foreach (AdditionalEffectMetadata effect in data!.MappedEffects.Values) {
+            foreach (BeginConditionTarget? test in new[] { effect.Condition.Caster, effect.Condition.Owner, effect.Condition.Target }) {
+                IEnumerable<int> ids = (test?.HasNotBuffIds ?? []).Concat(test is { OnlyEnabledBuffs: true } ? test.Buff.Select(buff => buff.Id) : []);
+                foreach (int id in ids) {
+                    (reads.TryGetValue(effect.Id, out HashSet<int>? found) ? found : reads[effect.Id] = []).Add(id);
+                }
+            }
+        }
+        Assert.That(reads, Has.Count.GreaterThan(20));
+        // Effects that read nothing still in the set are taken off until none is left; what stays is in a ring or reads one.
+        while (reads.Where(pair => !pair.Value.Any(reads.ContainsKey)).Select(pair => pair.Key).ToList() is { Count: > 0 } settled) {
+            settled.ForEach(id => reads.Remove(id));
+        }
+        Assert.That(reads, Is.Empty, string.Join("; ", reads.Select(pair => $"{pair.Key} reads {string.Join(",", pair.Value)}")));
+    }
+
     // Every skill some trigger fires: a skill's or an attack's conditionSkill, an effect's conditionSkill or splashSkill.
     private static HashSet<int> Fired() {
         IEnumerable<TriggerSkill> triggers = data!.Skills.SelectMany(skill => skill.Data.level).SelectMany(level => level.conditionSkill

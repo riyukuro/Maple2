@@ -65,13 +65,14 @@ public partial class GameStorage {
         }
 
         private static PlayerInfo BuildPlayerInfo(Model.Character character, string permissions, UgcMap? indoor, UgcMap? outdoor, AchievementInfo achievementInfo, long guildId, string guildName, long premiumTime, IList<long> clubs) {
+            var adminPermissions = Enum.Parse<AdminPermissions>(permissions, true);
             if (outdoor == null) {
                 return new PlayerInfo(character, indoor?.Name ?? string.Empty, achievementInfo, clubs) {
                     PremiumTime = premiumTime,
                     LastOnlineTime = character.LastModified.ToEpochSeconds(),
                     GuildId = guildId,
                     GuildName = guildName,
-                    AccountAdminPermissions = Enum.Parse<AdminPermissions>(permissions, true),
+                    AccountAdminPermissions = adminPermissions,
                 };
             }
 
@@ -84,6 +85,7 @@ public partial class GameStorage {
                 LastOnlineTime = character.LastModified.ToEpochSeconds(),
                 GuildId = guildId,
                 GuildName = guildName,
+                AccountAdminPermissions = adminPermissions,
             };
         }
     }

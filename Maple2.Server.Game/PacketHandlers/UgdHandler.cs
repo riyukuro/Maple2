@@ -12,6 +12,7 @@ using Maple2.Server.Game.Manager.Field.DesignLab;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Game.Session;
+using Maple2.Server.Game.Util;
 
 namespace Maple2.Server.Game.PacketHandlers;
 
@@ -58,6 +59,10 @@ public class UgdHandler : FieldPacketHandler {
     public static void HandleProject(GameSession session, short sub, IByteReader packet, Func<string, bool> banned) {
         switch (sub) {
             case UgdSub.List: {
+                if (CharacterLimits.RefuseLookup(session, Environment.TickCount64)) {
+                    session.Send(UgdPacket.ProjectList(DesignLabProjects.Code.TooSoon, [], session.Field?.DesignLab?.Project?.Id ?? 0, session.Field?.DesignLab?.IsRunning ?? false));
+                    return;
+                }
                 DesignLabProjects.Code code = DesignLabProjects.List(session, banned, out IList<UgdProject> projects, out DesignLabRoom? room);
                 SendScript(session, room, onlyNew: true);
                 session.Send(UgdPacket.ProjectList(code, projects, room?.Project?.Id ?? 0, room?.IsRunning ?? false));
@@ -71,6 +76,10 @@ public class UgdHandler : FieldPacketHandler {
                 if (packet.ReadBool()) {
                     if (!TryReadText(packet, out string text)) return;
                     script = text;
+                }
+                if (CharacterLimits.RefuseSave(session, Environment.TickCount64)) {
+                    session.Send(UgdPacket.Project(sub, DesignLabProjects.Code.TooSoon, null));
+                    return;
                 }
                 DesignLabProjects.Code code = DesignLabProjects.Save(session, banned, id, name, script, out UgdProject? saved);
                 if (saved != null) {
@@ -110,6 +119,10 @@ public class UgdHandler : FieldPacketHandler {
                 if (packet.Available < 8 + 2) return;
                 long id = packet.ReadLong();
                 if (!TryReadUnicode(packet, out string name)) return;
+                if (CharacterLimits.RefuseSave(session, Environment.TickCount64)) {
+                    session.Send(UgdPacket.Changed(sub, DesignLabProjects.Code.TooSoon, id));
+                    return;
+                }
                 session.Send(UgdPacket.Changed(sub, DesignLabProjects.Rename(session, banned, id, name), id));
                 return;
             }
@@ -132,6 +145,10 @@ public class UgdHandler : FieldPacketHandler {
                 byte sort = packet.ReadByte();
                 int page = packet.ReadInt();
                 if (!TryReadUnicode(packet, out string search)) return;
+                if (CharacterLimits.RefuseLookup(session, Environment.TickCount64)) {
+                    session.Send(UgdPacket.Browse(DesignLabProjects.Code.TooSoon, (byte) UgdPublishRules.SortOf(sort), null));
+                    return;
+                }
                 DesignLabProjects.Code code = DesignLabProjects.Browse(session, sort, page, search, out UgdBrowsePage? found);
                 session.Send(UgdPacket.Browse(code, (byte) UgdPublishRules.SortOf(sort), found));
                 return;

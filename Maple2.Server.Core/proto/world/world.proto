@@ -111,6 +111,10 @@ message MigrateOutRequest {
   bool ends_earlier = 17;
   // The pet attack flag (RequestPet 15) the target's login sends back to the client.
   bool pet_attack_off = 18;
+  // A channel change whose client keeps its field loaded: map_id and the position are where the character stands, and
+  // kept_rotation is the way it faces.
+  bool kept_field = 19;
+  float kept_rotation = 20;
 }
 
 enum MigrationType {
@@ -157,6 +161,8 @@ message MigrateInResponse {
   MigrationType type = 10;
   int64 pet_uid = 11;
   bool pet_attack_off = 12;
+  bool kept_field = 13;
+  float kept_rotation = 14;
 }
 
 message ChannelsRequest {}
@@ -988,6 +994,8 @@ message PlayerConfigRequest {
     // in a PvP-zone stay.
     repeated SkillCooldownInfo pvp_held_cooldowns = 4;
     bool pvp_stay = 5;
+    // The cooldowns of the effects the player's procs gave (BuffManager.CooldownTimes), with those of the PvP-zone stay.
+    repeated EffectCooldownInfo effect_cooldowns = 6;
   }
 
   message Get { }
@@ -1005,6 +1013,7 @@ message PlayerConfigResponse {
   DeathInfo death_info = 3;
   repeated SkillCooldownInfo pvp_held_cooldowns = 4;
   bool pvp_stay = 5;
+  repeated EffectCooldownInfo effect_cooldowns = 6;
 }
 
 message BuffInfo {
@@ -1014,6 +1023,8 @@ message BuffInfo {
   int64 stop_time = 4;
   bool enabled = 5;
   int32 stacks = 6;
+  // What a shield has left, 0 included; not set for a buff without one and for a save from before this was kept.
+  optional int64 shield_health = 7;
 }
 
 message SkillCooldownInfo {
@@ -1024,6 +1035,14 @@ message SkillCooldownInfo {
   int64 stop_time = 5;
   int32 charges = 6;
   int64 recharge_ms = 7;
+}
+
+message EffectCooldownInfo {
+  int32 effect_id = 1;
+  int32 ms_remaining = 2;
+  int64 stop_time = 3;
+  // A town cooldown a PvP-zone entry ended, held for the way out.
+  bool pvp_held = 4;
 }
 
 message DeathInfo {

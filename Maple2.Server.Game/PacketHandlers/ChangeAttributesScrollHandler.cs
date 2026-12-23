@@ -172,16 +172,15 @@ public class ChangeAttributesScrollHandler : FieldPacketHandler {
         // taken. Before, the lock item was taken anyway and given back as a copy with its uid: with a stack of one its
         // row stayed on the bag's delete list, so once the item left the bag (stored, traded, mailed) the next save of
         // the bag deleted its row.
-        if (!session.Item.Inventory.Consume(scroll.Uid, 1)) {
+        List<(Item Item, int Amount)>? taken = session.Item.Inventory.ConsumeToPutBack([(scroll.Uid, 1)]);
+        if (taken == null) {
             return ChangeAttributesScrollError.s_itemremake_scroll_error_server_fail_consume_scroll;
         }
         if (lockItem != null && !session.Item.Inventory.Consume(lockItem.Uid, 1)) {
             // Not reached today: the lock item was found under the same lock, and its take refuses only an expired
-            // item, which GetLockConsumeItem skips. The scroll comes back as a new item of its id and rarity (chosen
-            // here: its copy would carry the uid of a row that may be marked to be deleted), by mail when the bag
-            // refuses it.
-            Item? back = session.Field?.ItemDrop.CreateItem(scroll.Id, scroll.Rarity, 1);
-            if (back == null || !session.Item.AddOrKeep(back, commit: true)) {
+            // item, which GetLockConsumeItem skips. The scroll comes back as it was. Before, a new one came, stored at
+            // once beside the row of the one taken, so a crash before the next session save left both.
+            if (!session.Item.Inventory.PutBack(taken)) {
                 Serilog.Log.Logger.Error("Remake scroll {ItemId} of {CharacterId} not given back", scroll.Id, session.CharacterId);
             }
             return ChangeAttributesScrollError.s_itemremake_error_server_fail_lack_lock_consume_item;
@@ -216,6 +215,9 @@ public class ChangeAttributesScrollHandler : FieldPacketHandler {
             session.ChangeAttributesScrollItem = null;
             session.Send(ChangeAttributesScrollPacket.SelectItem(item));
         }
+        // The kept options, the scroll and the lock item used up are one store: they were written at different times
+        // before.
+        session.SavePurchase(session.Item.Inventory.Save);
     }
 
     // Puts the kept options on the item and tells whether the owner's totals must be recounted: here the summoned

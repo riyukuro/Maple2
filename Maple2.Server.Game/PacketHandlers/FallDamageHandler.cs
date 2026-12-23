@@ -34,8 +34,8 @@ public class FallDamageHandler : FieldPacketHandler {
         }
         FallHeightWatch.Excess excess = found[^1];
         if (session.Config.FallLog.Count(now, found.Count) is > 0 and int unlogged) {
-            logger.Information("StateFallDamage above the records (logged only): a height of {Height}, the records allow {Allowed}, {Unlogged} since the last line, {Player} ({CharacterId})",
-                excess.Height, excess.Allowed, unlogged, session.PlayerName, session.CharacterId);
+            logger.Information("StateFallDamage above the records (logged only): a height of {Height}, the records allow {Allowed}, {Unlogged} since the last line, character {CharacterId}",
+                excess.Height, excess.Allowed, unlogged, session.CharacterId);
         }
     }
 }

@@ -1,0 +1,59 @@
+using System.Diagnostics.CodeAnalysis;
+using Maple2.Model.Enum;
+
+namespace Maple2.Model.Game;
+
+// The windows that show a paid result against the item's old options and wait for the player's choice. The first two
+// are the kinds of the attribute window's own packets (ChangeAttributes 5 and 6).
+public enum PendingItemKind : byte {
+    GearOption = 1,
+    PetOption = 2,
+    Merge = 3,
+}
+
+// A paid result the player has not chosen yet: the options a change of attributes rolled (the Random group), or the
+// one a merge rolled with the crystal that gave it (the Empowerment group). Each window has one, the latest.
+public sealed record PendingItemResult(PendingItemKind Kind, long ItemUid, int ItemId, int Rarity, ItemStats.Option Option, int CrystalId = 0) {
+    public static PendingItemKind OptionKind(bool pet) => pet ? PendingItemKind.PetOption : PendingItemKind.GearOption;
+
+    public static PendingItemResult Change(Item changed) => new(OptionKind(changed.Type.IsPet), changed.Uid, changed.Id, changed.Rarity,
+        Copy(changed.Stats![ItemStats.Type.Random]));
+
+    public static PendingItemResult Merge(Item item, MergeRoll roll, int crystalId) {
+        var stats = new ItemStats();
+        stats.SetMergeOption(roll, crystalId);
+        return new PendingItemResult(PendingItemKind.Merge, item.Uid, item.Id, item.Rarity, stats[ItemStats.Type.Empowerment], crystalId);
+    }
+
+    // The item the result was rolled for. A row that came back under another id or rarity is another item to it.
+    public bool IsFor([NotNullWhen(true)] Item? item) => item != null && item.Uid == ItemUid && item.Id == ItemId && item.Rarity == Rarity;
+
+    // The merge's option, as the merge window's packets take it.
+    public MergeRoll Roll {
+        get {
+            foreach ((BasicAttribute attribute, BasicOption option) in Option.Basic) {
+                return new MergeRoll(attribute, SpecialAttribute.None, option.Value);
+            }
+            foreach ((SpecialAttribute attribute, SpecialOption option) in Option.Special) {
+                return new MergeRoll(null, attribute, option.Value);
+            }
+            return default;
+        }
+    }
+
+    // The item as the new choice leaves it: only the group the result was rolled for changes.
+    public Item PutOn(Item item) {
+        Item chosen = item.Clone();
+        chosen.Stats ??= new ItemStats();
+        if (Kind == PendingItemKind.Merge) {
+            chosen.Stats.SetMergeOption(Roll, CrystalId);
+        } else {
+            chosen.Stats[ItemStats.Type.Random] = Copy(Option);
+        }
+        return chosen;
+    }
+
+    private static ItemStats.Option Copy(ItemStats.Option option) => new(
+        new Dictionary<BasicAttribute, BasicOption>(option.Basic),
+        new Dictionary<SpecialAttribute, SpecialOption>(option.Special), option.MultiplyFactor);
+}

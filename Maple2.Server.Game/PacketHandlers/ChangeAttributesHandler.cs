@@ -77,9 +77,13 @@ public class ChangeAttributesHandler : FieldPacketHandler {
             return;
         }
 
+        Item? item;
+        Item changeItem;
+        Item? lockItem = null;
+        List<IngredientInfo> ingredients;
         lock (session.Item) {
             // Validate item being changed + lock attributes/lock item if necessary.
-            Item? item = session.Item.GetGear(itemUid)
+            item = session.Item.GetGear(itemUid)
                          ?? session.Item.Inventory.Get(itemUid, InventoryType.Pets);
             if (item == null) {
                 session.Send(ChangeAttributesPacket.Error(s_itemremake_error_server_not_in_inven));
@@ -108,7 +112,6 @@ public class ChangeAttributesHandler : FieldPacketHandler {
                 }
             }
 
-            Item? lockItem = null;
             if (locks.Count > 0) {
                 if (!HasLockedOptions(item, locks)) {
                     session.Send(ChangeAttributesPacket.Error(s_itemremake_error_server_impossible));
@@ -128,10 +131,10 @@ public class ChangeAttributesHandler : FieldPacketHandler {
             }
 
             // Calculate required catalysts, at the counts the dialog shows under a running SaleRemake event.
-            List<IngredientInfo> ingredients = SaleIngredients(session, item, GetIngredients(item));
+            ingredients = SaleIngredients(session, item, GetIngredients(item));
 
             // Clone the item so we can preview changes without modifying existing item.
-            Item changeItem = item.Clone();
+            changeItem = item.Clone();
             if (changeItem.Stats == null) { // This should be impossible, but check again to make linter happy.
                 session.Send(ChangeAttributesPacket.Error(s_itemremake_error_server_null_status));
                 return;
@@ -142,26 +145,28 @@ public class ChangeAttributesHandler : FieldPacketHandler {
                 session.Send(ChangeAttributesPacket.Error(s_itemremake_error_server_fail_apply_option));
                 return;
             }
-
-            if (!PayChange(session, item, ingredients, lockItem)) {
-                return;
-            }
-
-            item.TimeChangedOption++;
-            changeItem.TimeChangedOption++;
-            session.ChangeAttributesItem = changeItem;
-            session.Send(ChangeAttributesPacket.PreviewItem(session.ChangeAttributesItem));
-            session.ConditionUpdate(ItemRemakeRules.RemakeCondition(item.Type.IsPet));
-            session.ConditionUpdate(ItemRemakeRules.RecordCondition(item.Type.IsPet), counter: item.TimeChangedOption);
         }
+
+        // Outside the bag lock: a store takes the account lock first.
+        if (!PayChange(session, item, ingredients, lockItem, changeItem)) {
+            return;
+        }
+
+        session.Send(ChangeAttributesPacket.PreviewItem(changeItem));
+        session.ConditionUpdate(ItemRemakeRules.RemakeCondition(item.Type.IsPet));
+        session.ConditionUpdate(ItemRemakeRules.RecordCondition(item.Type.IsPet), counter: item.TimeChangedOption);
     }
 
     // Takes the price of a change. A pet's lacking crystal fragments are paid in meso; nothing is taken unless
     // everything can be, and KMS2 takes the meso before the materials.
-    internal static bool PayChange(GameSession session, Item item, List<IngredientInfo> ingredients, Item? lockItem) {
+    // The price, the item (its count of changes, a pet's binding) and the options rolled, which wait for the player's
+    // choice (PendingItemManager), are stored in one transaction, or none of them. Before, the price waited for the next
+    // session save and the result lived in the session alone: a relog or a channel change lost what was paid for.
+    internal static bool PayChange(GameSession session, Item item, List<IngredientInfo> ingredients, Item? lockItem, Item? rolled = null) {
+        ingredients = [.. ingredients];
+        long meso = 0;
+        IReadOnlyList<(long Uid, int Amount)> take;
         lock (session.Item) {
-            ingredients = [.. ingredients];
-            long meso = 0;
             // Pets and gear alike: fragments lacking are paid in meso (ItemRemakeRules.FragmentFee).
             int index = ingredients.FindIndex(info => info.Tag == ItemTag.CrystalPiece);
             if (index >= 0) {
@@ -173,46 +178,61 @@ public class ChangeAttributesHandler : FieldPacketHandler {
                     ingredients.RemoveAt(index);
                 }
             }
-            bool owns = ingredients.All(info => session.Item.Inventory.SpendableCount(info.Tag) >= info.Amount);
-            if (!owns || session.Currency.Meso < meso) {
+            IReadOnlyList<(long Uid, int Amount)> lockTake = lockItem == null ? [] : [(lockItem.Uid, 1)];
+            if (session.Item.Inventory.PlanConsume(ingredients, beside: lockTake) is not { } materials) {
                 session.Send(ChangeAttributesPacket.Error(s_itemremake_error_server_lack_price));
                 return false;
             }
-            // The lock item as its consume tests it (in the bag, not expired, one left), so a lock item that cannot be
-            // taken refuses before anything is. Before, the fee and the materials went and the lock item's consume
-            // then refused.
+            if (session.Currency.Meso < meso) {
+                session.Send(ChangeAttributesPacket.Error(s_itemremake_error_server_lack_price));
+                return false;
+            }
+            // The lock item as its take tests it (in the bag, not expired, one left), for the dialog's own error.
             if (lockItem != null && !LockItemTakeable(session, lockItem)) {
                 session.Send(ChangeAttributesPacket.Error(s_itemremake_error_server_fail_lack_lock_consume_item));
                 return false;
             }
-            // Checked and taken in one step, so a spend elsewhere cannot leave the fee unpaid; given back when an
-            // item cannot be taken.
-            if (meso > 0 && !session.Currency.TryTakeMeso(meso)) {
-                session.Send(ChangeAttributesPacket.Error(s_itemremake_error_server_lack_price));
-                return false;
-            }
-            // The lock item (one) before the materials, so a lock refusal after the fee loses no material. A refusal at
-            // the materials gives the fee back but not the lock item; both run under lock(session.Item) after the
-            // checks above, so that refusal is not reached in play.
-            if (lockItem != null && !session.Item.Inventory.Consume(lockItem.Uid, 1)) {
-                session.Currency.ReturnMeso(meso);
-                session.Send(ChangeAttributesPacket.Error(s_itemremake_error_server_fail_lack_lock_consume_item));
-                return false;
-            }
-            if (!session.Item.Inventory.Consume(ingredients)) {
-                session.Currency.ReturnMeso(meso);
-                session.Send(ChangeAttributesPacket.Error(s_itemremake_error_server_lack_price));
-                return false;
-            }
-            // A pet's change binds the pet: the pet page asks first when the pet has a binding rule and no binding
-            // (TabContentsPetRemakeOption FUN_140b95280, tabcontentspetremakeoption.cpp:952-965,
-            // s_msg_transfer_bind_pet_remakeoption), as the scroll dialog does for a pet row. Gear is not bound here
-            // (the item dialog does not ask).
-            if (item.Type.IsPet) {
-                session.Item.Bind(item);
-            }
-            return true;
+            take = [.. lockTake, .. materials];
         }
+        // Checked and taken in one step, so a spend elsewhere cannot leave the fee unpaid; given back unseen when
+        // nothing was stored.
+        long sends = session.Currency.MesoSends;
+        if (!session.Currency.TryTakeMeso(meso, notify: false)) {
+            session.Send(ChangeAttributesPacket.Error(s_itemremake_error_server_lack_price));
+            return false;
+        }
+
+        Item changed = item.Clone();
+        // A pet's change binds the pet: the pet page asks first when the pet has a binding rule and no binding
+        // (TabContentsPetRemakeOption FUN_140b95280, tabcontentspetremakeoption.cpp:952-965,
+        // s_msg_transfer_bind_pet_remakeoption), as the scroll dialog does for a pet row. Gear is not bound here
+        // (the item dialog does not ask).
+        bool bound = item.Type.IsPet && changed.Transfer?.Bind(session.Player.Value.Character) == true;
+        (PendingItemKind, PendingItemResult?)? waiting = null;
+        if (rolled != null) {
+            changed.TimeChangedOption++;
+            rolled.TimeChangedOption = changed.TimeChangedOption;
+            waiting = (PendingItemResult.OptionKind(item.Type.IsPet), PendingItemResult.Change(rolled));
+        }
+        if (!ItemChange.Store(session, item, changed, take, waiting,
+                // The balance goes out before the materials; the quests that count mesos follow the store.
+                committed: () => {
+                    if (meso > 0) {
+                        session.Currency.NotifyMeso(quests: false);
+                    }
+                },
+                undo: () => session.Currency.ReturnHeldMeso(meso, sends))) {
+            // The price is there: the change failed.
+            session.Send(ChangeAttributesPacket.Error(s_itemremake_error_server_fail_apply_option));
+            return false;
+        }
+        if (meso > 0) {
+            session.Quest?.UpdateMeso();
+        }
+        if (bound) {
+            session.Send(ItemBindPacket.For(item, inBag: session.Item.Inventory.Get(item.Uid) != null));
+        }
+        return true;
     }
 
     internal static List<IngredientInfo> GetIngredients(Item item) {
@@ -250,34 +270,40 @@ public class ChangeAttributesHandler : FieldPacketHandler {
             EventSaleRules.RemakeIngredientCount(ingredient.Amount, rate, limit))).ToList();
     }
 
+    // The item's new options and the end of the choice are stored in one transaction: refused, the choice still waits,
+    // and is offered again. The window shows the pick as made when it sends it (UIItemRemakeOptionDialog's movie, state
+    // 4), and the error alone is only a notice over it.
     private static void HandleSelect(GameSession session, IByteReader packet) {
         long itemUid = packet.ReadLong();
-        if (session.ChangeAttributesItem == null || session.ChangeAttributesItem.Uid != itemUid) {
+        PendingItemResult? pending = new[] { PendingItemKind.GearOption, PendingItemKind.PetOption }
+            .Select(kind => session.PendingItem.Get(kind)).FirstOrDefault(result => result?.ItemUid == itemUid);
+        if (pending == null) {
             session.Send(ChangeAttributesPacket.Error(s_itemremake_error_server_fail_apply_option));
             return;
         }
 
-        lock (session.Item) {
-            Item? item = session.Item.GetGear(itemUid)
-                         ?? session.Item.Inventory.Get(itemUid, InventoryType.Pets);
-            if (item == null) {
-                session.Send(ChangeAttributesPacket.Error(s_itemremake_error_server_not_in_inven));
-                return;
-            }
-
-            if (item.Stats == null || session.ChangeAttributesItem.Stats == null) {
-                session.Send(ChangeAttributesPacket.Error(s_itemremake_error_server_null_status));
-                return;
-            }
-
-            item.Stats[ItemStats.Type.Random] = session.ChangeAttributesItem.Stats[ItemStats.Type.Random];
-            session.ChangeAttributesItem = null;
-            session.Send(ChangeAttributesPacket.SelectItem(item));
-            if (CountsInStats(session, itemUid)) {
-                session.Stats.Refresh();
-            }
-            PetManager.SendItemUpdate(session, item);
+        if (session.PendingItem.Held(pending) is not { } item) {
+            session.Send(ChangeAttributesPacket.Error(s_itemremake_error_server_not_in_inven));
+            return;
         }
+
+        if (item.Stats == null) {
+            session.Send(ChangeAttributesPacket.Error(s_itemremake_error_server_null_status));
+            return;
+        }
+
+        if (!ItemChange.Store(session, item, pending.PutOn(item), waiting: (pending.Kind, null))) {
+            session.Send(ChangeAttributesPacket.Error(s_itemremake_error_server_fail_apply_option));
+            if (session.PendingItem.Get(pending.Kind) is { } waiting && session.PendingItem.Held(waiting) is { } still) {
+                session.Send(ChangeAttributesPacket.PendingItem(waiting.PutOn(still)));
+            }
+            return;
+        }
+        session.Send(ChangeAttributesPacket.SelectItem(item));
+        if (CountsInStats(session, itemUid)) {
+            session.Stats.Refresh();
+        }
+        PetManager.SendItemUpdate(session, item);
     }
 
     // The client puts the chosen options on the worn copy and recounts the equipment's stats (UIItemRemakeOptionDialog
@@ -405,11 +431,13 @@ public class ChangeAttributesHandler : FieldPacketHandler {
             : new LockOption((BasicAttribute) kept.Attribute, true)).ToArray();
 
     // Client TabContentsPetRemakeOption / UIItemRemakeOptionDialog: the player keeps the current
-    // options instead of the new ones (kind 1 item, 2 pet). Only the pending result in the session
-    // is dropped; nothing saved changes. The client sends no item uid and expects no reply here.
+    // options instead of the new ones (kind 1 item, 2 pet). Only the result that waits is dropped.
+    // The client sends no item uid and expects no reply here.
     private static void HandleKeepCurrent(GameSession session, IByteReader packet) {
-        byte kind = packet.ReadByte();
-        session.ChangeAttributesItem = null;
+        var kind = (PendingItemKind) packet.ReadByte();
+        if (kind is PendingItemKind.GearOption or PendingItemKind.PetOption) {
+            session.PendingItem.Drop(kind);
+        }
     }
 
     // Client UIItemRemakeOptionDialog::SendChangeAttributesMode4: an item put in the remake slot.
@@ -436,25 +464,21 @@ public class ChangeAttributesHandler : FieldPacketHandler {
     // Client UIItemRemakeOptionDialog::OnLoadComplete (kind 1) and the pet tab reset (kind 2). The client waits
     // for the reply (kind 6): either nothing is pending, or the change the player has not chosen yet.
     private static void HandleOpenDialog(GameSession session, IByteReader packet) {
-        byte kind = packet.ReadByte();
+        var kind = (PendingItemKind) packet.ReadByte();
 
-        lock (session.Item) {
-            Item? pending = session.ChangeAttributesItem;
-            // The item dialog (kind 1) and the pet tab (kind 2) each resume only their own kind of item.
-            if (pending == null || pending.Type.IsPet != (kind == 2)) {
-                session.Send(ChangeAttributesPacket.NoPending());
-                return;
-            }
-
-            Item? item = session.Item.GetGear(pending.Uid)
-                         ?? session.Item.Inventory.Get(pending.Uid, InventoryType.Pets);
-            if (item == null) {
-                session.ChangeAttributesItem = null;
-                session.Send(ChangeAttributesPacket.PendingItemGone(pending.Id));
-                return;
-            }
-
-            session.Send(ChangeAttributesPacket.PendingItem(pending));
+        // The item dialog (kind 1) and the pet tab (kind 2) each resume only their own kind of item.
+        if (kind is not (PendingItemKind.GearOption or PendingItemKind.PetOption) || session.PendingItem.Get(kind) is not { } pending) {
+            session.Send(ChangeAttributesPacket.NoPending());
+            return;
         }
+
+        // The notice says the result is deleted if the player goes on: the next change replaces it (PayChange). Until
+        // then the item may come back (from the storage, a trade, a buyback) and the choice with it.
+        if (session.PendingItem.Held(pending) is not { } item) {
+            session.Send(ChangeAttributesPacket.PendingItemGone(pending.ItemId));
+            return;
+        }
+
+        session.Send(ChangeAttributesPacket.PendingItem(pending.PutOn(item)));
     }
 }

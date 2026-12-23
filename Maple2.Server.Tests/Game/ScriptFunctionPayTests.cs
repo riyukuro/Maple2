@@ -150,7 +150,12 @@ public class ScriptFunctionPayTests {
         GameSession session = Run(Function([new ItemComponent(Material, -1, 1, ItemTag.None)], presentExp: 100), material: 1, meso: 0);
         Assert.Multiple(() => {
             Assert.That(session.Player.Value.Character.Exp, Is.EqualTo(100));
-            Assert.That(test.TakeSent().Count(packet => TestGameSession.Op(packet) == SendOp.ExpUp), Is.EqualTo(1));
+            List<byte[]> sent = test.TakeSent();
+            Assert.That(sent.Count(packet => TestGameSession.Op(packet) == SendOp.ExpUp), Is.EqualTo(1));
+            // The page's exp line: action 6 with an int64 (8 is the maid's mood).
+            Assert.That(sent.Where(packet => TestGameSession.Op(packet) == SendOp.NpcTalk && packet[3] == 6)
+                .Select(packet => BitConverter.ToInt64(packet, 4)), Is.EqualTo(new[] { 100L }));
+            Assert.That(sent.Any(packet => TestGameSession.Op(packet) == SendOp.NpcTalk && packet[3] == 8), Is.False);
         });
     }
 

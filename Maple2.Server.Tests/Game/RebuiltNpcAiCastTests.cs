@@ -25,7 +25,8 @@ public class RebuiltNpcAiCastTests : NpcCastFixture {
     [TestCase(5000, 1.52f, 2510, 5000, 2.91f, 3320, 4000, TestName = "ThePaceIsTheRecordedOne(21090102, 17 and 31 casts)")]
     [TestCase(3000, 1.51f, 2490, 3820, 3.32f, 3650, 5640, TestName = "ThePaceIsTheRecordedOne(21000082, 84 and 24 casts)")]
     public void ThePaceIsTheRecordedOne(int coolDown, float first, int firstLow, int firstHigh, float second, int secondLow, int secondHigh) {
-        List<(long Tick, int Skill, float Distance)> casts = Fight(120_000, coolDown, first, second);
+        // Ten minutes: the second skill is picked 3 times in 10, and two minutes sometimes had fewer casts of it than a median needs.
+        List<(long Tick, int Skill, float Distance)> casts = Fight(600_000, coolDown, first, second);
         Assert.That(Median(Gaps(casts, 1)), Is.InRange(firstLow, firstHigh));
         Assert.That(Median(Gaps(casts, 2)), Is.InRange(secondLow, secondHigh));
     }

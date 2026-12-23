@@ -21,6 +21,7 @@ using Maple2.Server.Game.Util;
 using Maple2.Server.World.Service;
 using Maple2.Tools.Extensions;
 using Serilog;
+using Serilog.Events;
 using MigrationType = Maple2.Server.World.Service.MigrationType;
 
 namespace Maple2.Server.Game.Manager;
@@ -633,6 +634,10 @@ public class DungeonManager {
                 session.Send(FieldEntrancePacket.Error(dungeonId, blocking.Value));
                 return;
             }
+            if (GuildRaidError(metadata, Party, Party.Members.Keys) is { } guildError) {
+                session.Send(DungeonRoomPacket.Error(guildError));
+                return;
+            }
         }
 
         // The client's enter buttons: solo only without a minimum user count and not party only, party only up to
@@ -766,8 +771,24 @@ public class DungeonManager {
         if (metadata != null && RefusesEnter(metadata)) {
             return;
         }
+        // A guild raid: the party may have changed since the room was made; the member's own join date counts here.
+        if (metadata != null && GuildRaidError(metadata, Party, [session.CharacterId]) is { } guildError) {
+            session.Send(DungeonRoomPacket.Error(guildError));
+            return;
+        }
 
         MigrateToDungeon();
+    }
+
+    // The guild rules of a guild raid room for this player's party, with the join date of the members given. A GM is held
+    // to neither, as to the user counts.
+    private DungeonRoomError? GuildRaidError(DungeonRoomMetadata metadata, Party party, IEnumerable<long> joinDateOf) {
+        if (metadata.GroupType != DungeonGroupType.guildRaid || GmCheck.IsGm(session.Player.AdminPermissions)) {
+            return null;
+        }
+        return DungeonRoomRules.GuildPartyError(metadata.GroupType, party.Members.Keys, session.Guild.Guild)
+            ?? DungeonRoomRules.GuildJoinDateError(metadata.GroupType, joinDateOf, session.Guild.Guild,
+                WeeklyResetRules.LastStart(DateTime.Now).ToEpochSeconds());
     }
 
     // Sends the refusal and returns true when this player may not enter the room: the gates CreateDungeonRoom checks
@@ -1288,10 +1309,17 @@ public class DungeonManager {
     /// count is taken as a clear takes it (the period starts anew once over); the daily count (UnionSubClears, which
     /// decides a real clear's daily clear bonus) is left alone, as the client asks only the period count; and
     /// the pouch gives the boxes only, not the clear's exp and meso; the record goes out as after a clear.
-    /// The count is stored before the boxes are rolled, as a clear's is: the items are rows at once, so a crash before
-    /// the session save kept them with the count unspent. A refused store gives nothing and the count goes back.
+    /// The boxes are rolled first, then the pouch used, the count and the items' rows are stored in one transaction. A
+    /// refused store gives nothing, and the pouch and the count stay.
     /// </summary>
-    public ICollection<Item> OpenRewardPouch(DungeonRoomMetadata metadata, FieldManager field) {
+    public ICollection<Item> OpenRewardPouch(DungeonRoomMetadata metadata, FieldManager field, long pouchUid) {
+        // Before the count is raised in memory: a roll that throws leaves it as it is.
+        List<Item> items = [];
+        foreach (int boxId in DungeonRoomRules.ClearDropBoxIds(metadata.Reward)) {
+            items.AddRange(field.ItemDrop.GetIndividualDropItems(session, session.Player.Value.Character.Level, boxId));
+            items.AddRange(field.ItemDrop.GetGlobalDropItems(boxId, metadata.Level, session));
+        }
+
         (DungeonRoomMetadata rewardRoom, int rewardId) = RewardRoom(metadata);
         Dictionary<int, DungeonRecord> before = CopyRecords();
         DungeonRecord record = GetRecord(rewardId);
@@ -1304,22 +1332,20 @@ public class DungeonManager {
         }
         record.UnionClears++;
         Dictionary<int, DungeonRecord> counted = CopyRecords();
-        if (!session.TrySavePurchase(db => db.SaveDungeonRecords(session.AccountId, session.CharacterId, accountRooms, Records.Values.ToArray()),
-                undo: () => UndoClear(before, counted), ClearResetWait)) {
-            logger.Error("Dungeon {DungeonId}: the reward pouch's record of {CharacterId} not stored, no reward given", metadata.Id, session.CharacterId);
+        // One transaction for the pouch used, the count and the rewards' rows. Before, each had a store of its own, so a
+        // crash or a failed write in between lost the rewards with the pouch used.
+        StoredGift? gift = StoredGift.Store(session, items, out bool resetRunning, [(pouchUid, 1)],
+            alsoSave: db => db.SaveDungeonRecords(session.AccountId, session.CharacterId, accountRooms, Records.Values.ToArray()),
+            undo: () => UndoClear(before, counted));
+        if (gift == null) {
+            // A reset being stored refuses it for a moment, which is no failure: the player can use the pouch again.
+            logger.Write(resetRunning ? LogEventLevel.Information : LogEventLevel.Error,
+                "Dungeon {DungeonId}: the reward pouch of {CharacterId} not stored as used, no reward given", metadata.Id, session.CharacterId);
             session.Send(DungeonRoomPacket.Load(Records));
             return [];
         }
         session.Send(DungeonRoomPacket.Update(record));
-
-        List<Item> items = [];
-        foreach (int boxId in DungeonRoomRules.ClearDropBoxIds(metadata.Reward)) {
-            items.AddRange(field.ItemDrop.GetIndividualDropItems(session, session.Player.Value.Character.Level, boxId));
-            items.AddRange(field.ItemDrop.GetGlobalDropItems(boxId, metadata.Level, session));
-        }
-        foreach (Item item in items) {
-            GiveItem(item);
-        }
+        gift.Hand();
         return items;
     }
 

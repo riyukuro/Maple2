@@ -49,6 +49,15 @@ public class FishingRulesTests {
         Assert.That(FishingRules.IsCatch(success, bite, nowTick, biteTick), Is.EqualTo(expected));
     }
 
+    // The reel game lasts 5 s from the bite tick, with 2 s of room.
+    [TestCase(15000, true)]
+    [TestCase(17999, true)]
+    [TestCase(18000, false)]
+    [TestCase(20000, false)]
+    public void ReelGameHasAShortestTime(long nowTick, bool tooShort) {
+        Assert.That(FishingRules.IsFightTooShort(nowTick, 15000), Is.EqualTo(tooShort));
+    }
+
     // Result 0 on a cast without the reel game gets no answer and keeps the cast; with the game it ends it.
     [TestCase(false, false, true)]
     [TestCase(true, false, false)]
