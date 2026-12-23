@@ -1550,7 +1550,7 @@ public class BuffAttributeTests {
         Assert.That((held.Single(), stay), Is.EqualTo((KeyValuePair.Create(10000064, 139000L), true)));
     }
 
-    // A saved shield comes back with what it had left, 0 included (a hit of exactly its rest leaves it held with none); a
+    // A saved shield comes back with what it had left, 0 included (the next hit breaks it); a
     // save without the value, and a fresh add, give the whole.
     [TestCase(321, 321)]
     [TestCase(0, 0)]
