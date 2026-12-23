@@ -159,8 +159,8 @@ public class MasteryHandler : FieldPacketHandler {
             .Select(reward => session.Field?.ItemDrop.CreateItem(reward.ItemId, reward.Rarity, reward.Amount * factor))
             .OfType<Item>()
             .ToList();
-        // Nothing is taken when no product can be made.
-        if (items.Count == 0 && entry.RewardItems.Count > 0) {
+        // Nothing is taken when a product cannot be made: the price is for all of them.
+        if (items.Count < entry.RewardItems.Count) {
             session.Currency.ReturnMeso(entry.RequiredMeso, notify: false);
             session.Send(MasteryPacket.Error(MasteryError.s_mastery_error_unknown));
             return;
