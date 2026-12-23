@@ -317,14 +317,15 @@ public partial class FieldManager {
         }
     }
 
-    public FieldNpc? SpawnNpc(NpcMetadata npc, Vector3 position, Vector3 rotation, bool disableAi = false, FieldMobSpawn? owner = null, SpawnPointNPC? spawnPointNpc = null, string spawnAnimation = "", long maidUid = 0, bool playerSummon = false) {
+    public FieldNpc? SpawnNpc(NpcMetadata npc, Vector3 position, Vector3 rotation, bool disableAi = false, FieldMobSpawn? owner = null, SpawnPointNPC? spawnPointNpc = null, string spawnAnimation = "", long maidUid = 0, bool playerSummon = false, long cubeUid = 0) {
         // The played client creates no NPC it has no data for (PlayedClientNpcs).
         if (!PlayedClientNpcs.CanSpawn(npc)) {
             logger.Debug("[SpawnNpc] NPC {NpcId} is not in the played client's NPC data, not spawned", npc.Id);
             return null;
         }
 
-        Vector3 spawnPosition = NpcStand(SpawnPointPosition(position, spawnPointNpc, npc.Id));
+        // A home cube's npc stands at its cube's own position (KMS2: FieldAddNpc of a placed turret at z 600 and 900).
+        Vector3 spawnPosition = cubeUid != 0 ? position : NpcStand(SpawnPointPosition(position, spawnPointNpc, npc.Id));
         DtCrowdAgent agent = Navigation.AddAgent(npc, spawnPosition);
 
         AnimationMetadata? animation = NpcMetadata.GetAnimation(npc.Model.Name);
@@ -339,6 +340,7 @@ public partial class FieldManager {
             Origin = spawnPosition,
             SpawnPointId = owner?.Value.Id ?? 0,
             MaidUid = maidUid,
+            CubeUid = cubeUid,
             PlayerSummon = playerSummon,
             SpawnBuffsPending = npc.Property.Buffs.Length > 0,
         };
@@ -1567,6 +1569,9 @@ public partial class FieldManager {
     // bit 4 (RegionBuff 5, RegionBuff2 6 and 7 have it); every search here goes through it.
     private IEnumerable<IActor> TargetSource(IActor caster, ApplyTargetType targetType) {
         IEnumerable<IActor> source = TargetKinds(caster, targetType);
+        if (caster is FieldNpc { CubeUid: not 0 } && this is HomeFieldManager home) {
+            source = source.Where(actor => actor is not FieldPlayer player || home.Traps.Reaches(player));
+        }
         return TakesHidden(caster, targetType) ? source : source.Where(actor => !IsHidden(actor));
     }
 
@@ -2462,7 +2467,7 @@ public partial class FieldManager {
     }
 
     // On the field thread.
-    private void RemoveNpcNow(int objectId) {
+    internal void RemoveNpcNow(int objectId) {
         if (!Mobs.TryRemove(objectId, out FieldNpc? npc) && !Npcs.TryRemove(objectId, out npc)) {
             // Already removed
             return;

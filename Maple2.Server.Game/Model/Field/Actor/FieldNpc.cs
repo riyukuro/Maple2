@@ -81,6 +81,13 @@ public class FieldNpc : Actor<Npc> {
 
     // The uid of the maid this npc is (FieldMaidPacket), 0 for other npcs.
     public long MaidUid { get; init; }
+    // The home cube the npc stands on (HomeTraps: a turret, a training dummy, the mushroom), 0 for any other npc.
+    public long CubeUid { get; init; }
+    // The cube of an npc that walks inside the home's plot: a maid's, or that of a cube's npc that can walk.
+    public long HomeWalkUid => MaidUid != 0 ? MaidUid : Value.Metadata.Action.WalkSpeed > 0 ? CubeUid : 0;
+    // A cube's npc that cannot walk stays on its cube and faces as the cube does. KMS2 sends every turret's casts at
+    // the cube's rotation, though their AI asks for faceTarget 1; their npc data has rotationDisabled.
+    public bool FixedOnCube => CubeUid != 0 && HomeWalkUid == 0;
     // Spawned by a player's item (ItemUseHandler), not by the field: a boss gauge never counts it.
     public bool PlayerSummon { get; init; }
 
@@ -429,7 +436,8 @@ public class FieldNpc : Actor<Npc> {
     public bool IsScriptMarker => NpcTargetRules.IsScriptMarker(Value.Metadata.Model.Name,
         Value.Metadata.Basic.HasPropertyTag("big_hp_bar") || Value.Metadata.Basic.HasPropertyTag("always_display_hp_bar"));
     // KeepAlive: an npc whose health another server keeps (the world champion, WorldChampionSync) is not killed here.
-    public bool NoDie => this is not FieldPet && (KeepAlive || Value.Metadata.Basic.HasPropertyTag("no_die"));
+    // Nor does one of a home's cubes, which goes with its cube only (the turrets have 11 health and no death data).
+    public bool NoDie => this is not FieldPet && (KeepAlive || CubeUid != 0 || Value.Metadata.Basic.HasPropertyTag("no_die"));
     // An npc with the always_full_hp property tag (training dummies, the Archeon cannons and the airship Balrog's Magic Burster, all no_die too) loses no health to hits or
     // dot ticks; the damage still counts as its dealers'. The client only parses the tag (npcdata.cpp
     // Unk_ParsePropertyTag), so the rule is the server's, read from its name.
@@ -788,6 +796,12 @@ public class FieldNpc : Actor<Npc> {
             hasBeenBattling = false;
         }
 
+        // A turret or a dummy on its cube has nowhere to walk back to.
+        if (hasBeenBattling && FixedOnCube) {
+            hasBeenBattling = false;
+            AiState.ResetBattleCooltimes();
+        }
+
         // A monster that gave up on its target looks for targets again once its walk home ended or stopped (it was
         // put idle, or the walk could not start). A walk still queued behind the battle's endAni (Down_A) has not
         // stopped: before, the npc took its target back during the animation and never walked home.
@@ -835,10 +849,10 @@ public class FieldNpc : Actor<Npc> {
         // If an idle or emoting home maid is stranded outside a shrunk plot or inside a newly placed
         // cube (or over a removed raised floor), relocate her to a walkable cell on this tick instead
         // of waiting for the next walk roll. Lock-free cached snapshot, zero allocation.
-        if (MaidUid != 0 && Field is HomeFieldManager idleHomeField && MovementState.State != ActorState.Walk
+        if (HomeWalkUid != 0 && Field is HomeFieldManager idleHomeField && MovementState.State != ActorState.Walk
             && idleHomeField.TryGetWalkSpace(out int idleArea, out int idleHeight, out var idleCubes)
-            && !HomePlotWalkRules.IsWalkablePosition(Position, idleArea, idleHeight, idleCubes, MaidUid)) {
-            Position = HomePlotWalkRules.FindNearestWalkablePosition(Position, Origin, idleArea, idleHeight, idleCubes, MaidUid);
+            && !HomePlotWalkRules.IsWalkablePosition(Position, idleArea, idleHeight, idleCubes, HomeWalkUid)) {
+            Position = HomePlotWalkRules.FindNearestWalkablePosition(Position, Origin, idleArea, idleHeight, idleCubes, HomeWalkUid);
             SendControl = true;
         }
 
@@ -882,7 +896,7 @@ public class FieldNpc : Actor<Npc> {
 
     // A monster (not an escort or ally, not a maid) off its patrol. A patrolling monster keeps its route: its legs may
     // fly between parts (PatrolLeg).
-    private bool MayResetHome => Value.Metadata.Basic.Friendly == 0 && MaidUid == 0 && Patrol is null;
+    private bool MayResetHome => Value.Metadata.Basic.Friendly == 0 && MaidUid == 0 && CubeUid == 0 && Patrol is null;
 
     // Such a monster on the ground, on a part of the mesh with no path to its spawn (in the air its position is on the
     // arc, not on the mesh).
@@ -1022,7 +1036,7 @@ public class FieldNpc : Actor<Npc> {
                 return MovementState.TryEmote(sequence.Name, true);
             case not null when routineName.StartsWith("Walk_"):
             case not null when routineName.StartsWith("Run_"):
-                if (MaidUid != 0 && Field is HomeFieldManager homeField) {
+                if (HomeWalkUid != 0 && Field is HomeFieldManager homeField) {
                     return NextHomeMaidWalk(tickCount, homeField, sequence.Name);
                 }
                 return MovementState.TryMoveTo(Navigation?.GetRandomPatrolPoint() ?? Position, false, sequence.Name);
@@ -1042,12 +1056,12 @@ public class FieldNpc : Actor<Npc> {
         if (!homeField.TryGetWalkSpace(out int area, out int height, out var cubes)) {
             return Stand(tickCount);
         }
-        if (!HomePlotWalkRules.IsWalkablePosition(Position, area, height, cubes, MaidUid)) {
-            Position = HomePlotWalkRules.FindNearestWalkablePosition(Position, Origin, area, height, cubes, MaidUid);
+        if (!HomePlotWalkRules.IsWalkablePosition(Position, area, height, cubes, HomeWalkUid)) {
+            Position = HomePlotWalkRules.FindNearestWalkablePosition(Position, Origin, area, height, cubes, HomeWalkUid);
             SendControl = true;
             return Stand(tickCount);
         }
-        if (HomePlotWalkRules.PlanWalk(Position, Origin, Value.Metadata.Action.MoveArea, area, height, cubes, MaidUid, Random.Shared) is { Count: >= 2 } path) {
+        if (HomePlotWalkRules.PlanWalk(Position, Origin, Value.Metadata.Action.MoveArea, area, height, cubes, HomeWalkUid, Random.Shared) is { Count: >= 2 } path) {
             return MovementState.TryMoveAlongPath(path, false, sequenceName);
         }
         return Stand(tickCount);
@@ -1513,7 +1527,7 @@ public class FieldNpc : Actor<Npc> {
             return;
         }
         base.ApplyDamage(caster, damage, attack);
-        if (!IsDead && damage.Targets.TryGetValue(ObjectId, out DamageRecordTarget? hit) && hit.Damage.Any(entry => entry.Amount != 0)) {
+        if (!IsDead && !FixedOnCube && damage.Targets.TryGetValue(ObjectId, out DamageRecordTarget? hit) && hit.Damage.Any(entry => entry.Amount != 0)) {
             // Only a hit that took health moves the npc (PCBase::vfunc_107, 0x141674020, returns on a total damage of 0):
             // not a miss, a block, an attack without damage or a constDamageByTargetHP target already there. Applied by
             // the field thread in Update.
@@ -1523,6 +1537,9 @@ public class FieldNpc : Actor<Npc> {
 
     // A dot tick that took health, of an effect with that hitImmuneBreak: a hit without a push, from where the npc stands.
     public void QueueDotHit(int hitImmuneBreak) {
+        if (FixedOnCube) {
+            return;
+        }
         MovementState.QueueHit(new NpcControlRules.HitSource(Position, null, Transform.FrontAxis), NpcControlRules.DotHit(hitImmuneBreak));
     }
 
