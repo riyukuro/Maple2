@@ -788,6 +788,87 @@ public class AiStateTests : TriggerTestBase {
         Assert.That(test.Errors, Is.Empty);
     }
 
+    private static HpLessCondition Phase(int health, string key) =>
+        new("hpLess", [Standby(1000), SetValue(key, 1, isModify: true), Standby(1000)], health);
+
+    private int Ran(string key) => npc.AiExtraData.GetValueOrDefault(key);
+
+    // The updates until the npc's phases and battle have run for a while; each update ends the stand before it.
+    private void RunFor(int ms) => Run(ms / 100);
+
+    // One hit past two thresholds: both phases run whole, one after the other, and the battle tree waits. Before, only
+    // the last one ran.
+    [Test]
+    public void TwoPhasesPassedByOneHit_RunOneAfterTheOther() {
+        Spawn([SetValue("Battle", 1, isModify: true), Standby(100)], [Phase(75, "First"), Phase(38, "Second")]);
+        SetHealthPercent(30);
+
+        RunFor(1500);
+        Assert.That((Ran("First"), Ran("Second"), Ran("Battle")), Is.EqualTo((1, 0, 0)));
+        RunFor(2000);
+        Assert.That((Ran("First"), Ran("Second"), Ran("Battle")), Is.EqualTo((1, 1, 0)));
+        RunFor(6000);
+        Assert.That((Ran("First"), Ran("Second")), Is.EqualTo((1, 1)), "each phase runs once");
+        Assert.That(Ran("Battle"), Is.GreaterThan(1));
+        Assert.That(test.Errors, Is.Empty);
+    }
+
+    // Varrekant 29000203's fights: the second threshold is passed while the first phase stands. Before, the rest of the
+    // first phase was dropped.
+    [Test]
+    public void APhasePassedDuringAnother_WaitsForItsEnd() {
+        Spawn([SetValue("Battle", 1, isModify: true), Standby(100)], [Phase(75, "First"), Phase(38, "Second")]);
+        RunFor(500);
+        int battle = Ran("Battle");
+        Assert.That(battle, Is.GreaterThan(0));
+        SetHealthPercent(70);
+        RunFor(500);
+        SetHealthPercent(30);
+
+        // Still in the last stand of the second phase.
+        RunFor(3400);
+
+        Assert.That((Ran("First"), Ran("Second")), Is.EqualTo((1, 1)));
+        Assert.That(Ran("Battle"), Is.EqualTo(battle), "no battle node between the phases");
+        Assert.That(test.Errors, Is.Empty);
+    }
+
+    // The boss dies with a phase waiting: it does not come after the death.
+    [Test]
+    public void APhaseThatWaits_DoesNotRunAfterTheDeath() {
+        Spawn([Standby(100)], [Phase(75, "First"), Phase(38, "Second")]);
+        SetHealthPercent(30);
+        RunFor(500);
+
+        npc.AiState.RunDeathBattleEnd();
+        RunFor(6000);
+
+        Assert.That((Ran("First"), Ran("Second")), Is.EqualTo((0, 0)));
+        Assert.That(test.Errors, Is.Empty);
+    }
+
+    // The battle ends with a phase waiting and the boss heals: the next battle starts without it, and it comes when its
+    // health is passed again. The one that had started does not come twice.
+    [Test]
+    public void APhaseThatWaitedAtTheBattlesEnd_ComesAtItsHealthInTheNextBattle() {
+        Spawn([Standby(100)], [Phase(75, "First"), Phase(38, "Second"), Phase(10, "Third")]);
+        SetHealthPercent(30);
+        RunFor(1500);
+        Assert.That((Ran("First"), Ran("Second")), Is.EqualTo((1, 0)));
+
+        EndBattle();
+        RunFor(500);
+        SetHealthPercent(100);
+        npc.BattleState.ForceTarget(test.Session.Player);
+        RunFor(4000);
+        Assert.That((Ran("First"), Ran("Second")), Is.EqualTo((1, 0)), "healed past it");
+
+        SetHealthPercent(5);
+        RunFor(6000);
+        Assert.That((Ran("First"), Ran("Second"), Ran("Third")), Is.EqualTo((1, 1, 1)));
+        Assert.That(test.Errors, Is.Empty);
+    }
+
     private static SkillNode SkillAt(int idx) =>
         new("skill", [], idx, 0, 0, false, Vector3.Zero, 1, 0, 0, 0, 0, false);
 

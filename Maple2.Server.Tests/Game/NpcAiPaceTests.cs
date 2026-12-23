@@ -144,6 +144,49 @@ public class NpcAiPaceTests : NpcCastFixture {
         Assert.That(gaps.Zip(gaps.Skip(1), (a, b) => a + b), Is.All.InRange(5000, 5400));
     }
 
+    // Mason 24120001's phases: the skill that opens the phase has an initialCooltime of 30 s, and it was cast in every
+    // recorded phase, 3.2 s into the fight at the earliest, with the teleport (prob 25), the skill under it (prob 40) and
+    // the rest of the phase after it. Before, the whole phase was dropped while its first node cooled, and three of four
+    // teleports by their roll.
+    [Test]
+    public void APhaseRunsWholeWhileItsFirstNodeCools() {
+        var expected = new List<int> { 1, 2, 3, 4 };
+        for (int round = 0; round < 20; round++) {
+            CasterMetadata = AiStateTests.Npc(CasterId, new NpcMetadataSkill(expected.Select(id => new NpcMetadataSkill.Entry(id, 1, 100)).ToArray(), 0)) with {
+                AiPath = "AI_Named.xml",
+                Action = new NpcMetadataAction(0, 100, 400, [], 0, ""),
+            };
+            CasterTrees = [new AiMetadata("AI_Named.xml", [
+                new HpLessCondition("hpLess", [
+                    new StandbyNode("standby", [
+                        new SkillNode("skill", [
+                            new TeleportNode("teleport", [
+                                new SkillNode("skill", [Standby(500)], 2, 0, 40, false, Vector3.Zero, 1, 0, 0, 0, 0, false),
+                            ], new Vector3(150, 0, 0), 25, Vector3.Zero, 0, 0, 0, false),
+                        ], 1, 0, 100, false, Vector3.Zero, 1, 0, 30_000, 0, 0, false),
+                        new SkillNode("skill", [], 3, 0, 100, false, Vector3.Zero, 1, 0, 0, 0, 0, false),
+                        new SkillNode("skill", [], 4, 0, 100, false, Vector3.Zero, 1, 0, 0, 0, 0, false),
+                    ], 500, 100, "", Vector3.Zero, 1, 15, 9_999_999, true),
+                ], 101),
+            ], [Standby(500)], [], [])];
+            SpawnAt = new Vector3(150, 0, 0);
+            Assert.That(Casts(10_000, [0.5f, 0.5f, 0.5f, 0.5f]).Select(cast => cast.Skill), Is.EqualTo(expected), $"round {round}");
+        }
+    }
+
+    // The form of King Slime 22090107's chains (skill 3, then the summoning skill 5 with a cooltime of 10 s and an
+    // initialCooltime): it comes in every round, the first one too. His own recorded rounds of one chain are 10.1 and
+    // 10.7 s apart, so they do not tell; Mason's phases and the Steamspheres do (AiState.Process).
+    [Test]
+    public void ANodeAfterAnotherRunsInEveryRound() {
+        List<(long Tick, int Skill, float Distance)> casts = FightWith(60_000, [1f, 1f],
+            new SkillNode("skill", [
+                new SkillNode("skill", [Standby(500)], 2, 0, 100, false, Vector3.Zero, 1, 0, 1, 10_000, 0, false),
+            ], 1, 0, 100, false, Vector3.Zero, 1, 0, 0, 0, 0, false));
+        Assert.That(casts, Has.Count.GreaterThan(40));
+        Assert.That(casts.Select(cast => cast.Skill).Take(40), Is.EqualTo(Enumerable.Range(0, 40).Select(i => i % 2 + 1)));
+    }
+
     // The casts of an npc whose tree picks the node whenever its cooltime is over and else the rest (a stand of 50 ms).
     private List<(long Tick, int Skill, float Distance)> FightWith(int milliseconds, float[] motions, Entry node, Entry? rest = null) {
         int[] ids = Enumerable.Range(1, motions.Length).ToArray();

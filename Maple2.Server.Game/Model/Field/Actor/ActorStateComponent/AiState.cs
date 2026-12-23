@@ -39,7 +39,11 @@ public class AiState {
     private readonly HashSet<Entry> battleCoolNodes = new(ReferenceEqualityComparer.Instance);
     // The field tick from which the battle tree may cast again without a pace of its own (HasNoPace).
     private long noPaceCastTick;
+    // The health phases (<reserved>) that are still to come: each runs once.
     private List<Node> reservedNodes = new List<Node>();
+    // The phases whose health was passed and that have not started yet, and the one that was started last.
+    private readonly List<Node> passedPhases = [];
+    private Node? startedPhase;
 
     private enum DecisionTreeType {
         None,
@@ -186,6 +190,7 @@ public class AiState {
             // at the death, RunDeathBattleEnd). The tree was set here and then never pushed.
             if (currentTree == DecisionTreeType.Battle) {
                 ClearStack();
+                KeepPassedPhases();
                 LogBattle("end", actor.BattleState.LostReason, AiMetadata.BattleEndAni);
                 // The battle tree's target node has no say once the battle is over: the npc looks for its next target
                 // in its own sight, as before its first battle. It used to keep the node's window, so a monster that
@@ -238,15 +243,27 @@ public class AiState {
 
         lastEvaluated = AiMetadata;
 
-        foreach (var node in reservedNodes.ToList()) {
+        // A passed phase takes the battle tree's place at once, but waits for a phase that still runs. Retail runs:
+        // Varrekant (29000203) passes 75% and 38% within 4 s and 6.9 s in two fights, and both phases run to their end one
+        // after the other; Landevian (23501111) passes 30% 5.5 s after 40%, before that phase's first cast, and Mason
+        // (24120001) 40%, 39% and 34% within 1.2 s, the same. Before, the later phase cut the running one off, and of
+        // phases passed in one update only the last ran: Varrekant's first phase also sets the trigger value that says
+        // it ended. Phases passed in one update run in the file's order (chosen here, no recorded fight tells).
+        foreach (Node node in reservedNodes.ToList()) {
             if (ProcessCondition((dynamic) node)) {
-                ClearStack();
-                if (KeepsBattle(node)) {
-                    HoldBattle();
-                }
                 reservedNodes.Remove(node);
-                Push(node);
+                passedPhases.Add(node);
             }
+        }
+        if (passedPhases.Count > 0 && !PhaseRuns) {
+            Node phase = passedPhases[0];
+            passedPhases.RemoveAt(0);
+            ClearStack();
+            if (KeepsBattle(phase)) {
+                HoldBattle();
+            }
+            Push(phase);
+            startedPhase = phase;
         }
 
         if (aiStack.Count == 0) {
@@ -258,6 +275,19 @@ public class AiState {
         }
 
         RunStack(tickCount);
+    }
+
+    // Whether the phase started last still has nodes to run: it is the bottom of the stack until then.
+    private bool PhaseRuns => startedPhase is not null && aiStack.Count > 0 && ReferenceEquals(aiStack[0].Node, startedPhase);
+
+    // The battle ended with the npc alive: a phase that was passed but had not started is still to come, at its health.
+    private void KeepPassedPhases() {
+        if (passedPhases.Count == 0) {
+            return;
+        }
+        Node[] all = AiMetadata!.Reserved;
+        reservedNodes = reservedNodes.Concat(passedPhases).OrderBy(node => Array.IndexOf(all, node)).ToList();
+        passedPhases.Clear();
     }
 
     // Both battleEnd kinds run at the death: onlyDead="true" only then, a plain one also when a battle ends
@@ -274,6 +304,7 @@ public class AiState {
         currentTask = null;
         currentLimitTick = 0;
         ClearStack();
+        passedPhases.Clear();
         if (battleEnd is null) {
             currentTree = DecisionTreeType.None;
             return;
@@ -354,7 +385,7 @@ public class AiState {
             LockIndex = entry.LockIndex,
         };
 
-        Process(entry.Node.Entries[index]);
+        Process(entry.Node.Entries[index], entry.Node);
         return true;
     }
 
@@ -588,11 +619,12 @@ public class AiState {
         _ => false,
     };
 
-    private void Process(Entry entry) {
+    // parent: the node the entry stands under (a select's pick, or the next step of a node, a condition or the tree).
+    private void Process(Entry entry, Node parent) {
         if (entry is Node node) {
             actor.AppendDebugMessage($"> Node: {entry.Name}\n");
 
-            if (!AiNodeProb.Runs(AiNodeProb.Of(entry), Random.Shared)) {
+            if (!AiNodeProb.Runs(AiNodeProb.Of(entry, parent), Random.Shared)) {
                 return;
             }
 
@@ -604,7 +636,14 @@ public class AiState {
             coolingNode = CooltimeOf(entry) > 0 ? entry : null;
             ProcessNode((dynamic) entry);
 
-            if (node.Entries.Length > 0 && node is not SelectNode && aiStack.Last().Node != node && CanEvaluateNode(node.Entries[0])) {
+            // The nodes under a node run one after the other, also when one of them cools: a cooltime only tells a select
+            // which of its nodes it may pick. Retail runs: Mason (24120001) casts the skill 9 that opens each of his
+            // phases (initialCooltime 30 s) 3.2 s after he appears, with the whole phase after it, and four or five such
+            // nodes within one phase of 10 s. Two Steamspheres (24002105, 24002111) cast the only skill of a
+            // condition (cooltime 7 s, cast 2.75 s, stand 4.5 s) every 7.4 s, 4.6 s after the cast's end; under a select
+            // 1 of 1,019 such gaps is shorter than the cooltime. Before, a first node that was still cooling took all
+            // the nodes after it along.
+            if (node.Entries.Length > 0 && node is not SelectNode && aiStack.Last().Node != node) {
                 Push(node);
             }
 
@@ -834,7 +873,7 @@ public class AiState {
 
         // The picked child runs once, with its children, and then the select's next sibling (KR
         // AI_GigantikaHead.xml: a select of one summon spot, then RemoveMe).
-        Process(selected.entry);
+        Process(selected.entry, node);
     }
 
     private void ProcessNode(MoveNode node) {
