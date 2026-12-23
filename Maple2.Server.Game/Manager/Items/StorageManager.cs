@@ -423,6 +423,13 @@ public sealed class StorageManager : IDisposable {
         }
     }
 
+    // An item a save left out leaves the bag (ItemManager.TakeLeftOut).
+    public bool TakeLeftOut(long uid) {
+        lock (session.Item) {
+            return RemoveInternal(uid, -1, out _);
+        }
+    }
+
     #region Internal (No Locks)
     private bool RemoveInternal(long uid, int amount, [NotNullWhen(true)] out Item? removed) {
         if (amount > 0) {

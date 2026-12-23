@@ -3631,7 +3631,28 @@ public sealed partial class GameSession : Core.Network.Session {
         if (guildJoin != null) {
             guildJoin.ToStore = false;
         }
+        TakeLeftOut(db);
         return true;
+    }
+
+    // The items a stored save left out (GameStorage's LeftOutItems: their rows are gone or another owner's) and the
+    // quests whose rows are gone leave the session's memory and the client, once the store is over. Kept until the
+    // logout they could still be used up, worked on or merged with other stacks: what was put into them was lost with
+    // them, and what they were put into kept an amount that was not theirs any more.
+    private void TakeLeftOut(GameStorage.Request db) {
+        if (db.LeftOutItems.Count == 0 && db.GoneQuests.Count == 0 || CloseBegun) {
+            return;
+        }
+        long[] items = db.LeftOutItems.ToArray();
+        (long, int)[] quests = db.GoneQuests.ToArray();
+        AfterStore(() => {
+            try {
+                Item?.TakeLeftOut(items);
+                Quest?.DropGone(quests);
+            } catch (Exception ex) {
+                Logger.Error(ex, "Rows left out of a save not taken out of the session AccountId={AccountId} CharacterId={CharacterId}", AccountId, CharacterId);
+            }
+        });
     }
 
     // Every component after the player's row; false when one threw or answered false (logged).

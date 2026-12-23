@@ -1,10 +1,15 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using Maple2.Database.Context;
 using Maple2.Database.Storage;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Server.Core.Network;
+using Maple2.Server.Game.Manager;
+using Maple2.Server.Game.Manager.Items;
+using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Tests.Game;
 using Microsoft.EntityFrameworkCore;
@@ -282,5 +287,106 @@ public class MissingItemRowTests {
             Assert.That(Save(owner, item), Is.True);
             Assert.That(Stored(item.Uid), Is.EqualTo(Row(owner, item.Amount)));
         }
+    }
+
+    public enum Loss { Gone, OtherOwners }
+    public enum Place { Bag, Worn, Storage, Furnishing }
+
+    // What a session save leaves out is not the player's: it leaves the session with that save, before it can be used
+    // up, or be merged with a stack that is stored.
+    [Test]
+    public void SessionSave_LeftOutItemLeavesTheSession([Values] Loss loss, [Values] Place place) {
+        Item item = place == Place.Worn
+            ? test.Store(TestGameSession.Metadata(ItemId, EquipSlot.CP), 1, ItemGroup.Gear, EquipSlot.CP)
+            : Store();
+        Item other = Store(OtherItemId);
+        GameSession session = BackgroundSaveTests.Playing(test);
+        Assume.That(session.SessionSave(), Is.True, "first save");
+        Item held;
+        switch (place) {
+            case Place.Storage:
+                session.Storage = new StorageManager(session);
+                session.Storage.Deposit(item.Uid, -1, item.Amount);
+                held = Items(session.Storage, "items").Get(item.Uid)!;
+                break;
+            case Place.Furnishing:
+                Assume.That(session.Item.Inventory.Remove(item.Uid, out Item? furnishing), Is.True);
+                Items(session.Item.Furnishing, "storage").Add(held = furnishing!);
+                break;
+            default:
+                held = (session.Item.Inventory.Get(item.Uid) ?? session.Item.Equips.Get(item.Uid))!;
+                break;
+        }
+        Assume.That(held, Is.Not.Null);
+        Assume.That(session.SessionSave(), Is.True, "a save where it lies");
+        if (loss == Loss.Gone) {
+            DeleteRow(item.Uid);
+        } else {
+            GiveAway(item.Uid);
+        }
+        held.Amount += 4;
+        session.Item.Inventory.Get(other.Uid)!.Amount = 9;
+        test.TakeSent();
+
+        Assert.That(session.SessionSave(), Is.True);
+
+        string[] sent = test.TakeSent().Select(Convert.ToHexString).ToArray();
+        byte[] removed = place switch {
+            Place.Storage => StorageInventoryPacket.Remove(item.Uid).ToArray(),
+            Place.Furnishing => FurnishingStoragePacket.Remove(item.Uid).ToArray(),
+            _ => ItemInventoryPacket.Remove(item.Uid).ToArray(),
+        };
+        Assert.Multiple(() => {
+            Assert.That(session.Item.Inventory.Get(item.Uid) ?? session.Item.Equips.Get(item.Uid), Is.Null);
+            Assert.That(Items(session.Item.Furnishing, "storage").Get(item.Uid), Is.Null);
+            Assert.That(session.Storage == null ? null : Items(session.Storage, "items").Get(item.Uid), Is.Null);
+            Assert.That(sent, Does.Contain(Convert.ToHexString(removed)));
+            Assert.That(session.Item.Inventory.Get(other.Uid)!.Amount, Is.EqualTo(9));
+            Assert.That(Stored(other.Uid), Is.EqualTo(Row(test.CharacterId, 9)));
+            Assert.That(Stored(item.Uid), Is.EqualTo(loss == Loss.Gone ? null : Row(OtherOwner, item.Amount)));
+        });
+        Assert.That(session.SessionSave(), Is.True, "the save after it");
+        Assert.That(test.Errors, Is.Empty);
+    }
+
+    private static ItemCollection Items(object manager, string field) =>
+        (ItemCollection) manager.GetType().GetField(field, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(manager)!;
+
+    private static IDictionary<int, Quest> Quests(GameSession session, string field) =>
+        (IDictionary<int, Quest>) typeof(QuestManager).GetField(field, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(session.Quest)!;
+
+    // The quest a new run of its event deleted leaves the session with the save that finds its row gone; one accepted
+    // again before the session heard of it stays.
+    [TestCase(false)]
+    [TestCase(true)]
+    public void SessionSave_QuestWhoseRowIsGoneLeavesTheSession(bool acceptedAgain) {
+        GameSession session = BackgroundSaveTests.Playing(test);
+        const int questId = 91000903;
+        Quest quest = test.SetQuest(questId, QuestState.Started);
+        // SetQuest holds it with the account's; a quest of the character is held where its row is.
+        long owner = quest.Metadata.Basic.Account > 0 ? test.AccountId : test.CharacterId;
+        Quests(session, "accountValues").Remove(questId);
+        Quests(session, owner == test.AccountId ? "accountValues" : "characterValues")[questId] = quest;
+        Assume.That(session.SessionSave(), Is.True, "first save");
+        using (GameStorage.Request db = test.Storage.Context()) {
+            Assume.That(db.DeleteQuest(owner, questId), Is.True);
+        }
+        quest.CompletionCount = 4;
+        test.TakeSent();
+        if (acceptedAgain) {
+            using (GameStorage.Request db = test.Storage.Context()) {
+                db.CreateQuest(owner, quest);
+                Assert.That(db.StoredQuests(owner, [questId]), Is.EqualTo(new[] { questId }));
+            }
+            session.Quest.DropGone([(owner, questId)]);
+        } else {
+            Assert.That(session.SessionSave(), Is.True);
+        }
+        string[] sent = test.TakeSent().Select(Convert.ToHexString).ToArray();
+        string reset = Convert.ToHexString(QuestPacket.Reset(questId).ToArray());
+        Assert.That(sent, acceptedAgain ? Does.Not.Contain(reset) : Does.Contain(reset));
+        Assert.That(Quests(session, owner == test.AccountId ? "accountValues" : "characterValues").ContainsKey(questId), Is.EqualTo(acceptedAgain));
+        Assert.That(session.SessionSave(), Is.True, "the save after it");
+        Assert.That(test.Errors, Is.Empty);
     }
 }

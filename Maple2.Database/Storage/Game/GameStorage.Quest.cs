@@ -24,6 +24,10 @@ public partial class GameStorage {
                 .ToDictionary(quest => quest!.Id, quest => quest!);
         }
 
+        // Those of the quests the owner has a row for.
+        public HashSet<int> StoredQuests(long ownerId, IReadOnlyCollection<int> questIds) => Context.Quest.AsNoTracking()
+            .Where(quest => quest.OwnerId == ownerId && questIds.Contains(quest.Id)).Select(quest => quest.Id).ToHashSet();
+
         // Deletes a quest's row and its accept reward grant, so that a later start is a first one. keepAcceptReward:
         // the grant stays, for an abandon or an expiry (the start after it gives no items again).
         public bool DeleteQuest(long ownerId, int questId, bool keepAcceptReward = false) {
@@ -62,6 +66,9 @@ public partial class GameStorage {
             return Step(() => WriteQuests(ownerId, models));
         }
 
+        // The quests a session's save left out, by owner: the session drops them once the save is stored.
+        public HashSet<(long OwnerId, int QuestId)> GoneQuests { get; } = [];
+
         // In a session's save (LeaveOutGoneRows) a quest whose row is gone is left out and the others are stored: a new run
         // of an event drops the rows of its quests (BeginEventRun) while a session may hold them. Written again they would
         // be the old run's stamps.
@@ -89,6 +96,7 @@ public partial class GameStorage {
             }
             foreach (Model.Quest quest in gone) {
                 Context.Entry(quest).State = EntityState.Detached;
+                GoneQuests.Add((ownerId, quest.Id));
             }
             Logger.LogWarning("Quests {QuestIds} of {OwnerId}: their rows are gone, left out", string.Join(",", gone.Select(quest => quest.Id)), ownerId);
             if (Context.ChangeTracker.HasChanges() && !Context.TrySaveChanges()) {

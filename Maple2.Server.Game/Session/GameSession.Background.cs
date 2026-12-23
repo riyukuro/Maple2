@@ -368,6 +368,7 @@ public partial class GameSession {
                 if (save.CountedGuildJoin != null) {
                     save.CountedGuildJoin.ToStore = false;
                 }
+                TakeLeftOut(save.Db);
             }
         } catch (Exception ex) {
             Logger.Error(ex, "After a save: a step failed AccountId={AccountId} CharacterId={CharacterId}", AccountId, CharacterId);
