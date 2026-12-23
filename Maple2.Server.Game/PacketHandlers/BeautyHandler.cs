@@ -290,7 +290,7 @@ public class BeautyHandler : FieldPacketHandler {
             && RefusedColor(session, picked)) {
             return;
         }
-        if (RefusedLook(session, created, worn: session.Item.Equips.Get(created.Metadata.SlotNames[0])?.Appearance)) {
+        if (RefusedLook(session, created, session.Item.Equips.Get(created.Metadata.SlotNames[0]))) {
             return;
         }
         bool discounted = !useVoucher && SaleCost(session, session.BeautyShop, entry.Cost).Price < entry.Cost.Price;
@@ -356,7 +356,7 @@ public class BeautyHandler : FieldPacketHandler {
         if (recolor && changed.Appearance?.Color is { } newColor && RefusedColor(session, newColor)) {
             return;
         }
-        if (RefusedLook(session, changed, cosmetic.Appearance)) {
+        if (RefusedLook(session, changed, cosmetic)) {
             return;
         }
         HeldFee? fee = null;
@@ -1036,16 +1036,16 @@ public class BeautyHandler : FieldPacketHandler {
     }
 
     // A look the client's own dialogs do not offer (LookRules), refused with the color error before any fee.
-    private static bool RefusedLook(GameSession session, Item item, ItemAppearance? worn) {
-        if (item.Appearance == null || IsOfferedLook(session, item.Appearance, worn, item.Metadata)) {
+    private static bool RefusedLook(GameSession session, Item item, Item? worn) {
+        if (item.Appearance == null || IsOfferedLook(session, item.Appearance, worn?.Appearance, item.Metadata, worn?.Metadata)) {
             return false;
         }
         session.Send(BeautyPacket.Error(BeautyError.s_beauty_msg_error_color));
         return true;
     }
 
-    private static bool IsOfferedLook(GameSession session, ItemAppearance look, ItemAppearance? worn, ItemMetadata item) =>
-        LookRules.IsOffered(look, worn, item, session.TableMetadata.ColorPaletteTable, session.ServerTableMetadata.FeatureTable);
+    private static bool IsOfferedLook(GameSession session, ItemAppearance look, ItemAppearance? worn, ItemMetadata item, ItemMetadata? wornItem = null) =>
+        LookRules.IsOffered(look, worn, item, session.TableMetadata.ColorPaletteTable, session.ServerTableMetadata.FeatureTable, wornItem);
 
     internal static bool PaletteLocked(GameSession session, EquipColor color) {
         if (color.PaletteId <= 0 || color.Index < 0

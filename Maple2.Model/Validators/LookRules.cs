@@ -35,16 +35,25 @@ public static class LookRules {
     // UpdateScaleAnimation, makeupcontroller.cpp:353 and 515), and one saved in that time is sent with the size it has then.
     public const float MakeupSqueeze = 0.8f;
 
-    public static bool IsOffered(ItemAppearance look, ItemAppearance? worn, ItemMetadata item, ColorPaletteTable palettes, FeatureTable features) =>
-        IsColorOffered(look.Color, worn?.Color, item, palettes, features) && IsPlaceOffered(look, worn, item);
+    /// <param name="wornItem">The item worn while the shop is open: its window goes on with that item's palette.</param>
+    public static bool IsOffered(ItemAppearance look, ItemAppearance? worn, ItemMetadata item, ColorPaletteTable palettes, FeatureTable features,
+                                 ItemMetadata? wornItem = null) =>
+        IsColorOffered(look.Color, worn?.Color, item, palettes, features, wornItem) && IsPlaceOffered(look, worn, item);
 
-    public static bool IsColorOffered(EquipColor color, EquipColor? worn, ItemMetadata item, ColorPaletteTable palettes, FeatureTable features) {
+    public static bool IsColorOffered(EquipColor color, EquipColor? worn, ItemMetadata item, ColorPaletteTable palettes, FeatureTable features,
+                                      ItemMetadata? wornItem = null) {
         if (color.Equals(EquipColor.None) || color.Equals(worn) || item.Customize.Look is not { } look) {
             return true;
         }
         var offered = new List<int> { look.ColorPalette, item.Customize.ColorPalette };
         if (worn is { PaletteId: > 0 } old) {
             offered.Add(old.PaletteId);
+        }
+        // The shop's window takes its palette from the item worn when it opened and keeps it for every item shown after
+        // (SetPalette(GetPaletteId(..)), uibeautyshopdialog.cpp:1655).
+        if (wornItem != null) {
+            offered.Add(wornItem.Customize.Look?.ColorPalette ?? 0);
+            offered.Add(wornItem.Customize.ColorPalette);
         }
         if (features.IsOn(TrophyPaletteFeature)) {
             offered.Add(TrophyPaletteId);

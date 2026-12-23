@@ -143,6 +143,28 @@ public class BeautyOfferedLookTests {
             Is.EqualTo((0.6f, 5000L, false)));
     }
 
+    // The window keeps the palette of the item worn when it opened for every item it shows after.
+    [TestCase(true)]
+    [TestCase(false)]
+    public void ANewHair_InAColorOfTheWornHairsPalette(bool worn) {
+        const int palette = 9002;
+        Start(Hair, BeautyShopCategory.Hair, new HairAppearance(EquipColor.None, 1f, frontLength: 1f));
+        Item current = session.Item.Equips.Get(EquipSlot.HR)!;
+        test.SetTable(new ColorPaletteTable(new Dictionary<int, IReadOnlyDictionary<int, ColorPaletteTable.Entry>> {
+            [palette] = new Dictionary<int, ColorPaletteTable.Entry> { [0] = new(Red, Blue, Red, 0, 0) },
+        }) { ClientRows = true });
+        if (worn) {
+            ItemMetadata other = TestGameSession.Metadata(Hair + 1, EquipSlot.HR) with {
+                Customize = new ItemMetadataCustomize(palette, 0) { Look = new ItemMetadataLook(palette, false) { Hair = new HairLook([], [], false) } },
+            };
+            typeof(Item).GetField("Metadata")!.SetValue(current, other);
+        }
+
+        Buy(new HairAppearance(new EquipColor(Red, Blue, Red, palette, 0), 1f, frontLength: 1f));
+
+        Assert.That((session.Item.Equips.Get(EquipSlot.HR)?.Uid != current.Uid, SentColorError()), Is.EqualTo((worn, !worn)));
+    }
+
     // The mirror places a hat for nothing: the color the packet carries is not taken.
     [Test]
     public void AHatMovedInTheMirror_KeepsItsColor() {
