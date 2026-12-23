@@ -104,6 +104,14 @@ public class PlayerConfigPersistTests {
     }
 
     [Test]
+    public void Restart_KeepsAShieldsRest() {
+        var store = new JsonStore();
+        World(store).Save([new BuffInfo { Id = Buff, Level = 1, MsRemaining = 60000, StopTime = 1000, Enabled = true, Stacks = 1, ShieldHealth = 321 }],
+            [], new DeathInfo(), CharacterId);
+        Assert.That(World(store).Retrieve(CharacterId, 1010).Buffs.Single().ShieldHealth, Is.EqualTo(321));
+    }
+
+    [Test]
     public void Restart_InGameTimeEntries_DoNotRunDown() {
         var store = new JsonStore();
         Logout(World(store, inGameTime: true));

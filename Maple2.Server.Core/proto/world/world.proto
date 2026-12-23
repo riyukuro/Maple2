@@ -1017,6 +1017,8 @@ message BuffInfo {
   int64 stop_time = 4;
   bool enabled = 5;
   int32 stacks = 6;
+  // What a shield has left; 0 for a buff without one.
+  int64 shield_health = 7;
 }
 
 message SkillCooldownInfo {

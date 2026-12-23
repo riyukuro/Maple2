@@ -2620,6 +2620,7 @@ public sealed partial class GameSession : Core.Network.Session {
                             Stacks = buff.Stacks,
                             Enabled = buff.Enabled,
                             StopTime = stopTime,
+                            ShieldHealth = buff.ShieldHealth,
                         }),
                 },
                 SkillCooldowns = {

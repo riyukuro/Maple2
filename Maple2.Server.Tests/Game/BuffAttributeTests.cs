@@ -1504,6 +1504,20 @@ public class BuffAttributeTests {
         Assert.That((held.Single(), stay), Is.EqualTo((KeyValuePair.Create(10000064, 139000L), true)));
     }
 
+    // A saved shield comes back with what it had left; a save without the value, and a fresh add, give the whole.
+    [TestCase(321, 321)]
+    [TestCase(0, 1200)]
+    public void ARestoredShieldKeepsItsRest(long saved, long left) {
+        Start(MapType.None, Effect(61100121, Plain with { DurationTick = 30000 }) with { Shield = new AdditionalEffectMetadataShield(1200, 0) });
+
+        Buffs.SetCacheBuffs([new BuffInfo { Id = 61100121, Level = 1, MsRemaining = 5000, Stacks = 1, ShieldHealth = saved }], 2000);
+        Assert.That(Only(61100121).ShieldHealth, Is.EqualTo(left));
+
+        Buffs.Remove(61100121, Player.ObjectId);
+        Add(61100121, tick: 3000);
+        Assert.That(Only(61100121).ShieldHealth, Is.EqualTo(1200));
+    }
+
     // A saved buff put back at login or after a server move (SetCacheBuffs) keeps its saved time left: the duration
     // invokes and the debuff reductions were taken when it was first added. KR 10400281 (the priest's, held: 10400182
     // +10000 ms) and a status debuff (44200001, 900 s) under 20% debuff reduction. A fresh add still takes both. Before,

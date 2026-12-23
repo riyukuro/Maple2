@@ -283,6 +283,7 @@ public class PlayerConfigLookUp {
             StopTime = buff.StopTime,
             Enabled = buff.Enabled,
             Stacks = buff.Stacks,
+            ShieldHealth = buff.ShieldHealth,
         }).ToList(),
         SkillCooldowns = skillCooldownInfos.Select(ToCooldown).ToList(),
         PvpHeldCooldowns = pvpHeld.Select(ToCooldown).ToList(),
@@ -315,6 +316,7 @@ public class PlayerConfigLookUp {
         StopTime = buff.StopTime,
         Enabled = buff.Enabled,
         Stacks = buff.Stacks,
+        ShieldHealth = buff.ShieldHealth,
     };
 
     private static EffectCooldownInfo ToInfo(PlayerConfigEffectCooldown cooldown) => new() {

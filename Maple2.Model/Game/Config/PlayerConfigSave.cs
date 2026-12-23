@@ -21,6 +21,8 @@ public class PlayerConfigBuff {
     public long StopTime { get; set; }
     public bool Enabled { get; set; }
     public int Stacks { get; set; }
+    // What a shield has left; 0 for a buff without one, and in a row from before the field.
+    public long ShieldHealth { get; set; }
 }
 
 // PvpHeld: a town cooldown a PvP-zone entry ended, held for the way out.

@@ -27,6 +27,7 @@ public partial class WorldService {
                     Level = b.Level,
                     MsRemaining = b.MsRemaining,
                     StopTime = b.StopTime,
+                    ShieldHealth = b.ShieldHealth,
                 }),
             },
             SkillCooldowns = {
