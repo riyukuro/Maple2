@@ -193,6 +193,17 @@ public class NpcTalkReachTests {
         Assert.That(test.TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.StorageInventory).Any(packet => packet[2] == 16), Is.False);
     }
 
+    // The place goes with the field: it holds the player and the npc of the field that was left.
+    [Test]
+    public void LeavingTheField_ForgetsTheBankNpcsPlace() {
+        (TestGameSession test, GameSession session) = Start(0, kind: 2);
+        Talk(test, session);
+        Assert.That(session.BankPlace, Is.Not.Null);
+
+        typeof(GameSession).GetMethod("LeaveField", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(session, null);
+        Assert.That(session.BankPlace, Is.Null);
+    }
+
     private static void Storage(GameSession session, byte command) => new StorageInventoryHandler().Handle(session, TestGameSession.Packet(writer => {
         writer.WriteByte(command);
         writer.WriteLong(0);

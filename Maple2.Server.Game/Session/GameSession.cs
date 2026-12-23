@@ -809,6 +809,7 @@ public sealed partial class GameSession : Core.Network.Session {
         Array.Clear(DismantleStaging);
         DismantleOpened = false;
         BankOpened = false;
+        BankPlace = null;
         DonationBoxUsed = false;
         Trade?.Dispose();
         Storage?.Dispose();
