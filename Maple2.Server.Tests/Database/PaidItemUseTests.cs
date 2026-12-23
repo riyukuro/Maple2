@@ -507,7 +507,9 @@ public class PaidItemUseTests {
         return change switch {
             "unlock a socket" => Socket(1),
             "upgrade a gem on an item" => Socket(2),
-            "upgrade a gem" or "upgrade one of several gems" or "take a gem off" => Socket(6),
+            "upgrade a gem" or "upgrade one of several gems" => Socket(6),
+            // Its own number: the window shows the code, and 6 is the gem upgrade's.
+            "take a gem off" => Socket(9),
             "put a gem on" => Socket(8),
             "transfer sockets" => Socket(13),
             "socket scroll" => ItemSocketScrollPacket.Error(ItemSocketScrollError.s_itemsocket_scroll_error_server_fail_consume_scroll),

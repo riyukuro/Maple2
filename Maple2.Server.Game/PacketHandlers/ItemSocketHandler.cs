@@ -480,7 +480,7 @@ public class ItemSocketHandler : FieldPacketHandler {
         emptied.Socket!.Sockets[socketSlot] = null;
         Item holder = gem!;
         if (price!.Store(session, [(item, emptied)], give: [gem!], given: added => holder = added) is { } refused) {
-            session.Send(ItemSocketPacket.Error(code: 6, error: refused));
+            session.Send(ItemSocketPacket.Error(code: 9, error: refused));
             return;
         }
         session.Send(ItemSocketPacket.UnequipGemstone(item.Uid, socketSlot, holder.Uid));
