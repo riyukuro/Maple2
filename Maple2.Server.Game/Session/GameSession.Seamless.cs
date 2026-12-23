@@ -22,8 +22,9 @@ public sealed partial class GameSession {
         return Interlocked.Exchange(ref seamlessAsk, null) is { } ask && ask.Channel == channel ? ask.MapId : 0;
     }
 
+    // Read after the save: a character that died while it ran has left the state the client keeps its field in.
     internal bool KeepsField(int askedMapId, long now) {
-        return askedMapId != 0 && fieldEnteredAt != 0 && Extensions.Has(ServerExtension.SeamlessChannel)
+        return askedMapId != 0 && !Player.IsDead && fieldEnteredAt != 0 && Extensions.Has(ServerExtension.SeamlessChannel)
                && SeamlessChannelRules.Leaves(askedMapId, Field, Player.Position, now - fieldEnteredAt);
     }
 

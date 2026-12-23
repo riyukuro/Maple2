@@ -122,6 +122,17 @@ public class SeamlessChannelTests {
         IsTheOriginalsMove(test, Change(test));
     }
 
+    // The request of a dead character is refused before (ChannelRules.CanChange); the save between the two takes time.
+    [Test]
+    public void DeadByTheEndOfTheSave_TheFieldDoesNotStay() {
+        TestGameSession test = Start();
+        int mapId = test.Session.Field!.MapId;
+        long now = Environment.TickCount64;
+        Assert.That(test.Session.KeepsField(mapId, now), Is.True);
+        typeof(FieldPlayer).GetField("isDead", Any)!.SetValue(test.Session.Player, true);
+        Assert.That(test.Session.KeepsField(mapId, now), Is.False);
+    }
+
     // The ask goes with one request, also with a refused one.
     [Test]
     public void AnAskIsForOneRequest() {
