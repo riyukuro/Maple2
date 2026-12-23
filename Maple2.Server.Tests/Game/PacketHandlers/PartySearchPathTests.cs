@@ -224,14 +224,73 @@ public class PartySearchPathTests {
     }
 
     [Test]
-    public void Add_PartyRefusedByTheWorld_PassesOnThePartyError() {
+    public void Add_PartyRefusedByTheWorld_EndsTheRegister() {
         test.World.PartyWorld = _ => new PartyResponse { Error = (int) PartyError.s_party_err_already };
 
         Add("come along");
 
         Assert.That(session.Party.Party, Is.Null);
         Assert.That(test.World.PartySearches, Is.Empty);
-        Assert.That(Sent(SendOp.Party), Is.EqualTo(new[] { Hex(PartyPacket.Error(PartyError.s_party_err_already)) }));
+        Assert.That(Sent(), Is.EqualTo(new[] { Hex(PartySearchPacket.Error(PartySearchError.s_partysearch_err_server_in_party, 0)) }));
+    }
+
+    // The client's Register button waits for PartySearch Add or an error with request type 0: a party that was made and
+    // could not be set here is answered with one too.
+    [Test]
+    public void Add_PartyNotSet_EndsTheRegister() {
+        test.World.PartyWorld = _ => new PartyResponse { Party = PartyOf(false, others: 1, leader: false) };
+        test.World.OnPlayerInfo = _ => throw new Grpc.Core.RpcException(new Grpc.Core.Status(Grpc.Core.StatusCode.Unavailable, "down"));
+
+        Add("come along");
+
+        Assert.That(session.Party.Party, Is.Null);
+        Assert.That(Sent(), Is.EqualTo(new[] { Hex(PartySearchPacket.Error(PartySearchError.s_partysearch_err_server_db, 0)) }));
+    }
+
+    // A join puts a line in the leader's messenger: past the invite limit it goes nowhere, and the joiner is told to wait.
+    [Test]
+    public void Join_PastTheInviteLimit_IsRefused() {
+        int asked = 0;
+        test.World.PartyWorld = _ => {
+            asked++;
+            return new PartyResponse { Error = (int) PartyError.s_party_request_invite, LeaderName = "leader" };
+        };
+        long later = Environment.TickCount64 + 600_000;
+        while (session.Limits.Invites.TryTake(later, out _)) { }
+        var party = new PartyHandler { World = test.World, ServerTableMetadata = test.ServerTableMetadata };
+
+        party.Handle(session, TestGameSession.Packet(writer => {
+            writer.WriteByte(23);
+            writer.WriteInt(PartyId);
+            writer.WriteUnicodeString("leader");
+            writer.WriteLong(ListingId);
+        }));
+
+        Assert.That(asked, Is.Zero);
+        Assert.That(Sent(), Is.EqualTo(new[] { Hex(PartySearchPacket.Error(PartySearchError.s_partysearch_err_server_lastaction, 1)) }));
+    }
+
+    // Each later page of a search names the listings of the pages before it; a first page, another text or another sort
+    // starts anew.
+    [Test]
+    public void Load_NamesTheListingsShownBefore() {
+        PartySearchInfo[] rows = [Listing(11, "a", 3), Listing(12, "b", 1)];
+        test.World.PartySearchWorld = _ => new PartySearchResponse { PartySearches = { rows } };
+        long[] Shown() => test.World.PartySearches.Last().Fetch.ShownIds.ToArray();
+
+        Load("run");
+        Assert.That(Shown(), Is.Empty);
+        rows = [Listing(13, "c", 1)];
+        Load("run", page: 2);
+        Assert.That(Shown(), Is.EquivalentTo(new[] { 11, 12 }));
+        Load("run", page: 3);
+        Assert.That(Shown(), Is.EquivalentTo(new[] { 11, 12, 13 }));
+        Load("walk", page: 2);
+        Assert.That(Shown(), Is.Empty);
+        Load("walk", (byte) PartySearchSort.Oldest, page: 2);
+        Assert.That(Shown(), Is.Empty);
+        Load("walk", (byte) PartySearchSort.Oldest, page: 1);
+        Assert.That(Shown(), Is.Empty);
     }
 
     [Test]
@@ -303,9 +362,10 @@ public class PartySearchPathTests {
         Assert.That(Sent(), Is.EqualTo(new[] { Hex(PartySearchPacket.Remove(ListingId)) }));
     }
 
-    // A lone leader's listing: the party made for it is left on the World.
+    // A lone leader's listing: only the listing goes (retail sends no Party 7), and the World is told who asked. Before, the
+    // party was left on the World too: a player who had joined it a moment before was left alone in it.
     [Test]
-    public void Remove_LoneLeader_LeavesTheParty() {
+    public void Remove_LoneLeader_KeepsTheParty() {
         Join(PartyOf(true));
         test.World.PartySearchWorld = _ => new PartySearchResponse();
         PartyRequest? leave = null;
@@ -316,7 +376,9 @@ public class PartySearchPathTests {
 
         Remove();
 
-        Assert.That(leave?.Leave?.PartyId, Is.EqualTo(PartyId));
+        Assert.That(leave, Is.Null);
+        Assert.That(session.Party.Party?.Id, Is.EqualTo(PartyId));
+        Assert.That(test.World.PartySearches.Single().Remove.RequestorId, Is.EqualTo(session.CharacterId));
         Assert.That(Sent(), Is.EqualTo(new[] { Hex(PartySearchPacket.Remove(ListingId)) }));
     }
 
@@ -360,5 +422,40 @@ public class PartySearchPathTests {
 
         Assert.That(session.Party.Party!.Search, Is.Not.Null);
         Assert.That(Sent(), Is.EqualTo(new[] { Hex(PartySearchPacket.Error(PartySearchError.s_partysearch_err_server_not_find_recruit, 1)) }));
+    }
+
+    // Invites that ran out without an answer are not kept.
+    [Test]
+    public void ExpiredInvites_GoWithTheNext() {
+        for (int partyId = 100; partyId < 150; partyId++) {
+            session.Party.Invited(partyId, -1);
+        }
+        session.Party.Invited(9);
+
+        Assert.That(session.Party.InviteCount, Is.EqualTo(1));
+        Assert.That(session.Party.HasInvite, Is.True);
+    }
+
+    // A player with an invite to answer posts no listing ("...until you have dealt with the pending party invitation"),
+    // and no party is made for it; an answered or expired invite does not hold it.
+    [Test]
+    public void Add_WithAnOpenInvite_IsRefused() {
+        int parties = 0;
+        test.World.PartyWorld = _ => {
+            parties++;
+            return new PartyResponse { Party = PartyOf(listed: false) };
+        };
+        session.Party.Invited(8, -1);
+        session.Party.Invited(9);
+
+        Add("come");
+
+        Assert.That(Sent(), Is.EqualTo(new[] { Hex(PartySearchPacket.Error(PartySearchError.s_partysearch_err_server_party_invited)) }));
+        Assert.That((parties, test.World.PartySearches.Count, session.Party.Party), Is.EqualTo((0, 0, (Maple2.Model.Game.Party.Party?) null)));
+
+        session.Party.InviteAnswered(9);
+        Add("come");
+
+        Assert.That((parties, test.World.PartySearches.Count), Is.EqualTo((1, 1)));
     }
 }

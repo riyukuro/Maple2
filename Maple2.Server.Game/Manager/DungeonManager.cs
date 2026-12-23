@@ -1023,8 +1023,9 @@ public class DungeonManager {
     // The result's party flag: the reward window shows its leave-party button only when it is set
     // (UIDungeonRewardDialog::OnRewardPacket reads it after the room, uidungeonrewarddialog.cpp:562, shown at :637);
     // the button sends Party 3 and DungeonReward 6 (OnPartyLeaveButton, :416). Set for a player in a party when the
-    // result is sent.
-    private bool InParty() => session.Party?.Party != null;
+    // result is sent. A party of one is none to the client (CPartyManager::IsInParty is more than one member) and it
+    // shows none, so there is nothing to leave.
+    private bool InParty() => session.Party?.Party is { Members.Count: > 1 };
 
     // The rank score of a clear (DungeonScoreRules), on every clear of a room with a rank table, whether or not
     // the clear still had a reward count left: LifetimeRecord keeps the best score, and in a season rank room

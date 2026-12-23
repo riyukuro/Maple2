@@ -26,6 +26,11 @@ public class PartyManager : IDisposable {
 
     public readonly Party Party;
     private readonly ConcurrentDictionary<long, (string, DateTime)> pendingInvites;
+    // When each member last started a kick vote that did not remove its target (VoteKick).
+    private readonly Dictionary<long, DateTime> kickVoteStarts = [];
+    // The client has the refusal (s_party_err_vote_cooldown, "wait before you vote again") and no time for it; this one
+    // is chosen here. Without a wait one member can keep a vote on the same target open for a whole run.
+    internal static readonly TimeSpan KickVoteWait = TimeSpan.FromSeconds(60);
     // Numbers the party's votes; the client answers a vote with its number (PartyVoteCli::SendParty).
     private int voteCount;
 
@@ -182,6 +187,11 @@ public class PartyManager : IDisposable {
         // The invite is kept only once the invitee's channel took it: an invite that did not reach the invitee (a
         // failed call, or the channel's refusal) could not be shown there, so it cannot be accepted either. Kept
         // before the call, as the invitee may answer before it returns; dropped when it fails.
+        foreach ((long id, (string Name, DateTime Until) open) in pendingInvites) {
+            if (open.Until < DateTime.Now) {
+                DropInvite(id, open);
+            }
+        }
         (string, DateTime) invite = (requestor.Name, DateTime.Now.AddSeconds(30));
         pendingInvites[player.CharacterId] = invite;
         try {
@@ -484,6 +494,7 @@ public class PartyManager : IDisposable {
             return;
         }
         if (vote.Type == PartyVoteType.Kick && vote.TargetMember?.CharacterId == characterId) {
+            kickVoteStarts.Remove(vote.InitiatorId);
             Party.Vote = null;
             return;
         }
@@ -517,6 +528,7 @@ public class PartyManager : IDisposable {
                     // would. The target may be the leader (a member's menu offers the kick vote on every member,
                     // uipartydialog.cpp:2949-2953): the party is handed over first, as when the leader leaves.
                     long targetId = Party.Vote.TargetMember!.CharacterId;
+                    kickVoteStarts.Remove(Party.Vote.InitiatorId);
                     if (targetId == Party.LeaderCharacterId) {
                         FindNewLeader(targetId);
                     }
@@ -553,6 +565,11 @@ public class PartyManager : IDisposable {
             return PartyError.s_party_err_already_vote;
         }
 
+        DateTime now = PartyLookup.VoteClock;
+        if (kickVoteStarts.TryGetValue(requestorId, out DateTime lastStart) && now - lastStart < KickVoteWait) {
+            return PartyError.s_party_err_vote_cooldown;
+        }
+
         // The online members but the target vote, as in the ready check: an offline member never gets the vote and
         // could not answer it, so the vote could neither pass nor fail before its time ran out.
         ICollection<long> voters = OnlineMembers(targetId).Where(member => member != requestorId).Prepend(requestorId).ToList();
@@ -565,6 +582,12 @@ public class PartyManager : IDisposable {
             Id = voteId,
             TargetMember = target,
         };
+        foreach ((long starter, DateTime start) in kickVoteStarts) {
+            if (now - start >= KickVoteWait) {
+                kickVoteStarts.Remove(starter);
+            }
+        }
+        kickVoteStarts[requestorId] = now;
 
         BroadcastVote(new PartyRequest {
             PartyId = Party.Id,

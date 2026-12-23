@@ -22,7 +22,7 @@ public partial class WorldService {
             case PartySearchRequest.PartySearchOneofCase.Fetch:
                 return Task.FromResult(Fetch(request.Fetch));
             case PartySearchRequest.PartySearchOneofCase.Remove:
-                return Task.FromResult(Remove(request.Id, request.Remove));
+                return Task.FromResult(Remove(request.Id, request.Remove.RequestorId));
             default:
                 return Task.FromResult(new PartySearchResponse { Error = (int) PartyError.none });
         }
@@ -34,6 +34,13 @@ public partial class WorldService {
     private PartySearchResponse Create(int partyId, PartySearchRequest.Types.Create create) => partyLookup.DungeonMatchStep(() => {
         if (!partyLookup.TryGet(partyId, out PartyManager? party)) {
             return new PartySearchResponse { Error = (int) PartySearchError.s_partysearch_err_server_db };
+        }
+        // The channel asked both of its own copy of the party; the lead or a place can have gone since.
+        if (party.Party.LeaderCharacterId != create.RequestorId) {
+            return new PartySearchResponse { Error = (int) PartySearchError.s_partysearch_err_server_not_chief };
+        }
+        if (party.Party.Members.Count >= create.Size) {
+            return new PartySearchResponse { Error = (int) PartySearchError.s_partysearch_err_server_max_member };
         }
 
         PartySearchError error = partySearchLookup.Create(party.Party, create.Name, create.NoApproval, create.Size, out long partySearchId);
@@ -51,19 +58,21 @@ public partial class WorldService {
     });
 
     private PartySearchResponse Fetch(PartySearchRequest.Types.Fetch fetch) {
-        ICollection<PartySearch> entries = partySearchLookup.FetchEntries((PartySearchSort) fetch.SortBy, fetch.SearchString, fetch.Page);
+        ICollection<PartySearch> entries = partySearchLookup.FetchEntries((PartySearchSort) fetch.SortBy, fetch.SearchString, fetch.Page, fetch.ShownIds);
         return new PartySearchResponse { PartySearches = { entries.Select(ToPartySearchInfo).ToList() } };
     }
 
-    private PartySearchResponse Remove(long listingId, PartySearchRequest.Types.Remove remove) {
-        PartySearchError error = partyLookup.DungeonMatchStep(() => partySearchLookup.Remove(listingId));
-
-        if (error == PartySearchError.none) {
-            return new PartySearchResponse { Error = (int) PartySearchError.none };
+    // Only the listing goes. A leader alone keeps the party of one, as after an invite no one took.
+    private PartySearchResponse Remove(long listingId, long requestorId) => partyLookup.DungeonMatchStep(() => {
+        if (!partySearchLookup.TryGet(listingId, out PartySearchManager? listing)) {
+            // 106 is known with request type 1 only; the client then drops the listing it still shows as its own.
+            return new PartySearchResponse { Error = (int) PartySearchError.s_partysearch_err_server_not_find_recruit, ErrorCategory = 1 };
         }
-
-        return new PartySearchResponse { Error = (int) error };
-    }
+        if (listing.Party.LeaderCharacterId != requestorId) {
+            return new PartySearchResponse { Error = (int) PartySearchError.s_partysearch_err_server_not_chief };
+        }
+        return new PartySearchResponse { Error = (int) partySearchLookup.Remove(listingId) };
+    });
 
     internal static PartySearchInfo ToPartySearchInfo(PartySearch partySearch) {
         return new PartySearchInfo {

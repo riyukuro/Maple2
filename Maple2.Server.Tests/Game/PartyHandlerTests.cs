@@ -101,16 +101,80 @@ public class PartyHandlerTests {
     }
 
     [Test]
-    public void Invite_WithoutAPartyAsksTheWorldToMakeOne() {
-        test.World.PartyWorld = request => {
-            asked.Add(request);
-            return new PartyResponse { Error = (int) PartyError.s_party_err_already };
-        };
-
+    public void Invite_WithoutAPartyOfAnUnknownNameMakesNone() {
         Send(1, writer => writer.WriteUnicodeString("nobody"));
 
-        Assert.That(asked.Single().PartyCase, Is.EqualTo(PartyRequest.PartyOneofCase.Create));
+        Assert.That(asked, Is.Empty);
+        Assert.That(session.Party.Party, Is.Null);
+        Assert.That(Errors(), Is.EqualTo(new[] { PartyError.s_party_err_cannot_invite }));
+    }
+
+    // Both joins from a party of one: the World replaces it, and the player gets the joined party's Load alone, no
+    // "party disbanded" before it. Before, the game server refused as already in a party.
+    [TestCase(true)]
+    [TestCase(false)]
+    public void Join_FromAPartyOfOneLoadsTheJoinedParty(bool finder) {
+        Join(1, leaderIsSelf: true);
+        long leaderId = session.CharacterId + 100;
+        test.World.AddPlayer(leaderId + 1000, leaderId, "Leader");
+        test.World.AddPlayer(session.AccountId, session.CharacterId, session.PlayerName);
+        test.World.PartyWorld = request => {
+            asked.Add(request);
+            var info = new PartyInfo { Id = 9, LeaderAccountId = leaderId + 1000, LeaderCharacterId = leaderId, LeaderName = "Leader" };
+            info.Members.Add(new PartyInfo.Types.Member { CharacterId = leaderId, JoinTime = 1 });
+            info.Members.Add(new PartyInfo.Types.Member { CharacterId = session.CharacterId, JoinTime = 2 });
+            return new PartyResponse { Party = info };
+        };
+
+        SendJoin(finder);
+
+        Assert.That(asked, Has.Count.EqualTo(1));
+        Assert.That(session.Party.Id, Is.EqualTo(9));
+        Assert.That(session.Party.Party!.Members.Keys, Is.EquivalentTo(new[] { leaderId, session.CharacterId }));
+        Assert.That(test.TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.Party).Select(packet => packet[2]), Is.EqualTo(new byte[] { 9 }));
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public void Join_RefusedKeepsThePartyOfOne(bool finder) {
+        Join(1, leaderIsSelf: true);
+        test.World.PartyWorld = request => {
+            asked.Add(request);
+            return new PartyResponse { Error = (int) PartyError.s_party_err_full_limit_player };
+        };
+
+        SendJoin(finder);
+
+        Assert.That(asked, Has.Count.EqualTo(1));
+        Assert.That(session.Party.Id, Is.EqualTo(5));
+        Assert.That(Errors(), Is.EqualTo(new[] { PartyError.s_party_err_full_limit_player }));
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public void Join_FromAPartyWithOthersIsRefused(bool finder) {
+        Join(2, leaderIsSelf: true);
+
+        SendJoin(finder);
+
+        Assert.That(asked, Is.Empty);
         Assert.That(Errors(), Is.EqualTo(new[] { PartyError.s_party_err_already }));
+    }
+
+    // The party finder's Join (0x17) or the recruit notice's member link (43).
+    private void SendJoin(bool finder) {
+        if (finder) {
+            Send(23, writer => {
+                writer.WriteInt(9);
+                writer.WriteUnicodeString("Leader");
+                writer.WriteLong(77);
+            });
+        } else {
+            Send(43, writer => {
+                writer.WriteInt(9);
+                writer.WriteInt(23050003);
+            });
+        }
     }
 
     [Test]
@@ -119,7 +183,7 @@ public class PartyHandlerTests {
 
         Send(2, writer => {
             writer.WriteUnicodeString("leader");
-            writer.WriteByte(0);
+            writer.WriteByte(1);
             writer.WriteInt(9);
         });
 

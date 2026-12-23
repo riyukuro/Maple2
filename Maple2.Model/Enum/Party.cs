@@ -2,10 +2,15 @@
 
 namespace Maple2.Model.Enum;
 
+// The answers the client sends (CPartyManager::SendPartyMode2: the invite box, uimessagebox.cpp:1316, and OnPartyInvite for
+// a player whose option refuses invites or who cannot take one now). All but Accept are shown to the inviter's party as
+// the party error of the same number.
 public enum PartyInviteResponse : byte {
     Accept = 1,
     RejectInvite = 9,
     RejectTimeout = 12,
+    RejectAuto = 20,
+    RejectSystem = 21,
 }
 
 public enum PartyVoteType : byte {
