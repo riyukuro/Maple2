@@ -335,6 +335,9 @@ public class FieldNpc : Actor<Npc> {
     public bool AlwaysFullHp => this is not FieldPet && Value.Metadata.Basic.HasPropertyTag("always_full_hp");
     // An npc with the immune_debuff property tag (the airship Balrog's crimson parts) takes no debuff (BuffManager.AddBuff).
     public bool ImmuneDebuff => this is not FieldPet && Value.Metadata.Basic.HasPropertyTag("immune_debuff");
+    // The no_regen_hp property tag (81 KR rows: gates, doors, eggs, portals, some bosses): out of battle the npc stays
+    // at the health it was left with. The client only parses the tag; the rule is the server's, read from its name.
+    public bool NoRegenHp => this is not FieldPet && Value.Metadata.Basic.HasPropertyTag("no_regen_hp");
     public bool KeepAlive { get; set; }
     // The health an AI MinimumHp node holds the npc at against damage (NpcTargetRules.FloorChange); 0 for none.
     // The AI MinimumHp node's percent (0 for none). The floor follows the npc's current full health, so a later
@@ -805,10 +808,14 @@ public class FieldNpc : Actor<Npc> {
     /// battle starts it over. At full health the fight is over: the earlier damage no longer counts for the kill's
     /// loot, exp and quest credit. Not a dead npc or a linked member (its health is the link's), nor a summoned pet.
     /// A summon that took over its summoner's health regains up to that health (ReturnHealth).
+    /// Nor an npc with the no_regen_hp tag (NoRegenHp): it keeps its health and its dealers.
     /// It runs under the health lock a hit takes (Actor.ApplyDamage, session thread): a hit lands before the step or
     /// after it, never in between, so a killing hit is not undone and a later hit is not overwritten.
     /// </summary>
     private void RegenAfterBattle(long tickCount) {
+        if (NoRegenHp) {
+            return;
+        }
         if (BattleState.InBattle) {
             wasInBattle = true;
             return;

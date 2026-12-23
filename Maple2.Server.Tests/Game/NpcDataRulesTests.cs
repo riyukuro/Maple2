@@ -512,6 +512,61 @@ public class NpcDataRulesTests : TriggerTestBase {
         Assert.That(failures, Is.Empty, $"{failures.Count} failures, first: {string.Join(", ", failures.Take(10))}");
     }
 
+    private static readonly MethodInfo Regen = typeof(FieldNpc).GetMethod("RegenAfterBattle", Any)!;
+
+    private ConcurrentDictionary<int, DamageRecordTarget> Dealers() =>
+        (ConcurrentDictionary<int, DamageRecordTarget>) typeof(Actor<Npc>).GetField("DamageDealers", Any)!.GetValue(npc)!;
+
+    // The npc fights the player at half its health, its battle ends and a minute passes; its health then.
+    private long HealthAfterABattle(FieldPlayer player) {
+        Stat stat = npc.Stats.Values[BasicAttribute.Health];
+        stat.Total = FullHealth;
+        stat.Current = FullHealth / 2;
+        Dealers().TryAdd(player.ObjectId, new DamageRecordTarget(npc));
+        // Its last update in battle, and the ones after it.
+        typeof(FieldNpc).GetField("wasInBattle", Any)!.SetValue(npc, true);
+        for (int second = 0; second < 60; second++) {
+            SetTick(Field.FieldTick + 1000);
+            Regen.Invoke(npc, [Field.FieldTick]);
+        }
+        return stat.Current;
+    }
+
+    // An npc with the no_regen_hp tag stays at the health its battle left it with, and whoever hurt it stays its dealer;
+    // one without the tag regains it.
+    [Test]
+    public void NoRegenHp_KeepsItsWounds() {
+        Spawn(KeepWindowNpc());
+        FieldPlayer player = SecondPlayer().Session.Player;
+        Assert.That(npc.BattleState.InBattle, Is.False);
+        Assert.That(HealthAfterABattle(player), Is.GreaterThan(FullHealth * 3 / 4), "without the tag");
+
+        UseRow(Tagged(KeepWindowNpc(), "keep_battle", "no_regen_hp"));
+        Assert.That(HealthAfterABattle(player), Is.EqualTo(FullHealth / 2), "with the tag");
+        Assert.That(Dealers().ContainsKey(player.ObjectId), Is.True);
+    }
+
+    // Every npc row: its health comes back after a battle exactly when it has no no_regen_hp tag. Among the tagged ones
+    // are the gates of room 21002001 and the door of room 29070001.
+    [Test]
+    public void NoRegenHp_EveryRow_KeepsItsWounds() {
+        List<NpcMetadata> all = Rows();
+        Spawn(KeepWindowNpc());
+        FieldPlayer player = SecondPlayer().Session.Player;
+        var tagged = new List<int>();
+        var failures = new List<string>();
+        foreach (NpcMetadata row in all) {
+            UseRow(row);
+            bool has = row.Basic.HasPropertyTag("no_regen_hp");
+            if (has) tagged.Add(row.Id);
+            long after = HealthAfterABattle(player);
+            if ((after == FullHealth / 2) != has) failures.Add($"{row.Id} health {after} of {FullHealth}");
+        }
+        TestContext.Out.WriteLine($"{all.Count} rows: {tagged.Count} with no_regen_hp");
+        Assert.That(tagged, Is.SupersetOf(new[] { 24000201, 24000208, 24000209, 24000210, 24000211, 24000214, 24000215, 21450035 }));
+        Assert.That(failures, Is.Empty, $"{failures.Count} failures, first: {string.Join(", ", failures.Take(10))}");
+    }
+
     private const int DebuffId = 90000101, BuffId = 90000102;
 
     // The test field's effect data: a debuff and a buff, both 10 s.
