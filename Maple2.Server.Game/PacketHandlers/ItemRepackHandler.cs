@@ -8,6 +8,7 @@ using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Maple2.Server.Game.Util;
 
 namespace Maple2.Server.Game.PacketHandlers;
 
@@ -31,6 +32,8 @@ public class ItemRepackHandler : FieldPacketHandler {
         long scrollUid = packet.ReadLong();
         long targetItemUid = packet.ReadLong();
 
+        Item item;
+        var price = new List<(long Uid, int Amount)>();
         lock (session.Item) {
             Item? scroll = session.Item.Inventory.Get(scrollUid);
             if (scroll == null || scroll.Metadata.Function?.Type != ItemFunction.ItemRePackingScroll) {
@@ -83,23 +86,28 @@ public class ItemRepackHandler : FieldPacketHandler {
                 return;
             }
 
-            // The scrolls are charged before the item changes; the stack the client named goes first.
+            // The stack the client named goes first.
             int remaining = need;
             foreach (Item stack in scrolls.OrderByDescending(stack => stack.Uid == scroll.Uid)) {
                 int take = Math.Min(remaining, stack.Amount);
-                if (!session.Item.Inventory.Consume(stack.Uid, take)) {
-                    session.Send(ItemRepackPacket.Error(ItemRepackError.s_item_repacking_scroll_error_server_fail_consume_scroll));
-                    return;
-                }
+                price.Add((stack.Uid, take));
                 remaining -= take;
                 if (remaining <= 0) {
                     break;
                 }
             }
 
-            targetItem.Transfer.RemainTrades++;
-            targetItem.Transfer.RepackageCount++;
-            session.Send(ItemRepackPacket.Commit(targetItem));
+            item = targetItem;
         }
+
+        // The scrolls and the item's trade and repackage counts are one store (ItemChange).
+        Item repacked = item.Clone();
+        repacked.Transfer!.RemainTrades++;
+        repacked.Transfer.RepackageCount++;
+        if (!ItemChange.Store(session, item, repacked, price)) {
+            session.Send(ItemRepackPacket.Error(ItemRepackError.s_item_repacking_scroll_error_server_fail_consume_scroll));
+            return;
+        }
+        session.Send(ItemRepackPacket.Commit(item));
     }
 }

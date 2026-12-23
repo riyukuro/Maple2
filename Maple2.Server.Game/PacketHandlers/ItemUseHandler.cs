@@ -1394,7 +1394,7 @@ public class ItemUseHandler : FieldPacketHandler {
         }
 
         lock (session.Item) {
-            Item? pet = session.Pet?.Pet.Uid == petUid ? session.Pet.Pet : session.Item.Inventory.Get(petUid, InventoryType.Pets);
+            pet = session.Pet?.Pet.Uid == petUid ? session.Pet.Pet : session.Item.Inventory.Get(petUid, InventoryType.Pets);
             if (pet?.Pet == null || !session.ItemMetadata.TryGetPet(pet.Metadata.Property.PetId, out PetMetadata? petMetadata)) {
                 return;
             }
@@ -1402,27 +1402,37 @@ public class ItemUseHandler : FieldPacketHandler {
             if (!PetFusionRules.IsTrainingTarget(petMetadata.Type, pet.Pet.Level, maxLevel)) {
                 return;
             }
-            if (!session.Item.Inventory.Consume(item.Uid, 1)) {
-                return;
-            }
-            session.Item.Bind(pet);
-
-            int oldLevel = pet.Pet.Level;
+            oldLevel = pet.Pet.Level;
             (int level, long exp) = PetFusionRules.Apply(session.TableMetadata.PetExpTable, pet.Pet.Level, pet.Pet.Exp, pet.Rarity,
                 pet.Metadata.Limit.Level, gain, maxLevel);
-            pet.Pet.Level = (short) level;
-            pet.Pet.Exp = exp;
+            trained = pet.Clone();
+            (trained.Pet!.Level, trained.Pet.Exp) = ((short) level, exp);
+            bound = trained.Transfer?.Bind(session.Player.Value.Character) == true;
+        }
 
-            session.Send(PetPacket.Fusion(session.Player.ObjectId, pet));
-            if (level != oldLevel) {
-                session.Send(PetPacket.LevelUp(session.Player.ObjectId, pet));
-                if (session.Pet?.Pet.Uid == pet.Uid) {
-                    // The summoned pet's stats count in the owner's totals.
-                    session.Player.Stats.Refresh();
-                    PetManager.SendItemUpdate(session, pet);
-                }
-            }
-            session.Send(PetPacket.TrainingComplete());
+        // The kit, the exp and the binding are one store (ItemChange).
+        if (!ItemChange.Store(session, pet, trained, [(item.Uid, 1)])) {
+            StoredGift.SendNotStored(session, item);
+            return;
+        }
+        if (bound) {
+            session.Send(ItemBindPacket.For(pet, inBag: session.Item.Inventory.Get(pet.Uid) != null));
+        }
+        SendPetExp(session, pet, oldLevel);
+        session.Send(PetPacket.TrainingComplete());
+    }
+
+    // A pet's new exp, and its new level when it has one.
+    private static void SendPetExp(GameSession session, Item pet, int oldLevel) {
+        session.Send(PetPacket.Fusion(session.Player.ObjectId, pet));
+        if (pet.Pet!.Level == oldLevel) {
+            return;
+        }
+        session.Send(PetPacket.LevelUp(session.Player.ObjectId, pet));
+        if (session.Pet?.Pet.Uid == pet.Uid) {
+            // The summoned pet's stats count in the owner's totals.
+            session.Player.Stats.Refresh();
+            PetManager.SendItemUpdate(session, pet);
         }
     }
 
@@ -1430,6 +1440,10 @@ public class ItemUseHandler : FieldPacketHandler {
     // handler or pet picker for the function, so a use is the plain item use (invenslot.cpp:848-853 -> TryUseItem
     // -> the dispatch miss in FUN_140d1bd60 -> Unk_Inventory::RequestUseItem with an empty text). The stone goes to
     // the summoned pet as the same stone does as a fusion fodder (PetFusionRules.BookExp, ResponsePet 10, and 11 on
+        Item? pet;
+        Item trained;
+        int oldLevel;
+        bool bound;
     // a level up). Without a summoned pet, or one fusion takes no exp for (IsTarget), the stone stays.
     private static void HandleAddPetExp(GameSession session, Item item) {
         long gain = PetFusionRules.BookExp(item.Metadata.Function);
@@ -1438,7 +1452,7 @@ public class ItemUseHandler : FieldPacketHandler {
         }
 
         lock (session.Item) {
-            Item? pet = session.Pet?.Pet;
+            pet = session.Pet?.Pet;
             if (pet?.Pet == null || !session.ItemMetadata.TryGetPet(pet.Metadata.Property.PetId, out PetMetadata? petMetadata)) {
                 return;
             }
@@ -1446,23 +1460,11 @@ public class ItemUseHandler : FieldPacketHandler {
             if (!PetFusionRules.IsTarget(petMetadata.Type, pet.Pet.Level, maxLevel)) {
                 return;
             }
-            if (!session.Item.Inventory.Consume(item.Uid, 1)) {
-                return;
-            }
-
-            int oldLevel = pet.Pet.Level;
+            oldLevel = pet.Pet.Level;
             (int level, long exp) = PetFusionRules.Apply(session.TableMetadata.PetExpTable, pet.Pet.Level, pet.Pet.Exp, pet.Rarity,
                 pet.Metadata.Limit.Level, gain, maxLevel);
-            pet.Pet.Level = (short) level;
-            pet.Pet.Exp = exp;
-
-            session.Send(PetPacket.Fusion(session.Player.ObjectId, pet));
-            if (level != oldLevel) {
-                session.Send(PetPacket.LevelUp(session.Player.ObjectId, pet));
-                // The summoned pet's stats count in the owner's totals.
-                session.Player.Stats.Refresh();
-                PetManager.SendItemUpdate(session, pet);
-            }
+            grown = pet.Clone();
+            (grown.Pet!.Level, grown.Pet.Exp) = ((short) level, exp);
         }
     }
 
@@ -1474,6 +1476,9 @@ public class ItemUseHandler : FieldPacketHandler {
         session.Item.Inventory.Consume(item.Uid, 1);
         StartCashCallCooldown(session, item);
     }
+        Item? pet;
+        Item grown;
+        int oldLevel;
 
     private void HandleRecallWedding(GameSession session, Item item) {
         if (!session.Marriage.Recall()) {
@@ -1501,6 +1506,13 @@ public class ItemUseHandler : FieldPacketHandler {
         if (!session.Item.Inventory.Consume(item.Uid, 1)) {
             return;
         }
+
+        // The stone and the exp are one store (ItemChange).
+        if (!ItemChange.Store(session, pet, grown, [(item.Uid, 1)])) {
+            StoredGift.SendNotStored(session, item);
+            return;
+        }
+        SendPetExp(session, pet, oldLevel);
 
         character.SkinTabStart = start;
         character.SkinTabEnd = end;

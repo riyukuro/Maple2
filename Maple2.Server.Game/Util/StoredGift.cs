@@ -2,8 +2,10 @@ using Maple2.Database.Storage;
 using Maple2.Model;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
+using Maple2.Server.Core.Packets;
 using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Manager.Items;
+using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util.Sync;
 using Serilog;
@@ -127,6 +129,29 @@ public sealed class StoredGift {
         StoredGift? gift = Store(session, items, take, alsoSave, afterCommit, undo, refused);
         gift?.Hand();
         return gift != null;
+    }
+
+    // Uses one item for a change of the character's or account's own rows (a title, a slot, a learned skill): the change
+    // and the used item are one store, or neither. Before, both waited in memory for the next session save.
+    // set runs inside the store, under the account lock, and unset puts the old value back when it is refused. save
+    // writes the change, the player's rows when none is given.
+    public static bool UseForCharacter(GameSession session, Item item, Action set, Action unset, Func<GameStorage.Request, bool>? save = null) {
+        bool isSet = false;
+        return Give(session, [], [(item.Uid, 1)], alsoSave: db => {
+            isSet = true;
+            set();
+            return save?.Invoke(db) ?? db.SavePlayer(session.Player);
+        }, undo: () => {
+            if (isSet) {
+                unset();
+            }
+        });
+    }
+
+    // The answer to a use that was not stored, for the items whose use has no refusal of its own in the client.
+    public static void SendNotStored(GameSession session, Item item) {
+        Logger.Warning("Use of item {ItemId} ({ItemUid}) of {CharacterId} not stored, nothing used or given", item.Id, item.Uid, session.CharacterId);
+        session.Send(NoticePacket.MessageBox(new InterfaceText(StringCode.s_item_err_code, item.Id.ToString())));
     }
 
     // A currency item gets no row of its own: a wallet's (mesos, merets, a token) is added to it here, in the
