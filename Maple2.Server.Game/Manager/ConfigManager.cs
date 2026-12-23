@@ -55,6 +55,8 @@ public class ConfigManager {
     public readonly LagBudget MoveLag = new(); // position syncs that arrive early
     public readonly LagBudget ItemCooldownLag = new(); // item skill uses that arrive early by a held earlier use
     public readonly ClockRate CastClock = new(ClockRate.CastBoundMs, ClockRate.CastBackMs);
+    private StunWatch? stunWatch;
+    public StunWatch StunWatch => LazyInitializer.EnsureInitialized(ref stunWatch)!; // which of its stuns the client has heard of
     public readonly ClockRate SyncClock = new(ClockRate.SyncBoundMs);
     // The log-only lines of the cast checks and the lines of the casts their timing refused; the log-only lines of the
     // attack point checks; the lines of the target packet hits skipped; the arrow hits further than the arrow flew, and

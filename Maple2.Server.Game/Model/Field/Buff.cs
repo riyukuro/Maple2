@@ -27,6 +27,8 @@ public class Buff : IUpdatable, IByteSerializable {
     public short Level => Metadata.Level;
 
     public long StartTick { get; private set; }
+    // When its holder's client was last told that this stun runs (BuffManager.NoteStun); 0 for no stun.
+    public long StunSince { get; internal set; }
     public long EndTick { get; private set; }
     public long IntervalTick { get; private set; }
     public long NextProcTick { get; protected set; }

@@ -36,26 +36,26 @@ public static class PlayerControlRules {
     public static bool Switch(string? value) => value is not null && (value.Trim() == "1" || value.Trim().Equals("true", StringComparison.OrdinalIgnoreCase));
 
     // The effect ids that control the player (0 for none) and the stun value of the stun one. StunTick and StunEndTick:
-    // from when until when the stuns held run.
+    // from when until when the stun runs (of several held, the one a request is judged by: Stuns).
     public readonly record struct Held(int StunId, int Stun, int ConfusionId, int SilenceId, int NoFlyId, long StunTick = 0, long StunEndTick = long.MaxValue) {
         public bool Stunned => StunId != 0;
     }
 
     public static Held Of(IReadOnlyCollection<Buff> buffs) {
         Held held = Of(buffs.Select(buff => (buff.Metadata, buff.Enabled, buff.Suspended)));
-        if (!held.Stunned) {
-            return held;
-        }
-        long start = long.MaxValue, end = 0;
-        foreach (Buff buff in buffs) {
-            if (buff.Enabled && buff.Metadata.Property.Stun != 0) {
-                start = Math.Min(start, buff.StartTick);
-                // A buff without an end holds none past its start.
-                end = Math.Max(end, buff.EndTick > buff.StartTick ? buff.EndTick : long.MaxValue);
-            }
-        }
-        return held with { StunTick = start, StunEndTick = end };
+        return held.Stunned ? Stuns(held, buffs).MinBy(stun => stun.StunTick) : held;
     }
+
+    // Each stun held, by itself: one that the client may not have heard of yet and one that is about to end are not one
+    // long stun. From when: its start, or the time it was enabled if that came later (Buff.StunSince).
+    public static IEnumerable<Held> Stuns(Held held, IEnumerable<Buff> buffs) =>
+        buffs.Where(buff => buff.Enabled && buff.Metadata.Property.Stun != 0).Select(buff => held with {
+            StunId = buff.Metadata.Id,
+            Stun = buff.Metadata.Property.Stun,
+            StunTick = Math.Max(buff.StartTick, buff.StunSince),
+            // A buff without an end holds none past its start.
+            StunEndTick = buff.EndTick > buff.StartTick ? buff.EndTick : long.MaxValue,
+        });
 
     // The stun is the first enabled effect with a nonzero stun value, a suspended one too (FUN_1409713b0 does not
     // skip it). confusionMove, noFly and the skill locks (skillUseDisable, skillUseDisableIDs) count only from an
@@ -101,13 +101,13 @@ public static class PlayerControlRules {
         _ => ActorSubState.Stun_Standing,
     };
 
-    // A request is refused only while the server holds a stun effect, and only when the client knows of it: it last
-    // reported the stun state itself (its packets come in order), or the stun is held for longer than a packet may take
+    // A request is refused only while the server holds a stun effect, and only when the client knows of it (knows: its
+    // answer or its state says so, StunWatch), or the stun is held for longer than a packet may take
     // (StunHeardMs). heldUpMs: how long the line held the request up (ClockRate.HeldUp), so what counts is how long the
     // stun was held when it was sent. Not in the last StunEndSlackMs of it, as the client's own may have ended. The
     // state the client reports alone refuses nothing.
-    public static bool Refuses(Held held, bool refuse, bool reported, long tick, long heldUpMs = 0) =>
-        refuse && held.Stunned && (reported || tick - heldUpMs - held.StunTick > StunHeardMs) && held.StunEndTick - tick > StunEndSlackMs;
+    public static bool Refuses(Held held, bool refuse, bool knows, long tick, long heldUpMs = 0) =>
+        refuse && held.Stunned && (knows || tick - heldUpMs - held.StunTick > StunHeardMs) && held.StunEndTick - tick > StunEndSlackMs;
 
     // Whether the client's stun state stops a skill. A skill without a motion changes no state when it is cast
     // (MyPC::vfunc_102 @0x141521fc0 starts the skill state only for a sequence name), and one that takes its item is an
@@ -130,10 +130,19 @@ public static class PlayerControlRules {
         if (!player.Buffs.Stunned && player.State != ActorState.Stun) {
             return false;
         }
-        Held held = Of(BuffManager.CopyFromHandler(player.Buffs.EnumerateBuffs));
+        List<Buff> buffs = BuffManager.CopyFromHandler(player.Buffs.EnumerateBuffs);
+        Held held = Of(buffs);
+        StunWatch watch = player.Session.Config.StunWatch;
         long tick = player.Field.FieldTick;
         long heldUp = castTick is { } sent ? player.Session.Config.CastClock.HeldUp(sent, tick, SkillCastRules.HeldUpMs) : 0;
-        bool refused = Refuses(held, refuse, player.State == ActorState.Stun, tick, heldUp);
+        bool reported = player.State == ActorState.Stun, refused = false;
+        foreach (Held stun in held.Stunned ? Stuns(held, buffs) : []) {
+            bool first = stun.StunTick <= held.StunTick;
+            if (Refuses(stun, refuse, watch.Knows(stun.StunTick, reported && first, tick), tick, heldUp)) {
+                (held, refused) = (stun, true);
+                break;
+            }
+        }
         if (player.StunLog.Count(tick) is > 0 and int lines) {
             Logger.Information("{Request} {Id} motion {Motion} from {Name} while stunned: state {State} sub {SubState}, stun effect {StunId} (stun {Stun}) held for {Held} ms, {Outcome} ({Lines} since the last line)",
                 request, id, motion, player.Value.Character.Name, player.State, player.SubState, held.StunId, held.Stun, held.Stunned ? tick - held.StunTick : 0, refused ? "refused" : "taken", lines);
@@ -158,4 +167,67 @@ public static class PlayerControlRules {
     }
 
     private static string Id(int id) => id != 0 ? id.ToString() : "none";
+}
+
+// What a session's client is known to have heard of its stuns. When a stun starts the server asks the client for its
+// tick (RequestClientTickSync), which CNetworkService answers in any scene with the server's number; packets come in
+// their order, so an answer means the client has read the stun. Without this only the time tells (StunHeardMs, and up to
+// SkillCastRules.HeldUpMs more by the ticks the client itself sends), which let a client that sends old ticks cast
+// through every shorter stun.
+public sealed class StunWatch {
+    // Chosen here: a cast sent in the frame that read the stun may arrive just after the answer.
+    public const long AnswerSlackMs = 300;
+    // Chosen here: an ask that is not answered by then was not going to be. Until the client answers one, no time is
+    // given to it to hear of a stun.
+    public const long UnansweredMs = PlayerControlRules.StunHeardMs + SkillCastRules.HeldUpMs;
+    private const int MaxAsks = 16;
+
+    private readonly object mutex = new();
+    private readonly List<long> asks = [];
+    private long answered = long.MinValue;
+    private long answeredAt;
+    private long lostAt = long.MinValue;
+
+    // A stun starts for the client. Returns the number to ask it with.
+    public int Began(long tick) {
+        lock (mutex) {
+            if (asks.Count == 0 || asks[^1] != tick) {
+                if (asks.Count >= MaxAsks) {
+                    asks.RemoveAt(asks.Count - 1);
+                }
+                asks.Add(tick);
+            }
+            return unchecked((int) tick);
+        }
+    }
+
+    // The client's answer: it has read all that was sent before the ask. A number that was not asked says nothing.
+    public void Answered(int number, long now) {
+        lock (mutex) {
+            int index = asks.FindLastIndex(ask => unchecked((int) ask) == number);
+            if (index < 0) {
+                return;
+            }
+            answered = asks[index];
+            answeredAt = now;
+            asks.RemoveRange(0, index + 1);
+        }
+    }
+
+    // A stun is over: the stun state the client reports may still be that one's.
+    public void Ended(long tick) {
+        lock (mutex) {
+            lostAt = Math.Max(lostAt, tick);
+        }
+    }
+
+    // Whether the client knows of a stun that started then. reported: it says it stands in the stun state, which can be
+    // this stun's only when none ended shortly before it.
+    public bool Knows(long since, bool reported, long tick) {
+        lock (mutex) {
+            return answered >= since && tick - answeredAt > AnswerSlackMs
+                || reported && (lostAt == long.MinValue || since - lostAt > PlayerControlRules.StunHeardMs)
+                || asks.Count > 0 && tick - asks[0] > UnansweredMs;
+        }
+    }
 }

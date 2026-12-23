@@ -369,10 +369,17 @@ public class RecordedCastsDataTests : TriggerTestBase {
                 }
                 during++;
                 (int Id, int Stun, long Start, long End)[] on = ran.Where(stun => stun.Start <= now && stun.End > now).ToArray();
-                var control = new PlayerControlRules.Held(on[0].Id, on[0].Stun, 0, 0, 0, on.Min(stun => stun.Start), on.Max(stun => stun.End));
+                long firstStart = on.Min(stun => stun.Start);
+                bool lostBefore = ran.Any(stun => stun.End <= now && firstStart - stun.End <= PlayerControlRules.StunHeardMs);
                 // A skill the data does not hold counts as one a stun stops.
                 bool stops = skill == null || PlayerControlRules.StunStops(skill);
-                bool refuses = PlayerControlRules.Refuses(control, stops, state == (int) ActorState.Stun, now, heldUp);
+                PlayerControlRules.Held control = default;
+                bool refuses = false;
+                foreach ((int id, int stun, long start, long end) in on) {
+                    control = new PlayerControlRules.Held(id, stun, 0, 0, 0, start, end);
+                    refuses = PlayerControlRules.Refuses(control, stops, state == (int) ActorState.Stun && start == firstStart && !lostBefore, now, heldUp);
+                    if (refuses) break;
+                }
                 if (refuses) refused++;
                 rows.Append($"{(refuses ? "refused" : "taken")}\t{t}\t{f[2][..Math.Min(40, f[2].Length)]}\tstun {control.StunId} {control.Stun} held {now - control.StunTick} left {control.StunEndTick - now} state {state}\n");
             }

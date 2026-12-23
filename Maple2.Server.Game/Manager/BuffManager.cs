@@ -222,6 +222,7 @@ public class BuffManager : IUpdatable {
                 if (timeChanged | stacked) {
                     if (notifyField) {
                         owner.Field.Broadcast(BuffPacket.Update(existing));
+                        NoteStun(existing);
                     }
                     GiveBackRecharge(existing);
                     TriggerEvent(Actor, Actor, Actor, EventConditionType.OnEffectApplied, skillId: existing.Id);
@@ -291,6 +292,7 @@ public class BuffManager : IUpdatable {
         }
         if (notifyField) {
             owner.Field.Broadcast(replacedObjectId > 0 ? BuffPacket.Update(buff) : BuffPacket.Add(buff));
+            NoteStun(buff);
         }
         SetMount(buff);
         return true;
@@ -393,6 +395,7 @@ public class BuffManager : IUpdatable {
         InvalidateSums();
         if (enabledMoved && buff.Enabled) {
             NoteGained(buff);
+            NoteStun(buff);
         } else if (enabledMoved) {
             NoteLost(buff);
         }
@@ -491,9 +494,21 @@ public class BuffManager : IUpdatable {
     // took the buff off).
     private readonly List<(Buff Buff, long Tick)> lostCooldownBuffs = [];
 
+    // The client was just sent a stun that runs (its add, a restart, its enabled flip): it is asked to answer, so the
+    // cast check knows when it has heard of it (StunWatch).
+    internal void NoteStun(Buff buff) {
+        if (buff.Enabled && buff.Metadata.Property.Stun != 0 && Actor is FieldPlayer player) {
+            buff.StunSince = Actor.Field.FieldTick;
+            player.Session.Send(RequestPacket.TickSync(player.Session.Config.StunWatch.Began(buff.StunSince)));
+        }
+    }
+
     private void NoteLost(Buff buff, bool enabled = true) {
         long tick = Actor.Field.FieldTick;
         lostTicks[buff.Id] = tick;
+        if (enabled && buff.Metadata.Property.Stun != 0 && Actor is FieldPlayer stunned) {
+            stunned.Session.Config.StunWatch.Ended(tick);
+        }
         if (!enabled || Actor is not FieldPlayer || buff.Metadata.InvokeEffect == null && buff.Metadata.Property.CooldownGroupRates is not { Length: > 0 }) {
             return;
         }

@@ -128,6 +128,41 @@ public class PlayerControlRulesTests {
         Assert.That(clock.HeldUp(7_000, 13_000, 5_000), Is.Zero, "too old to be the time it was sent at");
     }
 
+    // A new stun put on while an old one runs out: neither the time the old one was held nor the state the client reports
+    // for it says that the client has heard of the new one. Before, both counted as one long stun.
+    [Test]
+    public void ANewStunWhileAnOldOneEndsIsJudgedByItself() {
+        var watch = new StunWatch();
+        var old = new PlayerControlRules.Held(10300268, 3, 0, 0, 0, 10_000, 15_000);
+        var fresh = new PlayerControlRules.Held(10300269, 3, 0, 0, 0, 14_800, 18_000);
+        Assert.That(PlayerControlRules.Refuses(old, true, watch.Knows(10_000, true, 14_900), 14_900), Is.False, "about to end");
+        Assert.That(PlayerControlRules.Refuses(fresh, true, watch.Knows(14_800, false, 14_900), 14_900), Is.False, "just put on");
+        watch.Ended(15_000);
+        Assert.That(PlayerControlRules.Refuses(fresh, true, watch.Knows(14_800, true, 15_100), 15_100), Is.False, "the state reported can be the old one's");
+        Assert.That(PlayerControlRules.Refuses(fresh, true, watch.Knows(14_800, true, 16_801), 16_801), Is.True, "held for longer than a packet takes");
+    }
+
+    // The client answers what the server asks when a stun starts, after it has read the stun: from then on it knows,
+    // whatever ticks it sends. One that never answers is given no time to hear of the next one.
+    [Test]
+    public void TheAnswerSaysTheClientHasHeardOfTheStun() {
+        var watch = new StunWatch();
+        int number = watch.Began(10_000);
+        Assert.That(watch.Knows(10_000, false, 10_500), Is.False);
+        watch.Answered(number + 1, 10_300);
+        Assert.That(watch.Knows(10_000, false, 10_700), Is.False, "not the number asked");
+        watch.Answered(number, 10_400);
+        Assert.That(watch.Knows(10_000, false, 10_700), Is.False, "may have been sent in the same frame");
+        Assert.That(watch.Knows(10_000, false, 10_701), Is.True);
+        Assert.That(watch.Knows(10_800, false, 10_900), Is.False, "a later stun");
+
+        watch.Began(20_000);
+        Assert.That(watch.Knows(20_000, false, 27_000), Is.False);
+        Assert.That(watch.Knows(27_000, false, 27_001), Is.True, "the first one was never answered");
+        watch.Answered(watch.Began(27_500), 27_600);
+        Assert.That(watch.Knows(28_000, false, 28_001), Is.False, "it answers again");
+    }
+
     // A skill without a motion changes no state in the client, and an item use is not tested for a stun there.
     [TestCase("Attack_A", false, true)]
     [TestCase("", false, false)]
@@ -180,6 +215,19 @@ public class PlayerControlRulesTests {
         player.Buffs.AddBuff(player, player, Freeze.Id, Freeze.Level, field.FieldTick);
         Assert.That(player.Buffs.EnumerateBuffs(Freeze.Id), Has.Count.EqualTo(1));
         Assert.That(PlayerControlRules.Stunned(player, "Skill 10000001", refuse: true), Is.False, "the client may not know yet");
+        // The client was asked, and its answer says that it has read the stun.
+        long asked = player.Buffs.EnumerateBuffs(Freeze.Id).Single().StunSince;
+        byte[] ask = test.TakeSent().Single(sent => BitConverter.ToUInt16(sent, 0) == (ushort) Maple2.Server.Core.Constants.SendOp.RequestClientTickSync);
+        Assert.That(BitConverter.ToInt32(ask, 2), Is.EqualTo((int) asked));
+        FieldInfo fieldTick = typeof(FieldManager).GetField("<FieldTick>k__BackingField", Any)!;
+        new Maple2.Server.Game.PacketHandlers.ResponseClientTickSyncHandler().Handle(test.Session, TestGameSession.Packet(writer => {
+            writer.WriteInt((int) asked);
+            writer.WriteInt(1);
+        }));
+        Assert.That(PlayerControlRules.Stunned(player, "Skill 10000001", refuse: true), Is.False, "just answered");
+        fieldTick.SetValue(field, asked + StunWatch.AnswerSlackMs + 1);
+        Assert.That(PlayerControlRules.Stunned(player, "Skill 10000001", refuse: true), Is.True, "answered");
+        fieldTick.SetValue(field, asked);
         player.State = ActorState.Stun;
         Assert.That(PlayerControlRules.Stunned(player, "Skill 10000001", refuse: false), Is.False);
         Assert.That(PlayerControlRules.Stunned(player, "Skill 10000001", refuse: true), Is.True);
