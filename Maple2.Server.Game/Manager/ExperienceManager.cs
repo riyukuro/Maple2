@@ -87,12 +87,51 @@ public sealed class ExperienceManager {
     // from 21 kills to 15% past 100). The streak counts the kill itself: OnKill runs before the exp is given.
     public double KillExpRate(double statRate) => statRate + KillStreakRules.BonusRate(ChainKillCount);
 
-    // Adds a gain and spends rest exp on it (RestExpRules); returns the gain with its bonus.
-    private long SpendRest(long expGained, bool kill) {
-        (long gain, long rest) = RestExpRules.Spend(expGained, RestExp, kill, Constants.RestExpAcquireRate);
-        RestExp = rest;
-        Exp += gain;
-        return gain;
+    // A gain worked out before it is given: Exp with its rest bonus, RestExp the rest exp it uses up, and what its
+    // packet and its prestige exp need. A default one gives nothing.
+    public readonly record struct Gain(long Exp, long RestExp, ExpMessageCode Message, ExpType? PrestigeType, decimal PrestigeRate);
+
+    // The gain of an amount of exp. In a room without rewards (a design lab) only exp earned outside it is paid
+    // (paysInLab); every other source, the lab's kills, objects, triggers and first visit, gives none. restSpent: the
+    // rest exp that gains prepared before this one use up.
+    private Gain Prepare(long amount, ExpMessageCode message, bool kill, ExpType? prestigeType, decimal prestigeRate, bool paysInLab, long restSpent = 0) {
+        if (amount <= 0 || (!paysInLab && session.Field?.NoRewards == true)) {
+            return default;
+        }
+        long held = Math.Max(0, RestExp - restSpent);
+        (long gain, long rest) = RestExpRules.Spend(amount, held, kill, Constants.RestExpAcquireRate);
+        return new Gain(gain, held - rest, message, prestigeType, prestigeRate);
+    }
+
+    // For a completion that stores its exp with itself (GameStorage.Request.SaveProgress): the gain is worked out first,
+    // added to memory when the store is committed (AddUnsent, which sends and counts nothing), taken back when it does
+    // not hold (TakeBack), and told once the store is done (NotifyAdded: the packets, the levels, the prestige exp and
+    // the exp condition).
+    public Gain Prepare(long amount, ExpMessageCode message, ExpType? prestigeType = null, bool paysInLab = false, long restSpent = 0) =>
+        Prepare(amount, message, kill: false, prestigeType, 1m, paysInLab, restSpent);
+
+    public void AddUnsent(Gain gain) {
+        RestExp = Math.Max(0, RestExp - gain.RestExp);
+        Exp += gain.Exp;
+    }
+
+    public void TakeBack(Gain gain) {
+        Exp = Math.Max(0, Exp - gain.Exp);
+        RestExp += gain.RestExp;
+    }
+
+    // Returns the exp gained.
+    public long NotifyAdded(Gain gain, int npcObjectId = 0) {
+        if (gain.Exp <= 0) {
+            return 0;
+        }
+        int level = Level;
+        // KMS2 sends the exp (its total after the levels it takes) before the level up, then the prestige exp it brings.
+        LevelUp(() => session.Send(ExperienceUpPacket.Add(gain.Exp, Exp, RestExp, gain.Message, npcObjectId)));
+        AddPrestigeExp(gain.PrestigeType ?? gain.Message.Type(), gain.PrestigeRate);
+        // The target is the level the exp is gained at, at least (22400002: exp gained from level 50 on, target 50).
+        session.ConditionUpdate(ConditionType.exp, counter: gain.Exp, targetLong: level);
+        return gain.Exp;
     }
 
     // The home rest exp tick (RestExpRules.Tick), sent as ExpUp 1 (SetRestExp) as the client reads it
@@ -129,31 +168,30 @@ public sealed class ExperienceManager {
         PrestigeRules.KillFactor(npcClass, Constants.AdventureExpFactorElite, Constants.AdventureExpFactorBoss);
 
     // A kill's ExpUp carries the npc's object id, as KMS2 sends it. The prestige exp is the type's row (the reason's
-    // type unless one is given) times prestigeRate. In a room without rewards (a design lab) only exp earned outside it
-    // is paid (paysInLab); every other source, the lab's kills, objects, triggers and first visit, gives none.
+    // type unless one is given) times prestigeRate.
     private long AddExp(long expGained, ExpMessageCode message, bool kill, int npcObjectId = 0, ExpType? prestigeType = null,
                         decimal prestigeRate = 1m, bool paysInLab = false) {
-        if (expGained <= 0 || (!paysInLab && session.Field?.NoRewards == true)) {
-            return 0;
-        }
-        expGained = SpendRest(expGained, kill);
-        int level = Level;
-        // KMS2 sends the exp (its total after the levels it takes) before the level up, then the prestige exp it brings.
-        LevelUp(() => session.Send(ExperienceUpPacket.Add(expGained, Exp, RestExp, message, npcObjectId)));
-        AddPrestigeExp(prestigeType ?? message.Type(), prestigeRate);
-        // The target is the level the exp is gained at, at least (22400002: exp gained from level 50 on, target 50).
-        session.ConditionUpdate(ConditionType.exp, counter: expGained, targetLong: level);
-        return expGained;
+        Gain gain = Prepare(expGained, message, kill, prestigeType, prestigeRate, paysInLab);
+        AddUnsent(gain);
+        return NotifyAdded(gain, npcObjectId);
     }
 
     // message: the reason to name instead of the exp type's own (a gather or a craft names its mastery type).
     // paysInLab: the exp was earned outside a design lab (an experience orb from a box, mail or quest), so it is paid there too.
     public long AddExp(ExpType expType, float modifier = 1f, long additionalExp = 0, ExpMessageCode? message = null,
                        bool paysInLab = false) {
-        if (session.Field is null) return 0;
+        Gain gain = Prepare(expType, modifier, additionalExp, message, paysInLab);
+        AddUnsent(gain);
+        return NotifyAdded(gain);
+    }
+
+    // As Prepare above, for the exp of a type.
+    public Gain Prepare(ExpType expType, float modifier = 1f, long additionalExp = 0, ExpMessageCode? message = null,
+                        bool paysInLab = false, long restSpent = 0) {
+        if (session.Field is null) return default;
         if (!session.TableMetadata.CommonExpTable.Entries.TryGetValue(expType, out CommonExpTable.Entry? entry)
             || !session.TableMetadata.ExpTable.ExpBase.TryGetValue(entry.ExpTableId, out IReadOnlyDictionary<int, long>? expBase)) {
-            return 0;
+            return default;
         }
 
         int level;
@@ -166,10 +204,10 @@ public sealed class ExperienceManager {
                 break;
             default:
                 Log.Logger.Warning("Unhandled ExpType: {ExpType}", expType);
-                return 0;
+                return default;
         }
         if (!expBase.TryGetValue(level, out long expValue)) {
-            return 0;
+            return default;
         }
 
         // Fishing, arcade, performing, gathering, crafting and PvP exp are raised by their special attributes (CommonExpRules.RateAttribute).
@@ -184,8 +222,8 @@ public sealed class ExperienceManager {
         if (MassiveAbilityRules.ExpAttribute(expType, session.Field.MapId) is { } massive) {
             modifier = CommonExpRules.WithRate(modifier, session.Player.Stats.Values[massive].Multiplier());
         }
-        return AddExp(CommonExpRules.Amount(expValue, modifier, entry.Factor, additionalExp), message ?? expType.Message(), kill: false,
-            prestigeType: PrestigeRules.OwnRow(expType), prestigeRate: prestigeRate, paysInLab: paysInLab || DesignLabRules.PaysInLab(expType));
+        return Prepare(CommonExpRules.Amount(expValue, modifier, entry.Factor, additionalExp), message ?? expType.Message(), kill: false,
+            PrestigeRules.OwnRow(expType), prestigeRate, paysInLab || DesignLabRules.PaysInLab(expType), restSpent);
     }
 
     // Decorating exp for a cube the player placed in a home (ConstructExpRules); the count is stored before the exp. It is

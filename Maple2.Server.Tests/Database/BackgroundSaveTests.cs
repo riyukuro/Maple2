@@ -786,6 +786,32 @@ public class BackgroundSaveTests {
         Assert.That(stop.IsCompletedSuccessfully, Is.True);
     }
 
+    // SaveSoon: calls made together share one save, about a second later; one whose session left the field makes none.
+    [TestCase(false, 1)]
+    [TestCase(true, 0)]
+    public void SaveSoon_SavesOnce(bool left, int writes) {
+        mayWrite.Set();
+        session.Currency.Meso = 100;
+        session.SaveSoon();
+        session.SaveSoon();
+        field.Scheduler.InvokeAll();
+        Assert.That(writesBegun, Is.Zero, "saved at once");
+        if (left) {
+            test.EnterMap(TestGameSession.Map(2000001));
+        }
+
+        SpinWait.SpinUntil(() => {
+            field.Scheduler.InvokeAll();
+            return Volatile.Read(ref writesBegun) > 0;
+        }, left ? TimeSpan.FromSeconds(2) : Long);
+        SaveEnds();
+        field.Scheduler.InvokeAll();
+        SaveEnds();
+
+        Assert.That(writesBegun, Is.EqualTo(writes));
+        Assert.That(test.StoredMeso(), Is.EqualTo(left ? 0 : 100));
+    }
+
     private sealed class TestGameSessionScope : IDisposable {
         public readonly TestGameSession Test = new();
         public readonly GameSession Session;

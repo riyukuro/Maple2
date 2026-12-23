@@ -3123,6 +3123,31 @@ public sealed partial class GameSession : Core.Network.Session {
         Cut();
     }
 
+    private static readonly TimeSpan SaveSoonDelay = TimeSpan.FromSeconds(1);
+    // The field a save soon waits in, null when none waits.
+    private FieldManager? saveSoonField;
+
+    // A timed save about 1 s from now, for progress in memory that cannot be earned again (what a quest done once
+    // counted). One waits at a time, so quests completed together share it. A move saves on its own: none is made once
+    // the session left the field. One that is not stored is left to the next timed save.
+    internal void SaveSoon() {
+        FieldManager? field = Field;
+        if (field == null || Interlocked.Exchange(ref saveSoonField, field) == field) {
+            return;
+        }
+        field.Scheduler.Schedule(() => {
+            Interlocked.CompareExchange(ref saveSoonField, null, field);
+            if (!TimedSaveDue(field)) {
+                return;
+            }
+            SaveThen(tries: 1, TimeSpan.Zero, cutUnknown: true, result => {
+                if (result == SaveResult.ResetRunning) {
+                    SaveSoon();
+                }
+            });
+        }, SaveSoonDelay);
+    }
+
     private bool TimedSaveDue(FieldManager field) => State == SessionState.Connected && Field == field && !preMigrationSaved && !leaving;
 
     /// <summary>
