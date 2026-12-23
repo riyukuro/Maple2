@@ -62,14 +62,20 @@ public sealed class StoredGift {
             undo?.Invoke();
         }
         bool stored = session.TrySavePurchase(db => {
-            // The items first: a gift that cannot be written leaves the take unwritten on any store.
+            // The items first: a gift that cannot be written leaves the take unwritten on any store. The bag's rows in
+            // one write: many boxes opened together give a hundred of them.
+            if (!WriteBag(session, db, items.Where(item => toBag.Contains(item) && !item.IsCurrency()).ToArray(), out Queue<Item> written)) {
+                return false;
+            }
             foreach (Item item in items) {
                 bool fits = toBag.Contains(item);
                 if (fits && item.IsCurrency()) {
                     gift.AddCurrency(item);
                     continue;
                 }
-                if (!Write(session, db, item, fits, gift.bag, gift.mails)) {
+                if (fits) {
+                    gift.bag.Add(written.Dequeue());
+                } else if (!Write(session, db, item, false, gift.bag, gift.mails)) {
                     return false;
                 }
                 Item row = fits ? gift.bag[^1] : gift.mails[^1].Items[^1];
@@ -157,30 +163,33 @@ public sealed class StoredGift {
     public void Hand(Action<Item>? onAdded = null) => HandEach(onAdded == null ? null : (_, holder, _) => onAdded(holder));
 
     // Hand that also names the item as the caller gave it to Store, and whether it went by mail.
-    public void HandEach(Action<Item, Item, bool>? onGiven) {
-        bool medals = false;
-        foreach (Item row in toHand) {
-            medals |= row.Type.IsMedal;
-            Item source = given.GetValueOrDefault(row, row);
+    // together: the bag's changes are stored in one save after the last add, not one per item (an item of more than a
+    // slot's worth, a furnishing and a medal still store themselves). The bag stays locked until that save, so no stack
+    // that took a part leaves before it. A crash before it, or a save that fails, loses and doubles nothing: the rows
+    // are the character's as Store wrote them, the stacks they joined have their old amounts, and the next session save
+    // writes both.
+    public void HandEach(Action<Item, Item, bool>? onGiven, bool together = false) {
+        bool medals = toHand.Any(row => row.Type.IsMedal);
+        List<Item> refused;
+        if (together) {
+            lock (session.Item) {
+                var holders = new HashSet<Item>(ReferenceEqualityComparer.Instance);
+                var merged = new List<Item>();
+                refused = AddRows(onGiven, holders, merged);
+                session.Item.Inventory.SaveAdded(holders, merged);
+            }
+        } else {
+            refused = AddRows(onGiven, null, null);
+        }
+        foreach (Item row in refused) {
             try {
-                if (walletPackets.TryGetValue(row, out Action? send)) {
-                    send();
-                    continue;
-                }
-                if (row.Uid == 0) {
-                    session.Item.Inventory.Add(row, true);
-                    continue;
-                }
-                if (session.Item.Inventory.Add(row, true, commit: true, onGiven == null ? null : holder => onGiven(source, holder, false))) {
-                    continue;
-                }
                 if (session.Item.MailHeldItem(row)) {
-                    onGiven?.Invoke(source, row, true);
+                    onGiven?.Invoke(given.GetValueOrDefault(row, row), row, true);
                     continue;
                 }
                 Logger.Error("Stored item {ItemId} row {Uid} went to neither bag nor mail of {CharacterId}; the next login loads it", row.Id, row.Uid, session.CharacterId);
             } catch (Exception ex) {
-                Logger.Error(ex, "Stored item {ItemId} row {Uid} not added for {CharacterId}; the next login loads it", row.Id, row.Uid, session.CharacterId);
+                Logger.Error(ex, "Stored item {ItemId} row {Uid} not mailed to {CharacterId}; the next login loads it", row.Id, row.Uid, session.CharacterId);
             }
         }
         foreach (Mail mail in mails) {
@@ -203,13 +212,59 @@ public sealed class StoredGift {
         }
     }
 
+    // Puts the rows into the bag; the ones it no longer takes are returned. With holders and merged the adds are in memory
+    // only: the items that hold them now, and the rows that joined a stack whole, for SaveAdded.
+    private List<Item> AddRows(Action<Item, Item, bool>? onGiven, HashSet<Item>? holders, List<Item>? merged) {
+        var refused = new List<Item>();
+        foreach (Item row in toHand) {
+            Item source = given.GetValueOrDefault(row, row);
+            try {
+                if (walletPackets.TryGetValue(row, out Action? send)) {
+                    send();
+                    continue;
+                }
+                if (row.Uid == 0) {
+                    session.Item.Inventory.Add(row, true);
+                    continue;
+                }
+                bool later = holders != null && !row.Type.IsMedal && !row.Type.IsFurnishing && row.Amount <= Math.Max(1, row.Metadata.Property.SlotMax);
+                bool added = session.Item.Inventory.Add(row, true, commit: !later, holder => {
+                    if (later) {
+                        holders!.Add(holder);
+                    }
+                    onGiven?.Invoke(source, holder, false);
+                });
+                if (!added) {
+                    refused.Add(row);
+                }
+            } catch (Exception ex) {
+                Logger.Error(ex, "Stored item {ItemId} row {Uid} not added for {CharacterId}; the next login loads it", row.Id, row.Uid, session.CharacterId);
+            }
+            if (holders != null && row is { Uid: not 0, Amount: 0 }) {
+                merged!.Add(row);
+            }
+        }
+        return refused;
+    }
+
     // The items the bag takes once the plan's stacks are taken, one after the other; the others go by mail, as all do
     // for a player between fields.
     private HashSet<Item> FitsBag(IReadOnlyList<Item> items, List<(long Uid, int Amount)> plan) {
         var fits = new List<Item>();
         if (session.Field != null) {
             Dictionary<long, int> taken = plan.ToDictionary(part => part.Uid, part => part.Amount);
-            foreach (Item item in items) {
+            // The first items the bag takes all of are found together, the ones after them one by one.
+            int first = 0;
+            for (int low = 1, high = items.Count, middle = high; low <= high; middle = (low + high) / 2) {
+                if (session.Item.Inventory.TakesAll(items.Take(middle), taken)) {
+                    first = middle;
+                    low = middle + 1;
+                } else {
+                    high = middle - 1;
+                }
+            }
+            fits.AddRange(items.Take(first));
+            foreach (Item item in items.Skip(first)) {
                 if (session.Item.Inventory.TakesAll([..fits, item], taken)) {
                     fits.Add(item);
                 }
@@ -218,15 +273,36 @@ public sealed class StoredGift {
         return new HashSet<Item>(fits, ReferenceEqualityComparer.Instance);
     }
 
+    // As the bag's add does it: the row may be loaded by the next login instead.
+    private static void PrepareBagRow(GameSession session, Item item) {
+        item.Slot = -1;
+        if (item.Metadata.Limit.TransferType is TransferType.BindOnLoot) {
+            item.Transfer?.Bind(session.Player.Value.Character);
+        }
+    }
+
+    // Writes bag rows of the character in no slot, in one write and in items' order.
+    private static bool WriteBag(GameSession session, GameStorage.Request db, Item[] items, out Queue<Item> rows) {
+        rows = [];
+        if (items.Length == 0) {
+            return true;
+        }
+        foreach (Item item in items) {
+            PrepareBagRow(session, item);
+        }
+        if (db.CreateItems(session.CharacterId, items) is not { } created || created.Count != items.Length) {
+            return false;
+        }
+        rows = new Queue<Item>(created);
+        return true;
+    }
+
     // Writes one new item in db's transaction: a bag row of the character in no slot (added to bag), or a system mail
     // of its own that holds it (added to mails).
     internal static bool Write(GameSession session, GameStorage.Request db, Item item, bool toBag, List<Item> bag, List<Mail> mails) {
         item.Slot = -1;
         if (toBag) {
-            // Bound as the bag's add binds it: the row may be loaded by the next login instead.
-            if (item.Metadata.Limit.TransferType is TransferType.BindOnLoot) {
-                item.Transfer?.Bind(session.Player.Value.Character);
-            }
+            PrepareBagRow(session, item);
             if (db.CreateItem(session.CharacterId, item) is not { } row) {
                 return false;
             }

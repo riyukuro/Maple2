@@ -451,6 +451,29 @@ public class InventoryManager {
         }
     }
 
+    // Stores adds made without commit in one save: the items that hold them (rows of their own and stacks they joined) and,
+    // to owner 0, the rows that joined a stack whole. Both are written or neither: then the rows stay on the delete list,
+    // and the next session save writes all of it. An item no longer in the bag is stored by where it went, a row no longer
+    // on the list by the session save that took it off.
+    public bool SaveAdded(IEnumerable<Item> holders, IEnumerable<Item> merged) {
+        lock (session.Item) {
+            Item[] held = holders.Where(item => ReferenceEquals(Get(item.Uid), item)).ToArray();
+            Item[] joined = merged.Where(delete.Contains).ToArray();
+            if (held.Length == 0 && joined.Length == 0) {
+                return true;
+            }
+            using GameStorage.Request db = session.GameStorage.Context();
+            if (!db.SaveItems(session.CharacterId, held, joined)) {
+                logger.Error("Items {Uids}: the bag adds were not saved; the next session save writes them", string.Join(",", held.Concat(joined).Select(item => item.Uid)));
+                return false;
+            }
+            foreach (Item item in joined) {
+                Forget(item.Uid);
+            }
+            return true;
+        }
+    }
+
     // A meso drop picked up: the balance goes with the pickup code (CurrencyPacket.MesoPickup).
     public void AddPickedMeso(Item meso) {
         lock (session.Item) {
