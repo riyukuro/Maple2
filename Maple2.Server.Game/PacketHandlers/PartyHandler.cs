@@ -107,8 +107,24 @@ public class PartyHandler : FieldPacketHandler {
             return;
         }
 
+        if (session.Party.Party != null && session.Party.Party.LeaderCharacterId != session.CharacterId) {
+            session.Send(PartyPacket.Error(PartyError.s_party_err_not_chief));
+            return;
+        }
+
+        long characterId;
+        using (GameStorage.Request db = session.GameStorage.Context()) {
+            characterId = db.GetCharacterId(playerName);
+        }
+        if (characterId == 0) {
+            session.Send(PartyPacket.Error(PartyError.s_party_err_cannot_invite));
+            return;
+        }
+
+        // A player with no party gets one with the invite, and is told of it (Load) once the invite is out: an invite
+        // that was refused at once, or that became a request to the leader of a party, leaves no party behind.
+        PartyInfo? made = null;
         if (session.Party.Party == null) {
-            // Create new party
             PartyResponse? response = TryParty(session, new PartyRequest {
                 RequestorId = session.CharacterId,
                 Create = new PartyRequest.Types.Create { },
@@ -122,38 +138,45 @@ public class PartyHandler : FieldPacketHandler {
                 session.Send(PartyPacket.Error(error));
                 return;
             }
+            made = response.Party;
+        }
 
-            if (!session.Party.SetParty(response.Party, joinNotify: true)) {
-                return; // SetParty told the player why; there is no party to invite to
+        PartyResponse? invited = TryParty(session, new PartyRequest {
+            RequestorId = session.CharacterId,
+            Invite = new PartyRequest.Types.Invite {
+                PartyId = made?.Id ?? session.Party.Id,
+                ReceiverId = characterId,
+            },
+        });
+        if (invited is { Error: (int) PartyError.none }) {
+            if (made != null) {
+                session.Party.SetParty(invited.Party ?? made, joinNotify: true);
             }
-        } else if (session.Party.Party.LeaderCharacterId != session.CharacterId) {
-            session.Send(PartyPacket.Error(PartyError.s_party_err_not_chief));
             return;
         }
 
-        using GameStorage.Request db = session.GameStorage.Context();
-        long characterId = db.GetCharacterId(playerName);
-        if (characterId == 0) {
-            session.Send(PartyPacket.Error(PartyError.s_party_err_cannot_invite));
-            return;
+        if (made != null && !LeaveMadeParty(session, made.Id)) {
+            // The World still holds the party: the player is told of it, so it can be used or left.
+            session.Party.SetParty(made, joinNotify: true);
         }
+        if (invited != null) {
+            session.Send(PartyPacket.Error((PartyError) invited.Error, playerName));
+        }
+    }
 
+    // Ends on the World a party made for an invite that did not go out; the player was not told of it.
+    private bool LeaveMadeParty(GameSession session, int partyId) {
         try {
-            var request = new PartyRequest {
+            World.Party(new PartyRequest {
                 RequestorId = session.CharacterId,
-                Invite = new PartyRequest.Types.Invite {
-                    PartyId = session.Party.Id,
-                    ReceiverId = characterId,
+                Leave = new PartyRequest.Types.Leave {
+                    PartyId = partyId,
                 },
-            };
-            PartyResponse response = World.Party(request);
-            var error = (PartyError) response.Error;
-            if (error != PartyError.none) {
-                session.Send(PartyPacket.Error(error, playerName));
-            }
+            });
+            return true;
         } catch (RpcException ex) {
-            Logger.Error(ex, "Party invite to {Name} from {CharacterId}: the World server did not answer", playerName, session.CharacterId);
-            session.Send(PartyManager.WorldDown());
+            Logger.Error(ex, "Leaving the party made for a refused invite failed for {CharacterId}", session.CharacterId);
+            return false;
         }
     }
 

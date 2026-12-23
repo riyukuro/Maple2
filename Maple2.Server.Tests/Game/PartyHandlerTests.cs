@@ -101,16 +101,12 @@ public class PartyHandlerTests {
     }
 
     [Test]
-    public void Invite_WithoutAPartyAsksTheWorldToMakeOne() {
-        test.World.PartyWorld = request => {
-            asked.Add(request);
-            return new PartyResponse { Error = (int) PartyError.s_party_err_already };
-        };
-
+    public void Invite_WithoutAPartyOfAnUnknownNameMakesNone() {
         Send(1, writer => writer.WriteUnicodeString("nobody"));
 
-        Assert.That(asked.Single().PartyCase, Is.EqualTo(PartyRequest.PartyOneofCase.Create));
-        Assert.That(Errors(), Is.EqualTo(new[] { PartyError.s_party_err_already }));
+        Assert.That(asked, Is.Empty);
+        Assert.That(session.Party.Party, Is.Null);
+        Assert.That(Errors(), Is.EqualTo(new[] { PartyError.s_party_err_cannot_invite }));
     }
 
     [Test]

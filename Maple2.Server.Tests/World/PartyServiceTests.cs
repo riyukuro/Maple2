@@ -129,6 +129,8 @@ public class PartyServiceTests {
         Assert.That(Invite(partyId, Leader, Guest).Error, Is.Zero);
         ChannelPartyRequest sent = channel.Requests.Single();
         Assert.That((sent.ReceiverIds.Single(), sent.Invite.SenderId, sent.Invite.SenderName), Is.EqualTo((Guest, Leader, "Leader")));
+        // The answer holds the party: the inviter's channel sets a party made for the invite from it.
+        Assert.That(Invite(partyId, Leader, Third).Party?.Id, Is.EqualTo(partyId));
 
         PartyResponse joined = Respond(partyId, Guest, PartyInviteResponse.Accept);
 

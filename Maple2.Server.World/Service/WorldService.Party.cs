@@ -107,7 +107,9 @@ public partial class WorldService {
             return new PartyResponse { Error = (int) error };
         }
 
-        return new PartyResponse { PartyId = invite.PartyId };
+        // The party as it is now: a party made for this invite is set on the inviter's channel only from this answer,
+        // and the invitee may have joined it already.
+        return new PartyResponse { Party = ToPartyInfo(manager.Party) };
     }
 
     private PartyResponse RespondInviteParty(long characterId, PartyRequest.Types.RespondInvite respond) {
