@@ -598,8 +598,8 @@ public class SkillHandler : FieldPacketHandler {
             }
         }
         if (refused > 0 && session.Config.HitLog.Count(session.Field.FieldTick, refused) is > 0 and int unlogged) {
-            Logger.Information("Target packet hits skipped: {Refused} of {Count} ({Reason} last), {Unlogged} since the last line, attack {AttackUid} of {Player}: {Record}",
-                refused, count, reason, unlogged, targetUid, session.PlayerName, record);
+            Logger.Information("Target packet hits skipped: {Refused} of {Count} ({Reason} last), {Unlogged} since the last line, attack {AttackUid} on map {MapId}: {Record}",
+                refused, count, reason, unlogged, targetUid, session.Field.MapId, record);
         }
 
         if (session.Field.RankDuel != null) {
