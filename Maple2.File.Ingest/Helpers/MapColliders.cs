@@ -20,10 +20,17 @@ public static class MapColliders {
     private const float BLOCK_SIZE = (float) Constant.BlockSize;
     private const float HALF_BLOCK = 0.5f * BLOCK_SIZE;
     // The client's PhysX groups for box colliders: a whitebox defaults to 3 unless its PropCollisionGroup says otherwise
-    // (WorldService::OnPhysXProp, worldservice_1.cpp:3748-3756), a cube's GeneratePhysX box is always 9
+    // (WorldService::OnPhysXProp, worldservice_1.cpp:3748-3756), a GeneratePhysX box is made with 9
     // (CubeMapInformationService::GeneratePhysX, cubemapinformationservice_3.cpp:4342).
     private const ushort WHITEBOX_GROUP = 3;
     private const ushort GENERATE_PHYSX_GROUP = 9;
+
+    // The group of a GeneratePhysX box. The client moves it to the entity's PropCollisionGroup when a trigger shows it
+    // (FUN_140b60e40) or its mesh's physics load (OnPhysXProp :3730-3746; CPhysXHelper::SetEntityCollisionGroup,
+    // physxhelper.cpp:368, takes the generated box of an entity that has one). 0 and 9 are the same to the only tests that
+    // read it, the rays of groups 0 and 9; any other is a box those rays pass (water is one, group 7).
+    private static ushort GeneratedGroup(IMapEntity entity) =>
+        entity is IPhysXProp { PropCollisionGroup: not (0 or GENERATE_PHYSX_GROUP) } prop ? prop.PropCollisionGroup : GENERATE_PHYSX_GROUP;
 
     /// <summary>The entity's world transform: rotation and scale about its position.</summary>
     public static Matrix4x4 EntityTransform(IPlaceable placeable, Transform transform) {
@@ -162,7 +169,7 @@ public static class MapColliders {
                             IsWhiteBox: false,
                             IsFluid: isFluid,
                             MapAttribute: attribute,
-                            CollisionGroup: GENERATE_PHYSX_GROUP);
+                            CollisionGroup: GeneratedGroup(entity));
 
                         return fieldEntity;
                     }
@@ -243,7 +250,7 @@ public static class MapColliders {
                     IsWhiteBox: false,
                     IsFluid: false,
                     MapAttribute: MapAttribute.none,
-                    CollisionGroup: GENERATE_PHYSX_GROUP);
+                    CollisionGroup: GeneratedGroup(entity));
                 return fieldEntity;
             default:
                 return null;
