@@ -10,6 +10,20 @@ using Maple2.Tools.Extensions;
 namespace Maple2.Server.Web.Packet;
 
 public static class InGameRankPacket {
+    // A board without rows: the header every board has (type, 0, the time) and a count of 0.
+    public static ByteWriter NoRows(GameRankingType type) {
+        var pWriter = new ByteWriter();
+        pWriter.Write<GameRankingType>(type);
+        pWriter.WriteInt(0);
+        pWriter.WriteUnicodeStringWithLength(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
+        pWriter.WriteInt(0);
+
+        return pWriter;
+    }
+
+    // The header and the count have one size on every board, so anything past it is a row.
+    public static bool HasRows(ByteWriter board) => board.Length > NoRows(default).Length;
+
     public static ByteWriter Trophy(IList<TrophyRankInfo> rankInfos) {
         var pWriter = new ByteWriter();
         pWriter.Write<GameRankingType>(GameRankingType.Trophy);
