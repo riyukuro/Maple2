@@ -27,13 +27,15 @@ public class EmoteKeyTests {
         return storage;
     }
 
-    private static long Count(params string[] keys) {
+    private static long Count(params string[] keys) => Count(10, keys);
+
+    private static long Count(int needed, string[] keys) {
         var test = new TestGameSession();
         GameSession session = test.Start();
         typeof(GameSession).GetField("<SkillMetadata>k__BackingField", Any)!.SetValue(session, Skills("angry"));
         session.Player.Value.Unlock.LearnEmote(Angry, 0);
         Quest quest = test.StartQuest(TestGameSession.QuestData(91000001) with {
-            Conditions = [new ConditionMetadata(ConditionType.emotion, 10, new[] { "angry", "hello" }.ConvertCodes(), null)],
+            Conditions = [new ConditionMetadata(ConditionType.emotion, needed, new[] { "angry", "hello" }.ConvertCodes(), null)],
         });
         foreach (string key in keys) {
             new EmoteHandler().Handle(session, TestGameSession.Packet(writer => {
@@ -53,6 +55,14 @@ public class EmoteKeyTests {
     [Test]
     public void AnotherEmotion_IsDropped() {
         Assert.That(Count("hello", "angry"), Is.EqualTo(1));
+    }
+
+    // More at once than a player can make: the emote's count stops at the burst.
+    [Test]
+    public void AFlood_CountsTheBurst() {
+        string[] keys = new string[Maple2.Server.Game.Util.ProgressChecks.EmoteBurst + 50];
+        Array.Fill(keys, "angry");
+        Assert.That(Count(100, keys), Is.InRange(Maple2.Server.Game.Util.ProgressChecks.EmoteBurst, Maple2.Server.Game.Util.ProgressChecks.EmoteBurst + 20));
     }
 
     [Test]

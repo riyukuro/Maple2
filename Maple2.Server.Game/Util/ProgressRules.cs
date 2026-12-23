@@ -1,4 +1,5 @@
 ﻿using System.Collections.Concurrent;
+using Maple2.Model.Game;
 using Maple2.Server.Game.Session;
 using Serilog;
 
@@ -24,11 +25,39 @@ public static class ProgressCheckSetting {
 
 public enum ProgressCheck {
     MovieAnswer,
+    JumpRate,
+    EmoteRate,
+    CheerRate,
 }
 
 // A session's progress checks: one log gate for each, so a flood of one kind does not hide another.
 public sealed class ProgressChecks {
+    // The most jumps in the retail runs are 8 in 1 s, 18 in 5 s, 25 in 10 s and 67 in 60 s.
+    public const int JumpBurst = 40;
+    public const long JumpRefillMs = 250;
+    // The most emotes in the retail runs are 4 in 5 s and 5 in 60 s, the closest two 1.1 s apart.
+    public const int EmoteBurst = 10;
+    public const long EmoteRefillMs = 500;
+    // The concert dialog holds the fireworks and the cheer emotes back for 2 s each (UIMusicConcertDialog), so both
+    // together come once a second. The burst is for packets a slow line held back.
+    public const int CheerBurst = 10;
+    public const long CheerRefillMs = 1000;
+
     private readonly ConcurrentDictionary<ProgressCheck, LogGate> gates = new();
+    private readonly TokenBucket jumps = new(JumpBurst, JumpRefillMs);
+    private readonly TokenBucket emotes = new(EmoteBurst, EmoteRefillMs);
+    private readonly TokenBucket cheers = new(CheerBurst, CheerRefillMs);
+
+    // Each takes one use at now (milliseconds of a steady clock) and returns whether it counts.
+    public bool TakeJump(GameSession session, long now) => Take(session, jumps, ProgressCheck.JumpRate, "jumps", now);
+
+    public bool TakeEmote(GameSession session, long now) => Take(session, emotes, ProgressCheck.EmoteRate, "emotes", now);
+
+    public bool TakeCheer(GameSession session, long now) => Take(session, cheers, ProgressCheck.CheerRate, "concert cheers", now);
+
+    private bool Take(GameSession session, TokenBucket bucket, ProgressCheck check, string name, long now) {
+        return bucket.TryTake(now, out _) || !Refuses(session, check, $"more {name} than a player can make");
+    }
 
     // A request the check found wrong: logs it (one line in LogGate.EveryMs for each check, with the count since the
     // last one) and returns whether the caller refuses it. Under "log" the caller goes on as if nothing was found.
