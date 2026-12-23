@@ -382,34 +382,44 @@ public sealed class StorageManager : IDisposable {
 
     public void Expand() {
         lock (session.Item) {
-            short newSize = (short) (items.Size + Constant.InventoryExpandRowCount);
             // StoreExpandMaxSlotCount counts the added slots: the client offers the expansion while its slot
             // count is below the constant plus the 36 slots a storage starts with.
             if (!StorageRules.CanExpand(expand, Constant.InventoryExpandRowCount, Constants.StoreExpandMaxSlotCount)) {
                 session.Send(StorageInventoryPacket.Error(s_store_err_expand_max));
                 return;
             }
-            // Taken before the expand (which cannot be undone) and shown at the old place, after it.
-            if (!session.Currency.TryTakeMeret(Constants.StoreExpandPrice1Row, notify: false)) {
-                session.Send(StorageInventoryPacket.Error(s_cannot_charge_merat));
-                return;
-            }
-
-            if (!items.Expand(newSize)) {
-                session.Currency.ReturnMeret(Constants.StoreExpandPrice1Row);
-                session.Send(StorageInventoryPacket.Error(s_store_err_code));
-                return;
-            }
-
-            session.Currency.NotifyMeretTaken(Constants.StoreExpandPrice1Row);
-            expand += Constant.InventoryExpandRowCount;
-
-            // The client's reader of the expansion (CStore::Dispatch 0xd) sets the store's capacity; the items and
-            // the mesos stay as they are. Dispatch 7 then shows the added slots in the open window with the expand
-            // effect, so it comes second: its slot rebuild reads the capacity 0xd set.
-            session.Send(StorageInventoryPacket.SlotsExpanded(expand));
-            session.Send(StorageInventoryPacket.ExpandEffect());
         }
+
+        long price = Constants.StoreExpandPrice1Row;
+        if (!session.Currency.TryTakeMeret(price, notify: false)) {
+            session.Send(StorageInventoryPacket.Error(s_cannot_charge_merat));
+            return;
+        }
+        // The merets and the slots are stored together, outside the bag lock (the purchase save takes the account lock
+        // first). Before, the slots waited for the next save of the storage: a store of the wallet meanwhile wrote the
+        // merets alone, and a crash lost the slots.
+        if (!session.TrySavePurchase(db => {
+                if (!db.SaveStorageInfo(session.AccountId, mesos, (short) (expand + Constant.InventoryExpandRowCount))) {
+                    return false;
+                }
+                db.AfterCommit(() => {
+                    lock (session.Item) {
+                        expand += Constant.InventoryExpandRowCount;
+                        items.Expand((short) (items.Size + Constant.InventoryExpandRowCount));
+                    }
+                });
+                return true;
+            }, undo: () => session.Currency.ReturnMeret(price))) {
+            session.Send(StorageInventoryPacket.Error(s_store_err_code));
+            return;
+        }
+        session.Currency.NotifyMeretTaken(price);
+
+        // The client's reader of the expansion (CStore::Dispatch 0xd) sets the store's capacity; the items and
+        // the mesos stay as they are. Dispatch 7 then shows the added slots in the open window with the expand
+        // effect, so it comes second: its slot rebuild reads the capacity 0xd set.
+        session.Send(StorageInventoryPacket.SlotsExpanded(expand));
+        session.Send(StorageInventoryPacket.ExpandEffect());
     }
 
     public void Sort() {

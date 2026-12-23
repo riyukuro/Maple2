@@ -49,23 +49,7 @@ internal class CharacterUnlock {
         } : new CharacterUnlock {
             // Every collection is a copy: a session's save writes them on another thread than the one that changes them.
             LastModified = other.LastModified,
-            Expand = new InventoryExpand {
-                Gear = other.Expand.GetValueOrDefault(InventoryType.Gear),
-                Outfit = other.Expand.GetValueOrDefault(InventoryType.Outfit),
-                Mount = other.Expand.GetValueOrDefault(InventoryType.Mount),
-                Catalyst = other.Expand.GetValueOrDefault(InventoryType.Catalyst),
-                FishingMusic = other.Expand.GetValueOrDefault(InventoryType.FishingMusic),
-                Quest = other.Expand.GetValueOrDefault(InventoryType.Quest),
-                Gemstone = other.Expand.GetValueOrDefault(InventoryType.Gemstone),
-                Misc = other.Expand.GetValueOrDefault(InventoryType.Misc),
-                LifeSkill = other.Expand.GetValueOrDefault(InventoryType.LifeSkill),
-                Pets = other.Expand.GetValueOrDefault(InventoryType.Pets),
-                Consumable = other.Expand.GetValueOrDefault(InventoryType.Consumable),
-                Currency = other.Expand.GetValueOrDefault(InventoryType.Currency),
-                Badge = other.Expand.GetValueOrDefault(InventoryType.Badge),
-                Lapenshard = other.Expand.GetValueOrDefault(InventoryType.Lapenshard),
-                Fragment = other.Expand.GetValueOrDefault(InventoryType.Fragment),
-            },
+            Expand = ToExpand(other.Expand),
             HairSlotExpand = other.HairSlotExpand,
             Maps = new SortedSet<int>(other.Maps),
             Taxis = new SortedSet<int>(other.Taxis),
@@ -84,6 +68,26 @@ internal class CharacterUnlock {
                 LearnTime = entry.Value.LearnTime,
                 Favorite = entry.Value.Favorite,
             }),
+        };
+    }
+
+    public static InventoryExpand ToExpand(IDictionary<InventoryType, short> expand) {
+        return new InventoryExpand {
+            Gear = expand.GetValueOrDefault(InventoryType.Gear),
+            Outfit = expand.GetValueOrDefault(InventoryType.Outfit),
+            Mount = expand.GetValueOrDefault(InventoryType.Mount),
+            Catalyst = expand.GetValueOrDefault(InventoryType.Catalyst),
+            FishingMusic = expand.GetValueOrDefault(InventoryType.FishingMusic),
+            Quest = expand.GetValueOrDefault(InventoryType.Quest),
+            Gemstone = expand.GetValueOrDefault(InventoryType.Gemstone),
+            Misc = expand.GetValueOrDefault(InventoryType.Misc),
+            LifeSkill = expand.GetValueOrDefault(InventoryType.LifeSkill),
+            Pets = expand.GetValueOrDefault(InventoryType.Pets),
+            Consumable = expand.GetValueOrDefault(InventoryType.Consumable),
+            Currency = expand.GetValueOrDefault(InventoryType.Currency),
+            Badge = expand.GetValueOrDefault(InventoryType.Badge),
+            Lapenshard = expand.GetValueOrDefault(InventoryType.Lapenshard),
+            Fragment = expand.GetValueOrDefault(InventoryType.Fragment),
         };
     }
 

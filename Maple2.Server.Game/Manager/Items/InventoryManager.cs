@@ -1040,6 +1040,7 @@ public class InventoryManager {
             return false;
         }
 
+        short newExpand;
         lock (session.Item) {
             if (!tabs.TryGetValue(type, out ItemCollection? items)) {
                 session.Send(ItemInventoryPacket.Error(s_item_err_not_active_tab));
@@ -1047,37 +1048,55 @@ public class InventoryManager {
             }
 
             session.Player.Value.Unlock.Expand.TryGetValue(type, out short expanded);
-            short newExpand = (short) (expanded + expandRowCount);
+            newExpand = (short) (expanded + expandRowCount);
             if (newExpand > MaxExpandSize(type)) {
                 // There is client side validation for this, but if the server side limits mismatch, use this error.
                 session.Send(NoticePacket.MessageBox(StringCode.s_inventory_err_expand_max));
                 return false;
             }
 
-            // Taken before the expand (which cannot be undone) and shown at the old place, after it.
-            if (charge && !session.Currency.TryTakeMeret(Constants.InventoryExpandPrice1Row, notify: false)) {
-                session.Send(ItemInventoryPacket.Error(s_cannot_charge_merat));
-                return false;
-            }
-
-            if (!items.Expand((short) (BaseSize(type) + newExpand))) {
-                if (charge) {
-                    session.Currency.ReturnMeret(Constants.InventoryExpandPrice1Row);
+            short size = (short) (BaseSize(type) + newExpand);
+            if (!charge) {
+                if (!items.Expand(size)) {
+                    return false;
                 }
+                session.Player.Value.Unlock.Expand[type] = newExpand;
+                session.Send(ItemInventoryPacket.ExpandCount(type, newExpand));
+                return true;
+            }
+            if (size <= items.Size) {
                 return false;
             }
-
-            if (charge) {
-                session.Currency.NotifyMeretTaken(Constants.InventoryExpandPrice1Row);
-            }
-            session.Player.Value.Unlock.Expand[type] = newExpand;
-
-            session.Send(ItemInventoryPacket.ExpandCount(type, newExpand));
-            if (charge) {
-                session.Send(ItemInventoryPacket.ExpandComplete());
-            }
-            return true;
         }
+
+        // The merets and the slots are stored together, outside the bag lock (the purchase save takes the account lock
+        // first). Before, both waited in memory: any store of the wallet meanwhile wrote the merets alone, and a crash
+        // before the next session save then lost the slots.
+        long price = Constants.InventoryExpandPrice1Row;
+        if (!session.Currency.TryTakeMeret(price, notify: false)) {
+            session.Send(ItemInventoryPacket.Error(s_cannot_charge_merat));
+            return false;
+        }
+        if (!session.TrySavePurchase(db => {
+                if (!db.SaveInventoryExpand(session.Player.Value, type, newExpand)) {
+                    return false;
+                }
+                // Under the account lock: a session save after it writes the new count.
+                db.AfterCommit(() => {
+                    lock (session.Item) {
+                        session.Player.Value.Unlock.Expand[type] = newExpand;
+                        tabs[type].Expand((short) (BaseSize(type) + newExpand));
+                    }
+                });
+                return true;
+            }, undo: () => session.Currency.ReturnMeret(price))) {
+            session.Send(ItemInventoryPacket.Error(s_err_inventory));
+            return false;
+        }
+        session.Currency.NotifyMeretTaken(price);
+        session.Send(ItemInventoryPacket.ExpandCount(type, newExpand));
+        session.Send(ItemInventoryPacket.ExpandComplete());
+        return true;
     }
 
     public short FreeSlots(InventoryType type) {

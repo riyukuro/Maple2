@@ -896,6 +896,28 @@ public partial class GameStorage {
             return true;
         }
 
+        // The character's added slots of one bag tab (the unlock row's Expand), as given, in the transaction that stores
+        // their merets. Callers hold the account lock.
+        public bool SaveInventoryExpand(Player player, InventoryType type, short expand) {
+            Context.ChangeTracker.QueryTrackingBehavior = QueryTrackingBehavior.TrackAll;
+
+            CharacterUnlock? unlock = Context.CharacterUnlock.Find(player.Character.Id);
+            if (unlock == null) {
+                return false;
+            }
+
+            unlock.Expand = CharacterUnlock.ToExpand(new Dictionary<InventoryType, short>(player.Unlock.Expand) { [type] = expand });
+            if (!Context.TrySaveChanges()) {
+                return false;
+            }
+
+            (DateTime CharacterLastModified, DateTime AccountLastModified, DateTime UnlockLastModified)? updated = GetLastModifiedTimestamps(player.Character.Id);
+            if (updated != null) {
+                player.Unlock.LastModified = updated.Value.UnlockLastModified;
+            }
+            return true;
+        }
+
         // The character's skin color, as given, in the transaction that stores its fee (Beauty 6). Callers hold the
         // account lock.
         public bool SaveSkinColor(Player player, Maple2.Model.Common.SkinColor color) {

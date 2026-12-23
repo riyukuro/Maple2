@@ -795,8 +795,8 @@ public sealed class NpcScriptManager {
                     session.ConditionUpdate(ConditionType.maid_affinity, counter: maid.Level); // 23500014, the level reached
                 }
             }
-            if (salary != null) {
-                changed |= MaidRules.Pay(maid, () => TakeSalary(salary), now, constants.PeriodOfMaidEmployment);
+            if (salary != null && PaySalary(field, maid, salary, now, constants.PeriodOfMaidEmployment)) {
+                return; // stored and shown with the changes above
             }
             if (changed) {
                 field.SaveMaid(maid);
@@ -804,15 +804,46 @@ public sealed class NpcScriptManager {
         });
     }
 
-    // The salary of a maid row: mesos for salary type 0, else merets; false when the talker cannot pay it.
+    // Takes the salary and extends the contract, both stored in one transaction. Before, the contract was stored at once
+    // and the salary taken in memory only: a crash before the next session save gave the salary back. False when nothing
+    // was paid; the maid then keeps its contract end.
+    private bool PaySalary(FieldManager field, Maid maid, MaidTable.Entry salary, long now, int periodDays) {
+        long until = maid.ExpiryTime;
+        long sends = session.Currency.MesoSends;
+        if (!MaidRules.Pay(maid, () => TakeSalary(salary), now, periodDays)) {
+            return false;
+        }
+        bool mesos = salary.SalaryType == 0;
+        if (!session.TrySavePurchase(db => db.SaveMaid(maid), undo: () => {
+                maid.ExpiryTime = until;
+                if (mesos) {
+                    session.Currency.ReturnHeldMeso(salary.Salary, sends);
+                } else {
+                    session.Currency.ReturnMeret(salary.Salary);
+                }
+            })) {
+            logger.Warning("Salary of maid {MaidUid} not stored, nothing paid", maid.Uid);
+            return false;
+        }
+        if (mesos) {
+            session.Currency.NotifyMeso();
+        } else {
+            session.Currency.NotifyMeretTaken(salary.Salary);
+        }
+        field.ShowMaid(maid);
+        return true;
+    }
+
+    // The salary of a maid row: mesos for salary type 0, else merets; false when the talker cannot pay it. Taken in
+    // memory, nothing sent (PaySalary).
     private bool TakeSalary(MaidTable.Entry salary) {
         if (session.State is SessionState.Disconnected) {
             return false;
         }
         if (salary.SalaryType == 0) {
-            return session.Currency.TryTakeMeso(salary.Salary);
+            return session.Currency.TryTakeMeso(salary.Salary, notify: false);
         }
-        return session.Currency.TryTakeMeret(salary.Salary);
+        return session.Currency.TryTakeMeret(salary.Salary, notify: false);
     }
 
     #region EnchantTalk
