@@ -451,12 +451,17 @@ public partial class TriggerContext {
     public void AddBuff(int[] boxIds, int buffId, int level, bool ignorePlayer, bool isSkillSet, string feature) {
         DebugLog("[AddBuff] boxIds:{Ids}, buffId:{BuffId}, level:{Level}, ignorePlayer:{ignorePlayer}, isSkillSet:{Arg5}, feature:{Feature}",
             string.Join(", ", boxIds), buffId, level, ignorePlayer, isSkillSet, feature);
-        // The skill-set flag (arg5) is not applied. The KR client takes a skill set only from an additional effect's
-        // own level data (its skill set id: AddSkillSet / ApplySkillSet, additionalcli_2.cpp), and the ids the scripts
-        // pass with the flag are mostly no skill set of table/skillset.xml: 70000040 (12 uses, the rank duel and Red
-        // Arena floors every second) would block the job skills (its skillUseDisable mask 62) of everyone fighting
-        // there. Kept quiet (Debug) since the arenas run it once a second.
-        if (isSkillSet) {
+        // A row for players with the skill-set flag (arg5) gives its effect only when the effect's level has a skill set of its
+        // own, as the KR client takes a skill set only from there (its skill set id: AddSkillSet / ApplySkillSet,
+        // additionalcli_2.cpp): the 8 KR rows of the wedding hall 84000006 (99940042 to 99940046). The other ids the scripts
+        // pass with the flag have none: 70000040 (12 uses, the rank duel and Red Arena floors every second) would block the
+        // job skills (its skillUseDisable mask 62) of everyone fighting there, and the quest rides come from the same row
+        // without the flag right after (the original server sent one add for the two). Kept quiet (Debug) since the arenas
+        // run it once a second. An npc has no skill set, so a row for npcs (ignore_player) gives its effect whatever the
+        // flag: the 14 KR rows with both are Turka's tube in phase 2 (50004563 to 50004566 and 50000348 in 02020140 and
+        // 02020142, which the same script later takes off that npc again), the bonus trains' 60170051 and 44100004 of 02200002.
+        if (isSkillSet && !ignorePlayer
+            && !(Field.SkillMetadata.TryGetEffect(buffId, (short) level, out AdditionalEffectMetadata? effect) && effect.Property.SkillSetId > 0)) {
             logger.Debug("[AddBuff] skill set {BuffId} on boxes {Ids} not applied", buffId, string.Join(", ", boxIds));
             return;
         }
@@ -469,8 +474,12 @@ public partial class TriggerContext {
         } else {
             // The ids are npc spawn points (every ignore_player row of the KR and NA scripts: Zakum's body is point
             // 2011 / 2012), plus the trigger boxes the ids may name for their monsters.
-            foreach (IActor monster in MonstersOfSpawnPointsOrInBox(boxIds)) {
-                monster.Buffs.AddBuff(Field.FieldActor, monster, buffId, (short) level, startTick);
+            // The npc is the caster of its own effect: in every fight of the original server with such a row (51200002
+            // and 62000002 in 02020027, 49219001 in 02020019, 62100014 in 02020145, 52100001, 52100002, 52100031) the effect
+            // names its holder. So the skill an effect casts (the ring of Turka's tube) hits with the npc's own attack; from
+            // the field, which has none, every hit was 1.
+            foreach (IActor npc in NpcsOfSpawnPointsOrMonstersInBox(boxIds)) {
+                npc.Buffs.AddBuff(npc, npc, buffId, (short) level, startTick);
             }
         }
     }

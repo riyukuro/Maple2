@@ -348,13 +348,15 @@ public partial class TriggerContext {
         return Field.Mobs.Values.Where(mob => boxes.Any(box => box.Contains(mob.Position)));
     }
 
-    // The monsters that came from one of the npc spawn points, with those inside one of the boxes of the same ids.
-    private IEnumerable<FieldNpc> MonstersOfSpawnPointsOrInBox(params int[] ids) {
+    // The npcs that came from one of the npc spawn points, friendly ones too (the original server gave 70000055 of
+    // 52100001 to the six friendly npcs of the points 2094 to 2099, and the bonus trains are friendly), with the monsters
+    // inside one of the boxes of the same ids.
+    private IEnumerable<FieldNpc> NpcsOfSpawnPointsOrMonstersInBox(params int[] ids) {
         if (ids.Length == 0 || ids[0] == 0) {
             return Field.Mobs.Values;
         }
 
-        return MonstersInBox(ids).Concat(Field.Mobs.Values.Where(mob => mob.SpawnPointId != 0 && ids.Contains(mob.SpawnPointId))).Distinct();
+        return MonstersInBox(ids).Concat(Field.EnumerateNpcs().Where(npc => npc.SpawnPointId != 0 && ids.Contains(npc.SpawnPointId))).Distinct();
     }
 
     private IEnumerable<FieldNpc> NpcsInBox(params int[] boxIds) {

@@ -1476,8 +1476,8 @@ public class TriggerFieldStateTests : TriggerTestBase {
         Assert.That(test.Session.Player.Buffs.HasBuff(62100021), Is.False);
     }
 
-    // add_buff: ignore_player gives the effect to the monsters in the boxes, not the players; the skill-set flag
-    // gives nothing.
+    // add_buff: ignore_player gives the effect to the monsters in the boxes, not the players; the skill-set flag gives
+    // the players nothing.
     [Test]
     public void AddBuff_IgnorePlayerOrSkillSet() {
         StartWithBoxes();
@@ -1492,6 +1492,45 @@ public class TriggerFieldStateTests : TriggerTestBase {
         Assert.That((inBox.Buffs.HasBuff(70000107), outOfBox.Buffs.HasBuff(70000107)), Is.EqualTo((true, false)));
         Action("""<action name="add_buff" box_ids="1" skill_id="70000107" level="1" is_skill_set="1" />""");
         Assert.That(test.Session.Player.Buffs.HasBuff(70000107), Is.False);
+    }
+
+    // add_buff with the skill-set flag gives players an effect that has a skill set of its own (the wedding hall's 99940042
+    // to 99940046) and no other (70000040 of the arenas).
+    [Test]
+    public void AddBuff_SkillSetFlagGivesPlayersTheEffectsWithASkillSet() {
+        StartWithBoxes();
+        WithEffect(99940042, 70000040);
+        Assert.That(Field.SkillMetadata.TryGetEffect(99940042, 1, out AdditionalEffectMetadata? effect), Is.True);
+        object cache = typeof(SkillMetadataStorage).GetField("EffectCache", Any)!.GetValue(Field.SkillMetadata)!;
+        cache.GetType().GetMethod("AddReplace")!.Invoke(cache, [(99940042, (short) 1), effect! with { Property = effect.Property with { SkillSetId = 99930042 } }]);
+
+        Action("""<action name="add_buff" box_ids="1" skill_id="99940042" level="1" is_skill_set="1" />""");
+        Action("""<action name="add_buff" box_ids="1" skill_id="70000040" level="1" is_skill_set="1" />""");
+        Assert.That((test.Session.Player.Buffs.HasBuff(99940042), test.Session.Player.Buffs.HasBuff(70000040)), Is.EqualTo((true, false)));
+    }
+
+    // add_buff with both flags is a row for npcs (14 KR rows: Turka's tube, the bonus trains, 02200002): the npcs of the
+    // spawn point take the effect, friendly ones too, each as its own caster; the players take nothing.
+    [Test]
+    public void AddBuff_IgnorePlayerWithTheSkillSetFlagGoesToTheNpcs() {
+        StartWithBoxes();
+        WithEffect(60170051);
+        typeof(FieldManager).GetField("<Mobs>k__BackingField", Any)!.SetValue(Field, new ConcurrentDictionary<int, FieldNpc>());
+        typeof(FieldManager).GetField("<Npcs>k__BackingField", Any)!.SetValue(Field, new ConcurrentDictionary<int, FieldNpc>());
+        FieldNpc monster = BuffableMob(9001, new Vector3(5000, 0, 0));
+        monster.SpawnPointId = 102;
+        FieldNpc train = BuffableMob(9002, new Vector3(5000, 0, 0));
+        train.SpawnPointId = 1200;
+        Field.Mobs.Remove(train.ObjectId, out _);
+        Field.Npcs[train.ObjectId] = train;
+        FieldNpc other = BuffableMob(9003, new Vector3(5000, 0, 0));
+        other.SpawnPointId = 103;
+
+        Action("""<action name="add_buff" box_ids="102,1200" skill_id="60170051" level="1" ignore_player="1" is_skill_set="1" />""");
+        Assert.That((monster.Buffs.HasBuff(60170051), train.Buffs.HasBuff(60170051), other.Buffs.HasBuff(60170051)), Is.EqualTo((true, true, false)));
+        Assert.That(test.Session.Player.Buffs.HasBuff(60170051), Is.False);
+        Assert.That(monster.Buffs.EnumerateBuffs(60170051).Single().Caster, Is.SameAs(monster));
+        Assert.That(train.Buffs.EnumerateBuffs(60170051).Single().Caster, Is.SameAs(train));
     }
 
     // add_buff with ignore_player names npc spawn points, not trigger boxes: every one of the 235 KR (226 NA) rows does
