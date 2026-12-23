@@ -129,7 +129,27 @@ public class NpcTalkHandler : FieldPacketHandler {
             return;
         }
 
+        var place = new NpcPlace(session.Player, npc, Constants.TalkableDistance);
         BeginTalk(session, npc);
+        if (session.NpcScript?.Npc == npc) {
+            session.NpcScript.Place = place;
+        }
+        // The bank npc's window is held to the same reach (StorageInventoryHandler).
+        if (npc.Value.Metadata.Basic.Kind == 2) {
+            session.BankPlace = place;
+        }
+    }
+
+    // The next page of a talk whose player walked away from its npc: the talk ends (Close) as the client ends its own.
+    private static bool WalkedAway(GameSession session) {
+        if (session.NpcScript is not { Place: { } place } script || !place.Left(session.Player)
+            || !session.Progress.Refuses(session, ProgressCheck.TalkReach, $"talk from out of reach, {place.Describe(session.Player)}")) {
+            return false;
+        }
+        session.Send(NpcTalkPacket.Close());
+        script.Npc?.StopTalk();
+        session.NpcScript = null;
+        return true;
     }
 
     // The npc's mask in the log: enableInMask, then each range as start quest (the player's state of it) mode, end quest
@@ -279,7 +299,7 @@ public class NpcTalkHandler : FieldPacketHandler {
     private void HandleContinue(GameSession session, IByteReader packet) {
         // Not talking to an Npc.
         NpcScriptManager? script = session.NpcScript;
-        if (script == null) {
+        if (script == null || WalkedAway(session)) {
             return;
         }
         int pick = packet.ReadInt();
@@ -331,7 +351,7 @@ public class NpcTalkHandler : FieldPacketHandler {
                         return;
                     }
                     ScriptState? state = NpcTalkUtil.GetQuestScriptState(session, metadata, npc.Value.Id);
-                    var questScript = new NpcScriptManager(session, npc, metadata, state, NpcTalkType.Quest);
+                    var questScript = new NpcScriptManager(session, npc, metadata, state, NpcTalkType.Quest) { Place = script.Place };
                     session.NpcScript = questScript;
                     if (!questScript.BeginQuest()) {
                         session.NpcScript = null;
@@ -420,7 +440,7 @@ public class NpcTalkHandler : FieldPacketHandler {
     }
 
     private void HandleQuest(GameSession session, IByteReader packet) {
-        if (session.NpcScript == null) {
+        if (session.NpcScript == null || WalkedAway(session)) {
             return;
         }
 
@@ -449,7 +469,8 @@ public class NpcTalkHandler : FieldPacketHandler {
         }
 
         ScriptState? state = NpcTalkUtil.GetQuestScriptState(session, metadata, npc.Value.Id);
-        session.NpcScript = new NpcScriptManager(session, npc, metadata, state, NpcTalkType.Quest);
+        NpcPlace? place = session.NpcScript.Place;
+        session.NpcScript = new NpcScriptManager(session, npc, metadata, state, NpcTalkType.Quest) { Place = place };
 
         if (!session.NpcScript.BeginQuest()) {
             session.NpcScript = null;
@@ -482,7 +503,7 @@ public class NpcTalkHandler : FieldPacketHandler {
     }
 
     private void HandleAcceptAllianceQuest(GameSession session, IByteReader packet) {
-        if (session.NpcScript == null) {
+        if (session.NpcScript == null || WalkedAway(session)) {
             return;
         }
 
@@ -512,7 +533,7 @@ public class NpcTalkHandler : FieldPacketHandler {
                 // start script is started at once.
                 if (session.NpcScript?.Npc is { } npc && session.ScriptMetadata.TryGet(questId, out ScriptMetadata? script)) {
                     NpcScriptManager? previous = session.NpcScript;
-                    var talk = new NpcScriptManager(session, npc, script, null, NpcTalkType.Quest);
+                    var talk = new NpcScriptManager(session, npc, script, null, NpcTalkType.Quest) { Place = previous.Place };
                     session.NpcScript = talk;
                     if (talk.BeginAllianceQuest()) {
                         return;
@@ -558,7 +579,7 @@ public class NpcTalkHandler : FieldPacketHandler {
 
     private void HandleTalkAlliance(GameSession session) {
         NpcScriptManager? script = session.NpcScript;
-        if (script == null) {
+        if (script == null || WalkedAway(session)) {
             return;
         }
         bool entered = script.EnterTalk();

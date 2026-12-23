@@ -1119,8 +1119,12 @@ public class FieldPlayer : Actor<Player> {
 
     public override void KeyframeEvent(string keyName) { }
 
+    // How often the server moved the player itself on this field (NpcPlace).
+    public int ServerMoves { get; private set; }
+
     // The server moves the player itself (PortalPacket.MoveByPortal): the moves it checks start again.
     public void ServerMoved(long now) {
+        ServerMoves++;
         Moves.ServerMoved(now);
         RideMoves.ServerMoved(now);
         TrophyMoves.ServerMoved(now);
