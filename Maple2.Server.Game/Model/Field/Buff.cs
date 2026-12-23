@@ -251,7 +251,11 @@ public class Buff : IUpdatable, IByteSerializable {
 
         // A disabled buff has no proc due, so its timer ends it as well.
         if (canExpire && (!canProc || !Enabled) && tickCount > EndTick) {
-            Owner.Buffs.Remove(Id, Caster.ObjectId);
+            if (Metadata.Shield != null) {
+                Owner.Buffs.EndShield(this, broken: false);
+            } else {
+                Owner.Buffs.Remove(Id, Caster.ObjectId);
+            }
             return;
         }
 

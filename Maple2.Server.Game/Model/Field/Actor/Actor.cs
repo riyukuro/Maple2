@@ -121,6 +121,10 @@ public abstract class Actor<T> : IActor<T>, IDisposable {
         long damageAmount = 0;
         // An attackPossible limit of a buff held refuses the hit: sent as an invincible hit (AttackPossibleRules).
         bool refused = Buffs.AttackRefused(caster, damage.SkillId);
+        // With a shield held, the refused hit is a normal hit of 0 that takes 1 off the shield: in retail play of Ishura
+        // each of the 132 skill hits on two of its shields was sent so (no crit, no miss), and the lapenshard procs that
+        // break the shield came from them. As an invincible hit it fired no hit event, so the shield never got a tick.
+        bool chipsShield = refused && !Buffs.Invincible && Buffs.HoldsShield;
         // GM toggle (DeathPower): the hit takes all the health that is left. Monsters only: friendly NPCs and pets take
         // normal damage. Such a hit is not reflected.
         bool deathPower = caster is FieldPlayer { DeathPower: true } && this is FieldNpc { Value.Metadata.Basic.Friendly: 0 } and not FieldPet;
@@ -130,6 +134,11 @@ public abstract class Actor<T> : IActor<T>, IDisposable {
                 long health = Math.Max(1, Stats.Values[BasicAttribute.Health].Current);
                 targetRecord.AddDamage(DamageType.Normal, health);
                 damageAmount -= health;
+            } else if (chipsShield) {
+                targetRecord.AddDamage(DamageType.Normal, 0);
+                if (DamageCalculator.HasDamage(attack.Damage)) {
+                    DamageCalculator.ThroughShields(this, 1);
+                }
             } else if (Buffs.Invincible || refused) {
                 // KMS2 sends each hit on a holder of an invincible buff as type 4 or 8 (by the buff) with amount 0.
                 targetRecord.AddDamage(Buffs.Invincible ? Buffs.InvincibleHitType : DamageType.Invincible, 0);

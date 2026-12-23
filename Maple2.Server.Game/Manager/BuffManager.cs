@@ -424,6 +424,38 @@ public class BuffManager : IUpdatable {
         return held.Where(buff => buff.Enabled && buff.Metadata.Shield != null);
     }
 
+    public bool HoldsShield => Shields(EnumerateBuffs()).Any();
+
+    // The values an npc's AI and the trigger scripts read about its shields (the KR boss AI files explain the first
+    // three in their comments): the health of the shields held, whether the last one was broken or ran out, and the ms
+    // it had left when it broke (the scripts of 02020101, 02020111, 02020120 and 02020130 want 8000 or 6000 of 15000).
+    // The result stays until the next shield: Ishura reads it after the cast it is in (0.3 and 1 s after the break in
+    // retail play), and the scripts read the time together with an effect put on later. A shield taken off in another
+    // way (a cancel, death) has neither result, and with two shields held only the end of the last one has one. Chosen here.
+    public const string RemainShieldHp = "remainShieldHP";
+    public const string BrokenShieldSuccess = "brokenShieldSuccess";
+    public const string BrokenShieldFail = "brokenShieldFail";
+    public const string BrokenShieldRemainTick = "brokenShieldRemainTick";
+
+    // A shield held lost health, was put on or was taken off: the npc's AI reads what is left.
+    internal void ShieldHit() {
+        if (Actor is FieldNpc npc) {
+            npc.AiExtraData[RemainShieldHp] = (int) Math.Min(int.MaxValue, Shields(EnumerateBuffs()).Sum(buff => buff.ShieldHealth));
+        }
+    }
+
+    // A shield is broken by damage, or its time is over. The result is set before the shield goes, so an AI that reads
+    // between the two finds one or the other.
+    internal void EndShield(Buff shield, bool broken) {
+        if (Actor is FieldNpc npc && shield.Enabled && !Shields(EnumerateBuffs()).Any(buff => buff != shield)) {
+            if (broken) {
+                npc.AiExtraData[BrokenShieldRemainTick] = (int) Math.Clamp(shield.EndTick - Actor.Field.FieldTick, 0, int.MaxValue);
+            }
+            npc.AiExtraData[broken ? BrokenShieldSuccess : BrokenShieldFail] = 1;
+        }
+        Remove(shield.Id, shield.Caster.ObjectId);
+    }
+
     // The sums are taken from the buffs held on the first read after a change (BuffSums). The version keeps a sum
     // taken while a buff changed from being stored.
     private BuffSums? sums;
@@ -677,6 +709,13 @@ public class BuffManager : IUpdatable {
             buff.ShieldHealth = buff.Metadata.Shield.HpValue;
         } else if (buff.Metadata.Shield.HpByTargetMaxHp > 0f) {
             buff.ShieldHealth = (long) (Actor.Stats.Values[BasicAttribute.Health].Total * buff.Metadata.Shield.HpByTargetMaxHp);
+        }
+
+        if (Actor is FieldNpc npc) {
+            npc.AiExtraData[BrokenShieldSuccess] = 0;
+            npc.AiExtraData[BrokenShieldFail] = 0;
+            npc.AiExtraData[BrokenShieldRemainTick] = 0;
+            ShieldHit();
         }
     }
 
@@ -1025,6 +1064,9 @@ public class BuffManager : IUpdatable {
         }
         if (refreshStats) {
             Actor.Stats.Refresh();
+        }
+        if (buffsToRemove.Any(buff => buff.Metadata.Shield != null)) {
+            ShieldHit();
         }
         if (Actor is FieldPlayer fishing && buffsToRemove.Any(buff => buff.Metadata.Property.EventType == BuffEventType.AutoFish)) {
             fishing.Session.Fishing.AutoFishRemoved(HasBuff(BuffEventType.AutoFish));

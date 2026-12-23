@@ -32,16 +32,35 @@ public static class DamageCalculator {
     internal static double NpcAttackRoll(double roll) => 1 - Constant.NpcAttackDamageSpread * roll;
 
     // A shield takes a hit up to its value: what is left of the shield, what is left of the hit, and whether the
-    // shield broke (the hit was larger than the shield).
+    // shield broke (nothing of it is left: the comments of the boss AI files say the effect goes when its health is 0).
     // A hit of no damage (none, negative or not a number) leaves the shield as it is.
     public static (long ShieldLeft, double DamageLeft, bool Broken) AbsorbShield(long shield, double damage) {
         if (!(damage > 0)) {
             return (shield, 0, false);
         }
-        if (shield >= damage) {
+        if (shield - (long) damage > 0) {
             return (shield - (long) damage, 0, false);
         }
-        return (0, damage - shield, true);
+        return (0, Math.Max(0, damage - shield), true);
+    }
+
+    // The shields a target holds take the damage, in the order held: what is left of it goes on to the health (0 when
+    // the shields took it all). Each one that takes a part shows its new value, a broken one 0 before it goes.
+    public static double ThroughShields(IActor target, double damage) {
+        foreach (Buff buff in BuffManager.Shields(target.Buffs.EnumerateBuffs())) {
+            if (!(damage > 0)) {
+                return 0;
+            }
+            (buff.ShieldHealth, damage, bool broken) = AbsorbShield(buff.ShieldHealth, damage);
+            // The client reads the shield value only with the shield flag set.
+            target.Field.Broadcast(BuffPacket.Update(buff, BuffFlag.UpdateBuff | BuffFlag.UpdateShield));
+            if (broken) {
+                target.Buffs.EndShield(buff, broken: true);
+            } else {
+                target.Buffs.ShieldHit();
+            }
+        }
+        return damage;
     }
 
     // The target's reduction of a hit's range type (item option and buff lines "Melee Reduction" 37 and "Ranged
@@ -393,18 +412,9 @@ public static class DamageCalculator {
         // broke every shield and came out as long.MinValue. The top bound keeps the cast to long in range.
         attackDamage = double.IsNaN(attackDamage) ? 1 : Math.Clamp(attackDamage, 1, MaxHit);
 
-        // Apply any shields
-        foreach (Buff buff in BuffManager.Shields(target.Buffs.EnumerateBuffs())) {
-            (long shieldLeft, double damageLeft, bool broken) = AbsorbShield(buff.ShieldHealth, attackDamage);
-            if (!broken) {
-                buff.ShieldHealth = shieldLeft;
-                // The client reads the shield value only with the shield flag set.
-                target.Field.Broadcast(BuffPacket.Update(buff, BuffFlag.UpdateBuff | BuffFlag.UpdateShield));
-                return (DamageType.Block, 0);
-            }
-
-            attackDamage = damageLeft;
-            target.Buffs.Remove(buff.Id, buff.Caster.ObjectId);
+        attackDamage = ThroughShields(target, attackDamage);
+        if (attackDamage <= 0) {
+            return (DamageType.Block, 0);
         }
 
         return (damageType, (long) Math.Max(1, attackDamage));
