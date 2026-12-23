@@ -20,6 +20,9 @@ public static class LookRules {
 
     // The client computes its values in floats from the same ends; a slider's end may come back this far off.
     private const float Tolerance = 0.001f;
+    // Two turns this close in every value of their matrices are the same to the eye (about a tenth of a degree). The client
+    // takes the angles of a hair part from its matrix with a fast arctangent and an arcsine in floats.
+    private const float TurnTolerance = 0.002f;
     // A place on the face's texture, from its middle (CMakeupController, u - 0.5 and v - 0.5).
     public const float FaceReach = 0.5f;
     // A dragged hair part or hat is put on the hair of the wearer. Chosen here: one block (150) each way from the node it
@@ -94,7 +97,8 @@ public static class LookRules {
             && IsPart(hair.FrontPosition1, hair.FrontPosition2, worn?.FrontPosition1, worn?.FrontPosition2);
 
         bool IsPart(Vector3 position, Vector3 rotation, Vector3? wornPosition, Vector3? wornRotation) =>
-            position == wornPosition && rotation == wornRotation || IsPreset(position, rotation, model.Places)
+            wornPosition is { } at && wornRotation is { } turned && Within(position - at, 0f) && IsSameTurn(rotation, turned)
+            || IsPreset(position, rotation, model.Places)
             || model.Movable && Within(position, HairReach) && Within(rotation, FullTurn);
     }
 
@@ -143,7 +147,28 @@ public static class LookRules {
 
     private static bool IsPreset(Vector3 position, Vector3 rotation, LookPlace[] places) =>
         position == Vector3.Zero && rotation == Vector3.Zero
-        || places.Any(place => Within(position - place.Position, 0f) && Within(rotation - place.Rotation, 0f));
+        || places.Any(place => Within(position - place.Position, 0f) && IsSameTurn(rotation, place.Rotation));
+
+    // Whether two sets of angles are one turn. Opening the editor of a hair in parts sets each part through its matrix and reads
+    // the angles back from it (SetPartTransformFromMatrix, itemugcmesh.cpp:399): the same turn comes back as other numbers, at
+    // a preset of -90 degrees for one, whether or not the player touches the part.
+    private static bool IsSameTurn(Vector3 rotation, Vector3 other) {
+        if (Within(rotation - other, 0f)) {
+            return true;
+        }
+        if (!Within(rotation, FullTurn)) {
+            return false;
+        }
+        Matrix4x4 difference = Turn(rotation) - Turn(other);
+        return new[] { difference.M11, difference.M12, difference.M13, difference.M21, difference.M22, difference.M23, difference.M31, difference.M32, difference.M33 }
+            .All(value => MathF.Abs(value) <= TurnTolerance);
+    }
+
+    // The matrix the client makes of the angles (Matrix3::FromEulerAnglesXYZ).
+    private static Matrix4x4 Turn(Vector3 degrees) {
+        Vector3 angles = degrees * (MathF.PI / 180f);
+        return Matrix4x4.CreateRotationX(angles.X) * Matrix4x4.CreateRotationY(angles.Y) * Matrix4x4.CreateRotationZ(angles.Z);
+    }
 
     private static bool InEnds(Vector3 value, Vector3 min, Vector3 max) =>
         value.X >= min.X - Tolerance && value.X <= max.X + Tolerance && value.Y >= min.Y - Tolerance && value.Y <= max.Y + Tolerance

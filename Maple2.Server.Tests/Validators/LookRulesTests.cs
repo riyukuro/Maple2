@@ -1,4 +1,6 @@
+using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Numerics;
 using Maple2.Model.Common;
 using Maple2.Model.Enum;
@@ -12,6 +14,7 @@ namespace Maple2.Server.Tests.Validators;
 // What a client may send for a look (LookRules), against made up items and palettes.
 public class LookRulesTests {
     private const int Own = 2, Other = 5;
+    private const float RightAngle = 0.001f; // EE_RIGHT_ANGLE_EPSILON: this close to a right angle the third angle is taken as 0
     private static readonly Color A = new(1, 2, 3, 255), B = new(4, 5, 6, 255), C = new(7, 8, 9, 255), Eye = new(10, 11, 12, 255), Mixed = new(99, 98, 97, 255);
 
     private static readonly ColorPaletteTable Palettes = new(new Dictionary<int, IReadOnlyDictionary<int, ColorPaletteTable.Entry>> {
@@ -172,6 +175,60 @@ public class LookRulesTests {
         ItemMetadata makeup = Item(EquipSlot.FD, new ItemMetadataLook(Own, true) { Decal = new DecalLook(new LookSize(0.18f, 0.45f, [0.2f]), [], movable, false) });
 
         Assert.That(LookRules.IsPlaceOffered(new DecalAppearance(default, 0.1f, 0.1f, size, 0f), new DecalAppearance(default, 0.1f, 0.1f, worn, 0f), makeup), Is.EqualTo(offered));
+    }
+
+    // The angles the client reads back from the matrix of a set of angles (Matrix3::ToEulerAnglesXYZ), with its own arctangent.
+    private static Vector3 ThroughTheMatrix(Vector3 degrees) {
+        Vector3 angles = degrees * (MathF.PI / 180f);
+        Matrix4x4 turn = Matrix4x4.CreateRotationX(angles.X) * Matrix4x4.CreateRotationY(angles.Y) * Matrix4x4.CreateRotationZ(angles.Z);
+        float y = -MathF.Asin(Math.Clamp(turn.M13, -1f, 1f));
+        const float right = MathF.PI / 2f - RightAngle;
+        Vector3 back = y >= right ? new Vector3(FastAtan2(turn.M21, turn.M22), y, 0f)
+            : y <= -right ? new Vector3(-FastAtan2(turn.M21, turn.M22), y, 0f)
+            : new Vector3(FastAtan2(turn.M23, turn.M33), y, FastAtan2(turn.M12, turn.M11));
+        return back * (180f / MathF.PI);
+
+        static float FastAtan2(float y, float x) {
+            if (y == 0f) {
+                return x >= 0f ? 0f : MathF.PI;
+            }
+            bool steep = MathF.Abs(y) > MathF.Abs(x);
+            float z = steep ? x / y : y / x, z2 = z * z;
+            float result = ((((0.0208351f * z2 - 0.0851330f) * z2 + 0.1801410f) * z2 - 0.3302995f) * z2 + 0.9998660f) * z;
+            if (steep) {
+                return MathF.CopySign(MathF.PI / 2f, y) - result;
+            }
+            return x < 0f ? result + MathF.CopySign(MathF.PI, y) : result;
+        }
+    }
+
+    // The editor of a hair in parts writes the angles of a part back from its matrix: another set of angles of the same turn.
+    // It is the worn or the preset place still, for a hair whose parts cannot be moved too.
+    [Test]
+    public void AHairPart_ReadBackFromItsMatrix_IsWhereItWas([Values] bool preset) {
+        var wrong = new List<string>();
+        int other = 0;
+        for (int x = -180; x <= 180; x += 30) {
+            for (int y = -180; y <= 180; y += 30) {
+                for (int z = -180; z <= 180; z += 30) {
+                    var position = new Vector3(10, 20, 30);
+                    var turn = new Vector3(x, y, z);
+                    ItemMetadata hair = Item(EquipSlot.HR, new ItemMetadataLook(Own, true) { Hair = new HairLook([], preset ? [new LookPlace(position, turn)] : [], false) });
+                    HairAppearance? worn = preset ? null : new HairAppearance(default, 1f, position, turn, 1f);
+                    Vector3 back = ThroughTheMatrix(turn);
+                    other += Vector3.Distance(back, turn) > 1f ? 1 : 0;
+                    bool Offered(Vector3 rotation) => LookRules.IsPlaceOffered(new HairAppearance(default, 1f, position, rotation, 1f), worn, hair);
+                    if (!Offered(back)) {
+                        wrong.Add($"{turn} came back as {back}");
+                    }
+                    if (Offered(back + new Vector3(0, 1, 0))) {
+                        wrong.Add($"{turn} turned on by a degree");
+                    }
+                }
+            }
+        }
+        Assert.That(wrong, Is.Empty, string.Join("\n", wrong.Take(20)));
+        Assert.That(other, Is.GreaterThan(500), "turns that came back with other numbers");
     }
 
     private static bool Cap(CapLook look, CapAppearance cap, CapAppearance? worn = null) =>
