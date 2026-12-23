@@ -70,6 +70,7 @@ public class TableMetadataStorage {
     private readonly Lazy<WeaponActionTable> weaponActionTable;
     private readonly Lazy<QuestMaskNpcTable> questMaskNpcTable;
     private readonly Lazy<QuestMaskPortalTable> questMaskPortalTable;
+    private readonly Lazy<CubeTrapTable> cubeTrapTable;
     private readonly Lazy<InventoryTabNameTable> inventoryTabNameTable;
     private readonly Lazy<GuildRankNameTable> guildRankNameTable;
     private readonly Lazy<UserConditionEventTable> userConditionEventTable;
@@ -165,6 +166,7 @@ public class TableMetadataStorage {
     public WeaponActionTable WeaponActionTable => weaponActionTable.Value;
     public QuestMaskNpcTable QuestMaskNpcTable => questMaskNpcTable.Value;
     public QuestMaskPortalTable QuestMaskPortalTable => questMaskPortalTable.Value;
+    public CubeTrapTable CubeTrapTable => cubeTrapTable.Value;
     public InventoryTabNameTable InventoryTabNameTable => inventoryTabNameTable.Value;
     public GuildRankNameTable GuildRankNameTable => guildRankNameTable.Value;
     public UserConditionEventTable UserConditionEventTable => userConditionEventTable.Value;
@@ -294,6 +296,8 @@ public class TableMetadataStorage {
         mentoringConfigTable = Retrieve(context, TableNames.MENTORING_CONFIG, MentoringConfigTable.Kms2);
         // A metadata db ingested before this table has no row: no skill set gives a skill.
         skillSetTable = Retrieve(context, TableNames.SKILL_SET, SkillSetTable.Empty);
+        // A metadata db ingested before this table has no row: no home cube has a trap skill or an npc.
+        cubeTrapTable = Retrieve(context, TableNames.CUBE_TRAP, CubeTrapTable.Empty);
 
     }
 

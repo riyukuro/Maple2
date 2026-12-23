@@ -30,7 +30,10 @@ using GuildNpc = Maple2.File.Parser.Xml.Table.GuildNpc;
 using GuildNpcType = Maple2.Model.Enum.GuildNpcType;
 using InteractObject = Maple2.File.Parser.Xml.Table.InteractObject;
 using ItemOptionConstant = Maple2.Model.Metadata.ItemOptionConstant;
+using FunctionCubeRoot = Maple2.File.Parser.Xml.Object.FunctionCubeRoot;
 using ItemSocket = Maple2.File.Parser.Xml.Table.ItemSocket;
+using SkillObject = Maple2.File.Parser.Xml.Object.SkillObject;
+using Spawner = Maple2.File.Parser.Xml.Object.Spawner;
 using JobTable = Maple2.Model.Metadata.JobTable;
 using MagicPath = Maple2.Model.Metadata.MagicPath;
 using MasteryType = Maple2.Model.Enum.MasteryType;
@@ -128,6 +131,7 @@ public class TableMapper : TypeMapper<TableMetadata> {
         yield return new TableMetadata { Name = TableNames.WEAPON_ACTION, Table = ParseWeaponAction() };
         yield return new TableMetadata { Name = TableNames.QUEST_MASK_NPC, Table = ParseQuestMaskNpcTable() };
         yield return new TableMetadata { Name = TableNames.QUEST_MASK_PORTAL, Table = ParseQuestMaskPortalTable() };
+        yield return new TableMetadata { Name = TableNames.CUBE_TRAP, Table = ParseCubeTrapTable() };
         yield return new TableMetadata { Name = TableNames.STRING_COMMON, Table = ParseInventoryTabNames() };
         yield return new TableMetadata { Name = TableNames.GUILD_RANK_NAMES, Table = ParseGuildRankNames() };
         yield return new TableMetadata { Name = TableNames.USER_CONDITION_EVENT, Table = ParseUserConditionEventTable() };
@@ -3540,6 +3544,37 @@ public class TableMapper : TypeMapper<TableMetadata> {
 
     // The played client's table/questmaskportal.xml (else the data pack's): the table masks CheckPortal tries after a
     // portal's own mask. A data set without the file (the GMS2 and NA packs) gets no rows.
+    // The trap and npc cubes of the object data. With a played client its row of a cube wins, as for the function cubes
+    // (FunctionCubeMapper.PlayedCubesWin).
+    private CubeTrapTable ParseCubeTrapTable() {
+        var entries = new SortedDictionary<int, CubeTrapTable.Entry>();
+        foreach (M2dReader? reader in new[] { xmlReader, playedReader }) {
+            if (reader == null) {
+                continue;
+            }
+            foreach ((int id, FunctionCubeRoot root) in new FunctionCubeParser(reader).Parse()) {
+                if (CubeTrap(root.FunctionCube.ControlType, root.FunctionCube.skillobject, root.FunctionCube.spawner) is { } entry) {
+                    entries[id] = entry;
+                } else {
+                    entries.Remove(id);
+                }
+            }
+        }
+        Console.WriteLine($"{TableNames.CUBE_TRAP}: {entries.Values.Count(entry => entry.SkillId != 0)} trap cubes, {entries.Values.Count(entry => entry.NpcId != 0)} npc cubes");
+        return new CubeTrapTable(entries);
+    }
+
+    // Every object parses with both nodes; they count only for the cube's own control type. A SpawnNPC cube has a
+    // spawner too (the maids, whose npc comes from the maid table, and the monster boxes, whose npcs no data pack has)
+    // and gets none here.
+    public static CubeTrapTable.Entry? CubeTrap(string controlType, SkillObject? skill, Spawner? spawner) {
+        return controlType switch {
+            "Skill" when skill is { skillID: > 0 } => new CubeTrapTable.Entry(skill.skillID, (short) Math.Max(1, (int) skill.skillLevel), 0),
+            "InstallNPC" when spawner is { npcCount: > 0, npcID: > 0 } => new CubeTrapTable.Entry(0, 0, spawner.npcID),
+            _ => null,
+        };
+    }
+
     private QuestMaskPortalTable ParseQuestMaskPortalTable() {
         XmlDocument? document = QuestMaskDocument(TableNames.QUEST_MASK_PORTAL);
         QuestMaskPortalTable table = document == null ? QuestMaskPortalTable.Empty : QuestMaskPortals(document);

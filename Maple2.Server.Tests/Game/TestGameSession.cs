@@ -171,6 +171,7 @@ public sealed class TestGameSession {
         SetTable(ClientItemOptionTable.Empty);
         // No portal has a table quest mask until a test sets one.
         SetTable(QuestMaskPortalTable.Empty);
+        SetTable(CubeTrapTable.Empty);
         SetTable(new UgcCubeCategoryTable(new Dictionary<int, int>()));
         // Beauty saves look up the palette row of every picked color (BeautyHandler.PaletteLocked).
         SetTable(new ColorPaletteTable(new Dictionary<int, IReadOnlyDictionary<int, ColorPaletteTable.Entry>>()));
