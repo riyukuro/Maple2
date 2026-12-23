@@ -26,6 +26,7 @@ using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Manager.Items;
 using Maple2.Server.Game.Model;
+using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Util;
@@ -40,8 +41,11 @@ namespace Maple2.Server.Game.Session;
 
 public sealed partial class GameSession : Core.Network.Session {
     protected override PatchType Type => PatchType.Ignore;
-    protected override ExtensionSet Offer => Target.SessionHold > TimeSpan.Zero ? GameOffer.Union(ExtensionSet.Of(ServerExtension.SessionResume)) : GameOffer;
-    private static readonly ExtensionSet GameOffer = ExtensionSet.Implemented.Union(ExtensionSet.Of(ServerExtension.RemoteMotion, ServerExtension.DesignLabScript));
+    protected override ExtensionSet Offer => GameOffer
+        .Union(Target.SessionHold > TimeSpan.Zero ? ExtensionSet.Of(ServerExtension.SessionResume) : ExtensionSet.Empty)
+        .Union(Target.PacketCompression ? ExtensionSet.Of(ServerExtension.PacketCompression) : ExtensionSet.Empty);
+    private static readonly ExtensionSet GameOffer = ExtensionSet.Implemented.Union(ExtensionSet.Of(ServerExtension.RemoteMotion, ServerExtension.DesignLabScript,
+        ServerExtension.BalanceTables));
     // The design lab project version whose script this connection's client has: it sent it, or got it
     // (UgdHandler.SendScript). (0, 0): none.
     internal (long Id, int Version) DesignLabScriptKnown;
@@ -72,8 +76,9 @@ public sealed partial class GameSession : Core.Network.Session {
     // a packet handled after it would change state no save stores (FieldManager.ProcessPackets drops it).
     internal bool MigrationSaved => preMigrationSaved;
     // Every packet after that save is dropped, also those of handlers that run on the receive thread; and every
-    // packet once the session closes (ClosePackets) or a store of it ended unknown, which ends it (EndAfterHandler).
-    public override bool DropsPackets => preMigrationSaved || packetsClosed || storeUnknown;
+    // packet once the session closes (ClosePackets), a store of it ended unknown, which ends it (EndAfterHandler), or a
+    // handler ended it (CutAfterHandler).
+    public override bool DropsPackets => preMigrationSaved || packetsClosed || storeUnknown || ending;
     // The ops only the login server's handlers take (Maple2.Server.Login/PacketHandlers). The client sends ServerEnter on
     // each game server enter too (b0 00, language 0).
     public static readonly IReadOnlySet<RecvOp> LoginServerOps = new HashSet<RecvOp> {
@@ -102,6 +107,8 @@ public sealed partial class GameSession : Core.Network.Session {
     };
     public override bool AcceptsPacket(RecvOp op) => (AccountId != 0 && Player is not null) || PreLoginOps.Contains(op);
     private volatile bool packetsClosed;
+    // The session's packets that wait for the field's thread (FieldQueueLimit).
+    internal FieldQueueCount QueuedForField;
     // How long a closing session waits for its field's running packet batch to end (ClosePackets).
     internal static TimeSpan PacketBatchWait { get; set; } = TimeSpan.FromSeconds(10); // tests shorten it
     // How long the close waits in all for its LeaveField on the field's thread (CloseLeaveField) and for a
@@ -133,6 +140,8 @@ public sealed partial class GameSession : Core.Network.Session {
     // since their load are not written, see GameStorage.SaveItems).
     private bool firstSaveLogged;
     private bool adminLevelLogged;
+    // Set once the level trophies were compared with the levels reached (AchievementManager.CatchUpLevel).
+    private bool levelTrophiesCaughtUp;
     private int lastSaveItemRows;
 
     #region Autofac Autowired
@@ -768,6 +777,7 @@ public sealed partial class GameSession : Core.Network.Session {
         // Online Notifications
 
         SendResumeOptions();
+        SendBalanceHash();
         entered = true;
         return true;
     }
@@ -809,6 +819,7 @@ public sealed partial class GameSession : Core.Network.Session {
         Array.Clear(DismantleStaging);
         DismantleOpened = false;
         BankOpened = false;
+        BankPlace = null;
         DonationBoxUsed = false;
         Trade?.Dispose();
         Storage?.Dispose();
@@ -1266,6 +1277,17 @@ public sealed partial class GameSession : Core.Network.Session {
         }
     }
 
+    // Once per login, on its first field: a trophy's reward is given only in a field, and a room without rewards counts
+    // nothing (ConditionUpdate), so the next field does it then.
+    private void CatchUpLevelTrophies() {
+        if (levelTrophiesCaughtUp || Field == null || Field.NoRewards) {
+            return;
+        }
+        levelTrophiesCaughtUp = true;
+        StateChanged();
+        Achievement.CatchUpLevel();
+    }
+
     public bool EnterField() {
         if (Field == null) return false;
 
@@ -1355,6 +1377,7 @@ public sealed partial class GameSession : Core.Network.Session {
         // The quest "map" condition: one count per field entry, whatever the way in (a portal, a warp, a login). Chosen
         // here: the client does not show when the server counts it.
         EntryConditions();
+        CatchUpLevelTrophies();
 
         // A save that cannot be stored ends the session: nothing more is done on it.
         if (!SaveAtEntry()) {
@@ -2942,6 +2965,15 @@ public sealed partial class GameSession : Core.Network.Session {
         EndAfterHandler();
     }
 
+    private volatile bool ending;
+
+    // CutAfterSend for a handler: the session handles nothing more, and it is closed on another thread. The client is
+    // given half a second to read the last packet, and no field stands still for that.
+    internal void CutAfterHandler() {
+        ending = true;
+        EndAfterHandler();
+    }
+
     // Ends a session whose store ended unknown, once the handler that made the store is over: its error answer comes
     // after the store, and a closed session sends nothing. On another thread, since the caller may hold the plot's and
     // the item lock and runs inside the handler waited for (ClosePackets: the field's packet batch and the receive
@@ -3566,6 +3598,7 @@ public sealed partial class GameSession : Core.Network.Session {
     internal void SaveAlone(string what, Func<GameStorage.Request, bool> write) {
         try {
             using GameStorage.Request db = GameStorage.Context();
+            db.LeaveOutGoneRows = true;
             db.BeginTransaction();
             if (!HoldsSession(db)) {
                 return;
@@ -3588,6 +3621,7 @@ public sealed partial class GameSession : Core.Network.Session {
 
     private bool SaveRows(TimeSpan resetWait) {
         using GameStorage.Request db = gameStorage.Context();
+        db.LeaveOutGoneRows = true; // one item whose row is gone does not keep the rest from being stored
         using var tokens = new RowTokens(Player);
         // A reset stored since the session's state was read is taken first, so the rows written hold it.
         BeginWithResets(db, resetWait);
@@ -3629,7 +3663,28 @@ public sealed partial class GameSession : Core.Network.Session {
         if (guildJoin != null) {
             guildJoin.ToStore = false;
         }
+        TakeLeftOut(db);
         return true;
+    }
+
+    // The items a stored save left out (GameStorage's LeftOutItems: their rows are gone or another owner's) and the
+    // quests whose rows are gone leave the session's memory and the client, once the store is over. Kept until the
+    // logout they could still be used up, worked on or merged with other stacks: what was put into them was lost with
+    // them, and what they were put into kept an amount that was not theirs any more.
+    private void TakeLeftOut(GameStorage.Request db) {
+        if (db.LeftOutItems.Count == 0 && db.GoneQuests.Count == 0 || CloseBegun) {
+            return;
+        }
+        long[] items = db.LeftOutItems.ToArray();
+        (long, int)[] quests = db.GoneQuests.ToArray();
+        AfterStore(() => {
+            try {
+                Item?.TakeLeftOut(items);
+                Quest?.DropGone(quests);
+            } catch (Exception ex) {
+                Logger.Error(ex, "Rows left out of a save not taken out of the session AccountId={AccountId} CharacterId={CharacterId}", AccountId, CharacterId);
+            }
+        });
     }
 
     // Every component after the player's row; false when one threw or answered false (logged).

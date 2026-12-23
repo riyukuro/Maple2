@@ -139,6 +139,23 @@ public static partial class PlayedClientSkills {
             ForceInvokeByInterval: Number(sensor, "sensorForceInvokeByInterval") != 0);
     }
 
+    // A data pack level's sensor with what the client reads of its skill's basic/sensor (BuildSensor): the shape, the
+    // delays, sensorForceInvokeByInterval and the buff fields (10600292: range 300 and no start delay for the pack's 225
+    // and 2000 ms). includeCaster, applyTarget and castTarget stay the pack's, as an attack's range does (WithShape). The
+    // pack's sensor where the client's skill has none.
+    public static SkillMetadataSensor? WithSensor(SkillMetadataSensor? pack, XmlElement skill) {
+        if (BuildSensor(Child(Child(skill, "basic"), "sensor")) is not { } client) {
+            return pack;
+        }
+        return pack == null ? client : client with {
+            Range = client.Range with {
+                IncludeCaster = pack.Range.IncludeCaster,
+                ApplyTarget = pack.Range.ApplyTarget,
+                CastTarget = pack.Range.CastTarget,
+            },
+        };
+    }
+
     // Of a data pack skill's level values (in order), the one a level the pack lacks takes the rest from: the highest
     // below it, else the lowest above it; none when the pack has no level.
     public static short? NearestLevel(IReadOnlyList<short> packValues, short value) {
@@ -200,6 +217,8 @@ public static partial class PlayedClientSkills {
                 MoveDistance: Real(motion, "movedistance"),
                 MoveAngle: Real(motion, "moveangle"),
                 LoopCount: Number(motion, "loopCount"),
+                PushSpeed: Math.Abs(Real(motion, "pushCylinderVelH")),
+                PushReach: Real(motion, "pushCylinderOuter"),
                 FaceTarget: Number(motion, "faceTarget", 1) != 0,
                 MoveType: Number(motion, "movetype"),
                 SplashLifeTick: Number(motion, "splashLifeTick"),
@@ -277,12 +296,24 @@ public static partial class PlayedClientSkills {
         return kept.ToArray();
     }
 
-    // The client attack's <actionSkill> rows (BuildSplash) none of whose skills is fired by the data pack's rows of
-    // the attack: the splashes the client fires that the data pack's attack lacks.
+    // The client attack's <actionSkill> rows (BuildSplash) the data pack's splash rows of the attack lack: the ones none
+    // of whose skills they fire, and those of the same skills past as many as they have, in order, so after the ones
+    // WithClientSplashes paired (120010020 fires 120010021 at once and again after 100 ms; the pack's attack has one
+    // row of it).
     public static SkillEffectMetadata[] MissingSplashes(XmlElement attack, IEnumerable<SkillEffectMetadata> pack) {
-        var packSkills = pack.SelectMany(effect => effect.Skills).Select(skill => skill.Id).ToHashSet();
-        return Children(attack, "actionSkill").Select(BuildSplash)
-            .Where(splash => splash.Skills.Length > 0 && splash.Skills.All(skill => !packSkills.Contains(skill.Id))).ToArray();
+        List<int[]> packRows = pack.Where(row => row.Splash != null).Select(row => row.Skills.Select(skill => skill.Id).ToArray()).ToList();
+        var left = new List<int[]>(packRows);
+        var missing = new List<SkillEffectMetadata>();
+        foreach (SkillEffectMetadata splash in Children(attack, "actionSkill").Select(BuildSplash)) {
+            int[] ids = splash.Skills.Select(skill => skill.Id).ToArray();
+            int match = left.FindIndex(row => row.SequenceEqual(ids));
+            if (match >= 0) {
+                left.RemoveAt(match);
+            } else if (ids.Length > 0 && (packRows.Any(row => row.SequenceEqual(ids)) || !packRows.Any(row => row.Intersect(ids).Any()))) {
+                missing.Add(splash);
+            }
+        }
+        return missing.ToArray();
     }
 
     // The data pack's splash rows of an attack, each with the values of the client attack's <actionSkill> row of the

@@ -24,6 +24,13 @@ public enum ExtensionCommand : byte {
     // its own in answer (Network/ResumeProof.cs). Client, no body: it is about to close the connection on purpose, so
     // the session is not held.
     SessionResume = 5,
+    // On a game connection with BalanceTables. Server, once at the entry: byte 0, 32 bytes, the SHA-256 of its set.
+    // Client: no body, it has no copy of that set. Server, once per connection: byte 1, i32 size of the set, i32 size
+    // deflated, the deflated bytes.
+    BalanceTables = 6,
+    // Server only, on a game connection with PacketCompression: one or more whole packets, compressed
+    // (Network/PacketCompressor.cs).
+    Compressed = 9,
 }
 
 public static class ExtensionPacket {
@@ -38,6 +45,24 @@ public static class ExtensionPacket {
         var pWriter = Packet.Of(SendOp.Extension, 3 + key.Length);
         pWriter.Write<ExtensionCommand>(ExtensionCommand.SessionResume);
         pWriter.WriteBytes(key);
+        return pWriter;
+    }
+
+    public static ByteWriter BalanceHash(byte[] hash) {
+        var pWriter = Packet.Of(SendOp.Extension, 4 + hash.Length);
+        pWriter.Write<ExtensionCommand>(ExtensionCommand.BalanceTables);
+        pWriter.WriteByte(0);
+        pWriter.WriteBytes(hash);
+        return pWriter;
+    }
+
+    public static ByteWriter BalanceSet(int rawSize, byte[] deflated) {
+        var pWriter = Packet.Of(SendOp.Extension, 12 + deflated.Length);
+        pWriter.Write<ExtensionCommand>(ExtensionCommand.BalanceTables);
+        pWriter.WriteByte(1);
+        pWriter.WriteInt(rawSize);
+        pWriter.WriteInt(deflated.Length);
+        pWriter.WriteBytes(deflated);
         return pWriter;
     }
 

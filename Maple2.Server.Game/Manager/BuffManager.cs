@@ -28,6 +28,8 @@ public class BuffManager : IUpdatable {
     public IActor Actor { get; private set; }
     private readonly ConcurrentDictionary<int, List<Buff>> buffs = [];
     public ConcurrentDictionary<int, long> CooldownTimes { get; } = new(); // TODO: Cache this
+    // The end of the cooldown of each effect a caster's hits gave the actor (AddBuff's onHit), by effect id and caster.
+    private readonly ConcurrentDictionary<(int Id, int CasterId), long> hitCooldownTimes = new();
     // The town effect cooldowns a PvP-zone entry ended, put back on the way out (kept in the session only, as
     // CooldownTimes is).
     public PvpCooldownHold<long> PvpHold { get; } = new((endTick, _) => endTick);
@@ -100,7 +102,11 @@ public class BuffManager : IUpdatable {
     // persisting end, no stack to add). The item uses (AddAdditionalEffect, SurvivalScan) keep the item on false.
     /// <param name="restored">A saved buff put back (SetCacheBuffs): its time left is kept as it is, as the duration
     /// invokes and the debuff reductions were taken when it was first added.</param>
-    public bool AddBuff(IActor caster, IActor owner, int id, short level, long startTick, int stacks = 0, int durationMs = -1, bool notifyField = true, EventConditionType type = EventConditionType.Activate, bool restored = false) {
+    /// <param name="onHit">A skill's hit gives the effect to its target: the effect comes again only after its cooldown
+    /// (coolDownTime), counted for each caster. In the original's packets no hit renews 10200235 (0.5 s), 10100272 (3 s) or
+    /// 50000087 (1.9 s) on its target sooner, while 10200032 (0.8 s), which a skill gives its own caster, comes with every
+    /// use. Chosen here: per caster, as those packets show one caster for each target.</param>
+    public bool AddBuff(IActor caster, IActor owner, int id, short level, long startTick, int stacks = 0, int durationMs = -1, bool notifyField = true, EventConditionType type = EventConditionType.Activate, bool restored = false, bool onHit = false) {
         if (!owner.Field.SkillMetadata.TryGetEffect(id, level, out AdditionalEffectMetadata? additionalEffect)) {
             logger.Error("Invalid buff: {SkillId},{Level}", id, level);
             return false;
@@ -114,6 +120,9 @@ public class BuffManager : IUpdatable {
         }
 
         if (type != EventConditionType.Activate && CooldownTimes.TryGetValue(id, out long cooldownTick) && startTick < cooldownTick) {
+            return false;
+        }
+        if (onHit && hitCooldownTimes.TryGetValue((id, caster.ObjectId), out long hitCooldownTick) && startTick < hitCooldownTick) {
             return false;
         }
 
@@ -148,6 +157,15 @@ public class BuffManager : IUpdatable {
 
         if (type != EventConditionType.Activate) {
             CooldownTimes[id] = startTick + additionalEffect.Property.CooldownTime;
+        }
+        if (onHit && additionalEffect.Property.CooldownTime > 0) {
+            // The ones that are over go first, so the casters that are gone do not pile up.
+            foreach (((int, int) key, long end) in hitCooldownTimes) {
+                if (end <= startTick) {
+                    hitCooldownTimes.TryRemove(key, out _);
+                }
+            }
+            hitCooldownTimes[(id, caster.ObjectId)] = startTick + additionalEffect.Property.CooldownTime;
         }
         Buff? existing = GetBuff(id, additionalEffect.Property.CasterIndividualBuff ? caster.ObjectId : 0);
         int replacedObjectId = 0;
@@ -596,6 +614,43 @@ public class BuffManager : IUpdatable {
         return false;
     }
 
+    // How much larger the enabled buffs held draw their holder, at least 1. The client takes the last one added that has a
+    // scale (AdditionalCliList::GetScaleMultiplier, additionalcli_2.cpp:475; a suspended one counts there), the largest here:
+    // the boxes lie in each other, so it covers whichever the client shows, and a holder drawn smaller is hit as before.
+    public static float GrownScale(IEnumerable<Buff> held) {
+        float grown = 1;
+        foreach (Buff buff in held) {
+            if (buff.Enabled && buff.Metadata.Property.Scale > 0) {
+                grown = MathF.Max(grown, 1 + buff.Metadata.Property.Scale * buff.Stacks);
+            }
+        }
+        return grown;
+    }
+
+    // How long a holder counts as grown after the buff ended: the client eases the size back at 3 a second
+    // (PCBase::vfunc_52, pcbase.cpp:1064), half a second for the largest single row (1.5), and hears of the end later.
+    // Chosen here, as SkillHitRules.JumpKeepMs.
+    public const long GrownKeepMs = 1000;
+
+    // Written by the holder's update and read by the packet handlers of the field's players, so one object, never changed.
+    // Largest: the largest scale lately and Tick, when it was last seen; Now: the one at the last update.
+    private sealed record Grown(float Largest, long Tick, float Now);
+    private volatile Grown? grown;
+
+    internal void TrackScale(List<Buff> held, long tick) {
+        float scale = GrownScale(held);
+        if (grown is not { } last) {
+            grown = scale > 1 ? new Grown(scale, tick, scale) : null;
+        } else if (scale >= last.Largest || tick - last.Tick > GrownKeepMs) {
+            grown = scale > 1 ? new Grown(scale, tick, scale) : null;
+        } else if (scale != last.Now) {
+            grown = last with { Now = scale };
+        }
+    }
+
+    // GrownScale at the holder's last update, or the larger one it had in the last GrownKeepMs.
+    public float GrownScale(long tick) => grown is not { } last ? 1 : tick - last.Tick <= GrownKeepMs ? last.Largest : last.Now;
+
     // The share the enabled buffs held cut from the cooldowns of a cooldown group (SkillCastRules.GroupReduceRate).
     public float CooldownGroupRate(int groupId) {
         return Util.SkillCastRules.GroupReduceRate(EnumerateBuffs().Where(buff => buff.Enabled).Select(buff => buff.Metadata.Property.CooldownGroupRates), groupId);
@@ -835,7 +890,9 @@ public class BuffManager : IUpdatable {
     public virtual void Update(long tickCount) {
         bool resume = procsHeld;
         procsHeld = false;
-        foreach (Buff buff in EnumerateBuffs()) {
+        List<Buff> held = EnumerateBuffs();
+        TrackScale(held, tickCount);
+        foreach (Buff buff in held) {
             if (resume) {
                 buff.SkipMissedProcs(tickCount);
             }

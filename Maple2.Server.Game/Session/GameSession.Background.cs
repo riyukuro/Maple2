@@ -171,6 +171,7 @@ public partial class GameSession {
             if (PcBang != null && PcBang.On) {
                 PcBang.Fold(DateTime.Now);
             }
+            db.LeaveOutGoneRows = true; // as SaveRows
             db.BeginCopy();
             if (!db.SavePlayer(Player)) {
                 Logger.Error("Save: player not saved, nothing stored AccountId={AccountId} CharacterId={CharacterId}", AccountId, CharacterId);
@@ -367,6 +368,7 @@ public partial class GameSession {
                 if (save.CountedGuildJoin != null) {
                     save.CountedGuildJoin.ToStore = false;
                 }
+                TakeLeftOut(save.Db);
             }
         } catch (Exception ex) {
             Logger.Error(ex, "After a save: a step failed AccountId={AccountId} CharacterId={CharacterId}", AccountId, CharacterId);

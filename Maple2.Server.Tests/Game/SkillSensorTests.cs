@@ -143,6 +143,26 @@ public class SkillSensorTests {
         Assert.That(region.Active, Is.False, "the not-buff too");
     }
 
+    // The ingest gives a data pack level the played client's sensor (10600292: range 300 at once for the pack's 225
+    // after 2 s), but not whom it looks for, which the client leaves out; a client skill without one leaves the pack's.
+    [Test]
+    public void ThePlayedClientsSensorIsTaken() {
+        var document = new System.Xml.XmlDocument();
+        document.LoadXml("""
+            <skill id="10600292"><basic><sensor rangeType="cylinder" distance="300" height="150" sensorSplashStartDelay="1" /></basic></skill>
+            """);
+        SkillMetadataSensor pack = Sensor(Cylinder(225, ApplyTargetType.Hostile, IncludeCasterType.Priority), splashStartDelay: 1) with { StartDelay = 2_000 };
+
+        SkillMetadataSensor sensor = PlayedClientSkills.WithSensor(pack, document.DocumentElement!)!;
+
+        Assert.Multiple(() => {
+            Assert.That((sensor.Range.Distance, sensor.StartDelay, sensor.SplashStartDelay), Is.EqualTo((300f, 0, 1)));
+            Assert.That((sensor.Range.ApplyTarget, sensor.Range.IncludeCaster), Is.EqualTo((ApplyTargetType.Hostile, IncludeCasterType.Priority)));
+        });
+        document.LoadXml("<skill id=\"1\"><basic /></skill>");
+        Assert.That(PlayedClientSkills.WithSensor(pack, document.DocumentElement!), Is.SameAs(pack));
+    }
+
     // A pet snare 93000002: a friendly sensor with includeCaster over attacks on hungry mobs. Its look takes the
     // attacks' kinds: neither its player standing on it nor another player sets it off.
     [Test]

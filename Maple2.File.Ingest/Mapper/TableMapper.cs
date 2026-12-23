@@ -54,6 +54,7 @@ public class TableMapper : TypeMapper<TableMetadata> {
     private readonly M2dReader xmlReader;
     // The Xml pack of the client that is played, when it is not the data folder's (MS2_PLAYED_CLIENT_XML).
     private readonly M2dReader? playedReader;
+    private readonly PlayedTables tables;
     // The server pack (Server.m2d), for the attributes only its copy of a table has (enchant scroll rates).
     private readonly M2dReader? serverReader;
 
@@ -64,6 +65,7 @@ public class TableMapper : TypeMapper<TableMetadata> {
         this.playedReader = playedReader;
         this.serverReader = serverReader;
         parser = PackTables.NewParser(xmlReader, language);
+        tables = new PlayedTables(xmlReader, playedReader, language, parser);
         optionParser = new ItemOptionParser(xmlReader);
         this.language = language;
     }
@@ -245,30 +247,40 @@ public class TableMapper : TypeMapper<TableMetadata> {
 
     private GemstoneUpgradeTable ParseItemGemstoneUpgrade() {
         var results = new Dictionary<int, GemstoneUpgradeTable.Entry>();
+        var dropped = new List<string>();
         foreach ((int itemId, ItemGemstoneUpgrade upgrade) in parser.ParseItemGemstoneUpgrade()) {
             var ingredients = new List<GemstoneUpgradeTable.Ingredient>();
-            AddGemstoneUpgradeIngredient(ingredients, upgrade.IngredientItemID1, upgrade.IngredientCount1);
-            AddGemstoneUpgradeIngredient(ingredients, upgrade.IngredientItemID2, upgrade.IngredientCount2);
-            AddGemstoneUpgradeIngredient(ingredients, upgrade.IngredientItemID3, upgrade.IngredientCount3);
-            AddGemstoneUpgradeIngredient(ingredients, upgrade.IngredientItemID4, upgrade.IngredientCount4);
+            Add(upgrade.IngredientItemID1, upgrade.IngredientCount1);
+            Add(upgrade.IngredientItemID2, upgrade.IngredientCount2);
+            Add(upgrade.IngredientItemID3, upgrade.IngredientCount3);
+            Add(upgrade.IngredientItemID4, upgrade.IngredientCount4);
+
+            void Add(string[]? value, int count) {
+                if (!AddGemstoneUpgradeIngredient(ingredients, value, count)) {
+                    dropped.Add($"{itemId}: {string.Join(':', value!)} x {count}");
+                }
+            }
 
             results.Add(itemId, new GemstoneUpgradeTable.Entry(upgrade.GemLevel, upgrade.NextItemID, ingredients, upgrade.EquipPart));
         }
 
+        DroppedRows.Log("itemgemstoneupgrade.xml", "ingredients left out, of no count or no item", dropped);
         return new GemstoneUpgradeTable(results);
     }
 
     // "id:Tag" or a bare item id (CItemGemStoneUpgradeTable splits at ':', the id first, then the tag if any).
-    private static void AddGemstoneUpgradeIngredient(List<GemstoneUpgradeTable.Ingredient> ingredients, string[]? value, int count) {
-        if (count <= 0 || value == null || value.Length == 0) {
-            return;
+    // False when the row names an ingredient that cannot be asked for.
+    private static bool AddGemstoneUpgradeIngredient(List<GemstoneUpgradeTable.Ingredient> ingredients, string[]? value, int count) {
+        if (value == null || value.All(string.IsNullOrWhiteSpace)) {
+            return true;
         }
         int.TryParse(value[0], out int itemId);
         ItemTag tag = value.Length > 1 ? Enum.Parse<ItemTag>(value[1]) : ItemTag.None;
-        if (tag == ItemTag.None && itemId == 0) {
-            return;
+        if (count <= 0 || tag == ItemTag.None && itemId == 0) {
+            return false;
         }
         ingredients.Add(new GemstoneUpgradeTable.Ingredient(tag, count, itemId));
+        return true;
     }
 
     private ItemExtractionTable ParseItemExtraction() {
@@ -575,16 +587,19 @@ public class TableMapper : TypeMapper<TableMetadata> {
         }
     }
 
-    // The parser reads neither file, so both are read as XML.
+    // The parser reads none of the four files, so they are read as XML: the played client's own (CFameTable, famegradedata.cpp)
+    // when LOCALE is not the data pack's region, else the data pack's. The NA pack has no row of the Georg alliance.
     private FameTable ParseFame() {
         return ReadFame(
-            xmlReader.GetXmlDocument(xmlReader.GetEntry("table/famepickmethod.xml")),
-            xmlReader.GetXmlDocument(xmlReader.GetEntry("table/famedef.xml")),
+            Table("famepickmethod.xml"),
+            Table("famedef.xml"),
             FeatureLocaleFilter.Locale,
             FeatureLocaleFilter.FeatureEnabled,
-            xmlReader.GetXmlDocument(xmlReader.GetEntry("table/fame.xml")),
-            xmlReader.GetXmlDocument(xmlReader.GetEntry("table/famelog.xml")),
+            Table("fame.xml"),
+            Table("famelog.xml"),
             FeatureLocaleFilter.HasLocale);
+
+        XmlDocument Table(string name) => tables.Document(name);
     }
 
     // The parser does not read it. The played client's copy when there is one (the KR pack's is the same), read by
@@ -629,7 +644,7 @@ public class TableMapper : TypeMapper<TableMetadata> {
 
     // CFameTable::LoadPickMethod (famegradedata.cpp:571): the methods of one <environment>, the one of the locale or else
     // one without a locale, whose feature is on (FUN_14028f8d0); each method only with its own feature on.
-    // CFameTable::LoadFameDef: every season's fame rows, officerNpcKind to alliance.
+    // CFameTable::LoadFameDef (famegradedata.cpp:606): the fame rows of every available season, officerNpcKind to alliance.
     // LoadFame and LoadFameLog (famegradedata.cpp:319): the grade and log rows the feature and locale filter lets
     // through (IsElementAvailable), of a known alliance; a later row of the same alliance and grade, or of the
     // same log id, replaces the earlier one.
@@ -671,7 +686,8 @@ public class TableMapper : TypeMapper<TableMetadata> {
         }
 
         var officers = new Dictionary<int, AllianceType>();
-        foreach (XmlElement node in (fameDef.SelectNodes("/ms2/season/fame")?.OfType<XmlElement>() ?? [])) {
+        foreach (XmlElement node in (fameDef.SelectNodes("/ms2/season")?.OfType<XmlElement>() ?? []).Where(Available)
+                     .SelectMany(season => season.SelectNodes("fame")!.OfType<XmlElement>())) {
             int kind = ParseIntOrZero(node.GetAttribute("officerNpcKind"));
             AllianceType alliance = ParseAlliance(node.GetAttribute("alliance"));
             if (kind != 0 && alliance != AllianceType.AnyFaction) {
@@ -991,11 +1007,7 @@ public class TableMapper : TypeMapper<TableMetadata> {
         var results = new Dictionary<long, IReadOnlyList<MagicPath>>();
         foreach (MagicType type in root.type) {
             long id = type.id;
-            // Dropping duplicates for now (60073021, 50000303, 5009, 5101)
-            if (results.ContainsKey(id)) {
-                continue;
-            }
-
+            // An id listed twice (60073021, 50000303, 5009, 5101): the last row stays, as in the client (magicdata.cpp:302).
             List<MagicPath> moves = type.move.Select(move => new MagicPath(
                 Align: move.align,
                 AlignHeight: move.alignCubeHeight,
@@ -1094,8 +1106,9 @@ public class TableMapper : TypeMapper<TableMetadata> {
     private InteractObjectTable ParseInteractObject() {
         var results = new Dictionary<int, InteractObjectMetadata>();
         results = MergeInteractObjectTable(results, parser.ParseInteractObjectMastery(), new Dictionary<int, int>());
-        results = MergeInteractObjectTable(results, parser.ParseInteractObject().Select(entry => (entry.Id, entry.Info)),
-            ReadInteractObjectLevels(xmlReader.GetXmlDocument(xmlReader.GetEntry("table/interactobject.xml"))));
+        XmlDocument objects = tables.WithMissing("interactobject.xml", Maple2.File.Parser.Tools.Sanitizer.RemoveEmpty);
+        results = MergeInteractObjectTable(results, PlayedTables.Deserialize<InteractObjectRoot>(objects).interact.Select(info => (info.id, info)),
+            ReadInteractObjectLevels(objects));
         return new InteractObjectTable(results);
     }
 
@@ -1327,9 +1340,13 @@ public class TableMapper : TypeMapper<TableMetadata> {
         var rates = new Dictionary<BasicAttribute, List<ItemVariationTable.Range<float>>>();
         var specialValues = new Dictionary<SpecialAttribute, List<ItemVariationTable.Range<int>>>();
         var specialRates = new Dictionary<SpecialAttribute, List<ItemVariationTable.Range<float>>>();
+        var unknownOptions = new List<string>();
         foreach (ItemOptionVariation.Option option in optionParser.ParseVariation()) {
             string name = option.OptionName;
-            if (name.StartsWith("sid")) continue; // Don't know what stat this maps to.
+            if (name.StartsWith("sid")) { // Don't know what stat this maps to.
+                unknownOptions.Add(name);
+                continue;
+            }
 
             if (option.OptionValueVariation != 0) {
                 var variation = new ItemVariationTable.Range<int>(
@@ -1373,6 +1390,8 @@ public class TableMapper : TypeMapper<TableMetadata> {
                 }
             }
         }
+
+        DroppedRows.Log("itemoptionvariation.xml", "options left out, of no known stat", unknownOptions);
 
         Dictionary<BasicAttribute, ItemVariationTable.Range<int>[]> valuesArray = values.ToDictionary(kvp => kvp.Key, kvp => kvp.Value.ToArray());
         Dictionary<BasicAttribute, ItemVariationTable.Range<float>[]> ratesArray = rates.ToDictionary(kvp => kvp.Key, kvp => kvp.Value.ToArray());
@@ -1527,9 +1546,12 @@ public class TableMapper : TypeMapper<TableMetadata> {
         return new SetItemTable(results);
     }
 
+    // What an upgrade costs is what the client's window shows, from its own table (CItemLapenshardData's loader,
+    // itemlapensharddata.cpp:245-272): the KR client asks for chaos onyx and onyx beside the crystals, the NA pack's rows
+    // for the crystals only.
     private LapenshardUpgradeTable ParseLapenshardUpgradeTable() {
         var results = new Dictionary<int, LapenshardUpgradeTable.Entry>();
-        foreach ((int itemId, ItemLapenshardUpgrade upgrade) in parser.ParseItemLapenshardUpgrade()) {
+        foreach ((int itemId, ItemLapenshardUpgrade upgrade) in tables.Parser("itemlapenshardupgrade.xml").ParseItemLapenshardUpgrade()) {
             var ingredients = new List<LapenshardUpgradeTable.Ingredient>();
             if (upgrade.IngredientCount1 > 0 && upgrade.IngredientItemID1?.Length > 1) {
                 ingredients.Add(new LapenshardUpgradeTable.Ingredient(Enum.Parse<ItemTag>(upgrade.IngredientItemID1[1]), upgrade.IngredientCount1));
@@ -1555,7 +1577,7 @@ public class TableMapper : TypeMapper<TableMetadata> {
 
     internal ItemSocketTable ParseItemSocketTable() {
         var results = new Dictionary<int, IReadOnlyDictionary<int, ItemSocketMetadata>>();
-        IEnumerable<IGrouping<int, ItemSocket>> groups = parser.ParseItemSocket()
+        IEnumerable<IGrouping<int, ItemSocket>> groups = tables.Parser("itemsocket.xml").ParseItemSocket()
             .Select(entry => entry.Socket)
             .GroupBy(entry => entry.id);
         foreach (IGrouping<int, ItemSocket> group in groups) {
@@ -1732,7 +1754,7 @@ public class TableMapper : TypeMapper<TableMetadata> {
         //     .ToDictionary(entry => (short) entry.Id, entry => entry.Item.value);
 
         var guildBuffs = new Dictionary<int, IReadOnlyDictionary<short, GuildTable.Buff>>();
-        foreach ((int id, IEnumerable<GuildBuff> buffs) in parser.ParseGuildBuff()) {
+        foreach ((int id, IEnumerable<GuildBuff> buffs) in tables.Parser("guildbuff.xml").ParseGuildBuff()) {
             var buffLevels = new Dictionary<short, GuildTable.Buff>();
             foreach (GuildBuff buff in buffs) {
                 buffLevels[buff.level] = MapGuildBuff(buff);
@@ -1755,7 +1777,7 @@ public class TableMapper : TypeMapper<TableMetadata> {
         }
 
         var guildNpcs = new Dictionary<GuildNpcType, IReadOnlyDictionary<short, GuildTable.Npc>>();
-        foreach ((Parser.Enum.GuildNpcType type, IEnumerable<GuildNpc> npcs) in parser.ParseGuildNpc()) {
+        foreach ((Parser.Enum.GuildNpcType type, IEnumerable<GuildNpc> npcs) in tables.Parser("guildnpc.xml").ParseGuildNpc()) {
             var levels = new Dictionary<short, GuildTable.Npc>();
             foreach (GuildNpc npc in npcs) {
                 levels.Add(npc.level, new GuildTable.Npc(
@@ -1893,7 +1915,7 @@ public class TableMapper : TypeMapper<TableMetadata> {
 
     private FishingRodTable ParseFishingRod() {
         var results = new Dictionary<int, FishingRodTable.Entry>();
-        foreach ((int id, FishingRod rod) in parser.ParseFishingRod()) {
+        foreach ((int id, FishingRod rod) in tables.Parser("fishingrod.xml").ParseFishingRod()) {
             var entry = new FishingRodTable.Entry(
                 ItemId: rod.itemCode,
                 MinMastery: rod.fishMasteryLimit,
@@ -1943,7 +1965,7 @@ public class TableMapper : TypeMapper<TableMetadata> {
 
     private ItemRemakeScrollTable ParseItemRemakeScrollTable() {
         var results = new Dictionary<int, ItemRemakeScrollMetadata>();
-        foreach ((int id, ItemRemakeScroll scroll) in parser.ParseItemRemakeScroll()) {
+        foreach ((int id, ItemRemakeScroll scroll) in tables.Parser("itemremakescroll.xml").ParseItemRemakeScroll()) {
             results.Add(id, new ItemRemakeScrollMetadata(
                 MinLevel: scroll.minLv,
                 MaxLevel: scroll.maxLv,
@@ -2066,14 +2088,14 @@ public class TableMapper : TypeMapper<TableMetadata> {
 
     private PremiumClubTable ParsePremiumClubTable() {
         var premiumClubBuffs = new Dictionary<int, PremiumClubTable.Buff>();
-        foreach ((int id, PremiumClubEffect buff) in parser.ParsePremiumClubEffect()) {
+        foreach ((int id, PremiumClubEffect buff) in tables.Parser("vipbenefiteffecttable.xml").ParsePremiumClubEffect()) {
             premiumClubBuffs.Add(id, new PremiumClubTable.Buff(
                 Id: buff.effectID,
                 Level: buff.effectLevel));
         }
 
         var premiumClubItems = new Dictionary<int, PremiumClubTable.Item>();
-        foreach ((int id, PremiumClubItem item) in parser.ParsePremiumClubItem()) {
+        foreach ((int id, PremiumClubItem item) in tables.Parser("vipbenefititemtable.xml").ParsePremiumClubItem()) {
             premiumClubItems.Add(id, new PremiumClubTable.Item(
                 Id: item.itemID,
                 Amount: item.itemCount,
@@ -2082,7 +2104,7 @@ public class TableMapper : TypeMapper<TableMetadata> {
         }
 
         var premiumClubPackages = new Dictionary<int, PremiumClubTable.Package>();
-        foreach ((int id, PremiumClubPackage package) in parser.ParsePremiumClubPackage()) {
+        foreach ((int id, PremiumClubPackage package) in tables.Parser("vipgoodstable.xml").ParsePremiumClubPackage()) {
             DateTime startTime = DateTime.TryParseExact(package.salesStartDate, "yyyy-MM-dd-HH-mm-ss", CultureInfo.InvariantCulture, DateTimeStyles.None, out startTime) ? startTime : DateTime.MinValue;
             DateTime endTime = DateTime.TryParseExact(package.salesEndDate, "yyyy-MM-dd-HH-mm-ss", CultureInfo.InvariantCulture, DateTimeStyles.None, out endTime) ? endTime : DateTime.MinValue;
             var items = new List<PremiumClubTable.Item>();
@@ -2121,7 +2143,7 @@ public class TableMapper : TypeMapper<TableMetadata> {
 
     private ColorPaletteTable ParseColorPaletteTable() {
         var results = new Dictionary<int, IReadOnlyDictionary<int, ColorPaletteTable.Entry>>();
-        foreach ((int id, ColorPalette palette) in parser.ParseColorPalette()) {
+        foreach ((int id, ColorPalette palette) in tables.Parser("colorpalette.xml").ParseColorPalette()) {
             foreach (ColorPalette.Color color in palette.color) {
                 var entry = new ColorPaletteTable.Entry(
                     Primary: ParseColor(color.ch0),
@@ -2185,7 +2207,7 @@ public class TableMapper : TypeMapper<TableMetadata> {
 
     private ShopBeautyCouponTable ParseShopBeautyCouponTable() {
         var results = new Dictionary<int, IReadOnlyList<int>>();
-        foreach ((int id, ShopBeautyCoupon coupon) in parser.ParseShopBeautyCoupon()) {
+        foreach ((int id, ShopBeautyCoupon coupon) in tables.Parser("shop_beautycoupon.xml").ParseShopBeautyCoupon()) {
             results.Add(id, new List<int>(coupon.item.Select(item => item.id)));
         }
 
@@ -2258,7 +2280,7 @@ public class TableMapper : TypeMapper<TableMetadata> {
 
     private InsigniaTable ParseInsigniaTable() {
         var results = new Dictionary<int, InsigniaTable.Entry>();
-        foreach ((int id, NameTagSymbol symbol) in parser.ParseNameTagSymbol()) {
+        foreach ((int id, NameTagSymbol symbol) in tables.Parser("nametagsymbol.xml").ParseNameTagSymbol()) {
             results.Add(id, new InsigniaTable.Entry(
                 Type: (InsigniaConditionType) symbol.conditionType,
                 Code: symbol.code,
@@ -2578,23 +2600,37 @@ public class TableMapper : TypeMapper<TableMetadata> {
 
     private WorldMapTable ParseWorldMapTable() {
         var mapList = new List<WorldMapTable.Map>();
-        foreach ((string feature, var maps) in parser.ParseWorldMap()) {
-            if (feature != "Kritias_2018_12") {
+        ClientTables.RowPick pick = ClientTableFiles.RowPick();
+        foreach (XElement map in WorldMapEnvironment(tables.Document("newworldmap.xml"), pick)?.Elements("map") ?? []) {
+            if (!pick.Available(map) || !Attribute(map, "public", out int isPublic) || isPublic == 0 || !Attribute(map, "code", out int code)) {
                 continue;
             }
-            foreach (var map in maps) {
-                if (!map.@public) {
-                    continue;
-                }
-
-                mapList.Add(new WorldMapTable.Map(map.code, map.x, map.y, map.z, map.size));
-            }
+            Attribute(map, "x", out int x);
+            Attribute(map, "y", out int y);
+            Attribute(map, "z", out int z);
+            Attribute(map, "size", out int size);
+            mapList.Add(new WorldMapTable.Map(code, (sbyte) x, (sbyte) y, (sbyte) z, (byte) size));
         }
 
         if (mapList.Count == 0) {
             throw new InvalidOperationException("No maps ingested for WorldMapTable");
         }
         return new WorldMapTable(mapList);
+
+        static bool Attribute(XElement map, string name, out int value) =>
+            int.TryParse((string?) map.Attribute(name), NumberStyles.Integer, CultureInfo.InvariantCulture, out value);
+    }
+
+    // The one <environment> whose maps the client's world map draws: of those its locale and features leave, the one its
+    // feature pick keeps (WorldMapManager::LoadWorldMapFiles, worldmapmanager.cpp:409, FUN_14028f8d0, commonutil.cpp:1064).
+    public static XElement? WorldMapEnvironment(XmlDocument document, ClientTables.RowPick pick) {
+        XElement? picked = null;
+        foreach (XElement environment in XElement.Parse(document.OuterXml).Elements("environment")) {
+            if (pick.Available(environment)) {
+                picked = picked == null ? environment : pick.Select(picked, environment);
+            }
+        }
+        return picked;
     }
 
     // The NA Maple Survival tables (table/na in the server's Xml), read as the restored client reads its copies.
@@ -2930,7 +2966,7 @@ public class TableMapper : TypeMapper<TableMetadata> {
                     MinLevel: rules.MinLevel,
                     RequiredAchievementId: dungeon.limitAchieveID,
                     VipOnly: dungeon.limitVIP,
-                    DayOfWeeks: dungeon.limitDayOfWeeks.Length == 0 ? [] : dungeon.limitDayOfWeeks.Select(ParseDayOfWeek).ToArray(),
+                    DayOfWeeks: ParsedDays.Read(dungeon.limitDayOfWeeks, $"dungeonroom.xml {id}").Select(ParsedDays.Of).ToArray(),
                     ClearDungeonIds: dungeon.limitClearDungeon,
                     Buffs: dungeon.limitAdditionalEffects,
                     DisableMeretRevival: rules.DisableMeretRevival,
@@ -2965,19 +3001,6 @@ public class TableMapper : TypeMapper<TableMetadata> {
         }
 
         return new DungeonRoomTable(dungeons);
-
-        DayOfWeek ParseDayOfWeek(Maple2.File.Parser.Enum.DayOfWeek dayofWeek) {
-            return dayofWeek switch {
-                Maple2.File.Parser.Enum.DayOfWeek.sun => DayOfWeek.Sunday,
-                Maple2.File.Parser.Enum.DayOfWeek.mon => DayOfWeek.Monday,
-                Maple2.File.Parser.Enum.DayOfWeek.tue => DayOfWeek.Tuesday,
-                Maple2.File.Parser.Enum.DayOfWeek.wed => DayOfWeek.Wednesday,
-                Maple2.File.Parser.Enum.DayOfWeek.thu => DayOfWeek.Thursday,
-                Maple2.File.Parser.Enum.DayOfWeek.fri => DayOfWeek.Friday,
-                Maple2.File.Parser.Enum.DayOfWeek.sat => DayOfWeek.Saturday,
-                _ => DayOfWeek.Sunday,
-            };
-        }
     }
 
     private DungeonRankRewardTable ParseDungeonRankReward() {
@@ -3019,7 +3042,7 @@ public class TableMapper : TypeMapper<TableMetadata> {
 
     private DungeonConfigTable ParseDungeonConfigTable() {
         var missionRankResults = new Dictionary<int, DungeonMissionRankMetadata>();
-        foreach (DungeonConfig config in parser.ParseDungeonConfig()) {
+        foreach (DungeonConfig config in tables.Parser("dungeonconfig.xml").ParseDungeonConfig()) {
             MissionRank missionRank = config.MissionRank.First();
             foreach (MissionRankGroup group in missionRank.group) {
                 var scores = new List<DungeonMissionRankMetadata.Score>();
@@ -3038,7 +3061,7 @@ public class TableMapper : TypeMapper<TableMetadata> {
         }
 
         var unitedWeeklyResults = new Dictionary<int, int>();
-        UnitedWeeklyReward reward = parser.ParseUnitedWeeklyReward().First();
+        UnitedWeeklyReward reward = tables.Parser("dungeonconfig.xml").ParseUnitedWeeklyReward().First();
         foreach (UnitedWeeklyRewardEntry item in reward.v) {
             unitedWeeklyResults.Add(item.rewardCount, item.rewardID);
         }
@@ -3105,7 +3128,7 @@ public class TableMapper : TypeMapper<TableMetadata> {
 
     private RewardContentTable ParseRewardContentTable() {
         var baseResults = new Dictionary<int, RewardContentTable.Base>();
-        foreach ((int id, RewardContent rewardContent) in parser.ParseRewardContent()) {
+        foreach ((int id, RewardContent rewardContent) in tables.Parser("rewardcontent.xml").ParseRewardContent()) {
             baseResults.Add(id, new RewardContentTable.Base(
                 Id: id,
                 ExpTableId: rewardContent.expTableID,
@@ -3119,7 +3142,7 @@ public class TableMapper : TypeMapper<TableMetadata> {
         var itemResults = new Dictionary<int, RewardContentTable.Item>();
         HashSet<int>? knownItems = PlayedItemIds();
         var rewardItemCount = new PlayedClientItems.Count();
-        foreach ((int id, RewardContentItem content) in parser.ParseRewardContentItem()) {
+        foreach ((int id, RewardContentItem content) in tables.Parser("rewardcontentitemtable.xml").ParseRewardContentItem()) {
             List<RewardContentTable.Item.Data> itemData = [];
             foreach (RewardContentValue value in content.v) {
                 List<RewardItem> items = [];
@@ -3140,12 +3163,12 @@ public class TableMapper : TypeMapper<TableMetadata> {
         }
 
         var mesoStaticResults = new Dictionary<int, long>();
-        foreach ((int id, RewardContentMesoStatic reward) in parser.ParseRewardContentMesoStatic()) {
+        foreach ((int id, RewardContentMesoStatic reward) in tables.Parser("rewardcontentmesostatictable.xml").ParseRewardContentMesoStatic()) {
             mesoStaticResults.Add(id, reward.v.FirstOrDefault()?.meso ?? 0);
         }
 
         var mesoResults = new Dictionary<int, Dictionary<int, long>>();
-        foreach ((int id, RewardContentMeso reward) in parser.ParseRewardContentMeso()) {
+        foreach ((int id, RewardContentMeso reward) in tables.Parser("rewardcontentmesotable.xml").ParseRewardContentMeso()) {
             var entries = new Dictionary<int, long>();
             foreach (RewardContentMesoValue value in reward.v) {
                 entries.Add(value.level, value.meso);
@@ -3155,7 +3178,7 @@ public class TableMapper : TypeMapper<TableMetadata> {
         }
 
         var expStaticResults = new Dictionary<int, long>();
-        foreach ((int id, RewardContentExpStatic reward) in parser.ParseRewardContentExpStatic()) {
+        foreach ((int id, RewardContentExpStatic reward) in tables.Parser("rewardcontentexpstatictable.xml").ParseRewardContentExpStatic()) {
             expStaticResults.Add(id, reward.@base.FirstOrDefault()?.exp ?? 0);
         }
 
@@ -3270,7 +3293,12 @@ public class TableMapper : TypeMapper<TableMetadata> {
 
     private SmartPushTable ParseSmartPushTable() {
         var results = new Dictionary<int, SmartPushMetadata>();
+        var unknownTypes = new List<string>();
         foreach ((int id, SmartPush smartPush) in parser.ParseSmartPush()) {
+            if (!Enum.TryParse(smartPush.actionType, out SmartPushType type)) {
+                unknownTypes.Add($"{id}: {smartPush.actionType}");
+                type = SmartPushType.none;
+            }
             (int requiredItemId, string requiredTagName, int requiredAmount) = SmartPushRules.ParseRequiredItem(smartPush.requireItem);
             ItemTag requiredItemTag = Enum.TryParse(requiredTagName, out ItemTag tag) ? tag : ItemTag.None;
             var requiredItem = new IngredientInfo(requiredItemTag, requiredAmount);
@@ -3278,12 +3306,13 @@ public class TableMapper : TypeMapper<TableMetadata> {
             results.Add(id, new SmartPushMetadata(
                 Id: id,
                 Content: smartPush.content,
-                Type: Enum.TryParse(smartPush.actionType, out SmartPushType type) ? type : SmartPushType.none,
+                Type: type,
                 Value: smartPush.actionValue,
                 MeretCost: smartPush.requireMerat,
                 RequiredItem: requiredItem,
                 RequiredItemId: requiredItemId));
         }
+        DroppedRows.Log("smartpush.xml", "pushes of an unknown actionType, they do nothing", unknownTypes);
         return new SmartPushTable(results);
     }
 
@@ -3689,7 +3718,7 @@ public class TableMapper : TypeMapper<TableMetadata> {
 
     private AutoActionTable ParseAutoActionTable() {
         var results = new Dictionary<string, IReadOnlyDictionary<int, AutoActionMetaData>>();
-        IEnumerable<IGrouping<string, AutoActionPricePackage>> groups = parser.ParseAutoActionPricePackage()
+        IEnumerable<IGrouping<string, AutoActionPricePackage>> groups = tables.Parser("autoactionpricepackage.xml").ParseAutoActionPricePackage()
             .Select(entry => entry.Data)
             .GroupBy(entry => entry.content);
         foreach (IGrouping<string, AutoActionPricePackage> group in groups) {

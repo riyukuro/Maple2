@@ -1,4 +1,5 @@
 ﻿using System.Collections.Generic;
+using System.Linq;
 using System.Numerics;
 using System.Xml;
 using M2dXmlGenerator;
@@ -117,8 +118,8 @@ public class MagicPathClientRowsTests {
             Assert.That(table.Entries[5001][0].ExplosionByDestroy, Is.True);
             // Only the pack has it: as it was.
             Assert.That(table.Entries[5002][0].FireOffset, Is.EqualTo(new Vector3(0, 0, 10)));
-            // A duplicate the client does not list: the first row, as before.
-            Assert.That(table.Entries[5101][0].Velocity, Is.EqualTo(1f));
+            // A duplicate the client does not list: the last row, as the client reads its own duplicates.
+            Assert.That(table.Entries[5101].Single().Velocity, Is.EqualTo(2f));
         });
     }
 

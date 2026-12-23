@@ -906,6 +906,25 @@ public class PlayedTakeOverTests {
         });
     }
 
+    // The client's levels past the pack's of an effect both have are made from the client's rows and gated on them
+    // alone: a type without a stat on the level the pack has does not leave out the next (made up).
+    [Test]
+    public void TheClientsLevelsThePackLacksAreGatedAlone() {
+        PlayedClientAdditionalEffects.Entry whole = PlayedClientAdditionalEffects.Read([Xml(Played)], _ => true)[10800217];
+        XmlDocument document = Xml("""
+            <ms2><additional id="10800217" mainType="1"><level level="2"><Basic durationTick="36000" /></level></additional></ms2>
+            """);
+        PlayedClientAdditionalEffects.Entry next = PlayedClientAdditionalEffects.Read([document], _ => true)[10800217];
+        whole = whole with { Rows = whole.Rows.Concat(next.Rows).ToDictionary(row => row.Key, row => row.Value) };
+
+        PlayedClientAdditionalEffects.Entry entry = AdditionalEffectMapper.ClientOnly(whole, level => level == 1);
+
+        Assert.That(entry.Rows.Keys, Is.EqualTo(new short[] { 2 }));
+        Assert.That(AdditionalEffectMapper.LeftOut(10800217, whole, Table, null, out _), Is.EqualTo(new[] { "SpecialAbility" }));
+        Assert.That(AdditionalEffectMapper.LeftOut(10800217, entry, Table, null, out _), Is.Empty);
+        Assert.That(AdditionalEffectMapper.ClientOnly(whole, _ => true).Rows, Is.Empty);
+    }
+
     // Every name on the pack-only list is one no played row of these tests writes.
     [Test]
     public void ThePackOnlyNamesAreNotWritten() {

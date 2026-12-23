@@ -15,6 +15,7 @@ using Maple2.Server.Core.Packets;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
+using Serilog;
 using WorldClient = Maple2.Server.World.Service.World.WorldClient;
 
 namespace Maple2.Server.Game.PacketHandlers;
@@ -37,7 +38,6 @@ public class UserChatHandler : FieldPacketHandler {
         string message = packet.ReadUnicodeString();
         string recipient = packet.ReadUnicodeString();
         long clubId = packet.ReadLong();
-        ICollection<long> itemUids = LinkedItemUids(session, message);
 
         // Handle ChatCommands. A whisper or club line is the text after the client's own "/w name" or "/club name"
         // (UIMessenger, uimessenger.cpp:4377-4440), sent as typed, so a "/" there is part of the line.
@@ -61,6 +61,7 @@ public class UserChatHandler : FieldPacketHandler {
         if (RefuseFlood(session, type, message, Environment.TickCount64)) {
             return;
         }
+        ICollection<long> itemUids = LinkedItemUids(session, message);
 
         switch (type) {
             case ChatType.Normal:
@@ -142,6 +143,11 @@ public class UserChatHandler : FieldPacketHandler {
                 return true;
             }
         }
+        return RefuseRate(session, type, now);
+    }
+
+    // The rate limit of the line's type alone. Group chat lines take from the chat one as well (GroupChatHandler).
+    internal static bool RefuseRate(GameSession session, ChatType type, long now) {
         if (CharacterLimits.Exempt(session.Player.AdminPermissions)) {
             return false;
         }
@@ -151,7 +157,7 @@ public class UserChatHandler : FieldPacketHandler {
         session.Limits.Used(now);
         if (!bucket.TryTake(now, out long waitMs)) {
             if (session.Limits.FloodLog.Count(now) is > 0 and int count) {
-                Logger.Information("Chat line dropped by the rate limit: {Player} ({CharacterId}), type {Type} ({Count} since the last line)",
+                Log.Logger.ForContext<UserChatHandler>().Information("Chat line dropped by the rate limit: {Player} ({CharacterId}), type {Type} ({Count} since the last line)",
                     session.PlayerName, session.CharacterId, type, count);
             }
             session.Send(NoticePacket.Message(new InterfaceText(StringCode.s_chat_restrict_addtime, ((waitMs + 999) / 1000).ToString())));
@@ -531,13 +537,23 @@ public class UserChatHandler : FieldPacketHandler {
         SendWithMegaphone(session, item, request);
     }
 
+    // The links of one line that are looked up; what follows stays text. The input box counts a link's text, a name in
+    // brackets, against the length of the line (ChatRestriction.TooLong), so a typed line has far fewer.
+    internal const int MaxLinks = 40;
+
     internal static ICollection<long> LinkedItemUids(GameSession session, string message) {
         List<long> itemUids = [];
 
-        MatchCollection matches = Regex.Matches(message, "<A HREF=\"event:[^\"]+\">[^<]+</A>");
-        string[] links = matches.Select(match => match.Value).ToArray();
-        foreach (string link in links) {
-            string linkHtml = System.Net.WebUtility.HtmlDecode(link);
+        int links = 0;
+        for (Match match = Regex.Match(message, "<A HREF=\"event:[^\"]+\">[^<]+</A>"); match.Success; match = match.NextMatch()) {
+            if (++links > MaxLinks) {
+                if (session.DropLog.ShouldLog(DateTime.UtcNow, out int drops)) {
+                    Log.Logger.ForContext<UserChatHandler>().Warning("Chat line with more than {Max} links: the rest is not looked up ({Session}, account {AccountId}, {Drops} since the last line)",
+                        MaxLinks, session, session.AccountId, drops);
+                }
+                break;
+            }
+            string linkHtml = System.Net.WebUtility.HtmlDecode(match.Value);
             XmlDocument xml = new();
             try {
                 xml.LoadXml(linkHtml);

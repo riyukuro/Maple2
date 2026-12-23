@@ -5,6 +5,7 @@ using Maple2.Model.Enum;
 using Maple2.Model.Game.Field;
 using Maple2.Model.Metadata.FieldEntity;
 using Maple2.Server.Game.Util;
+using Maple2.Tools.Collision;
 using Maple2.Tools.VectorMath;
 
 namespace Maple2.Server.Tests.Game;
@@ -83,37 +84,41 @@ public class SightBlockerTests {
         });
     }
 
+    private static Circle Round(float x, float radius) => new(new Vector2(x, 0), radius);
+
     // The client drops a hit whose point is straight above or below the owner (flattened length 0, magicdata.cpp:1793).
-    // A target with a circle there holds the owner, and its nearest part may stand off that line: not counted.
+    // A target with a shape there holds the owner, and its nearest part may stand off that line: not counted.
     [Test]
     public void ATargetStraightAboveTheOwner_IsDroppedOverhead() {
         Assert.Multiple(() => {
-            Assert.That(SkillHitRules.SightTest(Caster, new Vector3(0, 0, 500), 0, [], out FieldBoxColliderEntity? blocker), Is.EqualTo(SkillHitRules.SightDrop.Overhead));
+            Assert.That(SkillHitRules.SightTest(Caster, new Vector3(0, 0, 500), null, [], out FieldBoxColliderEntity? blocker), Is.EqualTo(SkillHitRules.SightDrop.Overhead));
             Assert.That(blocker, Is.Null);
-            Assert.That(SkillHitRules.SightTest(Caster, new Vector3(0, 0, 500), 50, [], out _), Is.EqualTo(SkillHitRules.SightDrop.None));
+            Assert.That(SkillHitRules.SightTest(Caster, new Vector3(0, 0, 500), Round(0, 50), [], out _), Is.EqualTo(SkillHitRules.SightDrop.None));
         });
     }
 
-    // The client aims at the target's nearest collision part, which the server lacks: a hit is blocked only when the ray
-    // to its position and the ray to the point of its circle nearest the owner are both blocked.
+    // The client aims at the target's nearest collision part, which the server lacks: a hit is blocked only when the rays
+    // to its position, to the middle of its hit box and to the box's point nearest the owner are all blocked.
     [Test]
     public void ATargetWhoseNearSideIsInSight_IsNotBlocked() {
         // A big target standing in the wall (x 250-350): its centre at x 400 is behind it, its side at x 240 is not.
         var big = new Vector3(400, 0, 0);
         var target = new Vector3(600, 0, 0);
         Assert.Multiple(() => {
-            Assert.That(SkillHitRules.SightTest(Caster, big, 0, [Wall], out _), Is.EqualTo(SkillHitRules.SightDrop.Blocked), "no radius: the position decides");
-            Assert.That(SkillHitRules.SightTest(Caster, big, 160, [Wall], out _), Is.EqualTo(SkillHitRules.SightDrop.None), "the near side is in sight");
-            Assert.That(SkillHitRules.SightTest(Caster, target, 50, [Wall], out FieldBoxColliderEntity? blocker), Is.EqualTo(SkillHitRules.SightDrop.Blocked), "both blocked");
+            Assert.That(SkillHitRules.SightTest(Caster, big, null, [Wall], out _), Is.EqualTo(SkillHitRules.SightDrop.Blocked), "no shape: the position decides");
+            Assert.That(SkillHitRules.SightTest(Caster, big, Round(400, 160), [Wall], out _), Is.EqualTo(SkillHitRules.SightDrop.None), "the near side is in sight");
+            Assert.That(SkillHitRules.SightTest(Caster, target, Round(600, 50), [Wall], out FieldBoxColliderEntity? blocker), Is.EqualTo(SkillHitRules.SightDrop.Blocked), "both blocked");
             Assert.That(blocker, Is.SameAs(Wall));
-            Assert.That(SkillHitRules.SightTest(new Vector3(560, 0, 0), target, 50, [Wall], out _), Is.EqualTo(SkillHitRules.SightDrop.None), "the owner stands in the target's circle");
+            Assert.That(SkillHitRules.SightTest(new Vector3(560, 0, 0), target, Round(600, 50), [Wall], out _), Is.EqualTo(SkillHitRules.SightDrop.None), "the owner stands in the target's circle");
+            Assert.That(SkillHitRules.SightTest(Caster, target, new Rectangle(new Vector2(400, 0), 360, 100, 0), [Wall], out _),
+                Is.EqualTo(SkillHitRules.SightDrop.None), "a box far ahead of its npc: its near side is in sight");
         });
     }
 
     [Test]
     public void AFieldWithoutMapData_HasNoBoxes() {
         Assert.Multiple(() => {
-            Assert.That(SkillHitRules.SightBoxes(null, Caster, [(Target, 50f)]), Is.Empty);
+            Assert.That(SkillHitRules.SightBoxes(null, Caster, [(Target, new Prism(Round(600, 50), 0, 100))]), Is.Empty);
             Assert.That(SkillHitRules.StepBoxes(null, Caster, Target), Is.Empty);
         });
     }

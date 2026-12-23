@@ -725,7 +725,8 @@ public class FurnishingManager {
 
             int previousAmount = stored.Amount;
             stored.Amount += amount;
-            if (keepExpiry) {
+            // An emptied row takes the end time of the piece that joins it: a new maid kept the end time of the last one.
+            if (keepExpiry || previousAmount == 0) {
                 stored.ExpiryTime = item.ExpiryTime;
             }
             if (previousAmount == 0) {
@@ -783,6 +784,21 @@ public class FurnishingManager {
                     session.Send(MaidCraftItemPacket.Remove(itemUid)); // its craft, if any, goes too
                 }
             }
+        }
+    }
+
+    // A stack a save left out leaves the storage whole, also when it is empty: an empty one is filled again by the next
+    // piece of its item, which would then have no row (ItemManager.TakeLeftOut).
+    public bool TakeLeftOut(long itemUid) {
+        lock (session.Item) {
+            if (!storage.Remove(itemUid, out Item? item)) {
+                return false;
+            }
+            if (item.Amount > 0) {
+                session.Send(FurnishingStoragePacket.Remove(itemUid));
+            }
+            session.Send(FurnishingStoragePacket.Count(storage.Count));
+            return true;
         }
     }
 

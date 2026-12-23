@@ -27,6 +27,16 @@ public class GuildHandler : FieldPacketHandler {
 
     public override bool TryHandleDeferred(GameSession session, IByteReader reader) => QueueAndWait(session, reader);
 
+    // The rate limit of the command's kind (CharacterLimits).
+    private static bool Refuse(GameSession session, Command command, long now) => command switch {
+        Command.Invite or Command.SendApplication or Command.SendMail => CharacterLimits.RefuseInvite(session, now),
+        Command.ListApplications or Command.ListAppliedGuilds or Command.SearchGuilds or Command.SearchGuildName
+            or Command.UpdateGiftLog => CharacterLimits.RefuseLookup(session, now),
+        Command.UpdateMemberRank or Command.UpdateMemberMessage or Command.UpdateNotice or Command.UpdateRank or Command.UpdateFocus
+            => CharacterLimits.RefuseSave(session, now),
+        _ => false,
+    };
+
     private enum Command : byte {
         Create = 1,
         Disband = 2,
@@ -90,6 +100,10 @@ public class GuildHandler : FieldPacketHandler {
 
         if (!HandlingOn) {
             Logger.Debug("Guild command {Command} from {CharacterId} ignored: guild handling is off", command, session.CharacterId);
+            return;
+        }
+        if (Refuse(session, command, Environment.TickCount64)) {
+            session.Send(GuildPacket.Error(GuildError.s_guild_err_unknown));
             return;
         }
         switch (command) {

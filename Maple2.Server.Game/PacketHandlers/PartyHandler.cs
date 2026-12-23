@@ -13,6 +13,7 @@ using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Maple2.Server.Game.Util;
 using Maple2.Server.World.Service;
 using WorldClient = Maple2.Server.World.Service.World.WorldClient;
 
@@ -104,6 +105,10 @@ public class PartyHandler : FieldPacketHandler {
 
         if (string.Equals(playerName, session.PlayerName, StringComparison.OrdinalIgnoreCase)) {
             session.Send(PartyPacket.Error(PartyError.s_party_err_myself));
+            return;
+        }
+        if (CharacterLimits.RefuseInvite(session, Environment.TickCount64)) {
+            session.Send(PartyPacket.Error(PartyError.s_party_err_cannot_invite));
             return;
         }
 

@@ -22,6 +22,7 @@ public static class PlayedClientAdditionalEffects {
     // SkillUseDisable: every level's <Motion skillUseDisable> mask, 0 where the level has none (the client's
     // m_motion.m_nSkillUseDisable, summed over the enabled buffs by AdditionalCliList::FUN_140972a00). Hide: every
     // level's <Motion hide> as a flag, false where the level has none (m_motion.m_nHide, additionalactionadditional.cpp:1100).
+    // Scale: every level's <Motion scale>, 0 where the level has none (m_motion.m_fScale).
     // KeepEffect: every level's <Motion keepEffect> name, null where the level has none (m_motion.m_strKeepEffect).
     // RemoveRecharge: each level's <RemoveRechargingCount skillID count>. SpecialAbilities: each level's
     // <SpecialAbility><v type value/></SpecialAbility> rows, one value per type, the last nonzero one, as the client
@@ -33,6 +34,7 @@ public static class PlayedClientAdditionalEffects {
     public sealed record Entry(int GroupId, Dictionary<short, AdditionalEffectMetadataInvokeEffect?> Levels) {
         public Dictionary<short, int> SkillUseDisable { get; init; } = [];
         public Dictionary<short, bool> Hide { get; init; } = [];
+        public Dictionary<short, float> Scale { get; init; } = [];
         public Dictionary<short, string?> KeepEffect { get; init; } = [];
         public Dictionary<short, AdditionalEffectMetadataUpdate.RemoveRechargeUses> RemoveRecharge { get; init; } = [];
         public Dictionary<short, Dictionary<string, int>> SpecialAbilities { get; init; } = [];
@@ -60,6 +62,7 @@ public static class PlayedClientAdditionalEffects {
                 var levels = new Dictionary<short, AdditionalEffectMetadataInvokeEffect?>();
                 var useDisable = new Dictionary<short, int>();
                 var hide = new Dictionary<short, bool>();
+                var scale = new Dictionary<short, float>();
                 var keepEffect = new Dictionary<short, string?>();
                 var removeRecharge = new Dictionary<short, AdditionalEffectMetadataUpdate.RemoveRechargeUses>();
                 var specialAbilities = new Dictionary<short, Dictionary<string, int>>();
@@ -78,6 +81,7 @@ public static class PlayedClientAdditionalEffects {
                     levels[levelId] = Invoke(Child(level, "InvokeEffect"));
                     useDisable[levelId] = Number(Child(level, "Motion"), "skillUseDisable");
                     hide[levelId] = Number(Child(level, "Motion"), "hide") != 0;
+                    scale[levelId] = Numbers(Child(level, "Motion")?.GetAttribute("scale") ?? "").FirstOrDefault();
                     string keep = Child(level, "Motion")?.GetAttribute("keepEffect").Trim() ?? "";
                     keepEffect[levelId] = keep.Length > 0 ? keep : null;
                     if (Child(level, "RemoveRechargingCount") is { } remove) {
@@ -90,6 +94,7 @@ public static class PlayedClientAdditionalEffects {
                 entries[id] = new Entry(groupId, levels) {
                     SkillUseDisable = useDisable,
                     Hide = hide,
+                    Scale = scale,
                     KeepEffect = keepEffect,
                     RemoveRecharge = removeRecharge,
                     SpecialAbilities = specialAbilities,
