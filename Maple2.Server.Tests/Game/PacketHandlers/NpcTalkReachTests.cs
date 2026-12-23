@@ -200,6 +200,10 @@ public class NpcTalkReachTests {
         Talk(test, session);
         Assert.That(session.BankPlace, Is.Not.Null);
 
+        // What the leave clears that the test session is made without; the field's own removal is not under test.
+        typeof(GameSession).GetField(nameof(GameSession.ItemLockStaging))!.SetValue(session, new long[18]);
+        typeof(GameSession).GetField(nameof(GameSession.DismantleStaging))!.SetValue(session, new (long Uid, int Amount)[100]);
+        session.Field = null;
         typeof(GameSession).GetMethod("LeaveField", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(session, null);
         Assert.That(session.BankPlace, Is.Null);
     }
