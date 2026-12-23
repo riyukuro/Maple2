@@ -186,6 +186,20 @@ public class WildPetTamingTests : NpcCastFixture {
         Assert.That(Syncs(test), Is.EqualTo(new[] { (feeder, 3000) }));
     }
 
+    // Two snares on their way at once: the second one meets a pet that is caught.
+    [Test]
+    public void ACaughtPet_IsNotCaughtTwice() {
+        SetUpCatch();
+        Feed();
+        Snare();
+        test.TakeSent();
+        Snare();
+        Assert.Multiple(() => {
+            Assert.That(test.TakeSentOps(), Does.Not.Contain(SendOp.FieldAddItem).And.Not.Contain(SendOp.SyncPetTamingPoint));
+            Assert.That(LastFeed.Targets, Is.Empty);
+        });
+    }
+
     // Each way a fed pet loses its tamer: one sync of tamer 0 and points 0, with a full gauge too.
     [TestCase("out of range")]
     [TestCase("left the field")]

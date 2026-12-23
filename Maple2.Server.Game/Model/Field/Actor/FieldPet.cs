@@ -314,18 +314,21 @@ public sealed class FieldPet : FieldNpc {
             return;
         }
 
-        int tamedBy = TamerId != 0 ? TamerId : BattleState.TargetId;
-        if (tamedBy != 0 && tamedBy != caster.ObjectId && caster is FieldPlayer player) {
-            player.Session.Send(NoticePacket.Notice(NoticePacket.Flags.Message | NoticePacket.Flags.Alert, new InterfaceText("s_err_taming_attack_other_user"))); // No string code for this?
-            return;
-        }
-
         // A snare that catches at once fills no gauge: it adds a point and its hit counts none (PetRules.Snared).
         bool snared = attack.Pet is { TrapLevel: > 0, ForcedTaming: true };
         int pointBefore;
         int pointAfter;
         bool caught;
         lock (tamingLock) {
+            if (IsDead) { // caught by a hit before this one
+                return;
+            }
+            int tamedBy = TamerId != 0 ? TamerId : BattleState.TargetId;
+            if (tamedBy != 0 && tamedBy != caster.ObjectId && caster is FieldPlayer player) {
+                player.Session.Send(NoticePacket.Notice(NoticePacket.Flags.Message | NoticePacket.Flags.Alert, new InterfaceText("s_err_taming_attack_other_user"))); // No string code for this?
+                return;
+            }
+
             pointBefore = TamingPoint;
             pointAfter = snared
                 ? PetRules.Snared(pointBefore, Constants.TamingPetMaxPoint)
