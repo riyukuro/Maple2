@@ -40,10 +40,11 @@ public class HomeTrapTests {
     private static BeginCondition Always => new(0, 0, Gender.All, [], 1, 0, 0, 0, false, false, false, true, false, true, [],
         new Dictionary<BasicAttribute, long>(), [], [], [], [], null, null, null, null);
 
-    // 70000141: one attack on a box 100 wide, 100 deep and 70 high, apply target 7, that gives its own buff.
+    // 70000141: one attack on a box 100 wide, 100 deep and 70 high, apply target 7, that leaves out who jumps and gives
+    // its own buff.
     private static SkillMetadata Stun() {
         var range = new SkillMetadataRange(SkillRegion.Box, 100, 70, 100, 0, 0, default, default, IncludeCasterType.Exclude,
-            ApplyTargetType.Player4, SkillTargetType.None);
+            ApplyTargetType.Player4, SkillTargetType.None, StateHitIgnore: ActorState.Jump);
         var arrow = new SkillMetadataArrow(Overlap: false, Explosion: false, RayPhysXTest: false, NonTarget: SkillTargetType.None,
             BounceType: BounceType.None, BounceCount: 0, BounceRadius: 0, BounceOverlap: false,
             Collision: default, CollisionAdd: default, RayType: 0);
@@ -211,6 +212,78 @@ public class HomeTrapTests {
         });
     }
 
+    // The stun, freeze and dark traps have stateHitIgnore 6: a jump over one is not hit (the field's own search leaves
+    // out such a player too).
+    [Test]
+    public void ATrap_LeavesWhoJumpsOverIt() {
+        Place(Cell, TrapUid, skill: TrapSkill);
+        Player.Position = Cell;
+        Player.State = ActorState.Jump;
+        Tick(10);
+        Assert.That(Held, Is.Zero, "in a jump");
+        Player.State = ActorState.Idle;
+        Tick();
+        Assert.That(Held, Is.EqualTo(1), "landed on it");
+    }
+
+    // A save puts new objects for the same placed cubes on the plot: the npc stays the same one and follows the new cube.
+    [Test]
+    public void ASavedPlot_KeepsTheNpc() {
+        Place(Cell, NpcUid, npc: TurretNpc);
+        Place(new Vector3B(-10, -10, 1), TrapUid, skill: TrapSkill);
+        Tick();
+        FieldNpc npc = Installed.Single();
+        test.TakeSent();
+
+        PlotCube saved = Place(Cell, NpcUid, npc: TurretNpc);
+        Tick();
+        Assert.That(Installed.Single(), Is.SameAs(npc));
+        Assert.That(test.TakeSentOps(), Does.Not.Contain(SendOp.FieldRemoveNpc).And.Not.Contain(SendOp.FieldAddNpc));
+        saved.Rotate(clockwise: false);
+        Tick();
+        Assert.That(npc.Rotation.Z, Is.EqualTo(90f).Within(0.01f));
+    }
+
+    // A trap whose skill throws and an npc cube that cannot be filled: the other cubes do what they do.
+    [Test]
+    public void ACubeThatFails_StopsNoOther() {
+        const int Broken = 70009999;
+        // Wide enough to reach the player on the trap beside it, with an attack that throws once it hits.
+        SkillMetadataMotion motion = Stun().Data.Motions[0];
+        SkillMetadataAttack attack = motion.Attacks[0];
+        attack = attack with { Skills = null!, Range = attack.Range with { Width = 400, Distance = 400 } };
+        SkillMetadata broken = Stun() with { Id = Broken, Data = Stun().Data with { Motions = [motion with { Attacks = [attack] }] } };
+        object rows = typeof(MetadataStorage<(int, short), SkillMetadata>).GetField("Cache", Any)!.GetValue(field.SkillMetadata)!;
+        rows.GetType().GetMethod("AddReplace")!.Invoke(rows, [(Broken, (short) 1), broken]);
+        Set("<NpcMetadata>k__BackingField", AiStateTests.NpcTable(["Idle_A"], Npc(DummyNpc), Npc(TurretNpc) with { Property = null! }));
+        test.SetTable(new CubeTrapTable(new Dictionary<int, CubeTrapTable.Entry> {
+            [50300004] = new(Broken, 1, 0),
+            [50300007] = new(0, 0, TurretNpc),
+            [50300014] = new(0, 0, DummyNpc),
+            [50300005] = new(TrapSkill, 1, 0),
+        }));
+        Place(Cell, TrapUid, skill: Broken);
+        Place(new Vector3B(-5, -4, 1), NpcUid, npc: TurretNpc);
+        Place(new Vector3B(-6, -4, 1), NpcUid + 1, npc: DummyNpc);
+        PlotCube good = Place(new Vector3B(-4, -4, 1), TrapUid + 1, skill: TrapSkill);
+        good.Interact = new InteractCube(good.Position, new FunctionCubeMetadata(50300005, 0, ConfigurableCubeType.None, InteractCubeState.Available,
+            InteractCubeControlType.Skill, [], 0, null));
+        Player.Position = good.Position;
+        Assert.DoesNotThrow(() => Tick(10));
+        Assert.That(Installed.Select(npc => npc.Value.Id), Is.EqualTo(new[] { DummyNpc }));
+        Assert.That(Held, Is.EqualTo(1));
+    }
+
+    // Nobody is held by the traps between two ticks, so a player who left is not kept by an empty home.
+    [Test]
+    public void NoPlayerIsKeptPastTheTick() {
+        Place(Cell, TrapUid, skill: TrapSkill);
+        Player.Position = Cell;
+        Tick();
+        var kept = (System.Collections.IList) typeof(HomeTraps).GetField("reached", Any)!.GetValue(field.Traps)!;
+        Assert.That(kept, Is.Empty);
+    }
+
     [Test]
     public void ATrapTakenAway_TakesNobody() {
         Place(Cell, TrapUid, skill: TrapSkill);
@@ -328,6 +401,43 @@ public class HomeTrapTests {
             Assert.That(npc.Position, Is.EqualTo((Vector3) Cell));
             Assert.That(npc.Rotation.Z, Is.EqualTo(90f).Within(0.01f));
         });
+    }
+
+    // 200 traps side by side and 20 players walking over them: the time and the memory of a tick, and what goes out.
+    [Test]
+    public void AFullPlot_With20Players_IsCheap() {
+        long uid = 8000;
+        for (sbyte x = -20; x < 0; x++) {
+            for (sbyte y = -20; y < -10; y++) {
+                Place(new Vector3B(x, y, (sbyte) 1), uid++, skill: TrapSkill);
+            }
+        }
+        // Copies of the player with a place of their own; they share its session and buffs.
+        MethodInfo clone = typeof(object).GetMethod("MemberwiseClone", Any)!;
+        for (int i = 0; i < 20; i++) {
+            var copy = (FieldPlayer) clone.Invoke(Player, null)!;
+            typeof(Actor<Player>).GetField("<ObjectId>k__BackingField", Any)!.SetValue(copy, 500_000 + i);
+            typeof(Actor<Player>).GetField("<Transform>k__BackingField", Any)!.SetValue(copy, new Maple2.Tools.VectorMath.Transform {
+                Position = (Vector3) new Vector3B(-20 + i, -20 + i % 10, 1),
+            });
+            field.Players[copy.ObjectId] = copy;
+        }
+        Tick(5);
+        test.TakeSent();
+
+        const int Ticks = 200;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        Tick(Ticks);
+        double micros = clock.Elapsed.TotalMicroseconds / Ticks;
+        long bytes = (GC.GetAllocatedBytesForCurrentThread() - before) / Ticks;
+        List<byte[]> tiles = test.TakeSent().Where(packet => BitConverter.ToUInt16(packet, 0) == (ushort) SendOp.SkillDamage).ToList();
+        TestContext.Out.WriteLine($"200 traps, 20 players on them: {micros:F0} us and {bytes} bytes a tick, {tiles.Count / (double) Ticks:F1} trap packets of {(tiles.Count == 0 ? 0 : tiles[0].Length)} bytes");
+        Assert.That(tiles, Is.Not.Empty);
+        // One packet for each player on a trap, to everyone here (the player and the 20 copies), never one for each trap near.
+        Assert.That(tiles.Count / Ticks, Is.EqualTo(20 * 21));
+        // Every trap near searched, this was 977 KB a tick; the packets to 21 players are most of what is left.
+        Assert.That(bytes, Is.LessThan(500_000));
     }
 
     // A full plot with nobody near: no trap searches or sends.

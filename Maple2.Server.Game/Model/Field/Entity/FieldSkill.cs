@@ -95,7 +95,7 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
     // The placed cube that casts a home trap's skill, 0 for a map's cube skill: its tile packets name it.
     public long CubeUid { get; init; }
     // Who a home trap's attack hits (HomeTraps.Targets) in place of the field's search.
-    public Func<Prism[], int, IEnumerable<IActor>>? OwnTargets { get; init; }
+    public Func<Prism[], SkillMetadataAttack, IEnumerable<IActor>>? OwnTargets { get; init; }
 
     // The point a region's hit on a target at a position comes from and the direction from there to the target, as
     // its packet sends them (the cube's position for a cube skill, else the region's nearest point). The target's
@@ -366,7 +366,7 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
                     Prism[] prisms = Points
                         .Select(point => attack.GetRegionPrism(point, skillAngle))
                         .ToArray();
-                    IActor[] targets = (OwnTargets?.Invoke(prisms, attack.TargetCount)
+                    IActor[] targets = (OwnTargets?.Invoke(prisms, attack)
                                         ?? Field.GetTargets(Caster, prisms, attack.Range, attack.TargetCount)).ToArray();
                     // if (targets.Length > 0) {
                     //     logger.Debug("[{Tick}] {ObjectId}:{AttackPoint} Targeting: {Count}/{Limit} {Type}",
