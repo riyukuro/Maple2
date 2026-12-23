@@ -96,8 +96,8 @@ public partial class GameStorage {
         public void DailyReset(DateTime? storedBefore = null) {
             RunReset("DailyReset", storedBefore, () => {
                 Context.Database.ExecuteSqlRaw("UPDATE `account` SET `PrestigeExp` = `PrestigeCurrentExp`");
-                Context.Database.ExecuteSqlRaw("UPDATE `account` SET `PrestigeLevelsGained` = DEFAULT");
-                Context.Database.ExecuteSqlRaw("UPDATE `account` SET `PremiumRewardsClaimed` = DEFAULT");
+                Context.Database.ExecuteSqlRaw("UPDATE `account` SET `PrestigeLevelsGained` = 0");
+                Context.Database.ExecuteSqlRaw("UPDATE `account` SET `PremiumRewardsClaimed` = '[]'");
                 Context.Database.ExecuteSqlRaw("UPDATE `character-config` SET `GatheringCounts` = DEFAULT");
                 Context.Database.ExecuteSqlRaw("UPDATE `character-config` SET `InstantRevivalCount` = 0");
                 Context.Database.ExecuteSqlRaw("UPDATE `nurturing` SET `PlayedBy` = '[]'");
@@ -118,9 +118,9 @@ public partial class GameStorage {
 
         public void WeeklyReset(DateTime? storedBefore = null) {
             RunReset("WeeklyReset", storedBefore, () => {
-                // The weekly prestige missions (PrestigeRules.ResetMissions): the column's default, an empty list, is made again from the
+                // The weekly prestige missions (PrestigeRules.ResetMissions): an empty list is made again from the
                 // mission table, with nothing counted or claimed, when the account is next loaded (ExperienceManager).
-                Context.Database.ExecuteSqlRaw("UPDATE `account` SET `PrestigeMissions` = DEFAULT");
+                Context.Database.ExecuteSqlRaw("UPDATE `account` SET `PrestigeMissions` = '[]'");
                 // The guild raid records go with the weekly contribution (GuildRules.ResetRaids; Chosen here).
                 Context.Database.ExecuteSqlRaw("UPDATE `guild-member` SET `WeeklyContribution` = 0, `Raids` = NULL");
                 // The rank duel's weekly valor tokens (the dialog's gauge against weeklyRewardMax).
