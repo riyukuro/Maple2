@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using Maple2.Database.Context;
 using Maple2.Database.Storage;
 using Maple2.Model.Enum;
+using Maple2.Model.Game;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Network;
@@ -144,6 +145,30 @@ public class BackgroundSaveTests {
             Assert.That(test.StoredMeso(), Is.EqualTo(150));
             Assert.That(test.Errors, Is.Empty);
             Assert.That(test.World.Released, Is.EqualTo(test.World.Acquired));
+        });
+    }
+
+    // An item whose row is gone is left out of the copy's write; it leaves the bag when the save has ended, on the
+    // field's thread.
+    [Test]
+    public void ItemWhoseRowIsGone_LeavesTheBagWithTheSavesEnd() {
+        Item item = test.Store(TestGameSession.Metadata(50000331), 3);
+        Assume.That(session.Item.Inventory.Add(item, commit: true), Is.True);
+        mayWrite.Set();
+        session.TimedSaveOnField(field);
+        SaveEnds();
+        using (var context = new Ms2Context(test.Options)) {
+            context.Item.Remove(context.Item.AsTracking().Single(row => row.Id == item.Uid));
+            context.SaveChanges();
+        }
+        session.Item.Inventory.Get(item.Uid)!.Amount = 2;
+        session.Currency.Meso = 170;
+
+        session.TimedSaveOnField(field);
+        SaveEnds();
+        Assert.Multiple(() => {
+            Assert.That(session.Item.Inventory.Get(item.Uid), Is.Null);
+            Assert.That(test.StoredMeso(), Is.EqualTo(170), "the rest is stored");
         });
     }
 
