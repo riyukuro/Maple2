@@ -896,9 +896,10 @@ public partial class GameStorage {
             return true;
         }
 
-        // The character's added slots of one bag tab (the unlock row's Expand), as given, in the transaction that stores
-        // their merets. Callers hold the account lock.
-        public bool SaveInventoryExpand(Player player, InventoryType type, short expand) {
+        // Adds the bought slots of one bag tab to the stored ones (the unlock row's Expand), in the transaction that
+        // stores their merets. Slots a coupon added in memory are left to the session save, which stores the coupon as
+        // used with them. Callers hold the account lock.
+        public bool SaveInventoryExpand(Player player, InventoryType type, short bought) {
             Context.ChangeTracker.QueryTrackingBehavior = QueryTrackingBehavior.TrackAll;
 
             CharacterUnlock? unlock = Context.CharacterUnlock.Find(player.Character.Id);
@@ -906,7 +907,9 @@ public partial class GameStorage {
                 return false;
             }
 
-            unlock.Expand = CharacterUnlock.ToExpand(new Dictionary<InventoryType, short>(player.Unlock.Expand) { [type] = expand });
+            Dictionary<InventoryType, short> stored = CharacterUnlock.FromExpand(unlock.Expand);
+            stored[type] = (short) (stored.GetValueOrDefault(type) + bought);
+            unlock.Expand = CharacterUnlock.ToExpand(stored);
             if (!Context.TrySaveChanges()) {
                 return false;
             }

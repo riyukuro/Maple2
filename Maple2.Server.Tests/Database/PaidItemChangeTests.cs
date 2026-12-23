@@ -8,13 +8,17 @@ using Maple2.Database.Context;
 using Maple2.Database.Storage;
 using Maple2.Model.Common;
 using Maple2.Model.Enum;
+using Maple2.Model.Error;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
 using Maple2.PacketLib.Tools;
+using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.PacketHandlers;
 using Maple2.Server.Game.Manager;
+using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Manager.Items;
 using Maple2.Server.Game.PacketHandlers;
+using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
 using Maple2.Server.Tests.Game;
@@ -111,6 +115,7 @@ public class PaidItemChangeTests {
             EnchantEquipIngredientOpenLevel = 11,
             EnchantEquipIngredientOpenRank = 4,
             bagSlotTabMiscCount = [48, 96],
+            bagSlotTabGameCount = [48, 96],
             StoreExpandMaxSlotCount = 144,
             BlackMarketSellMinPrice = 1,
             BlackMarketSellMaxPrice = 1000000,
@@ -419,6 +424,26 @@ public class PaidItemChangeTests {
             Assert.That(chosen, Is.Not.EqualTo(waiting));
             Assert.That(Stored(), Is.EqualTo(chosen));
             Assert.That(InMemory(), Is.EqualTo(chosen));
+        });
+    }
+
+    // Slots of a coupon wait in memory with the used coupon. A bought expansion stores what was bought, of its tab
+    // alone, and leaves the coupon's slots to the store that has the coupon.
+    [TestCase(InventoryType.Misc)]
+    [TestCase(InventoryType.Gear)]
+    public void ABoughtExpansion_LeavesACouponsSlotsToTheSessionSave(InventoryType couponTab) {
+        Login(mysql: false);
+        Assume.That(session.Item.Inventory.Expand(couponTab, 12, charge: false), Is.True);
+
+        Assert.That(session.Item.Inventory.Expand(InventoryType.Misc), Is.True);
+
+        using var context = new Ms2Context(test.Options);
+        var stored = context.CharacterUnlock.AsNoTracking().Single(row => row.CharacterId == test.CharacterId).Expand;
+        IDictionary<InventoryType, short> held = session.Player.Value.Unlock.Expand;
+        Assert.Multiple(() => {
+            Assert.That((stored.Misc, stored.Gear), Is.EqualTo(((short) Constant.InventoryExpandRowCount, (short) 0)));
+            Assert.That(held[InventoryType.Misc], Is.EqualTo(Constant.InventoryExpandRowCount + (couponTab == InventoryType.Misc ? 12 : 0)));
+            Assert.That(held.TryGetValue(InventoryType.Gear, out short gearSlots) ? gearSlots : 0, Is.EqualTo(couponTab == InventoryType.Gear ? 12 : 0));
         });
     }
 

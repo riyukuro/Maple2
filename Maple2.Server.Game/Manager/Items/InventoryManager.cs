@@ -1078,7 +1078,7 @@ public class InventoryManager {
             return false;
         }
         if (!session.TrySavePurchase(db => {
-                if (!db.SaveInventoryExpand(session.Player.Value, type, newExpand)) {
+                if (!db.SaveInventoryExpand(session.Player.Value, type, (short) expandRowCount)) {
                     return false;
                 }
                 // Under the account lock: a session save after it writes the new count.

@@ -91,6 +91,26 @@ internal class CharacterUnlock {
         };
     }
 
+    public static Dictionary<InventoryType, short> FromExpand(InventoryExpand expand) {
+        return new Dictionary<InventoryType, short> {
+            {InventoryType.Gear, expand.Gear},
+            {InventoryType.Outfit, expand.Outfit},
+            {InventoryType.Mount, expand.Mount},
+            {InventoryType.Catalyst, expand.Catalyst},
+            {InventoryType.FishingMusic, expand.FishingMusic},
+            {InventoryType.Quest, expand.Quest},
+            {InventoryType.Gemstone, expand.Gemstone},
+            {InventoryType.Misc, expand.Misc},
+            {InventoryType.LifeSkill, expand.LifeSkill},
+            {InventoryType.Pets, expand.Pets},
+            {InventoryType.Consumable, expand.Consumable},
+            {InventoryType.Currency, expand.Currency},
+            {InventoryType.Badge, expand.Badge},
+            {InventoryType.Lapenshard, expand.Lapenshard},
+            {InventoryType.Fragment, expand.Fragment},
+        };
+    }
+
     public static implicit operator Maple2.Model.Game.Unlock(CharacterUnlock? other) {
         if (other == null) {
             return new Maple2.Model.Game.Unlock();
@@ -98,23 +118,7 @@ internal class CharacterUnlock {
 
         var unlock = new Maple2.Model.Game.Unlock {
             LastModified = other.LastModified,
-            Expand = new Dictionary<InventoryType, short> {
-                {InventoryType.Gear, other.Expand.Gear},
-                {InventoryType.Outfit, other.Expand.Outfit},
-                {InventoryType.Mount, other.Expand.Mount},
-                {InventoryType.Catalyst, other.Expand.Catalyst},
-                {InventoryType.FishingMusic, other.Expand.FishingMusic},
-                {InventoryType.Quest, other.Expand.Quest},
-                {InventoryType.Gemstone, other.Expand.Gemstone},
-                {InventoryType.Misc, other.Expand.Misc},
-                {InventoryType.LifeSkill, other.Expand.LifeSkill},
-                {InventoryType.Pets, other.Expand.Pets},
-                {InventoryType.Consumable, other.Expand.Consumable},
-                {InventoryType.Currency, other.Expand.Currency},
-                {InventoryType.Badge, other.Expand.Badge},
-                {InventoryType.Lapenshard, other.Expand.Lapenshard},
-                {InventoryType.Fragment, other.Expand.Fragment},
-            },
+            Expand = FromExpand(other.Expand),
             HairSlotExpand = other.HairSlotExpand,
         };
 
