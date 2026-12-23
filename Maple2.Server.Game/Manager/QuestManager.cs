@@ -2007,6 +2007,101 @@ public sealed class QuestManager {
             : null;
     }
 
+    // The condition types that count completed quests, with the quest's id or its chapter as the code. quest_accept is
+    // one: a quest completed was accepted.
+    private static readonly ConditionType[] CompletionTypes = [
+        ConditionType.quest, ConditionType.quest_clear, ConditionType.quest_revise_achieve, ConditionType.quest_accept,
+        ConditionType.field_mission, ConditionType.quest_clear_by_chapter,
+    ];
+    private bool caughtUp;
+
+    // Once per session, in the first field that counts progress: what completed quests brought and a crash (or a failed
+    // save) lost with the character's memory is made up from the stored quests. All of it is a comparison with what
+    // should be there at least, so a second run changes nothing; the entry's save stores it.
+    //  - the levels of exp stored with a quest;
+    //  - the awakening of a character whose end quest is completed;
+    //  - the trophies and the started quests that count quests done once.
+    public void CatchUpProgress() {
+        if (caughtUp || session.Field == null || session.Field.NoRewards) {
+            return;
+        }
+        caughtUp = true;
+        session.Exp.TakeStoredLevels();
+        CatchUpAwakening();
+        foreach (ConditionType type in CompletionTypes) {
+            session.Achievement.CatchUp(type, (condition, accountWide) => CompletedOnce(condition, accountWide));
+        }
+        foreach (Quest quest in characterValues.Values.Concat(accountValues.Values).ToList()) {
+            // A field mission counts only in its field and a mentoring mission from its day on.
+            if (quest.State != QuestState.Started || quest.Metadata.Basic.Type is QuestType.FieldMission or QuestType.MentoringMission) {
+                continue;
+            }
+            bool changed = false;
+            foreach (Quest.Condition condition in quest.Conditions.Values) {
+                if (condition.Counter >= condition.Metadata.Value || !CompletionTypes.Contains(condition.Metadata.Type)) {
+                    continue;
+                }
+                // Only quests completed after this one was started. The times are whole seconds: one completed in the
+                // second of the start may have come before it and is left out.
+                int counted = (int) Math.Min(condition.Metadata.Value, CompletedOnce(condition.Metadata, quest.Metadata.Basic.Account > 0, quest.StartTime));
+                if (counted > condition.Counter) {
+                    condition.Counter = counted;
+                    changed = true;
+                }
+            }
+            if (changed) {
+                session.Send(QuestPacket.Update(quest));
+            }
+        }
+    }
+
+    // The end quest's completion and the job were stored apart before, so a crash between them left a character that had
+    // done the quest and could never awaken. The awakening's trophy (subjob_change) tells it from one that was set back
+    // to its first job on purpose: it is counted with every awakening and stored by the same save as the job, so once
+    // it is counted the job is left as it is. An end quest completed by a level potion or a GM command says nothing
+    // about the job either. An awakened character whose trophy was lost only gets the count.
+    private void CatchUpAwakening() {
+        Job job = session.Player.Value.Character.Job;
+        foreach ((Job from, ChangeJobMetadata change) in session.TableMetadata.ChangeJobTable.Entries) {
+            if (job != from && job != change.ChangeJob) {
+                continue;
+            }
+            if (!TryGetQuest(change.EndQuestId, out Quest? quest) || quest.State != QuestState.Completed || QuestRules.CompletedOutsidePlay(quest)
+                || !session.Achievement.NeverCounted(ConditionType.subjob_change, (long) change.ChangeJob)) {
+                return;
+            }
+            if (job == from) {
+                logger.Information("Character {CharacterId} completed quest {QuestId} without its job change: {Job} now", session.CharacterId, quest.Id, change.ChangeJob);
+                AdvanceJob(change.ChangeJob);
+            } else {
+                CountAwakening(change.ChangeJob);
+            }
+            return;
+        }
+    }
+
+    // The quests done once that a condition counts, completed after a time: its counter is at least this. Repeatable
+    // quests are left out (only the last completion is known), and so are quests completed by a level potion or a GM
+    // command, which counted nothing. An account quest may have been completed by another character of the account, so it
+    // is counted only for the account's own trophies and quests.
+    private int CompletedOnce(ConditionMetadata condition, bool accountWide, long after = 0) {
+        if (condition.Target != null || condition.PartyCount > 0 || condition.GuildPartyCount > 0) {
+            return 0;
+        }
+        bool byChapter = condition.Type == ConditionType.quest_clear_by_chapter;
+        // Most conditions name one quest: it is looked up instead of reading every quest.
+        IEnumerable<Quest> quests = !byChapter && condition.Codes is { Integers: not null, Range: null, Ranges: null }
+            ? condition.Codes.Integers.Distinct().Select(id => TryGetQuest(id, out Quest? quest) ? quest : null).OfType<Quest>()
+            : characterValues.Values.Concat(accountValues.Values);
+        return quests.Count(quest => quest.State == QuestState.Completed
+            && quest.EndTime > after
+            && quest.Metadata.Basic.Repeat == 0
+            && (accountWide || quest.Metadata.Basic.Account == 0)
+            && (condition.Type != ConditionType.field_mission || quest.Metadata.Basic.Type == QuestType.FieldMission)
+            && !QuestRules.CompletedOutsidePlay(quest)
+            && condition.Check(session, codeLong: byChapter ? quest.Metadata.Basic.ChapterId : quest.Id));
+    }
+
     private void TryJobAdvance(int questId) {
         if (JobAdvancedBy(questId) is { } job) {
             AdvanceJob(job);
@@ -2225,7 +2320,7 @@ public sealed class QuestManager {
                         }
                         quest.State = QuestState.Completed;
                         quest.CompletionCount++;
-                        quest.EndTime = DateTime.Now.ToEpochSeconds();
+                        quest.EndTime = QuestRules.EndTimeOutsidePlay(quest.StartTime);
                         long existingOwnerId = metadata.Basic.Account > 0 ? session.AccountId : session.CharacterId;
                         db.SaveQuests(existingOwnerId, [quest]);
                         completed.Add(quest.Id);
@@ -2325,7 +2420,7 @@ public sealed class QuestManager {
 
                 quest.State = QuestState.Completed;
                 quest.CompletionCount++;
-                quest.EndTime = DateTime.Now.ToEpochSeconds();
+                quest.EndTime = QuestRules.EndTimeOutsidePlay(quest.StartTime);
             } else {
                 if (!session.QuestMetadata.TryGet(questId, out QuestMetadata? metadata)) {
                     continue;

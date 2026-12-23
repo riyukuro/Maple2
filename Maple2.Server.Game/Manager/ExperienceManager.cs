@@ -134,6 +134,16 @@ public sealed class ExperienceManager {
         return gain.Exp;
     }
 
+    // The levels stored exp is worth, taken when the character enters: a completion stores its exp without the level it
+    // reaches (GameStorage.Request.SaveProgress), and a crash right after it leaves the exp past the next level. The
+    // ExpUp of 0 sends the exp left, as before every level up.
+    public void TakeStoredLevels() {
+        if (Level >= Constants.characterMaxLevel || !session.TableMetadata.ExpTable.NextExp.TryGetValue(Level, out long nextExp) || Exp < nextExp) {
+            return;
+        }
+        LevelUp(() => session.Send(ExperienceUpPacket.Add(0, Exp, RestExp, ExpMessageCode.s_msg_take_exp)));
+    }
+
     // The home rest exp tick (RestExpRules.Tick), sent as ExpUp 1 (SetRestExp) as the client reads it
     // (CSceneStateGame::OnExpUp, scenestategame.cpp:4186). Nothing is sent when the rest exp is at its cap.
     public void TickRestExp() {

@@ -130,6 +130,14 @@ public static class QuestRules {
         };
     }
 
+    // A quest completed by a level potion or a GM's chapter command, which counts nothing for trophies or quests, is
+    // stamped as ended one second after its start: the rows need no column of their own, and those stored before are
+    // told apart as well (a quest the character did not hold was always stamped so).
+    public static long EndTimeOutsidePlay(long startTime) => startTime + 1;
+
+    public static bool CompletedOutsidePlay(Quest quest) =>
+        quest.CompletionCount <= 1 && quest.EndTime == EndTimeOutsidePlay(quest.StartTime);
+
     // A completed quest counts for quest_daily when it is a daily quest (repeat 2): every quest the quest_daily rows
     // list is one, and the row's codes pick which.
     public static bool CountsAsDaily(QuestMetadataBasic basic) => basic.Repeat == 2;

@@ -1301,6 +1301,8 @@ public sealed partial class GameSession : Core.Network.Session {
         if (exploreExp != null) {
             Exp.AddExp(exploreExp.Value);
         }
+        // What completed quests brought and a crash lost, once per login.
+        Quest.CatchUpProgress();
         // A stamp quest or a field mission whose completion failed before (QuestManager.CompleteStampQuests,
         // CompleteFieldMissions) is tried again.
         Quest.CompleteStampQuests();
