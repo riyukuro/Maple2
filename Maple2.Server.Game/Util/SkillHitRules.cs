@@ -254,13 +254,25 @@ public static class SkillHitRules {
     // An arrow's packet carries the step it hit on: its last and its current point. KMS2 steps are at most 139 long
     // and 0.1 s of the path's velocity, but the client cuts a step (the time since its last frame) only at the flight
     // time left (magicdata.cpp:976-984; a homing path's is its target's distance, :1490), so a frame hitch makes one
-    // as long as the hitch, up to the rest of the flight. Chosen here: a step longer than this at the
-    // fastest of the paths is logged, never refused (both ends are held by ImpactTooFar and ReachTooFar).
-    public const float StepSeconds = 0.25f;
-    // Two packets of one arrow: its current point moves at most the velocity for the time between their arrivals
-    // and this long more. Arrival times are the server's, so a packet held up by the link makes the next one look
-    // fast: logged, never refused (chosen here).
-    public const long StepArrivalAllowanceMs = 500;
+    // as long as the hitch, up to the rest of the flight. The hitch passes on the server's clock too, so the step is held
+    // to the time since the server last heard of the arrow (its attack point, then its target packets) and this long more
+    // (chosen here; ArrowLimit). At their own times the arrows of the replayed retail runs need 23 ms of it; the time a
+    // packet was held up by the link is drawn from the session's ArrowLag.
+    public const long StepArrivalAllowanceMs = 150;
+    // An arrow an invincible target turns away flies this much faster (CMagic::FUN_141465b30).
+    public const float DeflectedSpeed = 1.2f;
+    // A curved path takes the time of the straight line to its end (m_fTotalTime), so its speed is over the velocity on
+    // the way. Chosen here.
+    public const float CurvedSpeed = 2f;
+
+    // The fastest an arrow of these paths flies, 0 when no path moves.
+    public static float ArrowSpeed(IReadOnlyList<MagicPath>? paths) {
+        bool curved = paths?.Any(path => path.ControlValue0 != Vector3.Zero || path.ControlValue1 != Vector3.Zero) == true;
+        return Velocity(paths) * (curved ? CurvedSpeed : DeflectedSpeed);
+    }
+
+    // How far an arrow of this speed can have flown in this time between two arrivals.
+    public static float ArrowLimit(float speed, long ms) => speed * (Math.Max(0, ms) + StepArrivalAllowanceMs) / 1000f + TargetMargin;
 
     // Whether a region packet's facing is near the cast's rotation or the player's synced facing (degrees).
     public static bool FacingNear(float facing, float castFacing, float syncedFacing) {
@@ -387,12 +399,6 @@ public static class SkillHitRules {
         return velocity;
     }
 
-    // Whether an arrow's step is longer than one step of its fastest path (not checked when no path moves). Log only:
-    // a frame hitch makes such a step.
-    public static bool StepTooLong(Vector3 last, Vector3 current, float velocity) {
-        return velocity > 0 && Vector3.Distance(last, current) > velocity * StepSeconds + TargetMargin;
-    }
-
     // Whether an arrow's point lies further from the cast than its paths fly: the longest path's distance (or
     // nonTargetMoveDistance) from its fire offset, and for a chain or range bounce each link's bounce radius (a link
     // starts where the one before it hit, BounceChain.PicksAround). Not checked when no path has a distance, or when
@@ -465,8 +471,7 @@ public static class SkillHitRules {
     }
 
     // What an arrow packet's points refuse its hits for: only a current point past the paths' reach (ReachTooFar).
-    // The step's length (StepTooLong) and the speed since the packet before (SkillHitBudget.TakeStep) are logged by
-    // the handler, never refused: a frame hitch and a held-up packet make both.
+    // How far it flew since the server last heard of it is SkillHitBudget.TakeStep's.
     public static HitRefusal ArrowRefusal(Vector3 current, Vector3 cast, Vector3 owner, SkillMetadataArrow arrow, IReadOnlyList<MagicPath>? paths) {
         return ReachTooFar(current, cast, arrow, paths, owner) ? HitRefusal.Reach : HitRefusal.None;
     }
@@ -746,6 +751,7 @@ public enum HitRefusal {
     NoActor, // no actor the range takes (FieldManager.FindTargets)
     Facing, // a region packet's facing far from the cast's and the player's
     Reach, // an arrow packet's point further from the cast than its paths fly
+    Step, // an arrow packet's step starts further from the arrow's last point than it can have flown
     Outside, // the object stands outside the attack's area (SkillHitRules.RegionArea, ArrowArea)
     Behind, // a region's hit past a box collider its line of sight stops at (SkillHitRules.SightTest)
     Overhead, // a region's hit straight above or below its owner, which its line of sight drops (SkillHitRules.SightTest)
@@ -775,16 +781,19 @@ public sealed class SkillHitBudget {
     private readonly Dictionary<(byte, int, int), List<long>> arrowAttacks = new();
     private readonly Dictionary<(byte, int, int), int> cappedAt = new();
 
-    private sealed class Attack(byte attackPoint, int targetId) {
+    // Where an arrow's step ends for the server (TakeStep). Over: how much further than it can have flown the client put it,
+    // 0 when it did not. Lost: the step starts out of reach already, so nothing on it is hit.
+    public readonly record struct ArrowStep(Vector3 End, float Over, bool Lost);
+
+    private sealed class Attack(byte attackPoint, int targetId, long tick) {
         public readonly byte AttackPoint = attackPoint;
         public readonly int TargetId = targetId;
         public int Uses;
         public HashSet<int>? Hit;
         public int Next; // the number the arrow's next hit carries at least
         public bool Returned;
-        public bool Stepped;
-        public Vector3 Point;
-        public long PointTick;
+        public Vector3? Point; // where the arrow's last taken step ended
+        public long PointTick = tick; // when it came, the attack's declaration before
         public Dictionary<int, (int Hits, long DueTick)>? Repierced; // per object: hits taken, the next one's time
     }
 
@@ -877,8 +886,9 @@ public sealed class SkillHitBudget {
     public int PointAttacks(byte attackPoint) => attacks.Values.Count(attack => attack.AttackPoint == attackPoint);
 
     // targetId: the object the attack point packet names for the attack (the client's tag caster id).
-    public void Declare(long attackUid, byte attackPoint, int targetId) {
-        attacks.TryAdd(attackUid, new Attack(attackPoint, targetId));
+    // tick: when the packet came.
+    public void Declare(long attackUid, byte attackPoint, int targetId, long tick = 0) {
+        attacks.TryAdd(attackUid, new Attack(attackPoint, targetId, tick));
     }
 
     // An arrow the attack point packet declares: the tag's index among the attack's (SkillTargetRecord::m_n84,
@@ -945,20 +955,36 @@ public sealed class SkillHitBudget {
         return true;
     }
 
-    // An arrow packet's current point for the attack's uid: false when it moved further from the one before than the
-    // velocity covers in the time between their arrivals (SkillHitRules.StepArrivalAllowanceMs more). The point is
-    // kept either way. Log only: a packet the link held up makes the next one look fast.
-    public bool TakeStep(long attackUid, Vector3 point, long tick, float velocity) {
+    // The step of an arrow's target packet, from the last point to the current one, against what the arrow can have flown
+    // since the server last heard of it (SkillHitRules.ArrowLimit): the step's length, and the way to both points from
+    // where the arrow's step before ended. Time missing is drawn from lag (a packet the link held up makes the next one
+    // look fast). With refuse set a step past it ends where the arrow can have come to, and its next step is measured from
+    // there; one that starts past it is lost and leaves the arrow where it was, so an arrow only shown too early is taken
+    // again as its time passes. speed: SkillHitRules.ArrowSpeed, 0 for no check.
+    public ArrowStep TakeStep(long attackUid, Vector3 last, Vector3 current, long tick, float speed, ArrowLag? lag = null, bool refuse = true) {
         if (!attacks.TryGetValue(attackUid, out Attack? attack)) {
-            return false;
+            return new ArrowStep(last, 0, true);
         }
-        bool ok = !attack.Stepped || velocity <= 0
-            || Vector3.Distance(attack.Point, point)
-            <= velocity * (Math.Max(0, tick - attack.PointTick) + SkillHitRules.StepArrivalAllowanceMs) / 1000f + SkillHitRules.TargetMargin;
-        attack.Stepped = true;
-        attack.Point = point;
+        float length = Vector3.Distance(last, current);
+        Vector3 from = attack.Point ?? last;
+        float toLast = Vector3.Distance(from, last);
+        float limit = speed > 0 ? SkillHitRules.ArrowLimit(speed, tick - attack.PointTick) : float.PositiveInfinity;
+        float over = MathF.Max(MathF.Max(length, toLast), Vector3.Distance(from, current)) - limit;
+        if (over > 0 && lag != null && lag.TryDraw((long) MathF.Ceiling(over / speed * 1000), tick)) {
+            over = 0;
+        }
+
+        Vector3 end = current;
+        if (over > 0 && refuse) {
+            if (toLast > limit) {
+                return new ArrowStep(last, over, true);
+            }
+            float way = MathF.Min(length, limit - toLast);
+            end = length > 0 ? last + (current - last) * (way / length) : last;
+        }
+        attack.Point = end;
         attack.PointTick = tick;
-        return ok;
+        return new ArrowStep(end, MathF.Max(0, over), false);
     }
 
     // One hit of a target packet the attack's uid took (TakeTarget): objectId with the number the client sent with

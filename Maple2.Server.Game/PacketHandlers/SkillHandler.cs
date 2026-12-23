@@ -245,7 +245,7 @@ public class SkillHandler : FieldPacketHandler {
             ? position
             : record.CastPosition + (position - record.SentPosition);
         record.Direction = direction;
-        DeclarePointTags(record.Hits, attackPoint, iterations, tags);
+        DeclarePointTags(record.Hits, attackPoint, iterations, tags, session.Field.FieldTick);
         SpawnMagicGuide(session, record, attackPoint, tags);
         foreach (List<TargetRecord> targets in tags) {
             session.Player.InBattle = true;
@@ -375,11 +375,11 @@ public class SkillHandler : FieldPacketHandler {
 
     // Declares each tag's attack and arrow: the arrow index is m_n84, the first tag's Unknown and a linked tag's
     // Index (a linked bounce carries 0, stateskill.cpp:2777-2781), so a region path finds its arrow's key.
-    public static void DeclarePointTags(SkillHitBudget hits, byte attackPoint, int iterations, IEnumerable<List<TargetRecord>> tags) {
+    public static void DeclarePointTags(SkillHitBudget hits, byte attackPoint, int iterations, IEnumerable<List<TargetRecord>> tags, long tick = 0) {
         foreach (List<TargetRecord> targets in tags) {
             for (int i = 0; i < targets.Count; i++) {
                 TargetRecord target = targets[i];
-                hits.Declare(target.Uid, attackPoint, target.TargetId);
+                hits.Declare(target.Uid, attackPoint, target.TargetId, tick);
                 hits.DeclareArrow(attackPoint, iterations, i == 0 ? target.Unknown : target.Index, target.Uid);
             }
         }
@@ -458,23 +458,30 @@ public class SkillHandler : FieldPacketHandler {
         // which the server checks against its own player position and the cast's or synced facing; an arrow
         // (FUN_141465b30) on its step from the last point to the current one, from a point its paths reach. An object
         // off the area, or any object of a packet whose area is off, is skipped (SkillHitRules.TargetMargin and the
-        // others). The step's length and the arrow's speed between two packets are logged only: a frame hitch on the
-        // client and a packet the link held up make both, and Reach already holds the points.
+        // others). The step ends where the arrow can have flown to since the server last heard of it (TakeStep).
         HitRefusal packetRefusal = HitRefusal.None;
         Prism area;
         Vector3? sightOwner = null;
         if (shape.Arrow) {
-            float velocity = SkillHitRules.Velocity(paths);
             packetRefusal = magicGuide != null
                 ? MagicControlRules.HitTooFar(impactPosition2, magicGuide.Position, record.Attack.Arrow) ? HitRefusal.Reach : HitRefusal.None
                 : SkillHitRules.ArrowRefusal(impactPosition2, record.CastPosition, session.Player.Position, record.Attack.Arrow, paths);
-            bool longStep = SkillHitRules.StepTooLong(impactPosition, impactPosition2, velocity);
-            bool fast = !record.Hits.TakeStep(targetUid, impactPosition2, session.Field.FieldTick, velocity);
-            if ((longStep || fast) && session.Config.StepLog.Count(session.Field.FieldTick) is > 0 and int unloggedSteps) {
-                Logger.Information("Arrow step past its path's speed (logged only): step {Step} from {Last} to {Current}, long {Long}, fast since the packet before {Fast}, {Unlogged} since the last line, attack {AttackUid} of {Player}: {Record}",
-                    Vector3.Distance(impactPosition, impactPosition2), impactPosition, impactPosition2, longStep, fast, unloggedSteps, targetUid, session.PlayerName, record);
+            // An arrow refused for its reach does not move the point its next step is measured from.
+            // The magics of a magicControl cast fly around a guide the player moves: logged only, no retail run has one.
+            bool refuseStep = ArrowCheckSetting.Refuse && magicGuide == null;
+            var step = new SkillHitBudget.ArrowStep(impactPosition2, 0, false);
+            if (packetRefusal == HitRefusal.None) {
+                step = record.Hits.TakeStep(targetUid, impactPosition, impactPosition2, session.Field.FieldTick, SkillHitRules.ArrowSpeed(paths),
+                    session.Config.ArrowLag, refuseStep);
+                if (step.Lost) {
+                    packetRefusal = HitRefusal.Step;
+                }
             }
-            area = SkillHitRules.ArrowArea(record.Attack.Arrow, impactPosition, impactPosition2, direction);
+            if (step.Over > 0 && session.Config.StepLog.Count(session.Field.FieldTick) is > 0 and int unloggedSteps) {
+                Logger.Information("Arrow step {Over} further than its path flies in the time ({Action}): from {Last} to {Current}, taken to {End}, {Unlogged} since the last line, attack {AttackUid} of {Player}: {Record}",
+                    step.Over, !refuseStep ? "logged only" : step.Lost ? "refused" : "cut", impactPosition, impactPosition2, step.End, unloggedSteps, targetUid, session.PlayerName, record);
+            }
+            area = SkillHitRules.ArrowArea(record.Attack.Arrow, impactPosition, step.End, direction);
             // The client stops an arrow with rayPhysxTest short of a wall (SkillHitRules.StepBlocker); a step through one
             // is logged only, its hits pay.
             if (packetRefusal == HitRefusal.None && record.Attack.Arrow.RayPhysXTest
