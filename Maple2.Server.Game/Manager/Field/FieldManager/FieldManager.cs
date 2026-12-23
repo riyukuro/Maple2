@@ -1480,6 +1480,7 @@ public partial class FieldManager : IField {
 
             dummyNpc.SetPatrolData(patrolData);
             dummyNpc.MovementState.CleanupPatrolData(player);
+            player.ServerLeads();
             player.Session.Send(FollowNpcPacket.FollowNpc(dummyNpc.ObjectId));
         }
     }
