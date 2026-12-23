@@ -138,6 +138,13 @@ public class PetRulesTests {
         Assert.That(PetRules.Fed(before, skillPoint, 10000), Is.EqualTo(expected));
     }
 
+    [TestCase(2900, 2901)] // the one the original server played
+    [TestCase(0, 1)]
+    [TestCase(10000, 10000)]
+    public void Snared_AddsOnePoint(int before, int expected) {
+        Assert.That(PetRules.Snared(before, 10000), Is.EqualTo(expected));
+    }
+
     [TestCase(3000, 2900)]
     [TestCase(100, 0)]
     [TestCase(50, 0)]

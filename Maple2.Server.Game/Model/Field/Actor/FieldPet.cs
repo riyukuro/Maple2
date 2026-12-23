@@ -320,12 +320,16 @@ public sealed class FieldPet : FieldNpc {
             return;
         }
 
-        var targetRecord = new DamageRecordTarget(this) { HealthTaken = false };
+        // A snare that catches at once fills no gauge: it adds a point and its hit counts none (PetRules.Snared).
+        bool snared = attack.Pet is { TrapLevel: > 0, ForcedTaming: true };
         int pointBefore;
         int pointAfter;
+        bool caught;
         lock (tamingLock) {
             pointBefore = TamingPoint;
-            pointAfter = PetRules.Fed(pointBefore, attack.Pet.TamingPoint, Constants.TamingPetMaxPoint);
+            pointAfter = snared
+                ? PetRules.Snared(pointBefore, Constants.TamingPetMaxPoint)
+                : PetRules.Fed(pointBefore, attack.Pet.TamingPoint, Constants.TamingPetMaxPoint);
             if (pointAfter != pointBefore) {
                 // The bar, the size and the taming effects follow only SyncPetTamingPoint
                 // (CSceneStateGame::OnSyncPetTamingPoint sets the tamer and the points).
@@ -336,25 +340,25 @@ public sealed class FieldPet : FieldNpc {
                 }
                 Field.Broadcast(PetPacket.SyncTaming(caster.ObjectId, this));
             }
+            // Any other trap needs a full gauge.
+            caught = snared || attack.Pet.TrapLevel > 0 && pointAfter >= Constants.TamingPetMaxPoint;
+            if (caught) {
+                IsDead = true;
+            }
         }
+
+        var targetRecord = new DamageRecordTarget(this) { HealthTaken = false };
         // The hit counts the points of its skill, also on the first feed, which gives more.
-        int damageAmount = pointBefore - Math.Min(pointBefore + attack.Pet.TamingPoint, Constants.TamingPetMaxPoint);
-        targetRecord.AddDamage(damageAmount == 0 ? DamageType.Miss : DamageType.Normal, damageAmount);
-        if (caster is FieldPlayer feeder && PetRules.Pacified(pointBefore, pointAfter, Constants.TamingPetMaxPoint)) {
+        int damageAmount = snared ? 0 : pointBefore - Math.Min(pointBefore + attack.Pet.TamingPoint, Constants.TamingPetMaxPoint);
+        targetRecord.AddDamage(damageAmount == 0 && !snared ? DamageType.Miss : DamageType.Normal, damageAmount);
+        if (caster is FieldPlayer feeder && !snared && PetRules.Pacified(pointBefore, pointAfter, Constants.TamingPetMaxPoint)) {
             // 90000792 names the pet's item id ("Pacify a hungry $item:61000002$").
             feeder.Session.ConditionUpdate(ConditionType.pet_taming, codeLong: Pet.Id);
         }
 
-        if (attack.Pet.TrapLevel > 0) {
-            if (attack.Pet.ForcedTaming) {
-                IsDead = true;
-                OnDeath();
-                DropItem(caster);
-            } else if (pointAfter >= Constants.TamingPetMaxPoint) { // trap has chance to fail
-                IsDead = true;
-                OnDeath();
-                DropItem(caster);
-            }
+        if (caught) {
+            OnDeath();
+            DropItem(caster);
         }
 
         damage.Targets.TryAdd(ObjectId, targetRecord);

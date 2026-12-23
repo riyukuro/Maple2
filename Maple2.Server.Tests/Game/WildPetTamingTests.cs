@@ -46,11 +46,17 @@ public class WildPetTamingTests : NpcCastFixture {
         test.TakeSent();
     }
 
-    private void Feed(int points = Candy, IActor? caster = null) {
+    private void Feed(int points = Candy, IActor? caster = null) =>
+        Hit(new SkillMetadataPet(TamingGroup: 0, TrapLevel: 0, TamingPoint: points, ForcedTaming: false), caster);
+
+    // The snare that catches at once (94000006: 9000 points in its row).
+    private void Snare() => Hit(new SkillMetadataPet(TamingGroup: 0, TrapLevel: 3, TamingPoint: 9000, ForcedTaming: true));
+
+    private void Hit(SkillMetadataPet effect, IActor? caster = null) {
         var skill = new SkillMetadata(94000002, 1, null, (SkillMetadataProperty) RuntimeHelpers.GetUninitializedObject(typeof(SkillMetadataProperty)), null!, null!);
         var feed = (SkillMetadataAttack) RuntimeHelpers.GetUninitializedObject(typeof(SkillMetadataAttack)) with {
             CompulsionTypes = [],
-            Pet = new SkillMetadataPet(TamingGroup: 0, TrapLevel: 0, TamingPoint: points, ForcedTaming: false),
+            Pet = effect,
             Damage = new SkillMetadataDamage(Count: 1, Rate: 0, HitSpeed: 0, HitDelay: 0, IsConstDamage: false, Value: 0,
                 DamageByTargetMaxHp: 0, SuperArmorBreak: false, Push: null),
         };
@@ -142,6 +148,32 @@ public class WildPetTamingTests : NpcCastFixture {
         test.TakeSent();
         Run(60_000, 100);
         Assert.That((pet.TamingPoint, pet.TamerId, Syncs(test).Count), Is.EqualTo((10000, feeder, 0)));
+    }
+
+    // As the original server played it: the snare on a pet at 2900 brought 2901, a hit of 0, and the caught pet. A full
+    // gauge here would have the client call the pet Docile and ask for a snare as it is caught (petactor.cpp:555).
+    [Test]
+    public void ASnareThatCatchesAtOnce_AddsAPoint() {
+        SetUpCatch();
+        Feed();
+        Run(50);
+        Assert.That(Syncs(test)[^1], Is.EqualTo((feeder, 2900)));
+        Snare();
+        List<byte[]> sent = test.TakeSent().ToList();
+        byte[] sync = sent.Single(packet => TestGameSession.Op(packet) == SendOp.SyncPetTamingPoint);
+        Assert.Multiple(() => {
+            Assert.That((BitConverter.ToInt32(sync, 6), BitConverter.ToInt32(sync, 10)), Is.EqualTo((feeder, 2901)));
+            Assert.That(LastFeed.Targets[PetObjectId].Damage.Single(), Is.EqualTo((DamageType.Normal, 0L)));
+            Assert.That(pet.IsDead, Is.True);
+            Assert.That(sent.Count(packet => TestGameSession.Op(packet) == SendOp.FieldAddItem), Is.EqualTo(1));
+        });
+    }
+
+    // What a catch reads that the fixture does not set.
+    private void SetUpCatch() {
+        test.Register(TestGameSession.Metadata(61000002, type: 11, slotMax: 1));
+        test.SetTable(new CommonExpTable(new Dictionary<ExpType, CommonExpTable.Entry>()));
+        test.SetTable(new MasteryRewardTable(new Dictionary<MasteryType, IReadOnlyDictionary<int, MasteryRewardTable.Entry>>()));
     }
 
     // Each way a fed pet loses its tamer: one sync of tamer 0 and points 0, with a full gauge too.

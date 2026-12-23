@@ -148,6 +148,13 @@ public static class PetRules {
         return Math.Min(point, maxPoint);
     }
 
+    // The points a snare that catches at once (forcedTaming) leaves. The one the original server played took a fed pet
+    // from 2900 to 2901, not by the 9000 of its skill row, and its hit counted 0: the client names a pet Docile and tells
+    // its tamer to use a snare when the sync brings a full gauge (petactor.cpp:555).
+    public const int SnarePoint = 1;
+
+    public static int Snared(int pointBefore, int maxPoint) => Math.Min(pointBefore + SnarePoint, maxPoint);
+
     // The points after one second. A full gauge is held: a docile pet waits for its trap, which needs the full gauge.
     // STILL-OPEN: how long the original server held it (no play shows a full gauge; TamingPetEscapeTime is 300).
     public static int FallenTaming(int point, int maxPoint) {
