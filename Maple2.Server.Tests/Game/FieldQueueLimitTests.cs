@@ -124,6 +124,25 @@ public class FieldQueueLimitTests {
         });
     }
 
+    // A line that was held for long gives back all at once: what the packet budget passes, the field takes.
+    [Test]
+    public void WhatTheBudgetPassesAtOnce_IsNeverRefused() {
+        int count = 0;
+        for (int i = 0; i < PacketBudget.Position.Burst; i++) {
+            Send(session, move, count++);
+        }
+        for (int i = 0; i < PacketBudget.Fight.Burst + PacketBudget.Clock.Burst + PacketBudget.Request.Burst - 1; i++) {
+            Send(session, buy, count++);
+        }
+        Assert.That(Queued, Is.EqualTo(count));
+        Task last = Task.Run(() => Send(session, buy, count++));
+        Assert.That(last.Wait(Long), Is.True);
+        while (Queued > 0) {
+            Update();
+        }
+        Assert.That(handled, Is.EqualTo(Enumerable.Range(0, count)));
+    }
+
     // What one player sends does not hold up the others: they are handled in the same update.
     [Test]
     public void OnePlayersPackets_DoNotHoldUpAnother() {

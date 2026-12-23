@@ -11,9 +11,10 @@ namespace Maple2.Server.Game.PacketHandlers.Field;
 // packet waits on the player's receive thread until the field has taken some, so a purchase is still handled and
 // answered. MS2_PACKET_RATE=log (PacketBudget) turns both bounds off, and the share.
 public static class FieldQueueLimit {
-    // The packets that may wait before a position is dropped, and before any other packet has to wait for room.
-    public const int Positions = 2048;
-    public const int Packets = 3072;
+    // The packets that may wait before a position is dropped, and before any other packet has to wait for room: all that
+    // the packet budget lets through at once, so what a held line gives back passes here too.
+    public static readonly int Positions = PacketBudget.Position.Burst;
+    public static readonly int Packets = PacketBudget.Position.Burst + PacketBudget.Fight.Burst + PacketBudget.Clock.Burst + PacketBudget.Request.Burst;
     // The bytes that may wait. The largest packet in recorded play has 5,297.
     public const int Bytes = 4 << 20;
     // The packets of one player one update of the field handles; the rest is handled, in order, in the next ones.
