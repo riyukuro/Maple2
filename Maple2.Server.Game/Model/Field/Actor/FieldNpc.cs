@@ -904,14 +904,12 @@ public class FieldNpc : Actor<Npc> {
     /// battle starts it over. At full health the fight is over: the earlier damage no longer counts for the kill's
     /// loot, exp and quest credit. Not a dead npc or a linked member (its health is the link's), nor a summoned pet.
     /// A summon that took over its summoner's health regains up to that health (ReturnHealth).
-    /// Nor an npc with the no_regen_hp tag (NoRegenHp): it keeps its health and its dealers.
+    /// An npc with the no_regen_hp tag (NoRegenHp) takes no step: it keeps its health, and its dealers until something
+    /// else (its AI, a buff) has brought it back to full health.
     /// It runs under the health lock a hit takes (Actor.ApplyDamage, session thread): a hit lands before the step or
     /// after it, never in between, so a killing hit is not undone and a later hit is not overwritten.
     /// </summary>
     private void RegenAfterBattle(long tickCount) {
-        if (NoRegenHp) {
-            return;
-        }
         if (BattleState.InBattle) {
             wasInBattle = true;
             return;
@@ -945,8 +943,12 @@ public class FieldNpc : Actor<Npc> {
                 return;
             }
 
-            health.Current = Math.Min(full, health.Current + NpcTargetRules.RegenStep(health.Total, boss ? constants.NpcBossHpRegenPercent : constants.NpcHpRegenPercent));
             lastRegenTick = tickCount;
+            if (NoRegenHp) {
+                return;
+            }
+
+            health.Current = Math.Min(full, health.Current + NpcTargetRules.RegenStep(health.Total, boss ? constants.NpcBossHpRegenPercent : constants.NpcHpRegenPercent));
             Field.Broadcast(StatsPacket.Update(this, BasicAttribute.Health));
             if (health.Current >= full) {
                 regenPending = false;

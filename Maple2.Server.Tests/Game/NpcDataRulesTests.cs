@@ -547,6 +547,23 @@ public class NpcDataRulesTests : TriggerTestBase {
         Assert.That(Dealers().ContainsKey(player.ObjectId), Is.True);
     }
 
+    // An npc with the no_regen_hp tag that something else brought back to full health out of battle has no dealers any more,
+    // as any npc at full health: who hurt it before that has no part in its next fight. In battle they stay.
+    [Test]
+    public void NoRegenHp_HealedToFull_ForgetsItsDealers() {
+        Spawn(Tagged(KeepWindowNpc(), "keep_battle", "no_regen_hp"));
+        FieldPlayer player = SecondPlayer().Session.Player;
+        Assert.That(HealthAfterABattle(player), Is.EqualTo(FullHealth / 2));
+        Assert.That(Dealers().ContainsKey(player.ObjectId), Is.True, "wounded");
+
+        npc.Stats.Values[BasicAttribute.Health].Current = FullHealth;
+        for (int second = 0; second < 5; second++) {
+            SetTick(Field.FieldTick + 1000);
+            Regen.Invoke(npc, [Field.FieldTick]);
+        }
+        Assert.That(Dealers(), Is.Empty, "at full health");
+    }
+
     // Every npc row: its health comes back after a battle exactly when it has no no_regen_hp tag. Among the tagged ones
     // are the gates of room 21002001 and the door of room 29070001.
     [Test]
