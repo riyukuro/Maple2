@@ -37,6 +37,16 @@ public class DungeonFieldManager : FieldManager {
     }
 
     /// <summary>
+    /// The players the lobby waits for before it starts (DungeonRoomRules.LobbyUserCount), from the party of a player
+    /// who stands in the field.
+    /// </summary>
+    public int LobbyUserCount() {
+        ICollection<FieldPlayer> players = Players.Values;
+        Party? party = PartyId == 0 ? null : players.Select(player => player.Session.Party?.Party).FirstOrDefault(party => party?.Id == PartyId);
+        return DungeonRoomRules.LobbyUserCount(party, players.Select(player => player.Value.Character.Id).ToHashSet());
+    }
+
+    /// <summary>
     /// The room timer of a dungeon room (DungeonRoom timerType, durationTick): none for timerType none or no duration.
     /// </summary>
     public static RoomTimerType? RoomTimerTypeOf(DungeonTimerType timerType, int durationTick) {

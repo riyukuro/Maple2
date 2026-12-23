@@ -1,6 +1,8 @@
 ﻿using Maple2.Model.Enum;
 using Maple2.Model.Error;
+using Maple2.Model.Game;
 using Maple2.Model.Game.Dungeon;
+using Maple2.Model.Game.Party;
 using Maple2.Model.Metadata;
 
 namespace Maple2.Model.Validators;
@@ -203,6 +205,11 @@ public static class DungeonRoomRules {
         }
         return null;
     }
+
+    // How many players check_dungeon_lobby_user_count waits for: the members of the room's party who are online now, or
+    // stand in the lobby. One when the party is gone or the room was made without one.
+    public static int LobbyUserCount(Party? party, IReadOnlySet<long> present) =>
+        party == null ? 1 : Math.Max(1, party.Members.Values.Count(member => member.Info.Online || present.Contains(member.CharacterId)));
 
     // One player's enter state for a room when it blocks (10 and above, a missing room 0), else null: the test the
     // recruit links make before their join box (Unk_MsgUser::GetDungeonEnterState, uimessenger.cpp:2380 / :2423).
