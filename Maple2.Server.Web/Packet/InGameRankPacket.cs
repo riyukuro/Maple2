@@ -24,6 +24,9 @@ public static class InGameRankPacket {
     // The header and the count have one size on every board, so anything past it is a row.
     public static bool HasRows(ByteWriter board) => board.Length > NoRows(default).Length;
 
+    // The rank is the last int of every personal answer (PersonalRank, SurvivalPersonalRank): 0 is no rank.
+    public static bool HasPersonalRank(ByteWriter answer) => BitConverter.ToInt32(answer.Buffer, answer.Length - sizeof(int)) > 0;
+
     public static ByteWriter Trophy(IList<TrophyRankInfo> rankInfos) {
         var pWriter = new ByteWriter();
         pWriter.Write<GameRankingType>(GameRankingType.Trophy);

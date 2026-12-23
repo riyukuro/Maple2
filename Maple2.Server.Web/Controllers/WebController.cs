@@ -51,9 +51,11 @@ public class WebController : ControllerBase {
     public const int SmallRequestLimit = 0x10000;
 
     // Each entry kept in the memory cache counts 1 against WebCacheEntries (Program.cs sets it as the cache's SizeLimit).
-    // The board keys take any search text and the personal ones any character id, all from requests without a login,
-    // so before, the cache grew with every new key for an hour. When it is full a new entry is not kept and the least
-    // used ones are dropped, the answers to one name or character first. Chosen here: 4096 entries.
+    // The board keys take any search text and any board, season or job id, and the personal ones any character id, all
+    // from requests without a login, so before, the cache grew with every new key for an hour. An answer that found no
+    // name or no rank is not kept (CachedBoard, CachedPersonal). When the cache is full a new entry is not kept and the
+    // least used ones are dropped, the answers to one name or character and the empty boards first. Chosen here: 4096
+    // entries.
     public const long WebCacheEntries = 4096;
 
     public static void SetCached<T>(IMemoryCache cache, string key, T value, TimeSpan duration, CacheItemPriority priority = CacheItemPriority.Normal) {
@@ -601,21 +603,25 @@ public class WebController : ControllerBase {
 
     // A board, or the one row of a name searched on it, kept for RankingCacheDuration. A name that is not on the board is
     // answered but not kept: the text is the request's own, so those answers could fill the cache. A name that is found
-    // is kept behind the boards, which are what every player asks for.
+    // is kept behind the boards, which are what every player asks for. A board without rows is kept there too: the board,
+    // season or job id is the request's own as well, and one that no board has gives no rows.
     private ByteWriter CachedBoard(string cacheKey, GameRankingType type, string userName, Func<GameStorage.Request, ByteWriter> build) {
         bool search = !string.IsNullOrEmpty(userName);
         if (search && userName.Length > MaxRankingSearch) {
             return InGameRankPacket.NoRows(type);
         }
-        return Cached(cacheKey, build, search ? CacheItemPriority.Low : CacheItemPriority.Normal, board => !search || InGameRankPacket.HasRows(board));
+        return Cached(cacheKey, build, board => InGameRankPacket.HasRows(board) ? search ? CacheItemPriority.Low : CacheItemPriority.Normal
+            : search ? null : CacheItemPriority.Low);
     }
 
-    // A character's own rank: one entry for each character id asked for, so also behind the boards.
+    // A character's own rank: one entry for each character id asked for, so also behind the boards. The id is the
+    // request's own, so an answer without a rank (no such character, or one that is not on the board) is not kept.
     private ByteWriter CachedPersonal(string cacheKey, Func<GameStorage.Request, ByteWriter> build) {
-        return Cached(cacheKey, build, CacheItemPriority.Low, _ => true);
+        return Cached(cacheKey, build, answer => InGameRankPacket.HasPersonalRank(answer) ? CacheItemPriority.Low : null);
     }
 
-    private ByteWriter Cached(string cacheKey, Func<GameStorage.Request, ByteWriter> build, CacheItemPriority priority, Func<ByteWriter, bool> keep) {
+    // keep gives the priority the answer is kept with, null for one that is not kept.
+    private ByteWriter Cached(string cacheKey, Func<GameStorage.Request, ByteWriter> build, Func<ByteWriter, CacheItemPriority?> keep) {
         if (cache.TryGetValue(cacheKey, out byte[]? cachedData)) {
             var result = new ByteWriter();
             result.WriteBytes(cachedData!);
@@ -624,7 +630,7 @@ public class WebController : ControllerBase {
 
         using GameStorage.Request db = gameStorage.Context();
         ByteWriter writer = build(db);
-        if (keep(writer)) {
+        if (keep(writer) is { } priority) {
             SetCached(cache, cacheKey, writer.Buffer[..writer.Length], RankingCacheDuration, priority);
         }
         return writer;

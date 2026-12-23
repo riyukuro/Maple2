@@ -20,7 +20,8 @@ using Microsoft.Extensions.Caching.Memory;
 namespace Maple2.Server.Tests.Web;
 
 // The ranking requests (irrq.aspx) come without a login and carry any search text. A board and a name that is found are
-// kept; a name that is not found, or a text no name can be, is answered with no rows and leaves the cache as it was.
+// kept; a name that is not found, or a text no name can be, is answered with no rows and leaves the cache as it was, as
+// does the own rank of a character that has none.
 public class RankingCacheTests {
     private const string Guild = "Ranked";
 
@@ -62,15 +63,15 @@ public class RankingCacheTests {
         cache.Dispose();
     }
 
-    private async Task<byte[]> Ask(GameRankingType type, string search) {
+    private async Task<byte[]> Ask(GameRankingType type, string search, long characterId = 0, int rankingId = 0) {
         using var body = new MemoryStream();
         using (var writer = new BinaryWriter(body, Encoding.Unicode, leaveOpen: true)) {
             writer.Write((int) type);
             writer.Write(0);
             writer.Write(test.AccountId);
-            writer.Write(test.CharacterId);
+            writer.Write(characterId == 0 ? test.CharacterId : characterId);
             writer.Write(0L);
-            writer.Write(0);
+            writer.Write(rankingId);
             writer.Write(0);
             byte[] text = Encoding.Unicode.GetBytes(search);
             writer.Write(text.Length);
@@ -135,6 +136,57 @@ public class RankingCacheTests {
         Assert.That(Entries(), Is.EqualTo(2));
         Assert.That(await Ask(GameRankingType.Trophy, name), Is.EqualTo(trophy));
         Assert.That(await Ask(GameRankingType.GuildTrophy, Guild), Is.EqualTo(guild));
+    }
+
+    // The rank is the last int of every personal answer.
+    private static int Rank(byte[] answer) => BitConverter.ToInt32(answer, answer.Length - sizeof(int));
+
+    // The character id of a request is its own: an id no character has must not add an entry each time.
+    [TestCase(GameRankingType.PersonalTrophy)]
+    [TestCase(GameRankingType.PersonalGuildTrophy)]
+    [TestCase(GameRankingType.BossClearCountPersonal)]
+    [TestCase(GameRankingType.WorldBossClearCountPersonal)]
+    [TestCase(GameRankingType.FameChallengeClearCountPersonal)]
+    [TestCase(GameRankingType.DarkDescentPersonal)]
+    [TestCase(GameRankingType.ColosseumPersonal)]
+    [TestCase(GameRankingType.PvpPersonal)]
+    [TestCase(GameRankingType.GuildPvpPersonal)]
+    [TestCase(GameRankingType.SurvivalPersonal)]
+    [TestCase(GameRankingType.ArcadePersonal)]
+    public async Task AnOwnRankThatIsNone_IsAnsweredAndNotKept(GameRankingType type) {
+        for (int i = 1; i <= 3; i++) {
+            byte[] answer = await Ask(type, "", characterId: test.CharacterId + 1000 + i, rankingId: i);
+            Assert.That(BitConverter.ToInt32(answer), Is.EqualTo((int) type));
+            Assert.That(Rank(answer), Is.Zero);
+        }
+        Assert.That(Entries(), Is.Zero);
+    }
+
+    [Test]
+    public async Task AnOwnRank_IsKept() {
+        byte[] answer = await Ask(GameRankingType.PersonalTrophy, "");
+        Assert.That(Rank(answer), Is.EqualTo(1));
+        Assert.That(Entries(), Is.EqualTo(1));
+        Assert.That(await Ask(GameRankingType.PersonalTrophy, ""), Is.EqualTo(answer));
+    }
+
+    // The board id is the request's own too: the empty boards of made up ids go before a board that has rows.
+    [Test]
+    public async Task AFullCache_DropsEmptyBoardsBeforeABoardWithRows() {
+        using (GameStorage.Request db = test.Storage.Context()) {
+            Assert.That(db.AddBossClear(990000, 1, test.CharacterId, 60, 1700000000, [test.CharacterId]), Is.Not.Zero);
+        }
+        byte[] board = await Ask(GameRankingType.BossFirstClears, "", rankingId: 990000);
+        Assert.That(board, Has.Length.GreaterThan(InGameRankPacket.NoRows(GameRankingType.BossFirstClears).Length));
+        for (int i = 1; i <= 9; i++) {
+            AssertNoRows(await Ask(GameRankingType.BossFirstClears, "", rankingId: 990000 + i), GameRankingType.BossFirstClears);
+        }
+        Assert.That(cache.Count, Is.EqualTo(10));
+
+        cache.Compact(0.5);
+
+        Assert.That(cache.TryGetValue("Boss_BossFirstClears_990000_all", out _), Is.True);
+        Assert.That(cache.Count, Is.EqualTo(5));
     }
 
     // The client keeps the second int as the answer's result (gamerankingcli.cpp:1574): 0, on this board too.
