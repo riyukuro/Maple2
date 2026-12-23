@@ -501,6 +501,55 @@ public class PaidItemUseTests {
         });
     }
 
+    // The stack each change uses up (one of them).
+    private static string UsedUp(string change) => change switch {
+        "unlock a socket" => "material 1",
+        "upgrade a gem on an item" or "upgrade a gem" or "upgrade one of several gems" => "dust",
+        "put a gem on" => "gem",
+        "take a gem off" => "chips",
+        "transfer sockets" => "skin crystals",
+        "socket scroll" => "socket scroll",
+        "repackage" => "repack scroll",
+        "train a pet" => "kit",
+        "pet exp" => "pet stone",
+        "upgrade a lapenshard" => "red crystals",
+        "bingo number" => "pencils",
+        _ => change,
+    };
+
+    // The stack leaves the bag between its write and the commit: the commit stands, but nothing is changed or given, and
+    // the rows are written back at once, not by the next session save. That save goes through and changes nothing more.
+    [TestCaseSource(nameof(Changes))]
+    public void AUseWhoseStackIsGoneAtTheCommit_IsWrittenBack(string change) {
+        Login(mysql: false);
+        Prepare(change);
+        List<string> left = [.. Stored().Split('\n')];
+        long uid = uids[UsedUp(change)];
+        Item? gone = null;
+        DatabaseRequest<Ms2Context>.CommitFault = after => {
+            if (!after) {
+                DatabaseRequest<Ms2Context>.CommitFault = null;
+                Assert.That(left.Remove(Describe(Held(UsedUp(change)))), Is.True);
+                Assert.That(session.Item.Inventory.Remove(uid, out gone), Is.True);
+            }
+        };
+
+        Run(change);
+
+        Assert.That(gone, Is.Not.Null);
+        // The one who has the stack now stores it.
+        using (GameStorage.Request db = test.Storage.Context()) {
+            Assert.That(db.SaveItems(0, gone!), Is.True);
+        }
+        string expected = string.Join('\n', left);
+        Assert.Multiple(() => {
+            Assert.That(InMemory(), Is.EqualTo(expected));
+            Assert.That(Stored(), Is.EqualTo(expected));
+        });
+        SaveBag();
+        Assert.That(Stored(), Is.EqualTo(expected));
+    }
+
     private ByteWriter RefusalOf(string change) {
         ByteWriter Socket(byte code) => ItemSocketPacket.Error(code: code, error: ItemSocketError.s_itemsocketsystem_error_server_default);
         ByteWriter NotStored(int itemId) => NoticePacket.MessageBox(new InterfaceText(StringCode.s_item_err_code, itemId.ToString()));

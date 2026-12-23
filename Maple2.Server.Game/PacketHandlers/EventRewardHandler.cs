@@ -673,7 +673,9 @@ public class EventRewardHandler : FieldPacketHandler {
         // The pencil and the crossed off number are one store; a refused one leaves both, and the board is sent as it is.
         checkedNumbersList.Add(bingoNumber);
         EventClaim.Mark mark = EventClaim.Of(gameEvent.Id, GameEventUserValueType.BingoNumbersChecked, string.Join(',', checkedNumbersList));
-        if (EventClaim.Marks(session, [mark]) is not var (save, set) || !StoredGift.Give(session, [], [(item.Uid, 1)], alsoSave: save, afterCommit: set)) {
+        EventClaim.Mark before = mark with { Value = checkedNumbers.Value };
+        if (EventClaim.Marks(session, [mark]) is not var (save, set) || EventClaim.Marks(session, [before]) is not var (writeBack, _)
+            || !StoredGift.Give(session, [], [(item.Uid, 1)], alsoSave: save, afterCommit: set, writeBack: writeBack)) {
             StoredGift.SendNotStored(session, item);
         }
 

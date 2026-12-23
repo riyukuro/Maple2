@@ -651,8 +651,8 @@ public class ItemUseHandler : FieldPacketHandler {
         // the new rows were written first, on their own: a stop then left them worn next to the old look.
         bool flipped = false;
         var worn = new List<Item>();
+        var replaced = new List<Item>();
         if (looks == null || !StoredGift.Give(session, [], [(item.Uid, 1)], alsoSave: db => {
-                worn.Clear();
                 foreach (Item look in looks) {
                     Item? created = db.CreateItem(session.CharacterId, look);
                     if (created == null) {
@@ -660,8 +660,8 @@ public class ItemUseHandler : FieldPacketHandler {
                     }
                     worn.Add(created);
                 }
-                Item[] old = looks.Select(look => session.Item.Equips.Outfit.GetValueOrDefault((EquipSlot) look.Slot)).OfType<Item>().ToArray();
-                if (old.Length > 0 && !db.SaveItems(0, old)) {
+                replaced.AddRange(looks.Select(look => session.Item.Equips.Outfit.GetValueOrDefault((EquipSlot) look.Slot)).OfType<Item>());
+                if (replaced.Count > 0 && !db.SaveItems(0, replaced.ToArray())) {
                     return false;
                 }
                 flipped = true;
@@ -682,7 +682,8 @@ public class ItemUseHandler : FieldPacketHandler {
                 if (flipped) {
                     character.Gender = GenderChangeRules.Other(gender);
                 }
-            })) {
+            }, writeBack: db => (worn.Count == 0 || db.SaveItems(0, worn.ToArray()))
+                && (replaced.Count == 0 || db.SaveItems(session.CharacterId, replaced.ToArray())) && db.SavePlayer(session.Player))) {
             session.Send(NoticePacket.MessageBox(StringCode.s_change_gender_result_failed));
             return;
         }
@@ -711,14 +712,16 @@ public class ItemUseHandler : FieldPacketHandler {
         // rename with the same name, and the voucher is used up only for a name that was written.
         // The voucher is used in the same transaction, so neither is stored without the other. Memory takes the name
         // under the account lock, before a session save could write the old one back.
+        // The row's time in memory is put back by the purchase save when nothing was stored. Not here: a rename given up
+        // after its commit would get the old time with the new row, and every later save of the character would fail.
         Character character = session.Player.Value.Character;
-        DateTime rowTime = character.LastModified;
+        string oldName = character.Name;
         refusal = NameChangeRules.Refusal.Invalid;
         bool renamed = StoredGift.Give(session, [], [(item.Uid, 1)], alsoSave: save => {
             refusal = save.RenameCharacter(session.AccountId, session.CharacterId, newName, character);
             return refusal == NameChangeRules.Refusal.None;
-        }, afterCommit: () => character.Name = newName, undo: () => character.LastModified = rowTime,
-            refused: () => refusal == NameChangeRules.Refusal.Taken);
+        }, afterCommit: () => character.Name = newName, refused: () => refusal == NameChangeRules.Refusal.Taken,
+            writeBack: save => save.RenameCharacter(session.AccountId, session.CharacterId, oldName, character) == NameChangeRules.Refusal.None);
         if (!renamed) {
             // The name was free, but the use was not stored: the text of a change that did not go through.
             (StringCode code, string[] args) = NameChangeRules.Text(refusal == NameChangeRules.Refusal.None ? NameChangeRules.Refusal.Invalid : refusal, newName);

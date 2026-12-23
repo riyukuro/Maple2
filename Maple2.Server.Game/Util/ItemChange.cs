@@ -24,17 +24,15 @@ public static class ItemChange {
     public static bool Store(GameSession session, IReadOnlyList<(Item Item, Item Changed)> changes, IReadOnlyList<(long Uid, int Amount)>? take = null,
             (PendingItemKind Kind, PendingItemResult? Result)? waiting = null, IReadOnlyList<Item>? give = null,
             Action? committed = null, Action? taken = null, Action? undo = null, Action<Item>? given = null) {
-        bool written = false;
         StoredGift? gift = StoredGift.Store(session, give ?? [], take,
             alsoSave: db => {
                 if (!Save(session, db, changes, take ?? [])
                     || waiting is { } row && !session.PendingItem.Save(db, row.Kind, row.Result)) {
                     return false;
                 }
-                db.AfterCommit(() => {
-                    written = true;
-                    committed?.Invoke();
-                });
+                if (committed != null) {
+                    db.AfterCommit(committed);
+                }
                 return true;
             },
             afterCommit: () => {
@@ -46,13 +44,8 @@ public static class ItemChange {
                 }
                 taken?.Invoke();
             },
-            undo: () => {
-                undo?.Invoke();
-                // The rows were committed, but a stack left the bag before the take (StoredGift): they are written back.
-                if (written) {
-                    WriteBack(session, changes, waiting?.Kind);
-                }
-            });
+            undo: undo,
+            writeBack: db => WriteBack(session, db, changes, waiting?.Kind));
         gift?.Hand(given);
         return gift != null;
     }
@@ -90,20 +83,17 @@ public static class ItemChange {
         ReferenceEquals(session.Item.Inventory.Get(item.Uid) ?? session.Item.Equips.Get(item.Uid), item)
         || ReferenceEquals(session.Pet?.Pet, item);
 
-    private static void WriteBack(GameSession session, IReadOnlyList<(Item Item, Item Changed)> changes, PendingItemKind? kind) {
-        using GameStorage.Request db = session.GameStorage.Context();
-        bool saved = true;
+    // The rows were committed, but a stack left the bag before the take (StoredGift): the items still held and the
+    // window's row as memory has them.
+    private static bool WriteBack(GameSession session, GameStorage.Request db, IReadOnlyList<(Item Item, Item Changed)> changes, PendingItemKind? kind) {
         lock (session.Item) {
             foreach ((Item item, Item _) in changes.Where(change => Holds(session, change.Item))) {
-                saved &= db.SaveItems(session.CharacterId, item);
+                if (!db.SaveItems(session.CharacterId, item)) {
+                    return false;
+                }
             }
         }
-        if (kind is { } window) {
-            saved &= session.PendingItem.Save(db, window, session.PendingItem.Get(window));
-        }
-        if (!saved) {
-            Serilog.Log.Logger.Error("A change of item {Uid} of {CharacterId} given up after its commit is not written back", changes.FirstOrDefault().Item?.Uid, session.CharacterId);
-        }
+        return kind is not { } window || session.PendingItem.Save(db, window, session.PendingItem.Get(window));
     }
 
     // The parts of an item a change writes.

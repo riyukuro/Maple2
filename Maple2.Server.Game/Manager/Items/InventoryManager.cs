@@ -1107,7 +1107,8 @@ public class InventoryManager {
             }
         }
         if (coupon != null) {
-            if (!StoredGift.Give(session, [], [(coupon.Uid, 1)], Save, Set)) {
+            if (!StoredGift.Give(session, [], [(coupon.Uid, 1)], Save, Set,
+                    writeBack: db => db.SaveInventoryExpand(session.Player.Value, type, (short) -expandRowCount))) {
                 session.Send(ItemInventoryPacket.Error(s_err_inventory));
                 return false;
             }
