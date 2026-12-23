@@ -902,6 +902,10 @@ public partial class FieldManager : IField {
         return objectId != 0 && (Npcs.TryGetValue(objectId, out FieldNpc? npc) || Mobs.TryGetValue(objectId, out npc)) && !npc.IsDead ? npc : null;
     }
 
+    // The skills that push or pull the players near them.
+    public ForceZones ForceZones => LazyInitializer.EnsureInitialized(ref forceZones);
+    private ForceZones? forceZones;
+
     // How fast the map object goes that the client says it stands on; 0 for one the map does not have there.
     public float ObjectSpeed(StateSync sync) =>
         sync.Flag5Unknown2 is { Length: > 0 } name && fieldBreakables.TryGetValue(name, out FieldBreakable? stood)

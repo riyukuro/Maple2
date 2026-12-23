@@ -50,7 +50,7 @@ public static class MoveCheck {
             }
             bool moved = player.Moves.MovedByServer(now);
             // An npc's grab takes the player to it at once: not out of the way the player has.
-            float extra = OnMapObject(sync) ? player.Field.ObjectSpeed(sync) : 0;
+            float extra = player.Field.ForceZones.SpeedAt(player.Position, now - player.Moves.LateBy(now)) + (OnMapObject(sync) ? player.Field.ObjectSpeed(sync) : 0);
             float perSecond = carrier != null && sync.State == ActorState.GrabTarget ? 0 : player.MovePerSecond(sync) + extra * MoveRules.BudgetSlack;
             Vector3? found = player.Moves.Add(ticks[i], sync.Position, now, session.Config.MoveLag, session.Config.SyncClock.IsFast(now), maxDistance + extra, perSecond);
             if (player.Moves.Elsewhere) {

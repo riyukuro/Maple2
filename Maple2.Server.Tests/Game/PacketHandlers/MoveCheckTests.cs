@@ -130,6 +130,35 @@ public class MoveCheckTests {
         Assert.That(Takes(test, 1300, 5100), Is.True, "and walks on from there");
     }
 
+    // A boss's push of 1,800 units a second on top of the player's walk, with no hit to say so.
+    [TestCase(true)]
+    [TestCase(false)]
+    public void ASkillThatPushesThePlayer_IsKnown(bool pushes) {
+        TestGameSession test = StartWithNpcs((74, Vector3.Zero));
+        var motion = new SkillMetadataMotionProperty("", 1, 0, false, PushSpeed: 1800, PushReach: 3000);
+        if (pushes) test.Session.Field!.ForceZones.Add(test.Session.Field.Mobs[74], motion, Environment.TickCount64);
+        bool taken = true;
+        for (int i = 0; i <= 10; i++) {
+            taken &= Takes(test, 1000 + i * 100, i * 215);
+        }
+        Assert.That(taken, Is.EqualTo(pushes));
+    }
+
+    [Test]
+    public void APush_EndsWithItsSkill_AndReachesNoFarther() {
+        TestGameSession test = StartWithNpcs((75, Vector3.Zero));
+        ForceZones zones = test.Session.Field!.ForceZones;
+        var motion = new SkillMetadataMotionProperty("", 1, 0, false, PushSpeed: 700, PushReach: 1000);
+        zones.Add(test.Session.Field.Mobs[75], motion, 1000);
+        zones.Add(test.Session.Field.Mobs[75], motion, 2000); // its next motion
+        Assert.That(zones.SpeedAt(new Vector3(900, 0, 0), 2100), Is.EqualTo(700));
+        Assert.That(zones.SpeedAt(new Vector3(5000, 0, 0), 2100), Is.Zero);
+        zones.End(75, 3000);
+        Assert.That(zones.SpeedAt(new Vector3(900, 0, 0), 5000), Is.EqualTo(700), "its positions are on their way");
+        Assert.That(zones.SpeedAt(new Vector3(900, 0, 0), 6000), Is.Zero);
+        Assert.That(zones.SpeedAt(new Vector3(900, 0, 0), 5000 - 2000), Is.EqualTo(700), "a line that stood still");
+    }
+
     // The client's word that it stands on a map object counts for one the map has there, at the object's speed.
     [Test]
     public void OnlyAMovingObjectOfTheMap_CarriesThePlayer() {
@@ -174,6 +203,7 @@ public class MoveCheckTests {
     [Test]
     public void APositionOnFoot_AllocatesNothing() {
         TestGameSession test = StartWithNpcs((76, Vector3.Zero));
+        test.Session.Field!.ForceZones.Add(test.Session.Field.Mobs[76], new SkillMetadataMotionProperty("", 1, 0, false, PushSpeed: 500, PushReach: 1000), 0);
         StateSync[] syncs = [new StateSync { State = ActorState.Walk }];
         int[] ticks = [0];
         void Go(int from, int count) {

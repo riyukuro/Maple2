@@ -21,6 +21,7 @@ namespace Maple2.Server.Tests.Ingest;
 [NonParallelizable]
 public class RecordedMovesDataTests {
     private sealed class PackData(Dictionary<int, StoredSkillMetadata> skills, Dictionary<int, RideMetadata> rides) : RecordedMoves.IData {
+        public IEnumerable<SkillMetadataMotionProperty> Motions => skills.Values.SelectMany(skill => skill.Levels.Values).SelectMany(level => level.Motions).Select(motion => motion.MotionProperty);
         public IEnumerable<RideMetadata> Rides => rides.Values;
 
         private SkillMetadataMotion? Motion(int skillId, short level, int motion) =>
@@ -77,6 +78,16 @@ public class RecordedMovesDataTests {
         } finally {
             FeatureLocaleFilter.Features = features;
         }
+    }
+
+    // The skills that push or pull the players near them come with their speed, a boss's of five times a run too.
+    [Test]
+    public void TheSkillsThatPushPlayers_AreKnown() {
+        SkillMetadataMotionProperty[] pushes = data.Motions.Where(motion => motion.PushSpeed > 0).ToArray();
+        TestContext.Out.WriteLine($"{set}: {pushes.Length} motions push, at most {pushes.Max(motion => motion.PushSpeed)} units a second within {pushes.Max(motion => motion.PushReach)}");
+        Assert.That(pushes, Has.Length.GreaterThan(50));
+        Assert.That(pushes.Where(motion => motion.PushReach > 1000).Max(motion => motion.PushSpeed), Is.EqualTo(1800));
+        Assert.That(pushes.All(motion => motion.PushReach > 0));
     }
 
     // No ride of the data goes a way in a second its bound does not hold, at the highest rates.

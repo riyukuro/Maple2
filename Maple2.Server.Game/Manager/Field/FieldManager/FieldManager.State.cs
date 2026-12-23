@@ -1406,6 +1406,7 @@ public partial class FieldManager {
         };
 
         fieldSkills[fieldSkill.ObjectId] = fieldSkill;
+        Forces(fieldSkill);
         Broadcast(RegionSkillPacket.Add(fieldSkill));
     }
 
@@ -1417,6 +1418,7 @@ public partial class FieldManager {
         };
 
         fieldSkills[fieldSkill.ObjectId] = fieldSkill;
+        Forces(fieldSkill);
         Broadcast(RegionSkillPacket.Add(fieldSkill));
     }
 
@@ -1445,6 +1447,7 @@ public partial class FieldManager {
             };
 
             fieldSkills[fieldSkill.ObjectId] = fieldSkill;
+            Forces(fieldSkill);
             Broadcast(RegionSkillPacket.Add(fieldSkill));
         }
     }
@@ -1810,6 +1813,7 @@ public partial class FieldManager {
 
     public void RemoveSkill(int objectId) {
         if (fieldSkills.Remove(objectId, out FieldSkill? removed)) {
+            ForceZones.End(objectId, Environment.TickCount64);
             // drop the ones past the hit window here too, so a field nobody breaks anything in keeps only 5 s of them
             foreach ((int oldId, (_, long removedTick)) in removedSkills) {
                 if (SkillHitRules.TooLate(FieldTick, removedTick)) {
@@ -1824,7 +1828,15 @@ public partial class FieldManager {
     public void RemoveSkillByTriggerId(int triggerId) {
         foreach (FieldSkill fieldSkill in fieldSkills.Values.Where(skill => skill.TriggerId == triggerId)) {
             fieldSkills.Remove(fieldSkill.ObjectId, out _);
+            ForceZones.End(fieldSkill.ObjectId, Environment.TickCount64);
             Broadcast(RegionSkillPacket.Remove(fieldSkill.ObjectId));
+        }
+    }
+
+    // The client takes a region skill's push from its first motion.
+    private void Forces(FieldSkill skill) {
+        if (skill.Value.Data.Motions is [{ MotionProperty.PushSpeed: > 0 } first, ..]) {
+            ForceZones.Add(skill, first.MotionProperty, Environment.TickCount64, skill.Points);
         }
     }
 
@@ -1841,6 +1853,7 @@ public partial class FieldManager {
             CubePosition = SplashTiming.TilePoint(position),
         };
         cubeSkills[fieldSkill.ObjectId] = fieldSkill;
+        Forces(fieldSkill);
     }
     #endregion
 
@@ -2451,6 +2464,7 @@ public partial class FieldManager {
             // Already removed
             return;
         }
+        ForceZones.End(objectId, Environment.TickCount64);
         NpcEffects.TryRemove(objectId, out _);
         ShadowGaugeRemoved(objectId);
         RemovePassageGate(npc);
