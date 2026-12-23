@@ -2443,6 +2443,16 @@ public class TableMapper : TypeMapper<TableMetadata> {
             Rank: rewardValue.Length > 1 ? short.Parse(rewardValue[1]) : (short) 0);
     }
 
+    // An item reward: "id,rarity,amount" (CChapterBookData::Read @0x1401d8bc0 gives the text to ItemEntity::vfunc_1
+    // @0x14026ad60); a missing rarity or amount stays 1 (ItemEntity ctor @0x14026ab50).
+    public static ItemComponent ChapterBookItem(string[] rewardValue) {
+        return new ItemComponent(
+            ItemId: int.Parse(rewardValue[0]),
+            Rarity: rewardValue.Length > 1 ? int.Parse(rewardValue[1]) : 1,
+            Amount: rewardValue.Length > 2 ? int.Parse(rewardValue[2]) : 1,
+            Tag: ItemTag.None);
+    }
+
     private ChapterBookTable ParseChapterBookTable() {
         var results = new Dictionary<int, ChapterBookTable.Entry>();
         ChapterBookRoot bookRoot = ClientListedRows.Read<ChapterBookRoot>(xmlReader, playedReader, "chapterbook.xml", "chapterbook", "id", true, out ClientListedRows.Counts? bookCounts);
@@ -2492,13 +2502,7 @@ public class TableMapper : TypeMapper<TableMetadata> {
 
         ChapterBookTable.Entry.SkillPoint ParseSkillPoint(string[] rewardValue) => ChapterBookSkillPoint(rewardValue);
 
-        ItemComponent ParseItem(string[] rewardValue) {
-            return new ItemComponent(
-                ItemId: int.Parse(rewardValue[0]),
-                Amount: short.Parse(rewardValue[1]),
-                Rarity: int.Parse(rewardValue[2]),
-                Tag: ItemTag.None);
-        }
+        ItemComponent ParseItem(string[] rewardValue) => ChapterBookItem(rewardValue);
     }
 
     // Read as XML, as CFieldMissionTable::Load reads it (commonfiles/fieldmissiontable.cpp): the parser drops the

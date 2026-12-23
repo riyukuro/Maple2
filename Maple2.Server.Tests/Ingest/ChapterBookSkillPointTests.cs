@@ -7,12 +7,14 @@ using Maple2.File.Ingest.Helpers;
 using Maple2.File.Ingest.Mapper;
 using Maple2.File.Parser.Enum;
 using Maple2.File.Parser.Xml.Table;
+using Maple2.Model.Enum;
+using Maple2.Model.Game;
 using Maple2.Model.Metadata;
 
 namespace Maple2.Server.Tests.Ingest;
 
 // LOCALE=KR over the NA pack: the chapter books the played KR client lists take its rewards, whose skillPoint value
-// is "amount,rank" or "amount" alone (the client's form). Synthetic rows of the client's shapes.
+// is "amount,rank" or "amount" alone and whose item value is "id,rarity,amount" (the client's forms). Synthetic rows of the client's shapes.
 [NonParallelizable]
 public class ChapterBookSkillPointTests {
     private Dictionary<string, int> oldFeatures = null!;
@@ -47,6 +49,7 @@ public class ChapterBookSkillPointTests {
           <chapterbook id="3" prologue="10" epilogue="11" rewardType1="statPoint" rewardValue1="2" rewardType2="SkillPoint" rewardValue2="1" feature="Chapter0" locale="KR" />
           <chapterbook id="4" prologue="12" epilogue="13" rewardType1="statPoint" rewardValue1="1" rewardType2="skillPoint" rewardValue2="1" feature="Chapter0" locale="KR" />
           <chapterbook id="5" prologue="14" epilogue="15" rewardType1="skillPoint" rewardValue1="2,1" feature="Chapter0" locale="KR" />
+          <chapterbook id="6" prologue="16" epilogue="17" rewardType1="item" rewardValue1="20301101,1,10" feature="Chapter0" locale="KR" />
         </ms2>
         """;
 
@@ -70,6 +73,7 @@ public class ChapterBookSkillPointTests {
         (ClientListedRows.Counts counts, Dictionary<int, ChapterBook> books) = Run();
         Assert.Multiple(() => {
             Assert.That(counts.AddedIds, Is.EqualTo(new[] { "3", "4", "5" }));
+            Assert.That(counts.ClientOnlyIds, Is.EqualTo(new[] { "6" }));
             Assert.That(counts.PackValues, Is.Empty);
             Assert.That(books[3].rewardType1, Is.EqualTo(QuestRewardType.statPoint));
             Assert.That(books[3].rewardType2, Is.EqualTo(QuestRewardType.skillPoint));
@@ -86,6 +90,18 @@ public class ChapterBookSkillPointTests {
             Assert.That(TableMapper.ChapterBookSkillPoint(books[3].rewardValue2), Is.EqualTo(new ChapterBookTable.Entry.SkillPoint(1, 0)));
             Assert.That(TableMapper.ChapterBookSkillPoint(books[4].rewardValue2), Is.EqualTo(new ChapterBookTable.Entry.SkillPoint(1, 0)));
             Assert.That(TableMapper.ChapterBookSkillPoint(books[5].rewardValue1), Is.EqualTo(new ChapterBookTable.Entry.SkillPoint(2, 1)));
+        });
+    }
+
+    // An item: id, rarity, amount (ItemEntity::vfunc_1 @0x14026ad60); a value that is not there stays 1.
+    [Test]
+    public void Item_ReadsIdRarityAmount() {
+        Dictionary<int, ChapterBook> books = Run().Books;
+        Assert.Multiple(() => {
+            Assert.That(TableMapper.ChapterBookItem(["20001144", "1", "15"]), Is.EqualTo(new ItemComponent(20001144, 1, 15, ItemTag.None)));
+            Assert.That(TableMapper.ChapterBookItem(["20001144", "3"]), Is.EqualTo(new ItemComponent(20001144, 3, 1, ItemTag.None)));
+            Assert.That(TableMapper.ChapterBookItem(["20001144"]), Is.EqualTo(new ItemComponent(20001144, 1, 1, ItemTag.None)));
+            Assert.That(TableMapper.ChapterBookItem(books[6].rewardValue1), Is.EqualTo(new ItemComponent(20301101, 1, 10, ItemTag.None)));
         });
     }
 }
