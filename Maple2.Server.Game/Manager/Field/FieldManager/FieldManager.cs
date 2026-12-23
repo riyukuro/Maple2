@@ -576,6 +576,10 @@ public partial class FieldManager : IField {
 
     // After the field's thread has ended: what still waits is dropped, and what comes later too.
     private void EndPackets() {
+        // A field built without its constructor, as the tests make one.
+        if (queuedPackets is null) {
+            return;
+        }
         lock (PacketBatchGate) {
             lock (queuedPackets) {
                 packetsEnded = true;
