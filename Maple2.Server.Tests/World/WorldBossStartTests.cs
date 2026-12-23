@@ -23,6 +23,7 @@ public class WorldBossStartTests {
         public readonly List<TimeEventRequest.Types.AnnounceWorldBoss> Announces = [];
 
         public bool Down;
+        public Action? OnAnnounce;
 
         public override TimeEventResponse TimeEvent(TimeEventRequest request, CallOptions options) {
             if (Down) {
@@ -30,6 +31,7 @@ public class WorldBossStartTests {
             }
             if (request.AnnounceWorldBoss != null) {
                 Announces.Add(request.AnnounceWorldBoss);
+                OnAnnounce?.Invoke();
             }
             return new TimeEventResponse();
         }
@@ -97,13 +99,13 @@ public class WorldBossStartTests {
         AddChannel(channels, 1, new FakeChannel());
         AddChannel(channels, 2, new FakeChannel());
         var lookup = new WorldBossLookup(channels);
-        lookup.Start(Boss(), 1_800_000_000, 5_000, 0, out int _);
+        lookup.Start(Boss(), 1_800_000_000, 5_000, 0, out int run);
 
-        lookup.RemoveChannel(BossId, 1);
+        lookup.RemoveChannel(BossId, run, 1);
         lookup.Close(BossId);
 
         Assert.That(lookup.GetAll().Single().AliveChannels.Keys, Is.EqualTo(new[] { 2 }));
-        lookup.RemoveChannel(BossId, 2);
+        lookup.RemoveChannel(BossId, run, 2);
         Assert.That(lookup.GetAll(), Is.Empty);
     }
 
@@ -113,8 +115,8 @@ public class WorldBossStartTests {
         var channels = new ChannelClientLookup();
         AddChannel(channels, 1, new FakeChannel());
         var lookup = new WorldBossLookup(channels);
-        lookup.Start(Boss(), 1_800_000_000, 5_000, 0, out int _);
-        lookup.RemoveChannel(BossId, 1);
+        lookup.Start(Boss(), 1_800_000_000, 5_000, 0, out int run);
+        lookup.RemoveChannel(BossId, run, 1);
         Assert.That(lookup.TryGet(BossId, out WorldBossManager? _), Is.True, "the run goes on until its close");
 
         lookup.Close(BossId);
@@ -140,6 +142,86 @@ public class WorldBossStartTests {
         lookup.Close(BossId);
 
         Assert.That(lookup.GetAll(), Is.Empty);
+    }
+
+    private static void Stop(ChannelClientLookup channels, int channel) =>
+        ((Action<int>?) typeof(ChannelClientLookup).GetField("ChannelInactive", Any)!.GetValue(channels))?.Invoke(channel);
+
+    // A channel that stops takes its boss along, during the run and after its close. Before, it stayed on the world map
+    // until the close, or until the boss's next run.
+    [Test]
+    public void AChannelThatStops_LeavesTheRun() {
+        var channels = new ChannelClientLookup();
+        AddChannel(channels, 1, new FakeChannel());
+        AddChannel(channels, 2, new FakeChannel());
+        var lookup = new WorldBossLookup(channels);
+        lookup.Start(Boss(), 1_800_000_000, 5_000, 0, out int _);
+
+        Stop(channels, 2);
+        Assert.That(lookup.GetAll().Single().AliveChannels.Keys, Is.EqualTo(new[] { 1 }));
+
+        lookup.Close(BossId);
+        Assert.That(lookup.GetAll().Single().AliveChannels.Keys, Is.EqualTo(new[] { 1 }), "its boss is still fought");
+        Stop(channels, 1);
+        Assert.That(lookup.GetAll(), Is.Empty);
+    }
+
+    // Every channel stopped during the run: the run itself goes on until its close.
+    [Test]
+    public void EveryChannelStops_TheRunLastsUntilItsClose() {
+        var channels = new ChannelClientLookup();
+        AddChannel(channels, 1, new FakeChannel());
+        var lookup = new WorldBossLookup(channels);
+        lookup.Start(Boss(), 1_800_000_000, 5_000, 0, out int _);
+
+        Stop(channels, 1);
+
+        Assert.That(lookup.GetAll().Single().AliveChannels, Is.Empty);
+        Assert.That(lookup.Start(Boss(), 1_800_000_100, 6_000, 0, out int _), Is.False);
+    }
+
+    // Word that the boss of the run before is gone can come after the next run was announced.
+    [Test]
+    public void WordOfTheRunBefore_KeepsTheChannelOnTheNextRun() {
+        var channels = new ChannelClientLookup();
+        AddChannel(channels, 1, new FakeChannel());
+        var lookup = new WorldBossLookup(channels);
+        lookup.Start(Boss(), 1_800_000_000, 5_000, 0, out int first);
+        lookup.Close(BossId);
+        lookup.Start(Boss(), 1_800_003_600, 6_000, 0, out int second);
+
+        lookup.RemoveChannel(BossId, first, 1);
+        Assert.That(lookup.GetAll().Single().AliveChannels.Keys, Is.EqualTo(new[] { 1 }));
+
+        lookup.RemoveChannel(BossId, second, 1);
+        Assert.That(lookup.GetAll().Single().AliveChannels, Is.Empty);
+    }
+
+    // The channel's word can come before the World's own call to it has returned.
+    [Test]
+    public void ABossGoneDuringTheAnnounce_IsNotListed() {
+        var channels = new ChannelClientLookup();
+        var channel = new FakeChannel();
+        AddChannel(channels, 1, channel);
+        var lookup = new WorldBossLookup(channels);
+        channel.OnAnnounce = () => lookup.RemoveChannel(BossId, channel.Announces[0].EventId, 1);
+
+        lookup.Start(Boss(), 1_800_000_000, 5_000, 0, out int _);
+
+        Assert.That(lookup.GetAll().Single().AliveChannels, Is.Empty);
+    }
+
+    // A channel that cannot be told of the run has no boss.
+    [Test]
+    public void AChannelThatIsDownAtTheAnnounce_IsNotListed() {
+        var channels = new ChannelClientLookup();
+        AddChannel(channels, 1, new FakeChannel { Down = true });
+        AddChannel(channels, 2, new FakeChannel());
+        var lookup = new WorldBossLookup(channels);
+
+        lookup.Start(Boss(), 1_800_000_000, 5_000, 0, out int _);
+
+        Assert.That(lookup.GetAll().Single().AliveChannels.Keys, Is.EqualTo(new[] { 2 }));
     }
 
     // A boss still fought from the run before does not hold the next run up.

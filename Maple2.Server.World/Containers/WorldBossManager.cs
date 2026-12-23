@@ -32,6 +32,10 @@ public class WorldBossManager {
             // The instanced-content channel's players (in dungeons) get the rows too; the boss spawns on the player
             // channels only.
             bool instanced = ChannelClients.IsInstanced(channelId);
+            // Listed before the call: a boss killed, or a channel stopped, before the call returns takes it off again.
+            if (!instanced) {
+                AliveChannels.TryAdd(channelId, 0);
+            }
             try {
                 channelClient.TimeEvent(new TimeEventRequest {
                     AnnounceWorldBoss = new TimeEventRequest.Types.AnnounceWorldBoss {
@@ -43,11 +47,8 @@ public class WorldBossManager {
                         NoSpawn = instanced,
                     },
                 });
-
-                if (!instanced) {
-                    AliveChannels.TryAdd(channelId, 0);
-                }
             } catch (RpcException rpcException) {
+                RemoveChannel(channelId);
                 if (rpcException.StatusCode == StatusCode.Unavailable) {
                     Log.Warning("Channel {Channel} unavailable when announcing field boss {BossId}", channelId, Boss.MetadataId);
                     continue;

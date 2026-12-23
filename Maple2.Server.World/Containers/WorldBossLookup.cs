@@ -11,6 +11,16 @@ public class WorldBossLookup {
 
     public WorldBossLookup(ChannelClientLookup channelClients) {
         this.channelClients = channelClients;
+        channelClients.ChannelInactive += EndChannel;
+    }
+
+    // A channel that stopped took its bosses along, and starts again without them: before, it stayed on the world map
+    // until the close, and one that stopped after the close until the next run.
+    private void EndChannel(int channel) {
+        foreach (WorldBossManager manager in activeManagers.Values) {
+            manager.RemoveChannel(channel);
+            DropIfOver(manager);
+        }
     }
 
     public bool TryGet(int metadataId, [NotNullWhen(true)] out WorldBossManager? manager) {
@@ -53,9 +63,10 @@ public class WorldBossLookup {
         return true;
     }
 
-    // The boss is gone from this channel (killed, left, or not there at the close).
-    public void RemoveChannel(int metadataId, int channel) {
-        if (activeManagers.TryGetValue(metadataId, out WorldBossManager? manager)) {
+    // The boss of this run is gone from this channel (killed, left, or not there at the close). Word of a run before does
+    // not take the channel off the run after it.
+    public void RemoveChannel(int metadataId, int eventId, int channel) {
+        if (activeManagers.TryGetValue(metadataId, out WorldBossManager? manager) && manager.Boss.Id == eventId) {
             manager.RemoveChannel(channel);
             DropIfOver(manager);
         }

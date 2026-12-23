@@ -46,7 +46,7 @@ public partial class WorldService {
     }
 
     private TimeEventResponse OnWorldBossGone(TimeEventRequest.Types.WorldBossGone gone) {
-        worldBossLookup.RemoveChannel(gone.MetadataId, gone.Channel);
+        worldBossLookup.RemoveChannel(gone.MetadataId, gone.EventId, gone.Channel);
         return new TimeEventResponse();
     }
 
