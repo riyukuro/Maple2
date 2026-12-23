@@ -164,6 +164,32 @@ public class FieldRetireTests {
         Assert.That(Fields[90000400], Is.Empty, "a field that failed to close is not entered again");
     }
 
+    // The field boss of a run holds its empty field open until it is gone; the debug command's boss (run 0) does not.
+    [TestCase(5, false)]
+    [TestCase(0, true)]
+    public void AnEmptyFieldWithAFieldBoss_StaysWhileTheBossLives(int run, bool closes) {
+        FieldManager field = Plain(90000400);
+        var boss = (FieldNpc) RuntimeHelpers.GetUninitializedObject(typeof(FieldNpc));
+        GC.SuppressFinalize(boss);
+        var mobs = new ConcurrentDictionary<int, FieldNpc> { [9001] = boss };
+        typeof(FieldManager).GetField("<Mobs>k__BackingField", Any)!.SetValue(field, mobs);
+        typeof(FieldManager).GetField("worldBossObjectId", Any)!.SetValue(field, 9001);
+        typeof(FieldManager).GetField("worldBossRun", Any)!.SetValue(field, (1000, run));
+
+        Assert.That(Pass(), Is.Null);
+        Assert.That(field.Disposed, Is.EqualTo(closes));
+        if (closes) {
+            return;
+        }
+
+        mobs.Clear();
+        Pass();
+        Assert.That(field.Disposed, Is.False, "its empty time starts when the boss is gone");
+        EmptyFor(field, 11);
+        Pass();
+        Assert.That(field.Disposed, Is.True);
+    }
+
     // The server's stop closes the fields after the one that failed too.
     [Test]
     public void AtTheStop_AFieldWhoseDisposeThrows_DoesNotKeepTheOthersOpen() {

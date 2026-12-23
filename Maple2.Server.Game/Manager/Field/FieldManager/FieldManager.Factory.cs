@@ -638,9 +638,8 @@ public partial class FieldManager {
                             continue;
                         }
 
-                        if (field.fieldAdBalloons.Values
-                            .Any(fieldInteract => fieldInteract.Object is InteractBillBoardObject billboard && DateTime.Now.ToEpochSeconds() < billboard.ExpirationTime)) {
-                            logger.Verbose("Field {MapId} {RoomId} has ad balloons", field.MapId, field.RoomId);
+                        if (field.StaysOpen) {
+                            logger.Verbose("Field {MapId} {RoomId} has ad balloons or a field boss", field.MapId, field.RoomId);
                             field.fieldEmptySince = null;
                             continue;
                         }

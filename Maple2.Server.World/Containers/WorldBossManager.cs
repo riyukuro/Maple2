@@ -8,11 +8,13 @@ using ChannelClient = Maple2.Server.Channel.Service.Channel.ChannelClient;
 
 namespace Maple2.Server.World.Containers;
 
-public class WorldBossManager : IDisposable {
+public class WorldBossManager {
     public required ChannelClientLookup ChannelClients { get; init; }
 
     public readonly WorldBoss Boss;
     public readonly ConcurrentDictionary<int, byte> AliveChannels = new();
+    // The run's time is over; the channels still in AliveChannels have a boss that is being fought.
+    public bool Closed { get; private set; }
 
     public WorldBossManager(WorldBossMetadata metadata, int id, long endTick, long nextSpawnTimestamp) {
         Boss = new WorldBoss(metadata, id) {
@@ -74,7 +76,12 @@ public class WorldBossManager : IDisposable {
         }
     }
 
-    public void Dispose() {
+    public void Close() {
+        Closed = true;
+        // A channel that went down since the announce takes its boss along.
+        foreach (int channelId in AliveChannels.Keys.Except(ChannelClients.Keys)) {
+            RemoveChannel(channelId);
+        }
         foreach ((int channelId, ChannelClient channelClient) in ChannelClients) {
             try {
                 channelClient.TimeEvent(new TimeEventRequest {
@@ -84,6 +91,7 @@ public class WorldBossManager : IDisposable {
                     },
                 });
             } catch (RpcException rpcException) {
+                RemoveChannel(channelId); // it will not tell when its boss is gone
                 if (rpcException.StatusCode == StatusCode.Unavailable) {
                     Log.Warning("Channel {Channel} unavailable when closing field boss {BossId}", channelId, Boss.MetadataId);
                     continue;
