@@ -125,6 +125,27 @@ public class LifeSkillRefusalTests {
         Assert.That(StoredClaim(MiningId(2)), Is.False);
     }
 
+    // The box cannot be written: the grade stays unclaimed, and the next try gives it. Before, the claim had a store of
+    // its own first, so the box was lost.
+    [Test]
+    public void Reward_ABoxNotStoredLeavesTheClaim() {
+        GameSession session = StartMastery();
+        session.Player.Value.Character.Mastery.Mining = 50;
+        test.FailSave = TestGameSession.NewItem(RewardItemId);
+
+        Send(session, 1, MiningId(2));
+        test.FailSave = null;
+
+        AssertMasteryError(test.TakeSent(), MasteryError.s_mastery_error_unknown);
+        Assert.That(Count(session, RewardItemId), Is.EqualTo(0));
+        Assert.That(session.Player.Value.Unlock.MasteryRewardsClaimed, Is.Empty);
+        Assert.That(StoredClaim(MiningId(2)), Is.False);
+
+        Send(session, 1, MiningId(2));
+        Assert.That(Count(session, RewardItemId), Is.EqualTo(3));
+        Assert.That(StoredClaim(MiningId(2)), Is.True);
+    }
+
     // The leisure tab's rank 3 (pet taming grade 3, id 11003) is claimed as any grade, after rank 2 or without it.
     [Test]
     public void Reward_LeisureRankThree_IsGiven() {
