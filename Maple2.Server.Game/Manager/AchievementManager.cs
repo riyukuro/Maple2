@@ -138,22 +138,68 @@ public sealed class AchievementManager {
             }
 
             if (achievement == null) {
-                achievement = new Achievement(metadata) {
-                    CurrentGrade = grade.Grade,
-                    RewardGrade = grade.Grade,
-                };
-                using GameStorage.Request db = session.GameStorage.Context();
-                achievement = db.CreateAchievement(metadata.AccountWide ? session.AccountId : session.CharacterId, achievement);
-                if (achievement == null) {
-                    throw new InvalidOperationException($"Failed to create achievement: {metadata.Id}");
-                }
-                achievements.Add(metadata.Id, achievement);
+                achievement = Begin(metadata, grade);
             }
 
             if (!RankUp(conditionType, achievement, count)) {
                 session.Send(AchievementPacket.Update(achievement));
             }
         }
+    }
+
+    // The trophy's row, made at its first count.
+    private Achievement Begin(AchievementMetadata metadata, AchievementMetadataGrade grade) {
+        var begun = new Achievement(metadata) {
+            CurrentGrade = grade.Grade,
+            RewardGrade = grade.Grade,
+        };
+        using GameStorage.Request db = session.GameStorage.Context();
+        Achievement achievement = db.CreateAchievement(metadata.AccountWide ? session.AccountId : session.CharacterId, begun)
+                                  ?? throw new InvalidOperationException($"Failed to create achievement: {metadata.Id}");
+        (metadata.AccountWide ? accountValues : characterValues).Add(metadata.Id, achievement);
+        return achievement;
+    }
+
+    // Raises the trophies of a condition type to the count they should have at least (atLeast: of a condition, for an
+    // account trophy or not), with the grades it reaches; a counter already there or past it is left. A trophy whose
+    // reward was given and whose grade was taken back (DebugGradeBack) is left as well.
+    public void CatchUp(ConditionType conditionType, Func<ConditionMetadata, bool, long> atLeast) {
+        foreach (AchievementMetadata metadata in session.AchievementMetadata.GetType(conditionType)) {
+            if (!TrophyReportRules.Counts(metadata)) {
+                continue;
+            }
+            (metadata.AccountWide ? accountValues : characterValues).TryGetValue(metadata.Id, out Achievement? achievement);
+            if (achievement != null && (achievement.Completed || achievement.RewardGrade > achievement.CurrentGrade)) {
+                continue;
+            }
+            if (!metadata.Grades.TryGetValue(achievement?.CurrentGrade ?? metadata.Grades.Keys.Min(), out AchievementMetadataGrade? grade)
+                || grade.Condition.Type != conditionType) {
+                continue;
+            }
+            long missing = atLeast(grade.Condition, metadata.AccountWide) - (achievement?.Counter ?? 0);
+            if (missing <= 0) {
+                continue;
+            }
+            achievement ??= Begin(metadata, grade);
+            if (!RankUp(conditionType, achievement, missing)) {
+                session.Send(AchievementPacket.Update(achievement));
+            }
+        }
+    }
+
+    // Whether a trophy in play counts this code and none that does was ever counted.
+    public bool NeverCounted(ConditionType conditionType, long codeLong) {
+        bool found = false;
+        foreach (AchievementMetadata metadata in session.AchievementMetadata.GetType(conditionType)) {
+            if (!TrophyReportRules.Counts(metadata) || !metadata.Grades[metadata.Grades.Keys.Min()].Condition.Check(session, codeLong: codeLong)) {
+                continue;
+            }
+            if (TryGetAchievement(metadata.Id, out Achievement? achievement) && achievement.Counter > 0) {
+                return false;
+            }
+            found = true;
+        }
+        return found;
     }
 
     /// <summary>

@@ -476,6 +476,18 @@ public class CurrencyManager {
         }
     }
 
+    // Sends a meso gain made by AddUnsent with the code of its kind, as AddMeso does. untold: mesos added with it that
+    // later packets tell; the balance sent is without them.
+    public void NotifyMeso(ExpMessageCode code, long untold) {
+        lock (walletLock) {
+            Currency balance = Currency.Snapshot();
+            balance.Meso = Math.Max(0, balance.Meso - untold);
+            mesoSends++;
+            session.Send(CurrencyPacket.UpdateMeso(balance, (int) code));
+        }
+        session.Quest?.UpdateMeso();
+    }
+
     // A meso gain sent with the code of its kind (see CurrencyPacket.UpdateMeso).
     public void AddMeso(long amount, ExpMessageCode code) {
         if (amount <= 0) {
