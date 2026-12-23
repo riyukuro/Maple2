@@ -1,3 +1,4 @@
+using System;
 using System.Linq;
 using System.Reflection;
 using Maple2.Model.Enum;
@@ -88,8 +89,9 @@ public class DungeonLobbyUserCountTests : TriggerTestBase {
 
     [Test]
     public void AMemberWhoComesIn_Counts() {
-        EnterLobby(2);
+        EnterLobby(1);
         TestGameSession other = SecondPlayer();
+        party.Members[other.CharacterId] = Member(other.CharacterId);
         AssertStarts(true);
 
         // One who joins the party after the room was made is waited for.
@@ -97,6 +99,48 @@ public class DungeonLobbyUserCountTests : TriggerTestBase {
         AssertStarts(false);
         Field.Players.TryRemove(other.Session.Player.ObjectId, out _);
         AssertStarts(false);
+    }
+
+    // Somebody who stands in the lobby and is not in the room's party (one who left it there, a GM) takes no member's place.
+    [Test]
+    public void AStrangerInTheLobby_TakesNoMembersPlace() {
+        EnterLobby(3);
+        TestGameSession stranger = SecondPlayer();
+        LogOut(1);
+        Assert.That(Field.Players, Has.Count.EqualTo(2));
+        Assert.That(party.Members.ContainsKey(stranger.CharacterId), Is.False);
+        AssertStarts(false);
+
+        LogOut(2);
+        AssertStarts(true);
+    }
+
+    // The World server did not answer for the party of the first who came: the lobby waits for as many as the room was made
+    // for, until the party is read or everybody is there. One player who has it is enough to know who is missing.
+    [Test]
+    public void APartyThatIsNotReadYet_IsWaitedFor() {
+        EnterLobby(2);
+        LogOut(1);
+        AssertStarts(true);
+
+        PartyManager manager = test.Session.Party;
+        typeof(PartyManager).GetField("<Party>k__BackingField", Any)!.SetValue(manager, null);
+        FieldInfo pending = typeof(PartyManager).GetField("pendingReload", Any)!;
+        pending.SetValue(manager, (Action) (() => { }));
+        AssertStarts(false);
+
+        TestGameSession other = SecondPlayer();
+        AssertStarts(true);
+        typeof(FieldManager).GetField("<Size>k__BackingField", Any)!.SetValue(Field, 3);
+        AssertStarts(false);
+        Join(other);
+        AssertStarts(true);
+
+        Field.Players.TryRemove(other.Session.Player.ObjectId, out _);
+        AssertStarts(false);
+        // The World has no such party any more.
+        pending.SetValue(manager, null);
+        AssertStarts(true);
     }
 
     // The party is gone, or the room was made by a player alone: who stands in the lobby starts it.
