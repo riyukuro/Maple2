@@ -107,7 +107,7 @@ public partial class GameSession {
             return;
         }
         // Known not to answer: no copy is made and the player's packets do not wait for a write.
-        if (WorldCallDeadline.WorldSlow) {
+        if (StoresWait) {
             then(SaveResult.NoAnswer);
             return;
         }
@@ -239,7 +239,7 @@ public partial class GameSession {
             save.NoSecondTry = true;
             return SaveResult.Failed;
         }
-        LockTake take = AcquireLock(AccountId, out long lockToken, 5);
+        LockTake take = StoreLock(out long lockToken, 5);
         if (take == LockTake.NoAnswer) {
             return SaveResult.NoAnswer;
         }

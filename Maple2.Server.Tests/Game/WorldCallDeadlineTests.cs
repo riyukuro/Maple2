@@ -188,6 +188,61 @@ public class WorldCallDeadlineTests {
         Assert.That(WorldCallDeadline.Admit("Guild", DateTime.UtcNow), Is.False);
     }
 
+    // The World link's ask, off the fields' threads, runs out every few seconds of a hang: while it does, no field's call
+    // is let through to wait its full time again.
+    [Test]
+    public void WhileTheLinkAsks_NoFieldWaitsAgain() {
+        WorldCallDeadline.FieldThread = true;
+        WorldCallDeadline.SetSlow(DateTime.UtcNow.AddSeconds(-1));
+        WorldCallDeadline.FieldThread = false;
+        Assert.Throws<RpcException>(() => Call(Late, new CallOptions(deadline: DateTime.UtcNow.AddSeconds(5))));
+        WorldCallDeadline.FieldThread = true;
+        Assert.Multiple(() => {
+            Assert.That(WorldCallDeadline.Admit("Guild", DateTime.UtcNow), Is.False);
+            // For a link that does not run any more.
+            Assert.That(WorldCallDeadline.Admit("Guild", DateTime.UtcNow + WorldCallDeadline.RetryWait + TimeSpan.FromSeconds(1)), Is.True);
+        });
+    }
+
+    // Silent from the first call that ran out, not the last; any answer starts the time anew.
+    [Test]
+    public void TheWorldIsSilent_AfterTheLimit_UntilItAnswers() {
+        WorldCallDeadline.SetSlow(DateTime.UtcNow, since: DateTime.UtcNow - WorldCallDeadline.SilentLimit - TimeSpan.FromSeconds(1));
+        WorldCallDeadline.FieldThread = true;
+        Assert.Throws<RpcException>(() => Call(Late));
+        Assert.That(WorldCallDeadline.WorldSilent, Is.True);
+
+        WorldCallDeadline.FieldThread = false;
+        Call(_ => new GuildResponse());
+        Assert.That(WorldCallDeadline.WorldSilent, Is.False);
+        WorldCallDeadline.FieldThread = true;
+        Assert.Throws<RpcException>(() => Call(Late));
+        Assert.Multiple(() => {
+            Assert.That(WorldCallDeadline.WorldSlow, Is.True);
+            Assert.That(WorldCallDeadline.WorldSilent, Is.False);
+        });
+    }
+
+    // The last save's ask is always out, so it has the lock the moment the World goes on, not at the link's next ask:
+    // an entry elsewhere in those seconds claimed the account and the save was refused. Not on a field's thread.
+    [TestCase(false)]
+    [TestCase(true)]
+    public void TheLastSavesLock_IsAskedFor_WhileTheWorldIsNotAnswering(bool fieldThread) {
+        var invoker = new CountingInvoker();
+        GameSession session = SessionWith(new WorldClient(invoker.Intercept(WorldCallDeadline.Instance)));
+        WorldCallDeadline.FieldThread = fieldThread;
+        WorldCallDeadline.SetSlow(DateTime.UtcNow.AddMinutes(1));
+
+        object? take = Invoke(session, "AcquireLastLock", [0L]);
+        Assert.Multiple(() => {
+            Assert.That(take?.ToString(), Is.EqualTo(fieldThread ? "NoAnswer" : "Taken"));
+            Assert.That(invoker.Calls, Is.EqualTo(fieldThread ? 0 : 1));
+        });
+        // For that ask only.
+        WorldCallDeadline.SetSlow(DateTime.UtcNow.AddMinutes(1));
+        Assert.That(WorldCallDeadline.Admit("AcquireLock", DateTime.UtcNow), Is.False);
+    }
+
     // An answer to a call off a field's thread (a session's load, a call with its own deadline) ends the state too:
     // a World that answers, if not fast, is not skipped on.
     [Test]

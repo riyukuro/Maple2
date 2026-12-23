@@ -352,6 +352,158 @@ public class WorldStallTests {
         PlaysOn();
     }
 
+    // A World that is silent for so long that every lock it granted has expired counts as one that is down: what the
+    // session stores while it plays goes on without the lock, so a crash in a long hang loses minutes, not all of it.
+    [Test]
+    public void ALongHang_StoresWithoutTheLock() {
+        Silent(TimeSpan.FromSeconds(30));
+        session.Currency.Meso = 100;
+        session.TimedSaveOnField(field);
+        Later();
+        Later();
+        Assert.That(test.StoredMeso(), Is.Zero, "not yet: a lock may still be held");
+
+        Silent(WorldCallDeadline.SilentLimit + TimeSpan.FromSeconds(1));
+        int asked = test.World.Acquired, released = test.World.Released;
+        Later();
+        Later();
+        Assert.That(test.StoredMeso(), Is.EqualTo(100), "the save put off is made");
+
+        // And the ones after it, with a purchase's rows and a price given back.
+        session.Currency.Meso = 90;
+        session.TimedSaveOnField(field);
+        SaveEnds();
+        Assert.That(test.StoredMeso(), Is.EqualTo(90));
+        session.Currency.Meso = 40;
+        int rows = 0;
+        Assert.That(session.TrySavePurchase(_ => ++rows > 0, () => session.Currency.Meso = 90, out _), Is.True);
+        Assert.That((test.StoredMeso(), rows), Is.EqualTo((40, 1)));
+        session.Currency.Meso = 60;
+        Assert.That(session.SaveRefund(), Is.True);
+        Assert.Multiple(() => {
+            Assert.That(test.StoredMeso(), Is.EqualTo(60));
+            Assert.That((test.World.Acquired, test.World.Released), Is.EqualTo((asked, released)), "the World was asked");
+        });
+        PlaysOn();
+
+        // The move needs the World itself.
+        session.Migrate(Elsewhere);
+        SaveEnds();
+        Assert.That(test.World.Moves, Is.Empty);
+        PlaysOn();
+    }
+
+    // Without the lock the claim alone decides: the account entered on another server since, nothing is written.
+    [Test]
+    public void ALongHang_StoresNothing_OnceTheAccountWasEnteredAgain() {
+        session.Currency.Meso = 100;
+        session.TimedSaveOnField(field);
+        SaveEnds();
+        Silent(WorldCallDeadline.SilentLimit + TimeSpan.FromSeconds(1));
+        using (GameStorage.Request db = test.Storage.Context()) {
+            db.BeginTransaction();
+            db.ClaimSession(test.AccountId);
+            db.Commit();
+        }
+        session.Currency.Meso = 500;
+        int rows = 0;
+        Assert.That(session.TrySavePurchase(_ => ++rows > 0, () => { }, out _), Is.False);
+        session.TimedSaveOnField(field);
+        SaveEnds();
+        session.TimedSaveRetry(field);
+        SaveEnds();
+        Assert.Multiple(() => {
+            Assert.That((test.StoredMeso(), rows), Is.EqualTo((100, 0)));
+            Assert.That(Closing(), Is.True, "the old session is ended");
+        });
+    }
+
+    // This server stood still itself with the lock in hand: the lock expired, the account was entered elsewhere, and the
+    // save goes on. The claim refuses it, whoever holds the lock by then.
+    [TestCase(true)]
+    [TestCase(false)]
+    public void ASaveThatStoodStill_WritesNothing_OnceTheAccountWasEnteredAgain(bool behind) {
+        session.SavesBehind = behind;
+        session.Currency.Meso = 100;
+        test.World.OnAcquire = () => {
+            test.World.OnAcquire = null;
+            using GameStorage.Request db = test.Storage.Context();
+            db.BeginTransaction();
+            db.ClaimSession(test.AccountId);
+            db.Commit();
+        };
+        session.TimedSaveOnField(field);
+        SaveEnds();
+        Assert.That(test.StoredMeso(), Is.Zero);
+        session.Dispose();
+        Assert.That(test.StoredMeso(), Is.Zero, "nor does its last save");
+    }
+
+    // Without the lock the database keeps a store and an entry elsewhere apart, in both orders: an entry that comes
+    // while a store writes waits and loads what it stored; a store that comes while an entry loads writes nothing.
+    [Test]
+    public void AStoreWithoutTheLock_AndAnEntry_GoOneAfterTheOther() {
+        Assume.That(Connection, Is.Not.Null, "a database with row locks");
+        Silent(WorldCallDeadline.SilentLimit + TimeSpan.FromSeconds(1));
+        session.Currency.Meso = 100;
+        System.Threading.Tasks.Task<long>? entry = null;
+        Assert.That(session.TrySavePurchase(_ => {
+            entry = System.Threading.Tasks.Task.Run(() => {
+                using GameStorage.Request db = test.Storage.Context();
+                db.BeginTransaction();
+                db.ClaimSession(test.AccountId);
+                using var context = new Ms2Context(test.Options);
+                long meso = context.Character.AsNoTracking().Single(row => row.Id == test.CharacterId).Currency.Meso;
+                db.Commit();
+                return meso;
+            });
+            Assert.That(entry.Wait(TimeSpan.FromMilliseconds(500)), Is.False, "the entry went on beside the store");
+            return true;
+        }, () => { }, out _), Is.True);
+        Assert.That(entry!.Wait(Long), Is.True);
+        Assert.That(entry.Result, Is.EqualTo(100));
+
+        // The other order: another entry holds the account's row while the old session stores.
+        session.Currency.Meso = 900;
+        using (GameStorage.Request db = test.Storage.Context()) {
+            db.BeginTransaction();
+            db.ClaimSession(test.AccountId);
+            session.TimedSaveOnField(field);
+            Thread.Sleep(300);
+            db.Commit();
+        }
+        SaveEnds();
+        Assert.That(test.StoredMeso(), Is.EqualTo(100));
+    }
+
+    private void Silent(TimeSpan time) {
+        Hang();
+        WorldCallDeadline.Reset();
+        WorldCallDeadline.SetSlow(DateTime.UtcNow.AddMinutes(1), since: DateTime.UtcNow - time);
+    }
+
+    // The World goes on near the end of the last save's wait, and the lock is another holder's then: what is left of the
+    // time is waited, not all of it again (a login that kicked the session waits for its close).
+    [Test]
+    public void TheLastSave_WaitsOnce_ForTheWorldAndAHeldLock() {
+        session.Currency.Meso = 100;
+        session.LockBackoffMs = 10;
+        Hang();
+        int held = 0;
+        long half = Environment.TickCount64 + GameSession.LastSaveLockTries * session.LockBackoffMs / 2;
+        test.World.OnAcquire = () => {
+            if (Environment.TickCount64 >= half) {
+                test.World.LockFault = null;
+                test.World.LockError = "held";
+                held++;
+            }
+        };
+        session.Dispose();
+        Assert.Multiple(() => {
+            Assert.That(held, Is.InRange(5, GameSession.LastSaveLockTries / 2 + 1));
+            Assert.That(test.StoredMeso(), Is.EqualTo(100));
+        });
+    }
 
     // The connection goes while the World carries the ask out: the lock it took is given back, not left to its 30 s.
     [Test]

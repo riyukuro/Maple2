@@ -2503,12 +2503,33 @@ public sealed partial class GameSession : Core.Network.Session {
         return LockTake.Held;
     }
 
+    // The lock of a store the session makes while it plays on. A World that has answered nothing for SilentLimit counts
+    // as one that is down: the locks it granted have expired, and the store goes on without one. What keeps two servers
+    // from writing the same rows is the entry's claim of the account in the database (ClaimSession): the store reads it
+    // first and holds that row to its end, so an entry elsewhere waits for it, and a store after that entry writes
+    // nothing. Put off until the World answers, a crash during a long hang lost everything since the last save.
+    // Moves and entries are still refused: they need the World itself.
+    private LockTake StoreLock(out long token, int maxRetries = 3) {
+        if (WorldCallDeadline.WorldSilent) {
+            token = 0;
+            Logger.Warning("The World server has not answered for {Limit}: stored without the account lock AccountId={AccountId} CharacterId={CharacterId}",
+                WorldCallDeadline.SilentLimit, AccountId, CharacterId);
+            return LockTake.WorldDown;
+        }
+        return AcquireLock(AccountId, out token, maxRetries);
+    }
+
     // The lock of a session's last save. A World that does not answer is asked again as long as a held lock is waited
-    // for (LastSaveLockTries), and so is a lock it then answers to be held.
+    // for (LastSaveLockTries); one it then answers to be held is asked for in what is left of that time, at least
+    // LastSaveHeldTries: a login that kicked this session waits for its close no longer than ChannelService.CloseWait.
+    private const int LastSaveHeldTries = 5;
     private LockTake AcquireLastLock(out long token) {
+        using WorldCallDeadline.AlwaysSending sending = WorldCallDeadline.AlwaysSend();
         long end = Environment.TickCount64 + (long) LastSaveLockTries * LockBackoffMs;
         while (true) {
-            LockTake take = AcquireLock(AccountId, out token, LastSaveLockTries);
+            int tries = LockBackoffMs == 0 ? LastSaveLockTries
+                : (int) Math.Clamp((end - Environment.TickCount64) / LockBackoffMs, LastSaveHeldTries, LastSaveLockTries);
+            LockTake take = AcquireLock(AccountId, out token, tries);
             if (take != LockTake.NoAnswer || Environment.TickCount64 >= end) {
                 return take;
             }
@@ -3122,7 +3143,7 @@ public sealed partial class GameSession : Core.Network.Session {
         bool unknown = false;
         try {
             BeginOtherStore();
-            LockTake take = last ? AcquireLastLock(out lockToken) : AcquireLock(AccountId, out lockToken, 5);
+            LockTake take = last ? AcquireLastLock(out lockToken) : StoreLock(out lockToken, 5);
             locked = take == LockTake.Taken;
             if (take == LockTake.NoAnswer) {
                 if (!last) {
@@ -3244,10 +3265,13 @@ public sealed partial class GameSession : Core.Network.Session {
     // The wait before a save the World did not answer is made again. While it is known not to answer a try costs nothing
     // (SaveThen). Tests set 0.
     internal TimeSpan NoAnswerDelay = TimeSpan.FromSeconds(5);
+    // The World is known not to answer, and not for long enough to store without it (StoreLock).
+    private static bool StoresWait => WorldCallDeadline.WorldSlow && !WorldCallDeadline.WorldSilent;
     // The field such a save waits on: one waits there however many asked for it.
     private volatile FieldManager? saveDueOn;
 
-    // A save of the whole session that the World did not answer: made again on the field's queue until it answers. The
+    // A save of the whole session that the World did not answer: made again on the field's queue until it answers, or is
+    // silent for so long that it is made without it (StoreLock). The
     // player plays on; a move to another field in between makes its own save (SaveAtEntry).
     private void SaveLater() {
         if (Field is not { } field || saveDueOn == field) {
@@ -3264,7 +3288,7 @@ public sealed partial class GameSession : Core.Network.Session {
         }
         if (Field != field || leaving || CloseBegun) {
             saveDueOn = null;
-        } else if (WorldCallDeadline.WorldSlow || !TimedSaveDue(field)) {
+        } else if (StoresWait || !TimedSaveDue(field)) {
             SaveAgain(field);
         } else {
             saveDueOn = null;
@@ -3516,7 +3540,7 @@ public sealed partial class GameSession : Core.Network.Session {
             BeginOtherStore();
             LockTake take;
             try {
-                take = AcquireLock(AccountId, out lockToken);
+                take = StoreLock(out lockToken);
             } catch (Exception ex) {
                 Logger.Error(ex, "StoreExchange: account lock failed AccountId={AccountId} CharacterId={CharacterId}", AccountId, CharacterId);
                 return result;
@@ -3573,7 +3597,7 @@ public sealed partial class GameSession : Core.Network.Session {
             // a lock held elsewhere.
             LockTake take;
             try {
-                take = AcquireLock(AccountId, out lockToken);
+                take = StoreLock(out lockToken);
             } catch (Exception ex) {
                 Logger.Error(ex, "SavePurchase: account lock failed AccountId={AccountId} CharacterId={CharacterId}", AccountId, CharacterId);
                 return result;
