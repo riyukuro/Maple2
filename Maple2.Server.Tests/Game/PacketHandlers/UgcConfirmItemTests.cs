@@ -252,8 +252,10 @@ public class UgcConfirmItemTests {
         Assert.That(quest.Conditions[0].Counter, Is.EqualTo(1));
     }
 
+    private WebStorage webStorage = null!;
+
     private UgcHandler Handler(GameSession session) => new() {
-        WebStorage = new WebStorage(new DbContextOptionsBuilder().UseInMemoryDatabase(System.Guid.NewGuid().ToString()).Options,
+        WebStorage = webStorage = new WebStorage(new DbContextOptionsBuilder().UseInMemoryDatabase(System.Guid.NewGuid().ToString()).Options,
             NullLogger<WebStorage>.Instance),
         ItemMetadata = session.ItemMetadata,
         TableMetadata = test.TableMetadata,
@@ -291,12 +293,54 @@ public class UgcConfirmItemTests {
     // A furniture design that the furnishing storage does not take (its write fails): the fee goes back and no row
     // is left.
     [Test]
-    public void FurnishingNotTaken_GivesTheFeeBack() {
+    public void FurnishingNotTaken_GivesTheFeeBack() => FurnishingRefused(context => context.ChangeTracker.Entries()
+        .Any(entry => entry.State == EntityState.Added && entry.Entity.GetType().Name == "Item"));
+
+    // The fee cannot be stored with the design: neither is, and the fee goes back. Before, the design's row was written
+    // first and stayed with a fee that was not stored.
+    [Test]
+    public void FurnishingFeeNotStored_StoresNothing() => FurnishingRefused(context => context.ChangeTracker.Entries()
+        .Any(entry => entry.State == EntityState.Modified && entry.Entity.GetType().Name == "Character"));
+
+    // The design and its fee are stored when the confirmation is answered.
+    [Test]
+    public void Furnishing_StoresTheFee() {
+        (GameSession session, UgcHandler handler, long ugcUid) = StageFurniture();
+
+        handler.Handle(session, Packet(session, 3, ugcUid, UgcType.Furniture));
+
+        using var context = new Ms2Context(test.Options);
+        Assert.Multiple(() => {
+            Assert.That(test.StoredMeso(), Is.EqualTo(5000 - 390));
+            Assert.That(session.Currency.Meso, Is.EqualTo(5000 - 390));
+            Assert.That(session.Item.Furnishing.GetItem(Furniture)?.Template?.Id, Is.EqualTo(ugcUid));
+            Assert.That(context.Item.Count(row => row.ItemId == Furniture && row.OwnerId == session.AccountId), Is.EqualTo(1));
+        });
+    }
+
+    // The storage holds a plain cube of the same item: the design gets an entry of its own. Before, it joined the plain
+    // stack, so its picture was lost.
+    [Test]
+    public void Furnishing_DoesNotJoinAPlainStack() {
+        (GameSession session, UgcHandler handler, long ugcUid) = StageFurniture();
+        session.Item.Furnishing.AddCube(session.Field!.ItemDrop.CreateItem(Furniture)!);
+
+        handler.Handle(session, Packet(session, 3, ugcUid, UgcType.Furniture));
+
+        using var context = new Ms2Context(test.Options);
+        Assert.Multiple(() => {
+            Assert.That(session.Item.Furnishing.GetItem(Furniture, null)?.Amount, Is.EqualTo(1));
+            Assert.That(context.Item.Count(row => row.ItemId == Furniture && row.OwnerId == session.AccountId), Is.EqualTo(2));
+        });
+    }
+
+    private (GameSession Session, UgcHandler Handler, long UgcUid) StageFurniture() {
         test = new TestGameSession();
         test.SetTable(new UgcDesignTable(new Dictionary<int, UgcDesignTable.Entry> {
             [Furniture] = new(1, MeretMarketCurrencyType.Meso, 390, 0, 0, true),
         }));
         test.Register(TestGameSession.Metadata(Furniture, slotMax: 100) with {
+            Mesh = "template.nif", // a design's blank, which holds the uploaded picture
             Housing = new ItemMetadataHousing(0, 0, 0, HousingCategory.None, false),
             Install = new ItemMetadataInstall(true, 0, 0, false, MapAttribute.none),
         });
@@ -306,9 +350,16 @@ public class UgcConfirmItemTests {
         UgcHandler handler = Handler(session);
         handler.Handle(session, Packet(session, 1, 0, UgcType.Furniture, Furniture));
         long ugcUid = session.StagedUgcItem!.Template!.Id;
+        using (WebStorage.Request web = webStorage.Context()) {
+            Assume.That(web.UpdatePath(ugcUid, "item/picture.m2u"), Is.True, "the picture is uploaded");
+        }
+        return (session, handler, ugcUid);
+    }
+
+    private void FurnishingRefused(System.Func<DbContext, bool> fails) {
+        (GameSession session, UgcHandler handler, long ugcUid) = StageFurniture();
         long paid = session.Currency.Meso;
-        test.FailSave = context => context.ChangeTracker.Entries().Any(entry => entry.State == EntityState.Added
-                                                                               && entry.Entity.GetType().Name == "Item");
+        test.FailSave = fails;
         try {
             handler.Handle(session, Packet(session, 3, ugcUid, UgcType.Furniture));
         } finally {

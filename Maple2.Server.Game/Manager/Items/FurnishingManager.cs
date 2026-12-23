@@ -259,10 +259,14 @@ public class FurnishingManager {
         }
     }
 
-    public long AddCube(Item item) {
+    public long AddCube(Item item) => AddCube(item, null, out _);
+
+    // As AddCube(HeldCube, db, created), for an item made by its caller (a furniture design, which keeps its look).
+    public long AddCube(Item item, GameStorage.Request? db, out bool created) {
+        created = false;
         lock (session.Item) {
             int count = storage.Count;
-            long itemUid = AddStorage(item);
+            long itemUid = AddStorage(item, item.Template, keepExpiry: false, db, out created);
             if (itemUid == 0) {
                 return 0;
             }

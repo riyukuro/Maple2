@@ -654,14 +654,25 @@ public class UgcHandler : FieldPacketHandler {
 
             // Dont create the item if it's a furniture since it's tied to account id
             if (info.Type is UgcType.Furniture) {
-                uid = session.Item.Furnishing.AddCube(item);
-                if (uid == 0) {
-                    // Furnishing storage did not take it (no free slot, or its write failed): the fee goes back.
+                // The storage row and the fee are stored in one transaction, as an item's below. Before, the row was
+                // written first and the fee after it, so a crash in between kept the design and gave the fee back.
+                long stackUid = 0;
+                bool newStack = false;
+                if (!session.TrySavePurchase(db => {
+                        stackUid = session.Item.Furnishing.AddCube(item, db, out newStack);
+                        return stackUid != 0 && (newStack || session.Item.Furnishing.SaveStack(db, stackUid)) && SaveVoucher(session, db, paidFee!);
+                    }, undo: () => {
+                        if (stackUid != 0) {
+                            session.Item.Furnishing.UndoBuy(stackUid, newStack);
+                        }
+                    })) {
+                    // Furnishing storage did not take it (no free slot, or a write failed): the fee goes back.
                     Logger.Error("Failed to add UGC furnishing {ItemId} for {CharacterId}; its fee is given back", item.Id, session.CharacterId);
                     UgcFeeRefund.GiveBack(session, paidFee);
                     return;
                 }
-                StoreFee(session, paidFee!);
+                uid = stackUid;
+                CountMeretFee(session, paidFee!);
             } else {
                 // The design and its fee are stored in one transaction. Before, the design's row was written first and the
                 // fee after it, so a crash in between kept the design and gave the fee back.
