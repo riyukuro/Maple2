@@ -277,12 +277,24 @@ public static partial class PlayedClientSkills {
         return kept.ToArray();
     }
 
-    // The client attack's <actionSkill> rows (BuildSplash) none of whose skills is fired by the data pack's rows of
-    // the attack: the splashes the client fires that the data pack's attack lacks.
+    // The client attack's <actionSkill> rows (BuildSplash) the data pack's splash rows of the attack lack: the ones none
+    // of whose skills they fire, and those of the same skills past as many as they have, in order, so after the ones
+    // WithClientSplashes paired (120010020 fires 120010021 at once and again after 100 ms; the pack's attack has one
+    // row of it).
     public static SkillEffectMetadata[] MissingSplashes(XmlElement attack, IEnumerable<SkillEffectMetadata> pack) {
-        var packSkills = pack.SelectMany(effect => effect.Skills).Select(skill => skill.Id).ToHashSet();
-        return Children(attack, "actionSkill").Select(BuildSplash)
-            .Where(splash => splash.Skills.Length > 0 && splash.Skills.All(skill => !packSkills.Contains(skill.Id))).ToArray();
+        List<int[]> packRows = pack.Where(row => row.Splash != null).Select(row => row.Skills.Select(skill => skill.Id).ToArray()).ToList();
+        var left = new List<int[]>(packRows);
+        var missing = new List<SkillEffectMetadata>();
+        foreach (SkillEffectMetadata splash in Children(attack, "actionSkill").Select(BuildSplash)) {
+            int[] ids = splash.Skills.Select(skill => skill.Id).ToArray();
+            int match = left.FindIndex(row => row.SequenceEqual(ids));
+            if (match >= 0) {
+                left.RemoveAt(match);
+            } else if (ids.Length > 0 && (packRows.Any(row => row.SequenceEqual(ids)) || !packRows.Any(row => row.Intersect(ids).Any()))) {
+                missing.Add(splash);
+            }
+        }
+        return missing.ToArray();
     }
 
     // The data pack's splash rows of an attack, each with the values of the client attack's <actionSkill> row of the
