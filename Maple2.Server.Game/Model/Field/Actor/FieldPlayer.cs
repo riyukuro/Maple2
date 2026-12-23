@@ -1134,7 +1134,7 @@ public class FieldPlayer : Actor<Player> {
             Stats.Values[SpecialAttribute.RidingSpeed].Multiplier(), Stats.Values[SpecialAttribute.RidingRunSpeed].Multiplier()));
     }
 
-    // How far the player goes in a second, with room (MoveWindow.LongStepFrom): its own way in the state it synced, the
+    // The way the budget of the move check gets back in a second (MoveWindow): the player's in the state it synced, the
     // mount's, or the moving map object's it stands on.
     public float MovePerSecond(StateSync sync) {
         float foot = MoveRules.FootPerSecond(sync.State, Stats.Values[BasicAttribute.MovementSpeed].Total);

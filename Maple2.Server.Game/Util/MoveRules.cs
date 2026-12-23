@@ -42,12 +42,18 @@ public static class MoveRules {
     // and a flying one goes up to 5,400 units a second while the player's positions are on their way.
     public const float HoldReach = 3000f;
 
+    // The way a player may go in this long, beside the window's bound, which leaves room for a skill's or a push's way in
+    // one second and so is five times a walk. The way is counted along the positions: MovePerSecond comes back each
+    // second (by the arrivals, so a line that stood still gives it all at once), a move the server knows of on top.
+    public const long BudgetMs = 10000;
+    // The most that the moves the server knows of add on top.
+    public const float BudgetKnownMax = 4000f;
     // The room for the client's bursts and rounding.
-    public const float StepSlack = 1.25f;
+    public const float BudgetSlack = 1.25f;
 
     // On a named object of the map (a moving platform, a tram) the player goes with it: at most 1,091 units a second in the
     // recorded play of both clients.
-    public const float CarriedPerSecond = 1100f * StepSlack;
+    public const float CarriedPerSecond = 1100f * BudgetSlack;
 
     // A single step this long, and this many times what the player goes in the time between the two positions, is tested
     // against the map's walls. Steps of casts, hits and grabs are as long.
@@ -74,7 +80,7 @@ public static class MoveRules {
             ActorState.SwimDash => 540f,
             _ => 350f,
         };
-        return FootMaxDistance(moveSpeedStat) / MaxDistance * speed * StepSlack;
+        return FootMaxDistance(moveSpeedStat) / MaxDistance * speed * BudgetSlack;
     }
 
     // The client moves a player at its speed times CalcMsiR of the move speed stat (the stat / 100 clipped to
@@ -171,6 +177,7 @@ public sealed class MoveWindow {
         lock (mutex) {
             known = (now < knownUntil ? known : 0) + distance;
             knownUntil = Math.Max(knownUntil, now + Math.Max(0, forMs) + MoveRules.KnownMoveMs);
+            budgetKnown = Math.Min(budgetKnown + distance, MoveRules.BudgetKnownMax);
         }
     }
 
@@ -189,6 +196,11 @@ public sealed class MoveWindow {
         }
     }
 
+    // The way still allowed (MoveRules.BudgetMs), null until the first position, and what moves the server knows of add.
+    private float? budget;
+    private float budgetKnown;
+    private long budgetAt;
+
     // The place a long step (MoveRules.LongStep) to the last position Add took began at; null for any other.
     public Vector3? LongStepFrom { get; private set; }
 
@@ -197,6 +209,33 @@ public sealed class MoveWindow {
         lock (mutex) {
             return now < knownUntil || now < graceUntil || moved != null;
         }
+    }
+
+    // Whether the last position Add found too far was so by the budget and not by the window.
+    public bool OverBudget { get; private set; }
+
+    public float BudgetLeft {
+        get {
+            lock (mutex) {
+                return (budget ?? 0) + budgetKnown;
+            }
+        }
+    }
+
+    // Takes the way from the last position out of the budget; false when it is not in it. An empty budget starts again
+    // with a second's way, for the player put back.
+    private bool Spend(float way, long now, float perSecond) {
+        float most = perSecond * MoveRules.BudgetMs / 1000f;
+        float left = budget is { } before ? Math.Max(before, Math.Min(most, before + perSecond * Math.Max(0, now - budgetAt) / 1000f)) : most;
+        budgetAt = now;
+        left -= way;
+        if (left < 0 && budgetKnown > 0) {
+            float known = Math.Min(budgetKnown, -left);
+            budgetKnown -= known;
+            left += known;
+        }
+        budget = left < 0 ? perSecond : left;
+        return left >= 0;
     }
 
     // The bound now: the caller's or the highest one of a moment ago, and what the moves the server knows of need beyond
@@ -294,7 +333,7 @@ public sealed class MoveWindow {
     // tick: the client's tick of the position. now: the server's clock. lag: the budget for positions that arrive
     // early; with none the client's ticks alone count. clockFast: the client's ticks run fast (ClockRate), so
     // nothing is drawn and the arrivals alone count.
-    // perSecond: how far the player goes in a second (MoveRules.FootPerSecond, a ride's), for LongStepFrom.
+    // perSecond: what the budget gets back in a second (MoveRules.FootPerSecond, a ride's); 0 leaves it out.
     // maxDistance: the bound for this window (a ride's is RideSpeed.MaxDistance), raised by Bound.
     public Vector3? Add(int tick, Vector3 position, long now, LagBudget? lag = null, bool clockFast = false, float maxDistance = MoveRules.MaxDistance, float perSecond = 0) {
         lock (mutex) {
@@ -385,6 +424,11 @@ public sealed class MoveWindow {
             from = last.Position;
         }
         quiet = null;
+        OverBudget = false;
+        if (from == null && perSecond > 0 && before is { } start && !Spend(MoveRules.Distance(start, position), now, perSecond)) {
+            OverBudget = true;
+            from = samples.Count > 0 ? samples.Peek().Position : start;
+        }
         if (from != null) {
             samples.Clear();
             fast++;

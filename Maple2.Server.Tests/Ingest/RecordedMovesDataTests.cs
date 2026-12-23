@@ -80,7 +80,7 @@ public class RecordedMovesDataTests {
     public void HonestPlayIsNotPutBack(string line) {
         RecordedMoves.Result result = RecordedMoves.Replay(rows, line, data);
         string summary = $"{set}, {line}: {result.Files} files ({result.FilesLeftOut} left out), {result.Positions} positions, {result.Held} of them held on an npc, "
-            + $"{result.OldNumbers} syncs with an old number, {result.BeforeEntry} positions from before a field entry; found: "
+            + $"{result.OldNumbers} syncs with an old number, {result.BeforeEntry} positions from before a field entry; the least left of the budget {result.LeastBudget:F0} units ({result.LeastAt}); found: "
             + (result.Found.Count == 0 ? "none" : string.Join(", ", result.Found.GroupBy(found => found.Kind).Select(kind => $"{kind.Key} {kind.Count()}")));
         TestContext.Out.WriteLine(summary + "\n" + string.Join('\n', result.Found.Take(30)));
         if (Environment.GetEnvironmentVariable("MS2_RECORDED_MOVES_OUT") is { Length: > 0 } output) {

@@ -13,7 +13,7 @@ namespace Maple2.Server.Game.Util;
 public static class MoveCheck {
     // Takes the records of a sync. False: they are refused, not passed on, and the player is put back (one move by the
     // server in MoveRules.PullBackEveryMs). MS2_MOVE_CHECKS=log and a GM (CharacterLimits.Exempt) only log.
-    // Refused: a place farther than the window's bound allows (MoveWindow), and one far outside the map.
+    // Refused: a place farther than the window's bound or the budget allows (MoveWindow), and one far outside the map.
     // Only logged: a rise with nothing behind it, and a long step through a wall.
     public static bool Takes(GameSession session, StateSync[] syncs, int[] ticks, ILogger logger) {
         FieldPlayer player = session.Player;
@@ -41,7 +41,7 @@ public static class MoveCheck {
             if (player.Moves.Add(ticks[i], sync.Position, now, session.Config.MoveLag, session.Config.SyncClock.IsFast(now), maxDistance,
                     player.MovePerSecond(sync)) is { } from) {
                 pullBack ??= from;
-                Log("in a second", from, sync, maxDistance);
+                Log(player.Moves.OverBudget ? "in 10 seconds" : "in a second", from, sync, maxDistance);
                 continue;
             }
             Watch(session, sync, ticks[i], now, moved, logger);

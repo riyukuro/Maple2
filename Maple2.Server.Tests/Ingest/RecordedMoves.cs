@@ -40,6 +40,8 @@ public static class RecordedMoves {
     public sealed record Finding(int File, long Time, string Kind, Vector3 From, Vector3 To, int State, bool Ride, float Bound);
 
     public sealed class Result {
+        public float LeastBudget = float.MaxValue; // the least left, in units
+        public string LeastAt = "";
         public int Positions, Files, FilesLeftOut, OldNumbers, BeforeEntry, Held;
         public readonly List<Finding> Found = [];
         public readonly List<Finding> Logged = [];
@@ -96,7 +98,6 @@ public static class RecordedMoves {
                 case "E":
                     window = new MoveWindow();
                     climb = new ClimbWatch();
-                    ride = 0;
                     entry = new Vector3(Int(f[4]), Int(f[5]), Int(f[6]));
                     entryUntil = now + 10_000;
                     break;
@@ -158,7 +159,7 @@ public static class RecordedMoves {
                         }
                         bool moved = window.MovedByServer(now);
                         if (window.Add(tick, position, now, lag, clock.IsFast(now), bound, perSecond) is { } from) {
-                            result.Found.Add(new Finding(file, sent, "far", from, position, state, f[2] == "1", bound));
+                            result.Found.Add(new Finding(file, sent, window.OverBudget ? "budget" : "far", from, position, state, f[2] == "1", bound));
                         }
                         // The checks that only log (MoveCheck.Watch); the walls are not known here.
                         if (MoveRules.Climbs((ActorState) state) || ride != 0 || f[2] == "1" || r[8] != "0" || moved) {
@@ -168,6 +169,10 @@ public static class RecordedMoves {
                         }
                         if (window.LongStepFrom is { } step) {
                             result.Logged.Add(new Finding(file, sent, "long step", step, position, state, f[2] == "1", 0));
+                        }
+                        if (window.BudgetLeft is > 0 and var left && left < result.LeastBudget) {
+                            result.LeastBudget = left;
+                            result.LeastAt = $"file {file} at {sent}, state {state}";
                         }
                     }
                     break;
