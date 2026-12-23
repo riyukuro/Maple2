@@ -298,8 +298,8 @@ public class Buff : IUpdatable, IByteSerializable {
 
     // The client suspends a held buff while its holder rides a battle mount unless the level's begin condition has
     // allowBattleRidingState (AdditionalCli::Update @0x14096c520 sets m_bSuspended and leaves m_bEnabled), and one
-    // sum skips it (AdditionalCliList::FUN_140972a00, see Counted). It tests the holder; the begin condition's own
-    // test is the caster's.
+    // sum skips it (AdditionalCliList::FUN_140972a00, see Counted). It tests the holder, whoever gave the
+    // buff.
     internal static bool SuspendedOnBattleMount(IActor owner, BeginCondition condition) {
         return !condition.AllowOnBattleMount && owner is FieldPlayer player &&
                player.Session.Ride?.Ride?.Metadata.Basic.Type == RideOnType.Battle;
@@ -538,6 +538,11 @@ public class Buff : IUpdatable, IByteSerializable {
 
         AdditionalEffectMetadataDot.DotBuff dotBuff = Metadata.Dot.Buff;
         if (dotBuff.Target == DotTargetType.Caster) {
+            // A dead caster gets none: in the original's packets 10800081 on a monster gave its caster 10800082 about five
+            // times a second, none while the caster lay dead with 10800081 still on, and again from the revive on.
+            if (Caster.IsDead) {
+                return;
+            }
             Caster.Buffs.AddBuff(Owner, Caster, dotBuff.Id, dotBuff.Level, Field.FieldTick);
         } else {
             Owner.Buffs.AddBuff(Caster, Owner, dotBuff.Id, dotBuff.Level, Field.FieldTick);

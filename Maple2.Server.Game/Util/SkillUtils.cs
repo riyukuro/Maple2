@@ -206,7 +206,7 @@ public static class SkillUtils {
     // Whether a held buff's own condition holds (Buff.Enabled). A buff another actor gave is tested on its holder: its
     // caster's death, stance, mount, map or logout switches nothing off. In the original's packets none of the 36 buffs on
     // monsters whose caster died was switched off before it ran out or its caster revived, while the caster's own buffs
-    // were (363 of them), and a buff an npc had put on a player went off with that player's death and on with the revive.
+    // were (409 of them), and a buff an npc had put on a player went off with that player's death and on with the revive.
     // The holder's battle mount is left to Buff.Suspended, as in the client (AdditionalCli::Update). A player's
     // buff on an npc is tested on the map; an npc's buff on a player, never tested on its caster, now on the player's
     // death. No effect given to a target tests its caster's level, job, weapon, stats or movement.

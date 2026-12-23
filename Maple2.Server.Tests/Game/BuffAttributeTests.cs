@@ -849,6 +849,28 @@ public class BuffAttributeTests {
         });
     }
 
+    // A dead caster gets no buff of its dots; the holder's comes as before. KR 10800081 (30 s, on a monster) gives its
+    // caster 10800082, a heal, every 100 ms.
+    [TestCase(DotTargetType.Caster, 0, 1)]
+    [TestCase(DotTargetType.Owner, 1, 1)]
+    public void DotBuff_NotToADeadCaster(DotTargetType target, int dead, int alive) {
+        Start(MapType.None,
+            Effect(10800081, Plain with { DurationTick = 30000, IntervalTick = 1000 }) with {
+                Dot = new AdditionalEffectMetadataDot(null, new AdditionalEffectMetadataDot.DotBuff(target, 10800082, 1)),
+            },
+            Effect(10800082, Plain));
+        IActor caster = Field.FieldActor;
+        int Given() => (target == DotTargetType.Caster ? caster.Buffs : Buffs).EnumerateBuffs(10800082).Count;
+        void Die(bool value) => typeof(Actor<MapMetadata>).GetField("<IsDead>k__BackingField", Any)!.SetValue(caster, value);
+        Add(10800081, tick: 1000, caster: caster);
+        Die(true);
+        Buffs.Update(1000);
+        Assert.That(Given(), Is.EqualTo(dead));
+        Die(false);
+        Buffs.Update(2000);
+        Assert.That(Given(), Is.EqualTo(alive), "after the revive");
+    }
+
     // tickSkill: each proc casts its skills on the holder (owner 1, target 1). 10200183 (KR: tickSkill 10200191 level
     // 1, owner and target 1, probability 1, interval 2000, 2 s).
     [Test]
