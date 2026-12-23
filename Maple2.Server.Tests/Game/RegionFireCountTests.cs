@@ -95,4 +95,10 @@ public class RegionFireCountTests {
         AreAt(Fires(Session(), Splash(250, 750, false), 8), Enumerable.Range(0, 8).Select(i => 1_000L + i * 300).ToArray());
         AreAt(Fires(Session(), Splash(500, 0, true), 6), 0, 500, 1_000, 1_500, 2_000, 2_500);
     }
+
+    // 99999763, placed by 60300104: delay 2147483647, interval 1000, 23 fires.
+    [Test]
+    public void ADelayPastTheLargestIntIsNone() {
+        AreAt(Fires(Session(), Splash(1_000, int.MaxValue, false), 23), Enumerable.Range(0, 23).Select(i => i * 1_000L).ToArray());
+    }
 }

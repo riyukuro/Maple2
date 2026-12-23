@@ -15,7 +15,11 @@ public static class SplashTiming {
         if (immediateActive || onlySensingActive) {
             return 0;
         }
-        return delay + interval;
+        // A delay of 2147483647 with an interval passes the largest int, and such a region fires at once and then every
+        // interval: in GMS2 packets 99999763 (interval 1000, 23 fires) from 46 to 108 ms after it is placed, all 23 of
+        // them (6 regions).
+        long wait = (long) delay + interval;
+        return wait > int.MaxValue ? 0 : (int) wait;
     }
 
     // The step a region's fires run on in the official server, in ms: a row with interval 0 and several fires sends one

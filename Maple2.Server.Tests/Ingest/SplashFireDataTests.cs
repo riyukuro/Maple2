@@ -74,7 +74,7 @@ public class SplashFireDataTests {
         return Enumerable.Range(0, row.FireCount).Select(i => first + Math.Max(0, i - together) * step).ToList();
     }
 
-    private static void Check(Func<Row, bool> which, long late = long.MaxValue, long lateMs = 0) {
+    private static void Check(Func<Row, bool> which, int least = 1, long late = long.MaxValue, long lateMs = 0) {
         var test = new TestGameSession();
         test.Start();
         var failures = new List<string>();
@@ -91,7 +91,7 @@ public class SplashFireDataTests {
         }
         TestContext.Out.WriteLine($"{checkedRows.Count} of {rows!.Count} rows: {string.Join(", ", checkedRows.Select(row => row.Name.Split(' ')[^1]).Distinct().Take(20))}");
         Assert.Multiple(() => {
-            Assert.That(checkedRows, Is.Not.Empty);
+            Assert.That(checkedRows.Count, Is.GreaterThanOrEqualTo(least));
             Assert.That(failures, Is.Empty);
         });
     }
@@ -108,4 +108,8 @@ public class SplashFireDataTests {
 
     [Test]
     public void EveryRowBetweenStepsFiresOnTheNextStep() => Check(row => row.Splash.Interval > 0 && !OnSteps(row));
+
+    // The GMS2 data has 7 such rows, the KMS2 data none.
+    [Test]
+    public void EveryRowWithADelayPastTheLargestIntFiresItsWholeCount() => Check(PastInt, least: 0);
 }
