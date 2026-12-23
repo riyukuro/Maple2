@@ -29,6 +29,9 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
     public readonly Vector3[] Points;
     public readonly bool UseDirection;
     private long endTick;
+    // The time between two fires, and whether the second fire is due with the first (SplashTiming.SecondAtOnce).
+    private readonly int spacing;
+    private bool secondAtOnce;
     public long NextTick { get; private set; }
     // Fires on the field's next update instead of one interval after it is placed.
     public bool FiresAtOnce {
@@ -133,6 +136,7 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
         Caster = caster;
         Points = points;
         Interval = interval;
+        spacing = SplashTiming.Spacing(interval);
         FireCount = int.MaxValue;
         NextTick = Field.FieldTick + interval;
     }
@@ -142,6 +146,7 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
         Caster = caster;
         Points = points;
         Interval = interval;
+        spacing = SplashTiming.Spacing(interval);
         FireCount = fireCount;
         NextTick = Field.FieldTick + interval;
     }
@@ -153,17 +158,14 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
         Caster = caster;
         Points = points;
         Interval = splash.Interval;
+        spacing = SplashTiming.Spacing(splash.Interval);
+        secondAtOnce = SplashTiming.SecondAtOnce(splash.ImmediateActive, splash.Interval, fireCount);
         FireCount = fireCount;
         UseDirection = splash.UseDirection;
 
         long baseTick = Field.FieldTick;
-        if (splash.ImmediateActive) {
-            NextTick = baseTick;
-            endTick = baseTick + splash.RemoveDelay + (FireCount - 1) * splash.Interval;
-        } else {
-            NextTick = baseTick + SplashTiming.FirstFire(splash.ImmediateActive, splash.OnlySensingActive, splash.Delay, splash.Interval);
-            endTick = baseTick + splash.Delay + splash.RemoveDelay + FireCount * splash.Interval;
-        }
+        NextTick = baseTick + SplashTiming.FirstFire(splash.ImmediateActive, splash.OnlySensingActive, splash.Delay, splash.Interval);
+        endTick = baseTick + SplashTiming.LastFire(splash.ImmediateActive, splash.Delay, splash.Interval, fireCount) + splash.RemoveDelay;
         if (splash.OnlySensingActive) {
             FireCount = Math.Max(1, fireCount);
             sensor = value.Data.Sensor;
@@ -270,22 +272,26 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
         }
         owed = false;
         Fire();
-        if (Interval == 0) {
+        if (Interval == 0 && FireCount == int.MaxValue) {
             FireCount = 0;
             NextTick = long.MaxValue;
+        } else if (secondAtOnce) {
+            // NextTick stays: the second fire goes out on the field's next update.
+            secondAtOnce = false;
+            FireCount--;
         } else {
             if (FireCount != int.MaxValue) {
                 FireCount--;
             }
 
-            NextTick += Interval;
+            NextTick += spacing;
             // Fires owed from ticks the field did not run (an empty field stops its updates) are dropped, not sent
             // one per frame when it runs again: KMS2 sends a map region's fires at least 500 ms apart. Chosen here:
             // the region keeps its rhythm, and a region of a few fires spends the dropped ones, so it ends when it
             // would have.
             if (NextTick <= tickCount) {
-                long missed = (tickCount - NextTick) / Interval + 1;
-                NextTick += missed * Interval;
+                long missed = (tickCount - NextTick) / spacing + 1;
+                NextTick += missed * spacing;
                 if (FireCount != int.MaxValue) {
                     FireCount -= (int) Math.Min(missed, FireCount);
                 }

@@ -1,0 +1,88 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Numerics;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using Maple2.Model.Metadata;
+using Maple2.Server.Game.Manager.Field;
+using Maple2.Server.Game.Model;
+
+namespace Maple2.Server.Tests.Game;
+
+// How often and when a splash region fires (FieldSkill, SplashTiming), on rows of the data and with the field's updates
+// 15 ms apart. The times are those of GMS2 packets.
+public class RegionFireCountTests {
+    private const BindingFlags Any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+    private const long Placed = 1_000;
+    internal const int UpdateMs = 15;
+
+    internal static SkillEffectMetadataSplash Splash(int interval, int delay, bool immediate) => new(Interval: interval, Delay: delay, RemoveDelay: 0,
+        UseDirection: false, ImmediateActive: immediate, NonTargetActive: false, OnlySensingActive: false, DependOnCasterState: false, Independent: false, Chain: null);
+
+    private static SkillMetadata Skill() {
+        var level = (SkillMetadataLevel) RuntimeHelpers.GetUninitializedObject(typeof(SkillMetadataLevel)) with {
+            Skills = [],
+            Motions = [new SkillMetadataMotion(new SkillMetadataMotionProperty("", 1, 0, false), [], new Dictionary<string, byte>())],
+            OnlyManualActiveSplash = false,
+        };
+        var property = (SkillMetadataProperty) RuntimeHelpers.GetUninitializedObject(typeof(SkillMetadataProperty));
+        return new SkillMetadata(10500222, 1, null, property, null!, level);
+    }
+
+    // The fires of a region of the row, each in ms after it is placed. The field does not update from late to late + lateMs.
+    internal static List<long> Fires(TestGameSession test, SkillEffectMetadataSplash splash, int fireCount, long late = long.MaxValue, long lateMs = 0) {
+        FieldManager field = test.Session.Field!;
+        void SetTick(long tick) => typeof(FieldManager).GetField("<FieldTick>k__BackingField", Any)!.SetValue(field, tick);
+        SetTick(Placed);
+        var region = new FieldSkill(field, 905, test.Session.Player, Skill(), fireCount, splash, Vector3.Zero) { Position = Vector3.Zero };
+        var fires = new List<long>();
+        long after = 0;
+        while (region.FireCount > 0) {
+            SetTick(Placed + after);
+            int left = region.FireCount;
+            region.Update(Placed + after);
+            if (region.FireCount < left) {
+                fires.Add(after);
+            }
+            // The updates before the next fire do nothing.
+            long steps = Math.Max(1, (region.NextTick - Placed - after + UpdateMs - 1) / UpdateMs);
+            after += region.FireCount > 0 ? steps * UpdateMs : 0;
+            if (after >= late) {
+                after += lateMs;
+                late = long.MaxValue;
+            }
+        }
+        return fires;
+    }
+
+    private static TestGameSession Session() {
+        var test = new TestGameSession();
+        test.Start();
+        return test;
+    }
+
+    private static void AreAt(List<long> fires, params long[] times) {
+        Assert.That(fires, Has.Count.EqualTo(times.Length));
+        Assert.That(fires.Zip(times, (fire, time) => fire - time), Is.All.InRange(0, UpdateMs), string.Join(", ", fires));
+    }
+
+    // 10500222, placed by 10500221: delay 800, interval 0, 15 fires; the skill's text says 15 times.
+    [Test]
+    public void ARowWithoutAnIntervalFiresItsWholeCountAStepApart() {
+        AreAt(Fires(Session(), Splash(0, 800, false), 15), Enumerable.Range(0, 15).Select(i => 800L + i * 100).ToArray());
+    }
+
+    // 10500244, placed by 10500243: immediateActive, interval 0, 5 fires; the skill's text says 5 times.
+    [Test]
+    public void AnImmediateRowWithoutAnIntervalFiresTwiceAtOnce() {
+        AreAt(Fires(Session(), Splash(0, 0, true), 5), 0, 0, 100, 200, 300);
+    }
+
+    // One fire stays one: 3,556 KR rows have interval 0 and fireCount 1.
+    [Test]
+    public void ARowOfOneFireFiresOnce() {
+        AreAt(Fires(Session(), Splash(0, 0, true), 1), 0);
+        AreAt(Fires(Session(), Splash(0, 1_500, false), 1), 1_500);
+    }
+}

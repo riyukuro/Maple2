@@ -18,6 +18,25 @@ public static class SplashTiming {
         return delay + interval;
     }
 
+    // The step a region's fires run on in the official server, in ms: a row with interval 0 and several fires sends one
+    // on each step. In GMS2 packets the 15 fires of 10500222 (delay 800, interval 0) go out from 844 to 2247 ms after
+    // it is placed, 100.2 ms apart on average, and the 5 of 10500244 within 282 to 348 ms.
+    public const int FireStep = 100;
+
+    // The time between two fires of a region, in ms.
+    public static int Spacing(int interval) => interval > 0 ? interval : FireStep;
+
+    // Whether an immediateActive region's second fire comes with its first: its first one takes no interval, so with
+    // interval 0 the next is due at once. In GMS2 packets the 5 fires of 10500244 go out at 0, 0, 100, 200 and 300 ms
+    // (four regions, each with the first two at most 31 ms apart).
+    public static bool SecondAtOnce(bool immediateActive, int interval, int fireCount) => immediateActive && interval == 0 && fireCount > 1;
+
+    // When a region without a sensing look fires for the last time, in ms after it is placed.
+    public static long LastFire(bool immediateActive, int delay, int interval, int fireCount) {
+        int gaps = Math.Max(1, fireCount) - 1 - (SecondAtOnce(immediateActive, interval, fireCount) ? 1 : 0);
+        return FirstFire(immediateActive, false, delay, interval) + (long) gaps * Spacing(interval);
+    }
+
     // How long a sensing region (onlySensingActive) looks for a target, in ms after it is placed: its Delay, its
     // fires' Intervals and its RemoveDelay. Its rows give the time in Delay (a snare's 93000002, 30000) or in
     // Interval (Booby Trap 10600292, 20000: in GMS2 packets the region with no target is removed after 20.2 s),
