@@ -66,8 +66,9 @@ public class InteractObjectHandler : FieldPacketHandler {
     // Start and End carry a count, then that many object names (CInteractObject and StateInteraction senders).
     private void HandleStart(GameSession session, IByteReader packet) {
         // The tick of every start, kept or not: the client casts from it (InteractRules.EndTiming).
-        session.InteractStartTick = session.Arrival?.Tick ?? session.Field?.FieldTick;
-        session.InteractStartSilence = session.Arrival is { } arrival ? InteractRules.HeldUp(arrival.SilenceMs, arrival.Tick, session.InteractCastTick) : 0;
+        (long arrived, long since) = packet.Times(session.Field?.FieldTick ?? Environment.TickCount64);
+        session.InteractStartTick = arrived;
+        session.InteractStartSilence = InteractRules.HeldUp(arrived - since, arrived, session.InteractCastTick);
         session.InteractStartMasteryReduce = EventSaleRules.HighestRate(session.FindEvent(GameEventType.MasteryReduce));
         // The names are kept: the end of a gathered object is taken only if this start named it.
         // The client starts only on an object within reach (interactobject.cpp:1075, stateinteractdata.cpp:283, 382).
@@ -108,9 +109,10 @@ public class InteractObjectHandler : FieldPacketHandler {
             }
             return (interact.Value.Type == InteractType.Gathering, InReach(session, interact));
         });
+        (long arrived, _) = packet.Times(session.Field?.FieldTick ?? Environment.TickCount64);
         bool taken = false;
         foreach (string name in ends) {
-            if (!RefuseEarlyEnd(session, name)) {
+            if (!RefuseEarlyEnd(session, name, arrived)) {
                 taken = true;
                 End(session, name);
             }
@@ -124,7 +126,7 @@ public class InteractObjectHandler : FieldPacketHandler {
 
     // An end the client could not have sent yet: its cast bar runs the object's cast from the start (InteractRules.CastTime).
     // True when it is refused (InteractCheckSetting); the log line comes either way.
-    private bool RefuseEarlyEnd(GameSession session, string name) {
+    private bool RefuseEarlyEnd(GameSession session, string name, long now) {
         if (session.Field is not { } field || !field.TryGetInteract(name, out FieldInteract? interact) || interact == null) {
             return false;
         }
@@ -144,7 +146,6 @@ public class InteractObjectHandler : FieldPacketHandler {
         if (!gathered && interact.ReactableTick != 0 && interact.ReactableTick > (session.InteractStartTick ?? long.MinValue)) {
             return false;
         }
-        long now = session.Arrival?.Tick ?? field.FieldTick;
         (InteractRules.EarlyEnd early, long byMs) = InteractRules.EndTiming(session.InteractStartTick, now, castTime, session.InteractStartSilence);
         if (early == InteractRules.EarlyEnd.None
             || early == InteractRules.EarlyEnd.Soon && session.Config.InteractLag.TryDraw(byMs, now)) {

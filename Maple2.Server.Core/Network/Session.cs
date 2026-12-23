@@ -316,20 +316,8 @@ public abstract partial class Session : IDisposable {
         MarkReceived(now);
     }
 
-    // How long a silence that ended is kept (chosen here): what the link held up arrives in one go right after it.
-    public const long SilenceKeptMs = 1000;
-    private long silenceMs;
-    private long silenceEnd;
-
-    // The longest time without a packet of the client that ended within the last SilenceKeptMs: a packet that
-    // arrives now was held up on its way by no more than about that. Receive thread only.
-    public long SilenceBefore(long now) => now - silenceEnd <= SilenceKeptMs ? silenceMs : 0;
-
     public void MarkReceived(long now) {
-        long silence = now - Interlocked.Exchange(ref lastReceivedMs, now);
-        if (silence >= SilenceBefore(now)) {
-            (silenceMs, silenceEnd) = (silence, now);
-        }
+        Interlocked.Exchange(ref lastReceivedMs, now);
         Interlocked.Exchange(ref unansweredAsks, 0);
     }
 

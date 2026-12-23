@@ -221,8 +221,6 @@ public sealed partial class GameSession : Core.Network.Session {
     public PartyManager Party { get; set; } = null!;
     // The object names of the last InteractObject start packet; used by the session's own packet thread only.
     public readonly HashSet<string> InteractStarted = [];
-    // When the packet being handled on the field's thread arrived, null outside of one; field thread only.
-    public PacketArrival? Arrival;
     // The arrival tick of the last InteractObject start packet no end was taken for yet, null for none in this field;
     // same thread rule.
     public long? InteractStartTick;

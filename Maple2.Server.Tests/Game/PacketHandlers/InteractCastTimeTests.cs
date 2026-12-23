@@ -8,6 +8,7 @@ using Maple2.Model.Game;
 using Maple2.Model.Game.Event;
 using Maple2.Model.Metadata;
 using Maple2.Model.Validators;
+using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.PacketHandlers;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.PacketHandlers;
@@ -31,10 +32,13 @@ public class InteractCastTimeTests {
     private TestGameSession test = null!;
     private readonly InteractObjectHandler handler = new();
     private readonly List<string> lines = [];
+    // When the next packets arrive and how long the client was silent before; null: as they are handled.
+    private (long Tick, long Silence)? arrival;
 
     [SetUp]
     public void Capture() {
         lines.Clear();
+        arrival = null;
         handler.Checks = InteractCheckMode.Objects;
         ILogger logger = new LoggerConfiguration().MinimumLevel.Information().WriteTo.Sink(new Lines(lines)).CreateLogger();
         typeof(PacketHandler<GameSession>).GetField("Logger", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(handler, logger);
@@ -47,11 +51,15 @@ public class InteractCastTimeTests {
     }
 
     private void Send(GameSession session, byte command, string name) {
-        handler.Handle(session, TestGameSession.Packet(writer => {
+        ByteReader packet = TestGameSession.Packet(writer => {
             writer.WriteByte(command);
             writer.WriteInt(1);
             writer.WriteString(name);
-        }));
+        });
+        handler.Handle(session, arrival is not { } at ? packet : new FieldPacketReader(packet.Buffer, packet.Length, 0) {
+            ArrivedMs = at.Tick,
+            SinceMs = at.Tick - at.Silence,
+        });
     }
 
     private List<string> Early() => lines.Where(line => line.Contains("before its cast")).ToList();
@@ -155,9 +163,9 @@ public class InteractCastTimeTests {
         test.AddInteract(Row(11, InteractType.Mesh, 6000), new InteractMeshObject("ab", new Ms2InteractMesh(11, Vector3.Zero, Vector3.Zero)));
         SpendLag(session);
         long tick = session.Field!.FieldTick;
-        session.Arrival = new PacketArrival(tick, silence);
+        arrival = (tick, silence);
         Send(session, 11, "ab");
-        session.Arrival = new PacketArrival(tick + 10, silence);
+        arrival = (tick + 10, silence);
 
         Send(session, 12, "ab");
 
@@ -174,7 +182,7 @@ public class InteractCastTimeTests {
         FieldInteract first = test.AddInteract(Row(11, InteractType.Mesh, 3000), new InteractMeshObject("ab", new Ms2InteractMesh(11, Vector3.Zero, Vector3.Zero)));
         FieldInteract second = test.AddInteract(Row(12, InteractType.Mesh, 3000), new InteractMeshObject("cd", new Ms2InteractMesh(12, Vector3.Zero, Vector3.Zero)));
         SpendLag(session);
-        session.Arrival = new PacketArrival(session.Field!.FieldTick, silence);
+        arrival = (session.Field!.FieldTick, silence);
 
         Send(session, 11, "ab");
         Send(session, 12, "ab");
@@ -213,9 +221,9 @@ public class InteractCastTimeTests {
         test.AddInteract(Row(11, InteractType.Mesh, 3000), new InteractMeshObject("ab", new Ms2InteractMesh(11, Vector3.Zero, Vector3.Zero)));
         SpendLag(session);
         long tick = session.Field!.FieldTick;
-        session.Arrival = new PacketArrival(tick - 5000, 0);
+        arrival = (tick - 5000, 0);
         Send(session, 11, "ab");
-        session.Arrival = new PacketArrival(tick - 2000, 0);
+        arrival = (tick - 2000, 0);
 
         Send(session, 12, "ab");
 
@@ -245,24 +253,6 @@ public class InteractCastTimeTests {
     [TestCase("ENFORCE", InteractCheckMode.Enforce)]
     public void TheSwitch(string? value, InteractCheckMode mode) {
         Assert.That(InteractCheckSetting.Parse(value), Is.EqualTo(mode));
-    }
-
-    // The silence before a packet: the longest that ended within the last second.
-    [Test]
-    public void SilenceBefore_TheLongestThatJustEnded() {
-        test = new TestGameSession();
-        GameSession session = test.Start();
-        session.MarkReceived(100000);
-        session.MarkReceived(102000);
-        session.MarkReceived(107000);
-        session.MarkReceived(107100);
-        Assert.Multiple(() => {
-            Assert.That(session.SilenceBefore(107100), Is.EqualTo(5000));
-            Assert.That(session.SilenceBefore(108000), Is.EqualTo(5000));
-            Assert.That(session.SilenceBefore(108001), Is.Zero);
-        });
-        session.MarkReceived(108100);
-        Assert.That(session.SilenceBefore(108100), Is.EqualTo(1000));
     }
 
     [Test]

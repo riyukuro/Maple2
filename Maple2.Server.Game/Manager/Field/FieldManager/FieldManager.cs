@@ -660,7 +660,6 @@ public partial class FieldManager : IField {
                     }
                     // The copy's buffer is rented and can be longer than the packet: the handler's reader ends at the packet.
                     int length = packet.reader is FieldPacketReader copy ? copy.PacketLength - copy.Position : packet.reader.Available;
-                    packet.session.Arrival = (packet.reader as FieldPacketReader)?.Arrival;
                     packet.handler.Handle(packet.session, new BoundedPacketReader(packet.reader, length));
                 } catch (PacketOverreadException ex) {
                     if (packet.session.DropLog.ShouldLog(DateTime.UtcNow, out int drops)) {
@@ -674,7 +673,6 @@ public partial class FieldManager : IField {
                         logger.Error(ex, "Error processing handler {Handler} for account ID {AccountId}. Packet: {Packet}", packet.handler.OpCode, packet.session.AccountId, packet.ToString());
                     }
                 } finally {
-                    packet.session.Arrival = null;
                     PacketDone(packet.session, packet.reader);
                 }
             }

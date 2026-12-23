@@ -36,7 +36,7 @@ public class StateReactHandler : FieldPacketHandler {
         if (session.Field == null) {
             return;
         }
-        long now = session.Arrival?.Tick ?? session.Field.FieldTick;
+        (long now, long since) = packet.Times(session.Field.FieldTick);
         // A refused react is not the last one: the time until the next is counted from the one before it.
         if (session.Field.TryGetReactor(objectId, out FieldReactor? reactor) && RefuseTooSoon(session, reactor, now)) {
             return;
@@ -44,7 +44,7 @@ public class StateReactHandler : FieldPacketHandler {
         // The soonest this react's cast can have been over: one cast after the last react's.
         long? castTick = session.LastReactTick - session.LastReactSilence + (reactor?.Metadata.ReactTimeMs ?? 0);
         session.LastReactTick = now;
-        session.LastReactSilence = InteractRules.HeldUp(session.Arrival?.SilenceMs ?? 0, now, castTick);
+        session.LastReactSilence = InteractRules.HeldUp(now - since, now, castTick);
         if (reactor == null) {
             return;
         }

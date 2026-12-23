@@ -44,7 +44,6 @@ public abstract class FieldPacketHandler : PacketHandler<GameSession> {
         var packetCopy = new FieldPacketReader(bufferCopy, packet.Length, packet.Position) {
             ArrivedMs = arrived,
             SinceMs = since,
-            Arrival = new PacketArrival(arrived, session.SilenceBefore(arrived)),
         };
 
         field.QueuePacket(handler, session, packetCopy);
