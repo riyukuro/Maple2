@@ -238,8 +238,12 @@ public class SkillHandler : FieldPacketHandler {
             return;
         }
         // Only a point that is taken moves the cast (a dropped one leaves its position and direction), by what it moved
-        // from the sent cast position, so a cast stood at the player's position stays there.
-        record.Position = record.CastPosition + (position - record.SentPosition);
+        // from the sent cast position, so a cast stood at the player's position stays there. A held skill's point taken
+        // because it is where the player is by now stands there itself: moved like the others, a cast sent from far off
+        // would stand as far on the other side of the player.
+        record.Position = SkillHitRules.PointMoved(position, record.SentPosition)
+            ? position
+            : record.CastPosition + (position - record.SentPosition);
         record.Direction = direction;
         DeclarePointTags(record.Hits, attackPoint, iterations, tags);
         SpawnMagicGuide(session, record, attackPoint, tags);
