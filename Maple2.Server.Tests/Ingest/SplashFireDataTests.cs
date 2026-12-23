@@ -112,4 +112,7 @@ public class SplashFireDataTests {
     // The GMS2 data has 7 such rows, the KMS2 data none.
     [Test]
     public void EveryRowWithADelayPastTheLargestIntFiresItsWholeCount() => Check(PastInt, least: 0);
+
+    [Test]
+    public void AHitchTakesNoFireFromAnyRow() => Check(_ => true, late: 200, lateMs: 900);
 }

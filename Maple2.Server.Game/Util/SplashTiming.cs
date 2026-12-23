@@ -32,6 +32,11 @@ public static class SplashTiming {
     // 250 every 297 to 300 (13), while 100, 200, 300, 400, 500 and 1000 keep their own time.
     public static int Spacing(int interval) => Math.Max(1, (interval + FireStep - 1) / FireStep) * FireStep;
 
+    // How late a fire may come and still count as the server's own hitch, in ms. A region of a few fires then loses none
+    // of them, the next follows one spacing after the late one: in GMS2 packets all 66 regions of 100 ms or less between
+    // their fires that no caster's state ends sent every fire. Later than that the field was asleep. Chosen here.
+    public const int HitchMs = 1000;
+
     // Whether an immediateActive region's second fire comes with its first: its first one takes no interval, so with
     // interval 0 the next is due at once. In GMS2 packets the 5 fires of 10500244 go out at 0, 0, 100, 200 and 300 ms
     // (four regions, each with the first two at most 31 ms apart).

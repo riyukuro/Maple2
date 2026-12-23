@@ -284,12 +284,15 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
                 FireCount--;
             }
 
+            bool hitch = FireCount != int.MaxValue && tickCount - NextTick < SplashTiming.HitchMs;
             NextTick += spacing;
             // Fires owed from ticks the field did not run (an empty field stops its updates) are dropped, not sent
             // one per frame when it runs again: KMS2 sends a map region's fires at least 500 ms apart. Chosen here:
             // the region keeps its rhythm, and a region of a few fires spends the dropped ones, so it ends when it
             // would have.
-            if (NextTick <= tickCount) {
+            if (NextTick <= tickCount && hitch) {
+                NextTick = tickCount + spacing;
+            } else if (NextTick <= tickCount) {
                 long missed = (tickCount - NextTick) / spacing + 1;
                 NextTick += missed * spacing;
                 if (FireCount != int.MaxValue) {

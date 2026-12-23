@@ -101,4 +101,14 @@ public class RegionFireCountTests {
     public void ADelayPastTheLargestIntIsNone() {
         AreAt(Fires(Session(), Splash(1_000, int.MaxValue, false), 23), Enumerable.Range(0, 23).Select(i => i * 1_000L).ToArray());
     }
+
+    // A field update that comes late takes no fire from a region of a few: the next follows an interval after it.
+    [Test]
+    public void AHitchOfTheServerTakesNoFire() {
+        List<long> fires = Fires(Session(), Splash(0, 800, false), 15, late: 1_000, lateMs: 450);
+        Assert.Multiple(() => {
+            Assert.That(fires, Has.Count.EqualTo(15));
+            Assert.That(fires.Zip(fires.Skip(1), (a, b) => b - a).Min(), Is.GreaterThanOrEqualTo(100 - UpdateMs), "never bunched");
+        });
+    }
 }
