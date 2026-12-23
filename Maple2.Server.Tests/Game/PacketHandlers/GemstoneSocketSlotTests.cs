@@ -54,11 +54,10 @@ public class GemstoneSocketSlotTests {
         }));
     }
 
-    // A gem taken off with no session save after it (a crash): the stored rows still have it in the socket only, not
-    // also in the bag; the bag save then writes it to the bag with the socket emptied. Before, the gem's new row was
-    // the character's at once while the socket was emptied in memory, and a reload had the gem twice.
+    // A gem taken off with no session save after it (a crash): the stored rows have it in the bag and the socket empty,
+    // once, as the player saw it. The next bag save changes nothing.
     [Test]
-    public void TakeOff_ACrashLeavesTheGemInTheSocketOnly() {
+    public void TakeOff_IsStoredAtOnceWithTheSocketEmptied() {
         GameSession session = Start();
         test.EnterMap(TestGameSession.Map(90000100));
         session.Currency.Meso = 1_000_000;
@@ -69,12 +68,18 @@ public class GemstoneSocketSlotTests {
         Unequip(session, 0);
         Assert.That(gear.Socket!.Sockets[0], Is.Null);
         Assert.That(session.Item.Inventory.Find(40200001).Sum(item => item.Amount), Is.EqualTo(1));
-        int crashed = GemRows();
+        int rows = GemRows();
+        ItemSocket? stored;
+        using (Maple2.Database.Storage.GameStorage.Request db = test.Storage.Context()) {
+            stored = db.GetItem(gear.Uid)?.Socket;
+        }
         Save(session);
 
         Assert.Multiple(() => {
-            Assert.That(crashed, Is.Zero, "no save: the gem is in the socket only");
-            Assert.That(GemRows(), Is.EqualTo(1), "saved: the gem is in the bag");
+            Assert.That(rows, Is.EqualTo(1), "no save: the gem is in the bag");
+            Assert.That(stored?.UnlockSlots, Is.EqualTo(gear.Socket.UnlockSlots));
+            Assert.That(stored?.Sockets[0], Is.Null, "no save: the socket is empty");
+            Assert.That(GemRows(), Is.EqualTo(1), "saved: as before the save");
         });
     }
 

@@ -48,9 +48,9 @@ public class ExpandInventoryHandlerTests {
 
         List<byte[]> sent = test.TakeSent();
         Assert.That(sent.Select(Convert.ToHexString), Is.EqualTo(new[] {
+            Hex(ItemInventoryPacket.UpdateAmount(coupon.Uid, 1)),
             Hex(ItemInventoryPacket.ExpandCount(InventoryType.Misc, 6)),
             Hex(ItemUsePacket.ExpandInventory()),
-            Hex(ItemInventoryPacket.UpdateAmount(coupon.Uid, 1)),
         }));
         Assert.That(session.Currency.Meret, Is.EqualTo(meret));
         Assert.That(session.Player.Value.Unlock.Expand[InventoryType.Misc], Is.EqualTo(6));
@@ -76,7 +76,7 @@ public class ExpandInventoryHandlerTests {
 
         Use(session);
 
-        Assert.That(Convert.ToHexString(test.TakeSent()[0]), Is.EqualTo(Hex(ItemInventoryPacket.ExpandCount(InventoryType.Consumable, 6))));
+        Assert.That(test.TakeSent().Select(Convert.ToHexString), Does.Contain(Hex(ItemInventoryPacket.ExpandCount(InventoryType.Consumable, 6))));
         Assert.That(session.Player.Value.Unlock.Expand[InventoryType.Consumable], Is.EqualTo(6));
         Assert.That(session.Player.Value.Unlock.Expand.TryGetValue(InventoryType.Misc, out short misc) ? misc : 0, Is.EqualTo(0));
     }
