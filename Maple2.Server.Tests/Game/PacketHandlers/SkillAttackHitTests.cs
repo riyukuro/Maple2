@@ -9,6 +9,7 @@ using Maple2.Model.Game;
 using Maple2.Model.Game.Field;
 using Maple2.Model.Metadata;
 using Maple2.Model.Metadata.FieldEntity;
+using Maple2.Server.Core.Network;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
@@ -16,6 +17,11 @@ using Maple2.Server.Game.Model.Skill;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Util;
 using Maple2.Tools.VectorMath;
+using Serilog;
+using Serilog.Core;
+using Serilog.Events;
+using System.Linq;
+using Maple2.Server.Game.PacketHandlers.Field;
 
 namespace Maple2.Server.Tests.Game.PacketHandlers;
 
@@ -137,8 +143,23 @@ public class SkillAttackHitTests : TriggerTestBase {
         });
     }
 
+    private ILogEventSink? sink; // takes the handler's lines
+    private int late; // the silence before the packets, in ms
+
+    [TearDown]
+    public void Forget() => (sink, late) = (null, 0);
+
     private void Handle(System.Action<Maple2.PacketLib.Tools.ByteWriter> write) {
-        new SkillHandler { SkillMetadata = Field.SkillMetadata, TableMetadata = null! }.Handle(test.Session, TestGameSession.Packet(write));
+        var handler = new SkillHandler { SkillMetadata = Field.SkillMetadata, TableMetadata = null! };
+        if (sink != null) {
+            for (System.Type? type = typeof(SkillHandler); type != null; type = type.BaseType) {
+                type.GetField("Logger", Any | BindingFlags.DeclaredOnly)?.SetValue(handler, new LoggerConfiguration().MinimumLevel.Debug().WriteTo.Sink(sink).CreateLogger());
+            }
+        }
+        Maple2.PacketLib.Tools.ByteReader packet = TestGameSession.Packet(write);
+        // As the field hands it to the handler.
+        var queued = new FieldPacketReader(packet.Buffer, packet.Length, 0) { ArrivedMs = Field.FieldTick, SinceMs = Field.FieldTick - late };
+        handler.Handle(test.Session, new BoundedPacketReader(queued, packet.Length));
     }
 
     private SkillRecord Record => test.Session.Player.ActiveSkills.Get(CastUid)!;
@@ -259,6 +280,84 @@ public class SkillAttackHitTests : TriggerTestBase {
         };
         test.SetTable(new MagicPathTable(new Dictionary<long, IReadOnlyList<MagicPath>> { [7] = [path] }));
         Point(npc.ObjectId);
+    }
+
+    // An arrow of 500 a second that pierces, at an npc 2500 ahead.
+    private void ShootFar(MagicPath? change = null) {
+        Cast(Attack(RayTest(false) with { Collision = new Vector3(50, 50, 50), BounceType = BounceType.Pierce, BounceCount = 3 }) with { MagicPathId = 7, AttackMethodType = 1 }, npcAt: new Vector3(0, -2500, 0));
+        MagicPath path = change ?? FarPath;
+        test.SetTable(new MagicPathTable(new Dictionary<long, IReadOnlyList<MagicPath>> { [7] = [path] }));
+    }
+
+    private static MagicPath FarPath =>
+        (MagicPath) RuntimeHelpers.GetUninitializedObject(typeof(MagicPath)) with { LifeTime = 6, Velocity = 500, Distance = 3000 };
+
+    // The first packet's own last point was believed: an arrow just fired hit anything its path reaches.
+    [Test]
+    public void AnArrowJustFired_IsNotYetAtAFarNpc() {
+        ShootFar();
+        Point(npc.ObjectId);
+        Target(new Vector3(0, -2450, 0), new Vector3(0, -2490, 0), -Vector3.UnitY, npc.ObjectId);
+        Assert.That(Record.Targets, Is.Empty);
+    }
+
+    // The line stood still for the arrow's whole flight of 4.2 s: its attack point and its hit are handled in one update.
+    [TestCase(4500, true)]
+    [TestCase(300, false)]
+    public void AnArrowOfABurst_CountsFromTheSilenceBeforeIt(int silence, bool pays) {
+        ShootFar();
+        late = silence;
+        Point(npc.ObjectId);
+        Target(new Vector3(0, -2450, 0), new Vector3(0, -2490, 0), -Vector3.UnitY, npc.ObjectId);
+        Assert.That(Record.Targets.ContainsKey(npc.ObjectId), Is.EqualTo(pays));
+    }
+
+    // A curve ends where its target is by then, in the time it began with: a target that dashed takes the arrow along.
+    [TestCase(true, true)]
+    [TestCase(false, false)]
+    public void ACurveFollowsATargetThatDashes(bool curved, bool pays) {
+        ShootFar(FarPath with { ControlValue0 = curved ? new Vector3(1, 0.5f, 0) : Vector3.Zero });
+        Field.Players.TryRemove(npc.ObjectId, out _); // the player, listed by the id it had before the test's own
+        npc.Position = new Vector3(0, -300, 0);
+        Point(npc.ObjectId);
+        npc.Position = new Vector3(0, -2500, 0);
+        Target(new Vector3(0, -2450, 0), new Vector3(0, -2490, 0), -Vector3.UnitY, npc.ObjectId);
+        Assert.That(Record.Targets.ContainsKey(npc.ObjectId), Is.EqualTo(pays));
+    }
+
+    // One line for each check that costs hits, refused or only logged: the skill, the map and how far, not whose it is.
+    [TestCase(false, true)]
+    [TestCase(false, false)]
+    [TestCase(true, true)]
+    [TestCase(true, false)]
+    public void AnArrowChecksLine_NamesTheSkillAndNoPlayer(bool wall, bool refuse) {
+        bool before = ArrowCheckSetting.Refuse;
+        var lines = new Lines();
+        try {
+            ArrowCheckSetting.Refuse = refuse;
+            if (wall) {
+                Shoot();
+                Wall(between: true);
+            } else {
+                ShootFar();
+                Point(npc.ObjectId);
+            }
+            sink = lines;
+            float z = wall ? 50 : 0;
+            Target(new Vector3(0, wall ? 0 : -2450, z), new Vector3(0, wall ? -390 : -2490, z), -Vector3.UnitY, npc.ObjectId);
+        } finally {
+            ArrowCheckSetting.Refuse = before;
+        }
+        Assert.That(Record.Targets.ContainsKey(npc.ObjectId), Is.EqualTo(!refuse));
+        LogEvent line = lines.Events.Single(line => line.MessageTemplate.Text.StartsWith("Arrow check"));
+        Assert.That(line.Properties.Keys, Is.EquivalentTo(new[] { "Check", "Action", "Hits", "SkillId", "Level", "MapId", "Distance", "Last", "Current" }));
+        Assert.That(line.RenderMessage(), Does.StartWith($"Arrow check {(wall ? "Wall" : "Step")} ({(refuse ? "refused" : "logged only")}): 1 hits since the last line, skill {SkillId} level 1 on map {Field.MapId}, "));
+        Assert.That(lines.Events.Count(line => line.MessageTemplate.Text.StartsWith("Target packet hits skipped")), Is.EqualTo(0), "counted once");
+    }
+
+    private sealed class Lines : ILogEventSink {
+        public readonly List<LogEvent> Events = [];
+        public void Emit(LogEvent line) => Events.Add(line);
     }
 
     // The client's arrow ends at a wall (magicdata.cpp:1011-1019): a step through one ends there and does not reach the npc.

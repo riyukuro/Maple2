@@ -23,6 +23,7 @@ using Maple2.Model.Game.Field;
 using Maple2.Model.Metadata;
 using Maple2.Model.Metadata.FieldEntity;
 using Maple2.PacketLib.Tools;
+using Maple2.Server.Core.Network;
 using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
@@ -52,7 +53,6 @@ public class RecordedHitsDataTests : TriggerTestBase {
 
     private static readonly FieldInfo Tick = typeof(FieldManager).GetField("<FieldTick>k__BackingField", Any)!;
     private static readonly FieldInfo SyncTick = typeof(FieldPlayer).GetField("<StateSyncTrackingTick>k__BackingField", Any)!;
-    private static readonly FieldInfo HitLog = typeof(ConfigManager).GetField(nameof(ConfigManager.HitLog), Any)!;
     private static readonly FieldInfo NpcObjectId = typeof(Actor<Npc>).GetField("<ObjectId>k__BackingField", Any)!;
 
     private sealed class Lines : ILogEventSink {
@@ -90,7 +90,9 @@ public class RecordedHitsDataTests : TriggerTestBase {
     private readonly Dictionary<long, (long Declared, int Link, long Last, Vector3 Point)> arrows = new();
     // The arrows' packets in their order, for the lines of ArrowSteps: a declaration has no speed. Declared: when the
     // arrow's attack point came. Reach: how far from its last point the paths' reach still lets the current one be.
-    private sealed record ArrowPacket(int Entry, long T, long Uid, long Declared, Vector3 Last, Vector3 Current, float Speed, float Velocity, float Reach);
+    // Flight and Shot: what the handler gives the check. Any other packet of the client has Uid 0, for the silences.
+    private sealed record ArrowPacket(int Entry, long T, long Uid, long Declared, Vector3 Last, Vector3 Current, float Velocity, float Reach,
+        SkillHitBudget.ArrowFlight? Flight, SkillHitBudget.ArrowShot Shot);
     private readonly List<ArrowPacket> arrowPackets = new();
     private CultureInfo culture = CultureInfo.InvariantCulture;
 
@@ -195,6 +197,9 @@ public class RecordedHitsDataTests : TriggerTestBase {
                 continue;
             }
             Tick.SetValue(Field, now);
+            if (f[0] is "C" or "M") {
+                arrowPackets.Add(new ArrowPacket(entry, now, 0, now, default, default, 0, 0, null, default));
+            }
             if (Follow(f)) {
                 continue;
             }
@@ -255,13 +260,15 @@ public class RecordedHitsDataTests : TriggerTestBase {
 
     // The arrows an attack point packet declares.
     private void Declared(byte[] packet) {
+        Vector3 place = new ByteReader(packet, 2 + 8 + 1).Read<Vector3>();
         var reader = new ByteReader(packet, 2 + 8 + 1 + 24);
         byte count = reader.ReadByte();
         reader.ReadInt();
         foreach (List<TargetRecord> tags in SkillHandler.ReadPointTags(reader, count, byte.MaxValue)!) {
             for (int i = 0; i < tags.Count; i++) {
                 if (arrows.TryAdd(tags[i].Uid, (now, i, 0, default))) {
-                    arrowPackets.Add(new ArrowPacket(entry, now, tags[i].Uid, now, default, default, -1, 0, 0));
+                    Vector3? target = seen.TryGetValue(tags[i].TargetId, out Seen? aimed) ? aimed.Position : null;
+                    arrowPackets.Add(new ArrowPacket(entry, now, tags[i].Uid, now, default, default, 0, 0, null, new SkillHitBudget.ArrowShot(now, place, test.Session.Player.Position, target, i)));
                 }
             }
         }
@@ -286,8 +293,11 @@ public class RecordedHitsDataTests : TriggerTestBase {
             ("frames of 0.5 s", _ => 0, 500, false),
             ("frames of 0.5 s, 0-500 ms", _ => random.Next(501), 500, false),
             ("frames of 1 s, stalls of 1.5 s", t => Math.Max(0, 1500 - t % 20_000), 1000, false),
+            ("frames of 2 s", _ => 0, 2000, false),
+            ("0-300 ms, a stall of 0.5-4 s every 10 s", t => random.Next(301) + Math.Max(0, 500 + t / 10_000 * 700 % 3500 - t % 10_000), 0, false),
             ("forged", _ => 0, 0, true),
             ("forged, no lag allowance left", _ => 0, 0, true),
+            ("forged start, no lag allowance left", _ => 0, 0, true),
         };
         var text = new StringBuilder();
         cut = forged = forgedCut = 0;
@@ -297,17 +307,33 @@ public class RecordedHitsDataTests : TriggerTestBase {
             float worst = 0;
             SkillHitBudget budget = null!;
             ArrowLag lag = null!;
+            SendGap gap = null!;
+            long own = 0;
             foreach (ArrowPacket packet in frame > 0 ? InFrames(frame) : arrowPackets) {
                 if (packet.Entry != at) {
                     (at, arrival, budget, lag) = (packet.Entry, 0, new SkillHitBudget(), new ArrowLag());
+                    gap = new SendGap();
                 }
                 arrival = Math.Max(arrival, packet.T + delay(packet.T));
-                if (packet.Speed < 0) {
-                    budget.Declare(packet.Uid, 0, 0, arrival);
+                long since = gap.Take(arrival);
+                if (packet.Flight is not { } flight) {
+                    if (packet.Uid != 0) {
+                        budget.Declare(packet.Uid, 0, 0, arrival, packet.Shot with { Since = since });
+                    }
                     continue;
                 }
-                Vector3 current = far ? packet.Last + Way(packet) * packet.Reach : packet.Current;
-                SkillHitBudget.ArrowStep taken = budget.TakeStep(packet.Uid, packet.Last, current, arrival, packet.Speed, name.EndsWith("left") ? null : lag);
+                (long uid, Vector3 last, Vector3 current) = (packet.Uid, packet.Last, far ? packet.Last + Way(packet) * packet.Reach : packet.Current);
+                if (name.StartsWith("forged start")) {
+                    // An arrow of its own for each packet, told at the edge of its reach as soon as it is fired.
+                    if (flight.Cast is not { } cast) {
+                        continue;
+                    }
+                    uid = --own;
+                    budget.Declare(uid, 0, 0, arrival, new SkillHitBudget.ArrowShot(since, cast, cast));
+                    last = current = cast + Way(packet) * packet.Reach;
+                    flight = flight with { Owner = cast };
+                }
+                SkillHitBudget.ArrowStep taken = budget.TakeStep(uid, last, current, arrival, flight, name.EndsWith("left") ? null : lag);
                 steps++;
                 over += taken.Over > 0 ? 1 : 0;
                 lost += taken.Lost ? 1 : 0;
@@ -328,23 +354,21 @@ public class RecordedHitsDataTests : TriggerTestBase {
         return way.LengthSquared() > 0 ? Vector3.Normalize(way) : Vector3.UnitX;
     }
 
-    // The packets of a PC whose frames take this long: all of a frame go out at its end, an arrow flies from the frame
-    // after its attack point's, and what it hit in one frame was hit on one step as long as that frame.
+    // The packets of a PC whose frames take this long: all of a frame go out at its end, an arrow flies from its attack's own
+    // time in the frame (stateskill.cpp starts it at the attack's tick), and what it hit in one frame was hit on one step.
     private List<ArrowPacket> InFrames(long frame) {
         long End(long t) => (t + frame - 1) / frame * frame;
         var framed = new List<ArrowPacket>();
         var steps = new Dictionary<(int, long, long), int>();
         foreach (ArrowPacket packet in arrowPackets) {
-            long declared = End(packet.Declared);
-            if (packet.Speed < 0) {
-                framed.Add(packet with { T = declared });
+            long end = End(packet.T);
+            if (packet.Flight == null) {
+                framed.Add(packet with { T = end });
                 continue;
             }
-            long flown = packet.T - packet.Declared;
-            long end = Math.Max(declared + frame, End(declared + flown));
-            Vector3 At(Vector3 point, long time) => point + Way(packet) * (packet.Velocity * (time - declared - flown) / 1000);
+            Vector3 At(Vector3 point, long time) => point + Way(packet) * (packet.Velocity * (time - packet.T) / 1000);
             if (steps.TryAdd((packet.Entry, packet.Uid, end), framed.Count)) {
-                framed.Add(packet with { T = end, Last = At(packet.Last, Math.Min(end - frame, declared + flown)), Current = At(packet.Current, end) });
+                framed.Add(packet with { T = end, Last = At(packet.Last, Math.Min(packet.T, Math.Max(end - frame, packet.Declared))), Current = At(packet.Current, end) });
             } else {
                 int first = steps[(packet.Entry, packet.Uid, end)];
                 framed[first] = framed[first] with { Current = At(packet.Current, end) };
@@ -371,8 +395,9 @@ public class RecordedHitsDataTests : TriggerTestBase {
             .Append($"{Wall(last, current)}\t{(again ? Wall(arrow.Point, last) : "-")}\t{(again ? "-" : Wall(record.CastPosition + new Vector3(0, 0, last.Z - record.CastPosition.Z), last))}\t{now - record.Hits.WindowTick}\t{last}\t{current}\t{record.CastPosition}\t{owner}\n");
         if (known) {
             arrows[tag] = arrow with { Last = now, Point = current };
-            arrowPackets.Add(new ArrowPacket(entry, now, tag, arrow.Declared, last, current, SkillHitRules.ArrowSpeed(moves), SkillHitRules.Velocity(moves),
-                (SkillHitRules.ArrowReach(attack.Arrow, moves) ?? 0) + SkillHitRules.TargetMargin + Vector3.Distance(last, record.CastPosition)));
+            arrowPackets.Add(new ArrowPacket(entry, now, tag, arrow.Declared, last, current, SkillHitRules.Velocity(moves),
+                (SkillHitRules.ArrowReach(attack.Arrow, moves) ?? 0) + SkillHitRules.TargetMargin + Vector3.Distance(last, record.CastPosition),
+                SkillHandler.Flight(test.Session, record, moves, tag), default));
         }
     }
 
@@ -590,7 +615,7 @@ public class RecordedHitsDataTests : TriggerTestBase {
             player.Stats.Values[attribute].AddTotal(1_000_000_000);
             player.Stats.Values[attribute].Current = player.Stats.Values[attribute].Total;
         }
-        foreach (string name in new[] { "StepLog", "RegionLog", "SightLog", "PointLog" }) {
+        foreach (string name in new[] { "StepLog", "WallLog", "RegionLog", "SightLog", "PointLog" }) {
             typeof(ConfigManager).GetField(name, Any)!.SetValue(test.Session.Config, new LogGate());
         }
         handler = new SkillHandler { SkillMetadata = Field.SkillMetadata, TableMetadata = null! };
@@ -693,7 +718,9 @@ public class RecordedHitsDataTests : TriggerTestBase {
         if (record != null && record.TrySetAttackPoint(point) && record.Attack.AttackMethodType == 1) {
             ArrowRow(at, record, point, tag, impact, owner, count);
         }
-        HitLog.SetValue(test.Session.Config, new LogGate());
+        foreach (string name in new[] { nameof(ConfigManager.HitLog), nameof(ConfigManager.StepLog), nameof(ConfigManager.WallLog) }) {
+            typeof(ConfigManager).GetField(name, Any)!.SetValue(test.Session.Config, new LogGate());
+        }
         log.Events.Clear();
         Handle(packet);
 
@@ -702,6 +729,8 @@ public class RecordedHitsDataTests : TriggerTestBase {
             string text = line.MessageTemplate.Text;
             if (text.StartsWith("Target packet hits skipped")) {
                 reason = line.Properties["Reason"].ToString();
+            } else if (text.StartsWith("Arrow check")) {
+                reason = line.Properties["Check"].ToString();
             } else if (text.StartsWith("Target packet dropped") && record != null) {
                 paths.Entries.TryGetValue(record.Attack.MagicPathId, out IReadOnlyList<MagicPath>? own);
                 reason = record.Hits.MagicTooLate(now) ? "PacketLate"

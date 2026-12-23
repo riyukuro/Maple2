@@ -78,6 +78,26 @@ public class FieldQueueLimitTests {
 
     private int Queued => ((ICollection) typeof(FieldManager).GetField("queuedPackets", Any)!.GetValue(field)!).Count;
 
+    // A packet keeps the time it came at and the silence before it, however late the field handles it.
+    [Test]
+    public void APacketKeepsItsTimes() {
+        typeof(Maple2.Server.Core.Network.Session).GetField("sendGap", Any)!.SetValue(session, new SendGap());
+        MethodInfo mark = typeof(Maple2.Server.Core.Network.Session).GetMethod("MarkPacket", Any)!;
+        var times = new List<(long, long)>();
+        var timed = new Timed(times);
+        foreach (long now in new long[] { 1000, 1050, 4000, 4010 }) {
+            mark.Invoke(session, [now]);
+            Send(session, timed, 1);
+        }
+        Update();
+        Assert.That(times, Is.EqualTo(new[] { (1000L, 1000L), (1050L, 1050L), (4000L, 1050L), (4010L, 1050L) }));
+    }
+
+    private sealed class Timed(List<(long, long)> times) : FieldPacketHandler {
+        public override RecvOp OpCode => RecvOp.Skill;
+        public override void Handle(GameSession session, IByteReader packet) => times.Add(packet.Times(0));
+    }
+
     // A receive thread that has a packet for the field does not wait for the handler the field is in.
     [Test]
     public void WhileAHandlerRuns_APacketIsTakenIn() {

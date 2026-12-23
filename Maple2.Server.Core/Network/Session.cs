@@ -306,6 +306,16 @@ public abstract partial class Session : IDisposable {
     public PacketBudget PacketBudget => LazyInitializer.EnsureInitialized(ref packetBudget);
     private PacketBudget? packetBudget;
 
+    // The earliest time the packet that is handled now can have been made at (SendGap), LastReceivedMs without a silence
+    // before it. For the receive thread.
+    public long ReceivedSince { get; private set; } = Environment.TickCount64;
+    private readonly SendGap sendGap = new();
+
+    private void MarkPacket(long now) {
+        ReceivedSince = sendGap.Take(now);
+        MarkReceived(now);
+    }
+
     public void MarkReceived(long now) {
         Interlocked.Exchange(ref lastReceivedMs, now);
         Interlocked.Exchange(ref unansweredAsks, 0);

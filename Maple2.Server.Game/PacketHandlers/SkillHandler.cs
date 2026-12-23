@@ -10,6 +10,7 @@ using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Packets;
 using Maple2.Server.Game.Manager.Config;
+using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Model.Enum;
 using Maple2.Server.Game.Model.Skill;
@@ -245,7 +246,9 @@ public class SkillHandler : FieldPacketHandler {
             ? position
             : record.CastPosition + (position - record.SentPosition);
         record.Direction = direction;
-        DeclarePointTags(record.Hits, attackPoint, iterations, tags, session.Field.FieldTick);
+        (long arrived, long since) = packet.Times(session.Field.FieldTick);
+        // An arrow's flight is measured from here (SkillHitBudget.TakeStep).
+        DeclarePointTags(record.Hits, attackPoint, iterations, tags, arrived, new SkillHitBudget.ArrowShot(since, record.Position, session.Player.Position), session.Field);
         SpawnMagicGuide(session, record, attackPoint, tags);
         foreach (List<TargetRecord> targets in tags) {
             session.Player.InBattle = true;
@@ -373,16 +376,33 @@ public class SkillHandler : FieldPacketHandler {
         return tags;
     }
 
+    // How the attack's arrow flies (SkillHitBudget.TakeStep). A curve is drawn to where its target stands now, so a target
+    // that moves takes the arrow with it at any speed (magicdata.cpp:971).
+    internal static SkillHitBudget.ArrowFlight Flight(GameSession session, SkillRecord record, IReadOnlyList<MagicPath>? paths, long attackUid) {
+        float slack = SkillHitRules.ArrowSlack(paths, record.Attack.Arrow.BounceType == BounceType.Boomerang);
+        if (SkillHitRules.Curved(paths) && record.Hits.TargetAt(attackUid) is { } target && session.Field.TryGetActor(target.ObjectId, out IActor? actor)) {
+            slack += Vector3.Distance(target.Position, actor.Position);
+        }
+        return SkillHitRules.FiresFixed(paths)
+            ? new SkillHitBudget.ArrowFlight(SkillHitRules.ArrowSpeed(paths), slack)
+            : new SkillHitBudget.ArrowFlight(SkillHitRules.ArrowSpeed(paths), slack, record.CastPosition, session.Player.Position);
+    }
+
     private static List<FieldBoxColliderEntity> StepWalls(GameSession session, Vector3 from, Vector3 to) =>
         SkillHitRules.StepBoxes(session.Field.AccelerationStructure, from, to).Standing(session.Field.TriggerObjects, session.Field.FieldTick);
 
     // Declares each tag's attack and arrow: the arrow index is m_n84, the first tag's Unknown and a linked tag's
     // Index (a linked bounce carries 0, stateskill.cpp:2777-2781), so a region path finds its arrow's key.
-    public static void DeclarePointTags(SkillHitBudget hits, byte attackPoint, int iterations, IEnumerable<List<TargetRecord>> tags, long tick = 0) {
+    // shot: what is known of the arrows' start; each tag's target and its place among the linked ones are filled in.
+    public static void DeclarePointTags(SkillHitBudget hits, byte attackPoint, int iterations, IEnumerable<List<TargetRecord>> tags, long tick = 0,
+                                        SkillHitBudget.ArrowShot? shot = null, FieldManager? field = null) {
         foreach (List<TargetRecord> targets in tags) {
             for (int i = 0; i < targets.Count; i++) {
                 TargetRecord target = targets[i];
-                hits.Declare(target.Uid, attackPoint, target.TargetId, tick);
+                SkillHitBudget.ArrowShot? own = shot is { } known
+                    ? known with { Link = i, Target = target.TargetId != 0 && field != null && field.TryGetActor(target.TargetId, out IActor? aimed) ? aimed.Position : null }
+                    : null;
+                hits.Declare(target.Uid, attackPoint, target.TargetId, tick, own);
                 hits.DeclareArrow(attackPoint, iterations, i == 0 ? target.Unknown : target.Index, target.Uid);
             }
         }
@@ -461,56 +481,58 @@ public class SkillHandler : FieldPacketHandler {
         // which the server checks against its own player position and the cast's or synced facing; an arrow
         // (FUN_141465b30) on its step from the last point to the current one, from a point its paths reach. An object
         // off the area, or any object of a packet whose area is off, is skipped (SkillHitRules.TargetMargin and the
-        // others). The step ends where the arrow can have flown to since the server last heard of it (TakeStep).
+        // others). The step ends where the arrow can have flown to since it was fired (TakeStep) and at a wall.
         HitRefusal packetRefusal = HitRefusal.None;
         Prism area;
+        // What the arrow checks leave of the step, with their refusal (Step, Wall; None: all of it) and whether it holds or
+        // is only logged, and how far the step went past it.
+        HitRefusal arrowCheck = HitRefusal.None;
+        bool arrowLost = false, arrowHolds = false;
+        float arrowOver = 0;
+        Prism arrowArea = default!;
         Vector3? sightOwner = null;
         if (shape.Arrow) {
             packetRefusal = magicGuide != null
                 ? MagicControlRules.HitTooFar(impactPosition2, magicGuide.Position, record.Attack.Arrow) ? HitRefusal.Reach : HitRefusal.None
                 : SkillHitRules.ArrowRefusal(impactPosition2, record.CastPosition, session.Player.Position, record.Attack.Arrow, paths);
+            area = SkillHitRules.ArrowArea(record.Attack.Arrow, impactPosition, impactPosition2, direction);
             // An arrow refused for its reach does not move the point its next step is measured from.
-            // The magics of a magicControl cast fly around a guide the player moves: logged only, no retail run has one.
-            bool refuseStep = ArrowCheckSetting.Refuse && magicGuide == null;
-            var step = new SkillHitBudget.ArrowStep(impactPosition2, 0, false);
             if (packetRefusal == HitRefusal.None) {
-                step = record.Hits.TakeStep(targetUid, impactPosition, impactPosition2, session.Field.FieldTick, SkillHitRules.ArrowSpeed(paths),
-                    session.Config.ArrowLag, refuseStep);
-                if (step.Lost) {
-                    packetRefusal = HitRefusal.Step;
+                // The magics of a magicControl cast fly around a guide the player moves: logged only, no retail run has one.
+                bool refuseStep = ArrowCheckSetting.Refuse && magicGuide == null;
+                SkillHitBudget.ArrowStep step = record.Hits.TakeStep(targetUid, impactPosition, impactPosition2, packet.Times(session.Field.FieldTick).Arrived,
+                    Flight(session, record, paths, targetUid), magicGuide == null ? session.Config.ArrowLag : null, refuseStep);
+                Vector3 end = step.End;
+                if (step.Over > 0) {
+                    (arrowCheck, arrowLost, arrowHolds, arrowOver) = (HitRefusal.Step, step.Lost, refuseStep, step.Over);
                 }
-            }
-            if (step.Over > 0 && session.Config.StepLog.Count(session.Field.FieldTick) is > 0 and int unloggedSteps) {
-                Logger.Information("Arrow step {Over} further than its path flies in the time ({Action}): from {Last} to {Current}, taken to {End}, {Unlogged} since the last line, attack {AttackUid} of {Player}: {Record}",
-                    step.Over, !refuseStep ? "logged only" : step.Lost ? "refused" : "cut", impactPosition, impactPosition2, step.End, unloggedSteps, targetUid, session.PlayerName, record);
-            }
-            // The client stops an arrow with rayPhysxTest short of a wall (SkillHitRules.StepBlocker), where it ends: the
-            // step ends there too, and a later one that starts past that wall hits nothing.
-            // The ray runs along the arrow's direction, which on a curved path is not the step's: logged only there.
-            Vector3 end = step.End;
-            if (packetRefusal == HitRefusal.None && record.Attack.Arrow.RayPhysXTest) {
-                Vector3? stoppedAt = record.Hits.StoppedAt(targetUid);
-                FieldBoxColliderEntity? wall = null;
-                if (stoppedAt is { } stood) {
-                    wall = SkillHitRules.StepBlocker(stood, impactPosition, StepWalls(session, stood, impactPosition));
-                }
-                bool past = wall != null;
-                Vector3 stop = stoppedAt ?? end;
-                wall ??= SkillHitRules.StepBlocker(impactPosition, end, StepWalls(session, impactPosition, end), out stop);
-                if (wall != null) {
+                // The client stops an arrow with rayPhysxTest short of a wall (SkillHitRules.StepBlocker), where it ends: the
+                // step ends there too, and a later one that starts past that wall hits nothing.
+                // The ray runs along the arrow's direction, which on a curved path is not the step's: logged only there.
+                if (!step.Lost && record.Attack.Arrow.RayPhysXTest) {
+                    FieldBoxColliderEntity? wall = null;
+                    Vector3 stop = end;
+                    bool past = false;
+                    if (record.Hits.StoppedAt(targetUid) is { } stood) {
+                        wall = SkillHitRules.StepBlocker(stood, impactPosition, StepWalls(session, stood, impactPosition));
+                        past = wall != null;
+                    }
+                    wall ??= SkillHitRules.StepBlocker(impactPosition, end, StepWalls(session, impactPosition, end), out stop);
                     bool refuseWall = refuseStep && !SkillHitRules.Curved(paths);
-                    if (session.Config.SightLog.Count(session.Field.FieldTick) is > 0 and int unloggedWalls) {
-                        Logger.Information("Arrow step through a box collider the client's ray stops at ({Action}): from {Last} to {Current}, {Kind} {Box} {Box2}, {Unlogged} since the last line, attack {AttackUid} of {Player}: {Record}",
-                            !refuseWall ? "logged only" : past ? "refused" : "cut", impactPosition, end, wall.IsWhiteBox ? "whitebox" : "cube", wall.Id, SkillHitRules.ClientBox(wall), unloggedWalls, targetUid, session.PlayerName, record);
-                    }
-                    if (refuseWall) {
-                        record.Hits.StopArrow(targetUid, stop);
-                        end = stop;
-                        packetRefusal = past ? HitRefusal.Wall : HitRefusal.None;
+                    // A wall that is only logged does not hide a step that is cut.
+                    if (wall != null && (refuseWall || !arrowHolds)) {
+                        float beyond = past ? Vector3.Distance(impactPosition, impactPosition2) : Vector3.Distance(stop, impactPosition2);
+                        (arrowCheck, arrowLost, arrowHolds, arrowOver) = (HitRefusal.Wall, past, refuseWall, beyond);
+                        end = past ? impactPosition : stop;
+                        if (refuseWall) {
+                            record.Hits.StopArrow(targetUid, past ? record.Hits.StoppedAt(targetUid)!.Value : stop);
+                        }
                     }
                 }
+                if (arrowCheck != HitRefusal.None) {
+                    arrowArea = SkillHitRules.ArrowArea(record.Attack.Arrow, impactPosition, end, direction);
+                }
             }
-            area = SkillHitRules.ArrowArea(record.Attack.Arrow, impactPosition, end, direction);
         } else {
             if (!SkillHitRules.AnyFacing(record.Attack.Range) && !SkillHitRules.FacingNear(direction.Z, record.Rotation.Z, session.Player.Rotation.Z)) {
                 packetRefusal = HitRefusal.Facing;
@@ -529,7 +551,7 @@ public class SkillHandler : FieldPacketHandler {
             }
         }
 
-        int refused = 0;
+        int refused = 0, arrowHits = 0;
         HitRefusal reason = HitRefusal.None;
         List<FieldBoxColliderEntity>? sightBoxes = sightOwner is { } rayOwner
             ? SkillHitRules.SightBoxes(session.Field.AccelerationStructure, rayOwner,
@@ -548,6 +570,12 @@ public class SkillHandler : FieldPacketHandler {
                     refusal = packetRefusal;
                 } else if (!SkillHitRules.Reaches(area, actor, session.Field.FieldTick)) {
                     refusal = HitRefusal.Outside;
+                } else if (arrowCheck != HitRefusal.None && (arrowLost || !SkillHitRules.Reaches(arrowArea, actor, session.Field.FieldTick))) {
+                    // Counted in the arrow checks' own line below.
+                    arrowHits++;
+                    if (arrowHolds) {
+                        continue;
+                    }
                 } else if (sightBoxes != null) {
                     refusal = SightRefusal(session, sightOwner!.Value, actor, area, sightBoxes, targetUid, record);
                 }
@@ -558,6 +586,14 @@ public class SkillHandler : FieldPacketHandler {
                 continue;
             }
             record.Targets.TryAdd(ids[i], found[i]!);
+        }
+        if (arrowHits > 0) {
+            // A line per check, without the player's name.
+            LogGate gate = arrowCheck == HitRefusal.Wall ? session.Config.WallLog : session.Config.StepLog;
+            if (gate.Count(session.Field.FieldTick, arrowHits) is > 0 and int unloggedArrows) {
+                Logger.Information("Arrow check {Check} ({Action:l}): {Hits} hits since the last line, skill {SkillId} level {Level} on map {MapId}, {Distance:0} too far, from {Last} to {Current}",
+                    arrowCheck, arrowHolds ? "refused" : "logged only", unloggedArrows, record.SkillId, record.Level, session.Field.MapId, arrowOver, impactPosition, impactPosition2);
+            }
         }
         if (refused > 0 && session.Config.HitLog.Count(session.Field.FieldTick, refused) is > 0 and int unlogged) {
             Logger.Information("Target packet hits skipped: {Refused} of {Count} ({Reason} last), {Unlogged} since the last line, attack {AttackUid} of {Player}: {Record}",
