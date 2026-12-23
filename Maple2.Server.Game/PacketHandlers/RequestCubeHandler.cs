@@ -1053,7 +1053,7 @@ public class RequestCubeHandler : FieldPacketHandler {
     // The send-everyone-out timer: only the field entries told to leave that are still in the home go.
     internal static void SendOutStillThere(FieldManager home, IReadOnlyDictionary<int, FieldPlayer> told) {
         foreach (FieldPlayer visitor in HomeVisitorRules.StillToSendOut(told, home.Players)) {
-            visitor.Session.ReturnField();
+            visitor.Session.SendBack();
         }
     }
 

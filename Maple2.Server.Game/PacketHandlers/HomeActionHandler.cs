@@ -108,7 +108,7 @@ public partial class HomeActionHandler : FieldPacketHandler {
                 }
                 break;
             case HomeVisitorRules.Action.Kick:
-                target!.Session.ReturnField();
+                target!.Session.SendBack();
                 break;
         }
     }

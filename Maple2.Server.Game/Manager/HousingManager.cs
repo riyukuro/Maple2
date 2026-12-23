@@ -134,7 +134,7 @@ public class HousingManager {
                     continue;
                 }
                 visitor.Session.Send(HomeBlockPacket.Result(HomeBlockPacket.Error.Kicked));
-                visitor.Session.ReturnField();
+                visitor.Session.SendBack();
             }
         }
     }

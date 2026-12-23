@@ -518,6 +518,75 @@ public class WorldStallTests {
             Assert.That(test.StoredMeso(), Is.EqualTo(100), "a World that is down holds no save up");
         });
     }
+
+    // A room whose time ran out while the World hangs: the player's way out is refused. The room stays with the player
+    // in it, and the move is made again, once the World answers. Before, the field ended with the player inside.
+    [TestCase(false)]
+    [TestCase(true)]
+    public void ARoomThatEnds_KeepsThePlayer_UntilTheMoveGoes(bool worldRefuses) {
+        // The test's field has no loop to end: its Dispose is taken as run.
+        typeof(FieldManager).GetField("disposing", Any)!.SetValue(field, 1);
+        if (worldRefuses) {
+            test.World.MoveError = new RpcException(new Status(StatusCode.Unavailable, "gone"));
+        } else {
+            Hang();
+        }
+        bool Close() => field.CloseRoom(player => player.Session.Migrate(Elsewhere));
+        Assert.That(Close(), Is.False);
+        SaveEnds();
+        for (int i = 0; i < 3; i++) {
+            Assert.That(Close(), Is.False, "the field ends with the player in it");
+            Later();
+        }
+        PlaysOn();
+        if (worldRefuses) {
+            test.World.MoveError = null;
+        } else {
+            Assert.That(test.World.Moves, Is.Empty);
+        }
+
+        GoesOn();
+        test.World.Moves.Clear();
+        Later();
+        Later();
+        Assert.Multiple(() => {
+            Assert.That(test.World.Moves.Select(move => move.MapId), Is.EqualTo(new[] { Elsewhere }), "sent out, once");
+            Assert.That(session.SentOut, Is.False);
+        });
+        Assert.That(SpinWait.SpinUntil(() => field.Players.IsEmpty, Long), Is.True);
+        Assert.That(Close(), Is.True);
+    }
+
+    // While the World is known not to answer the way out is not tried: each try would show the client's error box.
+    [Test]
+    public void AWayOut_IsNotTried_WhileTheWorldIsKnownNotToAnswer() {
+        Hang(asked: false);
+        test.TakeSent();
+        session.SendOut(() => session.Migrate(Elsewhere));
+        SaveEnds();
+        for (int i = 0; i < 5; i++) {
+            Later();
+        }
+        string box = Hex(MigrationPacket.GameToGameError(MigrationError.s_move_err_no_server));
+        Assert.That(test.TakeSent().Select(Convert.ToHexString).Count(packet => packet == box), Is.EqualTo(1));
+        Assert.That(session.SentOut, Is.True);
+        GoesOn();
+        Later();
+        Later();
+        Assert.That(test.World.Moves.Single().MapId, Is.EqualTo(Elsewhere));
+    }
+
+    // A move that is refused for good (no such map) is not made again.
+    [Test]
+    public void AWayOutToNoMap_IsMadeOnce() {
+        int tries = 0;
+        session.SendOut(() => tries++);
+        Later();
+        Later();
+        Assert.That((tries, session.SentOut), Is.EqualTo((1, false)));
+        PlaysOn();
+    }
+
     // The announces of a field entry ask the World: one that does not answer costs the announce, not the entry.
     [TestCase(StatusCode.DeadlineExceeded)]
     [TestCase(StatusCode.Unavailable)]

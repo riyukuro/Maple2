@@ -86,7 +86,7 @@ public partial class TriggerContext {
         for (int i = 0; i < count; i++) {
             FieldPlayer player = players[i];
             if (mapId == 0 && portalId == 0) {
-                player.Session.ReturnField();
+                player.Session.SendBack();
                 continue;
             }
             if (mapId == 0 || mapId == Field.MapId) {
@@ -96,7 +96,7 @@ public partial class TriggerContext {
                 continue;
             }
 
-            player.Session.ChangeField(mapId, portalId);
+            player.Session.SendOut(() => player.Session.ChangeField(mapId, portalId));
         }
     }
 
@@ -119,7 +119,7 @@ public partial class TriggerContext {
         mapId = UgcOxRules.MoveUserMap(Field.MapId, mapId);
         if (mapId == 0) {
             foreach (FieldPlayer player in PlayersInBox(boxId)) {
-                player.Session.ReturnField();
+                player.Session.SendBack();
             }
             return;
         }
@@ -141,7 +141,7 @@ public partial class TriggerContext {
             return;
         }
         foreach (FieldPlayer player in players) {
-            player.Session.ChangeField(mapId, portalId);
+            player.Session.SendOut(() => player.Session.ChangeField(mapId, portalId));
         }
     }
 

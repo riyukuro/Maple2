@@ -2983,6 +2983,7 @@ public sealed partial class GameSession : Core.Network.Session {
     // A move that called MigrationSave and then did not leave (the World or the endpoint refused it, and the session
     // plays on here): the session saves again, by its timed save and at Dispose.
     internal void MigrationRefused() {
+        refusedMoves++;
         preMigrationSaved = false;
         moveStored = false;
         MoveEnded(false);

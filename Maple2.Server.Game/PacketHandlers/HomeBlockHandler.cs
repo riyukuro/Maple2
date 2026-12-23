@@ -80,7 +80,7 @@ public class HomeBlockHandler : FieldPacketHandler {
         GameSession? visitor = session.FindSessionByAccountId(entry.AccountId);
         if (visitor?.Field is HomeFieldManager home && home.OwnerId == session.AccountId) {
             visitor.Send(HomeBlockPacket.Result(HomeBlockPacket.Error.Kicked));
-            visitor.ReturnField();
+            visitor.SendBack();
         }
     }
 
