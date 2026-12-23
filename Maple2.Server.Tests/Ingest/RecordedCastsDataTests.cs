@@ -263,6 +263,7 @@ public class RecordedCastsDataTests : TriggerTestBase {
                             if (!held.TryGetValue(packet.ReadLong(), out Cast? cast)) break;
                             syncs++;
                             int tick = packet.ReadInt();
+                            cast.Hits.CountLoop(); // taken or not, as the handler does: a charged skill's first point comes after its loops
                             bool unknown = config.LoopUnknown(cast.MotionProperty);
                             long interval = unknown ? 0 : config.HeldInterval(cast.MotionProperty, 0);
                             if (!SkillCastRules.SyncLoops(interval, cast.Skill.Property.ContinueSkill, unknown)) {
