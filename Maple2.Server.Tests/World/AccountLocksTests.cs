@@ -84,6 +84,24 @@ public class AccountLocksTests {
         });
     }
 
+    // The World was started again between the ask and its give-back: the token of a lock the old one held frees nothing
+    // here, and keeps nobody out.
+    [Test]
+    public void ATokenOfTheWorldBefore_ChangesNothing() {
+        locks.Take(Account, token: 11);
+        locks = new AccountLocks(() => now); // started again
+        long entry = locks.Take(Account, token: 12);
+        bool freed = locks.Release(Account, 11);
+        Assert.Multiple(() => {
+            Assert.That(entry, Is.EqualTo(12));
+            Assert.That(freed, Is.False);
+            Assert.That(locks.Take(Account, token: 13), Is.Zero, "the entry's lock stays");
+            Assert.That(locks.Take(Account, token: 11), Is.Zero, "and the old ask, carried out late, takes none");
+            Assert.That(locks.Release(Account, 12), Is.True);
+            Assert.That(locks.Take(Account, token: 14), Is.EqualTo(14));
+        });
+    }
+
     // Naming a token gives no way past a held lock, nor does one given back for another account.
     [Test]
     public void ANamedToken_ChangesNothingForAHeldLock() {

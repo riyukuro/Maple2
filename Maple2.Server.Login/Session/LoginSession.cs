@@ -127,10 +127,9 @@ public class LoginSession : Core.Network.Session {
                 // answer in time is not asked again. The character list is read without the lock, as after the
                 // retries below; a throw here would end the login.
                 Logger.Warning("World unavailable ({Status}); lock for account {AccountId} not taken", ex.StatusCode, accountId);
-                if (ex.StatusCode == StatusCode.DeadlineExceeded) {
-                    // It may still carry the ask out once it goes on, and nobody would give that lock back.
-                    AccountLockToken.GiveBack(World, accountId, mine);
-                }
+                // It may still carry the ask out once it goes on, or has done so before the connection went, and nobody
+                // would give that lock back.
+                AccountLockToken.GiveBack(World, accountId, mine);
                 return false;
             }
 

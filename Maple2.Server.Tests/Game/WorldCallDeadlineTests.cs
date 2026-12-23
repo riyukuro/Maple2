@@ -303,7 +303,7 @@ public class WorldCallDeadlineTests {
 
         Assert.Multiple(() => {
             Assert.That(invoker.Async, Is.EqualTo(1));
-            Assert.That(invoker.AsyncDeadline, Is.GreaterThan(DateTime.UtcNow.AddSeconds(100)));
+            Assert.That(invoker.AsyncDeadline, Is.GreaterThan(DateTime.UtcNow.AddMinutes(30)));
         });
     }
 

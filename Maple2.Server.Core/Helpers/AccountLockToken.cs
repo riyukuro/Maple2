@@ -10,8 +10,9 @@ namespace Maple2.Server.Core.Helpers;
 /// holds (AccountLocks).
 /// </summary>
 public static class AccountLockToken {
-    // How long the World has to take the token back. A hang past it leaves the lock to its 30 s expiry.
-    private static readonly TimeSpan GiveBackWait = TimeSpan.FromMinutes(2);
+    // How long the World has to take the token back. A hang past it leaves the lock to its 30 s expiry, and a save in
+    // those seconds finds it held elsewhere, which ends its session: long, as the call costs nothing while it waits.
+    private static readonly TimeSpan GiveBackWait = TimeSpan.FromHours(1);
 
     public static long New() => Random.Shared.NextInt64(1, long.MaxValue);
 

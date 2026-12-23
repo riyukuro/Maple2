@@ -352,6 +352,20 @@ public class WorldStallTests {
         PlaysOn();
     }
 
+
+    // The connection goes while the World carries the ask out: the lock it took is given back, not left to its 30 s.
+    [Test]
+    public void AnAskWhoseConnectionBroke_IsGivenBack() {
+        test.World.LockFault = new RpcException(new Status(StatusCode.Unavailable, "connection reset"));
+        session.Currency.Meso = 100;
+        session.TimedSaveOnField(field);
+        SaveEnds();
+        Assert.That(SpinWait.SpinUntil(() => !test.World.GivenBack.IsEmpty, Long), Is.True);
+        Assert.Multiple(() => {
+            Assert.That(test.World.GivenBack, Is.EqualTo(new[] { test.World.AskedTokens[^1] }));
+            Assert.That(test.StoredMeso(), Is.EqualTo(100), "a World that is down holds no save up");
+        });
+    }
     // The announces of a field entry ask the World: one that does not answer costs the announce, not the entry.
     [TestCase(StatusCode.DeadlineExceeded)]
     [TestCase(StatusCode.Unavailable)]

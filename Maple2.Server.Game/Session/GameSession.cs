@@ -2484,7 +2484,9 @@ public sealed partial class GameSession : Core.Network.Session {
             } catch (RpcException ex) when (ex.StatusCode == StatusCode.Unavailable) {
                 // A world that is down (stopped before this server) holds no locks and grants none. The save goes on
                 // without the lock, as after the retries below; a throw here would skip the save.
+                // Only the connection may have gone, after the World carried the ask out: the token is given back.
                 Logger.Warning("World unavailable; lock for account {AccountId} not taken", accountId);
+                AccountLockToken.GiveBack(World, accountId, mine);
                 return LockTake.WorldDown;
             }
 
