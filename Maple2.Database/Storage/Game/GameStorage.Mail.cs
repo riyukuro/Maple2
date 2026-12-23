@@ -67,6 +67,15 @@ public partial class GameStorage {
             }
         }
 
+        // An unread mail the character still sees. An expired one is hidden by the client's mail list, so its owner can
+        // neither read nor delete it, and it must not hold back the delete of the character or the account.
+        public bool HasUnreadMail(long characterId, long now) {
+            return Context.Mail.Where(mail => mail.ReceiverId == characterId)
+                .AsEnumerable()
+                .Select<Model.Mail, Mail>(mail => mail)
+                .Any(mail => mail.ReadTime == 0 && !mail.IsExpired(now));
+        }
+
         // The mails with an id above minId, without those in known: their items are not read again.
         public ICollection<Mail> GetAllMail(long characterId, long minId = 0, ICollection<long>? known = null) {
             Mail[] mails = Context.Mail.Where(mail => mail.ReceiverId == characterId)

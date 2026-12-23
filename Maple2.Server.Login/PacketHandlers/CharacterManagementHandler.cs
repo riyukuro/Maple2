@@ -494,7 +494,7 @@ public class CharacterManagementHandler : PacketHandler<LoginSession> {
             return false;
         }
 
-        if (db.GetAllMail(characterId).Any(mail => mail.ReadTime == 0)) {
+        if (db.HasUnreadMail(characterId, DateTimeOffset.UtcNow.ToUnixTimeSeconds())) {
             session.Send(DeleteRefused(characterId, character.DeleteTime, s_char_err_unread_mail));
             return false;
         }

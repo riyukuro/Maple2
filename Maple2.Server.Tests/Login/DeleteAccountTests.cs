@@ -75,6 +75,16 @@ public class DeleteAccountTests {
         Assert.That(Check(), Is.EqualTo(Hex(DeleteAccountPacket.Check(DeleteAccountRules.Mail, test.CharacterId))));
     }
 
+    // The client's mail list hides an expired mail (CMailInfo::IsExpired), so it can never be read: it blocks nothing.
+    [Test]
+    public void Check_ExpiredUnreadMail_DoesNotBlock() {
+        using (GameStorage.Request db = test.Storage.Context()) {
+            Assert.That(db.CreateMail(new Mail { ReceiverId = test.CharacterId, ExpiryTime = DateTimeOffset.UtcNow.ToUnixTimeSeconds() - 60 }), Is.Not.Null);
+        }
+
+        Assert.That(Check(), Is.EqualTo(Hex(DeleteAccountPacket.Check(DeleteAccountRules.CertQueryFail))));
+    }
+
     [Test]
     public void Check_PendingDelete_NamesTheCharacter() {
         long other = test.AddCharacter("Waiting");
