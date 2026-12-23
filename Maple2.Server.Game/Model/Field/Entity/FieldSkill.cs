@@ -30,8 +30,10 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
     public readonly bool UseDirection;
     // The end of the region's life; once it is spent, the tick it is taken off the field at (Spend).
     private long endTick;
-    // How long it stands after its last fire (SplashTiming.Linger).
+    // How long it stands after its last fire (SplashTiming.Linger), and whether it stays when the npc that placed it
+    // leaves the field (the row's independent).
     private readonly long linger = SplashTiming.LingerMs;
+    private readonly bool independent;
     // It fires no more and only waits to be taken off the field.
     public bool Spent { get; private set; }
     // The time between two fires, and whether the second fire is due with the first (SplashTiming.SecondAtOnce).
@@ -173,6 +175,7 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
         FireCount = fireCount;
         UseDirection = splash.UseDirection;
         linger = SplashTiming.Linger(splash.RemoveDelay);
+        independent = splash.Independent;
 
         long baseTick = Field.FieldTick;
         NextTick = baseTick + SplashTiming.FirstFire(splash.ImmediateActive, splash.OnlySensingActive, splash.Delay, splash.Interval);
@@ -209,6 +212,19 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
             invokeCoolTick = motion?.SplashInvokeCoolTick ?? 0;
             nextInvokeTick = baseTick;
         }
+    }
+
+    // The npc that placed the region left the field: the region fires no more and goes LingerMs later. In packets no
+    // region fires after its npc was taken away, though it still does while the npc lies dead: an area 99999731 (240
+    // fires) stops with its npc after 159, eight areas of 60200012 (delay up to 4500) go with their npc before they
+    // fire. Chosen here: a region of an independent row stays (KR 50003121, 50003241, 50003242 and 90000603; no
+    // packets show one).
+    public void CasterLeft() {
+        if (independent) {
+            return;
+        }
+        long gone = Field.FieldTick + SplashTiming.LingerMs;
+        Spend(Spent ? Math.Min(endTick, gone) : gone);
     }
 
     // The region fires no more and is taken off the field after the tick.

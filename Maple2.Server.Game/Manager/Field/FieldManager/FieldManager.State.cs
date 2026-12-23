@@ -2472,6 +2472,12 @@ public partial class FieldManager {
         ShadowGaugeRemoved(objectId);
         RemovePassageGate(npc);
         npc.RemoveSummons();
+        // Its regions end with it (FieldSkill.CasterLeft).
+        foreach (FieldSkill region in fieldSkills.Values) {
+            if (region.Caster.ObjectId == objectId) {
+                region.CasterLeft();
+            }
+        }
         // A grabber taken away alive (a trigger's DestroyMonster, a RemoveMe node, a lifetime): the release goes out before
         // the removal, as at its death (GrabReleaseRules); a dead one sent it at its death.
         if (!npc.IsDead) {

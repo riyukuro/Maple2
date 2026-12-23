@@ -10,7 +10,7 @@ using Maple2.Server.Game.Model;
 
 namespace Maple2.Server.Tests.Game;
 
-// When a region skill leaves the field: a step or two after its last fire. The
+// When a region skill leaves the field: a step or two after its last fire, or after the npc that placed it left. The
 // field runs its delayed steps and its regions every 15 ms.
 public class RegionEndTests : NpcCastFixture {
     private const int Area = 99999731;
@@ -44,7 +44,70 @@ public class RegionEndTests : NpcCastFixture {
         return fires;
     }
 
+    private void NpcLeaves() {
+        Field.RemoveNpc(npc.ObjectId);
+        Field.Scheduler.InvokeAll();
+        Assert.That(Field.Mobs.ContainsKey(npc.ObjectId) || Field.Npcs.ContainsKey(npc.ObjectId), Is.False);
+        // The last step of the removal: a step that throws is only logged.
+        Assert.That(test.TakeSent().Select(TestGameSession.Op), Has.Member(SendOp.FieldRemoveNpc));
+    }
+
     private bool Stands(FieldSkill region) => Field.DebugFieldSkills.Contains(region);
+
+    // 99999731, placed by 50002466: 240 fires every 500 ms, two minutes. In packets it stops with its npc.
+    [Test]
+    public void ARegionEndsWithItsNpc() {
+        StartCaster(["Idle_A"], AreaSkill());
+        FieldSkill region = Place(240, 500);
+        Assert.That(RunTo(1_800), Has.Count.EqualTo(3));
+
+        NpcLeaves();
+        Assert.That(RunTo(1_980), Is.Empty);
+        Assert.That(Stands(region), Is.True, "it stands a moment longer");
+        Assert.That(RunTo(10_000), Is.Empty, "no fire after its npc left");
+        Assert.That(Stands(region), Is.False);
+    }
+
+    // 60200012 (delays up to 4500), placed by a boss that left within the delay: no fire at all in packets.
+    [Test]
+    public void ARegionWaitingForItsFirstFireEndsToo() {
+        StartCaster(["Idle_A"], AreaSkill());
+        FieldSkill region = Place(1, 1_000, 4_500);
+        RunTo(1_005);
+        NpcLeaves();
+        Assert.That(RunTo(8_000), Is.Empty);
+        Assert.That(Stands(region), Is.False);
+    }
+
+    // The npc lies dead for a while before it leaves: its region goes on until then.
+    [Test]
+    public void ARegionOfADeadNpcFiresUntilItLeaves() {
+        StartCaster(["Idle_A"], AreaSkill());
+        Place(20, 500);
+        npc.Stats.Values[Maple2.Model.Enum.BasicAttribute.Health].Current = 0;
+        Assert.That(npc.Stats.Values[Maple2.Model.Enum.BasicAttribute.Health].Current, Is.Zero);
+        Assert.That(RunTo(2_100), Has.Count.EqualTo(4));
+    }
+
+    // Another npc's region is not touched, nor one of an independent row (90000603, 1201 fires).
+    [Test]
+    public void AnIndependentRegionStaysWithoutItsNpc() {
+        StartCaster(["Idle_A"], AreaSkill());
+        FieldSkill region = Place(10, 500, independent: true);
+        RunTo(1_800);
+        NpcLeaves();
+        Assert.That(RunTo(5_100), Has.Count.EqualTo(7));
+        Assert.That(Stands(region), Is.True);
+    }
+
+    [Test]
+    public void AnotherNpcLeavingEndsNoRegion() {
+        StartCaster(["Idle_A"], AreaSkill());
+        Place(10, 500);
+        FieldNpc other = Field.SpawnNpc(npc.Value.Metadata, new Vector3(2000, 0, 0), Vector3.Zero)!;
+        Field.RemoveNpc(other.ObjectId);
+        Assert.That(RunTo(5_100), Has.Count.EqualTo(10));
+    }
 
     // In packets a region goes 0.2 s after its last fire, one with a removeDelay (99999739: 2000) 0.1 s after that time.
     [TestCase(0, 200)]

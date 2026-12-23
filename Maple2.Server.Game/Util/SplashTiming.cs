@@ -37,7 +37,7 @@ public static class SplashTiming {
     // their fires that no caster's state ends sent every fire. Later than that the field was asleep. Chosen here.
     public const int HitchMs = 1000;
 
-    // How long a region stands after its last fire, in ms. In packets a
+    // How long a region stands after its last fire, or after the npc that placed it left the field, in ms. In packets a
     // region is taken away about two steps after its last fire (KMS2: 2,433 regions, median 256 ms, 95% later than 204;
     // GMS2: 11,765, median 181), one with a removeDelay a step after that time (GMS2: 1000 after 1107 ms, 1500 after
     // 1619, 2000 after 2100). The client fades the region's effect out when it goes.
