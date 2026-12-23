@@ -50,6 +50,24 @@ public class DungeonFieldManager : FieldManager {
         };
     }
 
+    /// <summary>
+    /// Whether this room fights a boss now, on any of its fields: a living boss with a target, or one that was hurt
+    /// and has not left its battle. A boss that is in battle from its spawn on and that no one has reached yet does
+    /// not count.
+    /// </summary>
+    public bool FightsBoss() {
+        DungeonFieldManager lobby = Lobby ?? this;
+        return HasFoughtBoss(this) || HasFoughtBoss(lobby) || lobby.RoomFields.Values.Any(HasFoughtBoss);
+    }
+
+    private static bool HasFoughtBoss(FieldManager field) => field.Mobs.Values.Any(npc => {
+        if (!npc.Value.IsBoss || npc.IsDead) {
+            return false;
+        }
+        Stat health = npc.Stats.Values[BasicAttribute.Health];
+        return npc.BattleState.TargetId != 0 || (npc.BattleState.InBattle && health.Current < health.Total);
+    });
+
     // The room's one clock, kept by the lobby for every field of the room (RoomClock).
     private RoomTimerClock? roomClock;
 

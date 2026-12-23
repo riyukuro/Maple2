@@ -10,6 +10,7 @@ using Maple2.Model.Validators;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Manager;
+using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
@@ -111,6 +112,11 @@ public class PartyHandler : FieldPacketHandler {
             session.Send(PartyPacket.Error(PartyError.s_party_err_not_chief));
             return;
         }
+        // The client leaves this to the server and has only the text ("...at a dungeon boss").
+        if (FightsDungeonBoss(session)) {
+            session.Send(PartyPacket.Error(PartyError.s_party_invite_boss_room));
+            return;
+        }
 
         long characterId;
         using (GameStorage.Request db = session.GameStorage.Context()) {
@@ -180,6 +186,10 @@ public class PartyHandler : FieldPacketHandler {
         }
     }
 
+    // A design lab room is its owner's test room: its owner invites and kicks there at any time.
+    private static bool FightsDungeonBoss(GameSession session) =>
+        session.Field is DungeonFieldManager { DesignLabOwner: 0 } room && room.FightsBoss();
+
     // The party of one that a join replaced on the World goes without a packet: the client's Load of the joined party
     // replaces it (OnPartyInfo).
     private static void SetJoinedParty(GameSession session, PartyInfo joined) {
@@ -245,6 +255,12 @@ public class PartyHandler : FieldPacketHandler {
         long targetCharacterId = packet.ReadLong();
         if (session.Party.Party == null) {
             session.Send(PartyPacket.Error(PartyError.s_party_err_not_found));
+            return;
+        }
+
+        // Refused as the invite is. A kick vote that passes is not: its other refusals speak of votes in a boss fight.
+        if (session.Party.Party.LeaderCharacterId == session.CharacterId && FightsDungeonBoss(session)) {
+            session.Send(PartyPacket.Error(PartyError.s_party_expel_boss_room));
             return;
         }
 
