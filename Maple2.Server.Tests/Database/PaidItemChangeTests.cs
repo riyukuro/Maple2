@@ -427,6 +427,51 @@ public class PaidItemChangeTests {
         });
     }
 
+    // What the window needs beside the error when the store refuses: a merge dialog waits for its answer from the
+    // request on and is not closed by an error, and both dialogs show a pick as made when they send it. So the merge's
+    // answer ends the wait, and a refused pick is offered again.
+    private string[] RefusalOf(string change) {
+        PendingItemResult Waiting(PendingItemKind kind) => session.PendingItem.Get(kind)!;
+        ByteWriter[] answer = change switch {
+            "merge" or "merge again" => [ItemMergePacket.Error(ItemMergeError.s_item_merge_option_error_unknown), ItemMergePacket.NoPendingChoice()],
+            "keep the merge" => [
+                ItemMergePacket.Error(ItemMergeError.s_item_merge_option_error_unknown),
+                ItemMergePacket.PendingChoice(gear.Id, gear.Uid, Waiting(PendingItemKind.Merge).Roll),
+            ],
+            "revert" => [ItemMergePacket.Error(ItemMergeError.s_item_merge_option_error_unknown)],
+            "change options" => [ChangeAttributesPacket.Error(ChangeAttributesError.s_itemremake_error_server_fail_apply_option)],
+            "keep the options" => [
+                ChangeAttributesPacket.Error(ChangeAttributesError.s_itemremake_error_server_fail_apply_option),
+                ChangeAttributesPacket.PendingItem(Waiting(PendingItemKind.GearOption).PutOn(earring)),
+            ],
+            "limit break" => [LimitBreakPacket.Error(LimitBreakError.s_unlimited_enchant_err_system)],
+            _ => throw new ArgumentException(change),
+        };
+        return answer.Select(packet => Convert.ToHexString(packet.ToArray())).ToArray();
+    }
+
+    [TestCase("merge", SendOp.ItemMerge)]
+    [TestCase("merge again", SendOp.ItemMerge)]
+    [TestCase("keep the merge", SendOp.ItemMerge)]
+    [TestCase("revert", SendOp.ItemMerge)]
+    [TestCase("change options", SendOp.ChangeAttributes)]
+    [TestCase("keep the options", SendOp.ChangeAttributes)]
+    [TestCase("limit break", SendOp.LimitBreak)]
+    public void ARefusedStore_LeavesNoWindowWaiting(string change, SendOp op) {
+        Login(mysql: false);
+        Prepare(change);
+        string[] expected = RefusalOf(change);
+        test.FailSave = _ => true;
+
+        Run(change);
+        test.FailSave = null;
+
+        string opcode = Convert.ToHexString(BitConverter.GetBytes((ushort) op));
+        string[] sent = test.TakeSent().Select(Convert.ToHexString).Where(packet => packet.StartsWith(opcode)).ToArray();
+        // The item picked and the crystal picked were answered before the merge was asked for.
+        Assert.That(sent.TakeLast(expected.Length), Is.EqualTo(expected));
+    }
+
     // Slots of a coupon wait in memory with the used coupon. A bought expansion stores what was bought, of its tab
     // alone, and leaves the coupon's slots to the store that has the coupon.
     [TestCase(InventoryType.Misc)]

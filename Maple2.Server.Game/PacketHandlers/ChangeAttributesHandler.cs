@@ -222,7 +222,8 @@ public class ChangeAttributesHandler : FieldPacketHandler {
                     }
                 },
                 undo: () => session.Currency.ReturnHeldMeso(meso, sends))) {
-            session.Send(ChangeAttributesPacket.Error(s_itemremake_error_server_lack_price));
+            // The price is there: the change failed.
+            session.Send(ChangeAttributesPacket.Error(s_itemremake_error_server_fail_apply_option));
             return false;
         }
         if (meso > 0) {
@@ -269,7 +270,9 @@ public class ChangeAttributesHandler : FieldPacketHandler {
             EventSaleRules.RemakeIngredientCount(ingredient.Amount, rate, limit))).ToList();
     }
 
-    // The item's new options and the end of the choice are stored in one transaction: refused, the choice still waits.
+    // The item's new options and the end of the choice are stored in one transaction: refused, the choice still waits,
+    // and is offered again. The window shows the pick as made when it sends it (UIItemRemakeOptionDialog's movie, state
+    // 4), and the error alone is only a notice over it.
     private static void HandleSelect(GameSession session, IByteReader packet) {
         long itemUid = packet.ReadLong();
         PendingItemResult? pending = new[] { PendingItemKind.GearOption, PendingItemKind.PetOption }
@@ -291,6 +294,9 @@ public class ChangeAttributesHandler : FieldPacketHandler {
 
         if (!ItemChange.Store(session, item, pending.PutOn(item), waiting: (pending.Kind, null))) {
             session.Send(ChangeAttributesPacket.Error(s_itemremake_error_server_fail_apply_option));
+            if (session.PendingItem.Get(pending.Kind) is { } waiting && session.PendingItem.Held(waiting) is { } still) {
+                session.Send(ChangeAttributesPacket.PendingItem(waiting.PutOn(still)));
+            }
             return;
         }
         session.Send(ChangeAttributesPacket.SelectItem(item));

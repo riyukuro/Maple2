@@ -456,8 +456,7 @@ public class ItemEnchantManager {
                 return false;
         }
 
-        // Before, the try changed the item in memory only: traded, mailed or put in the storage, the item was written
-        // with its new grade, and a crash before the next session save gave the materials and the fee back.
+        // The item, the fee and the materials are one store: they were written at different times before.
         if (!ItemChange.Store(session, item, tried, take, give: refund,
                 taken: () => {
                     if (fee > 0) {
@@ -823,7 +822,8 @@ public class ItemEnchantManager {
                     }
                 },
                 undo: () => session.Currency.ReturnHeldMeso(meso, sends))) {
-            session.Send(LimitBreakPacket.Error(LimitBreakError.s_unlimited_enchant_err_lack_ingredient));
+            // The client's text for a fault of the server; the ingredients are there.
+            session.Send(LimitBreakPacket.Error(LimitBreakError.s_unlimited_enchant_err_system));
             return false;
         }
         if (meso > 0) {

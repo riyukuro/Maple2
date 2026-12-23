@@ -232,6 +232,9 @@ public class ItemMergeHandlerTests {
 
     private static int Materials(GameSession session) => session.Item.Inventory.Find(ItemTag.Onix).Sum(item => item.Amount);
 
+    // A refusal while nothing waits for a choice: the error, then the answer that ends the dialog's wait.
+    private static string[] Refused(ItemMergeError error) => [Hex(ItemMergePacket.Error(error)), Hex(ItemMergePacket.NoPendingChoice())];
+
     // Each refusal of the merge: its error, and nothing paid or used up.
     [TestCase(99, 10, ItemMergeError.s_item_merge_option_error_lack_meso)]
     [TestCase(1000, 2, ItemMergeError.s_item_merge_option_error_lack_material)]
@@ -245,7 +248,7 @@ public class ItemMergeHandlerTests {
         Send(session, 3, gear.Uid, crystal.Uid);
 
         Assert.Multiple(() => {
-            Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(new[] { Hex(ItemMergePacket.Error(error)) }));
+            Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(Refused(error)));
             Assert.That(session.Currency.Meso, Is.EqualTo(meso));
             Assert.That(Materials(session), Is.EqualTo(materials));
             Assert.That(session.Item.Inventory.Get(crystal.Uid)!.Amount, Is.EqualTo(2));
@@ -266,7 +269,7 @@ public class ItemMergeHandlerTests {
 
         Assert.Multiple(() => {
             Assert.That(test.TakeSent().Select(Convert.ToHexString),
-                Is.EqualTo(new[] { Hex(ItemMergePacket.Error(ItemMergeError.s_item_merge_option_error_lack_material)) }));
+                Is.EqualTo(Refused(ItemMergeError.s_item_merge_option_error_lack_material)));
             Assert.That(session.Currency.Meso, Is.EqualTo(1000));
             Assert.That(Materials(session), Is.EqualTo(4));
             Assert.That(session.Item.Inventory.Get(crystal.Uid)!.Amount, Is.EqualTo(2));
@@ -298,9 +301,7 @@ public class ItemMergeHandlerTests {
         Send(session, 3, gear.Uid, crystal.Uid);
 
         Assert.Multiple(() => {
-            Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(new[] {
-                Hex(ItemMergePacket.Error(ItemMergeError.s_item_merge_option_error_invalid_material)),
-            }));
+            Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(Refused(ItemMergeError.s_item_merge_option_error_invalid_material)));
             Assert.That(session.Currency.Meso, Is.EqualTo(900));
             Assert.That(Materials(session), Is.EqualTo(7));
             Assert.That(session.Item.Inventory.Get(crystal.Uid), Is.Null);
@@ -323,6 +324,7 @@ public class ItemMergeHandlerTests {
         Assert.Multiple(() => {
             Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(new[] {
                 Hex(ItemMergePacket.Error(ItemMergeError.s_item_merge_option_error_unknown)),
+                Hex(ItemMergePacket.PendingChoice(gear.Id, gear.Uid, Pending(session)!.Roll)),
             }));
             Assert.That(session.Currency.Meso, Is.EqualTo(800));
             Assert.That(Materials(session), Is.EqualTo(4));
@@ -348,9 +350,7 @@ public class ItemMergeHandlerTests {
         Send(session, 3, gear.Uid, crystal.Uid);
 
         Assert.Multiple(() => {
-            Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(new[] {
-                Hex(ItemMergePacket.Error(ItemMergeError.s_item_merge_option_error_invalid_material)),
-            }));
+            Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(Refused(ItemMergeError.s_item_merge_option_error_invalid_material)));
             Assert.That(session.Currency.Meso, Is.EqualTo(1000));
             Assert.That(Materials(session), Is.EqualTo(10));
             Assert.That(session.Item.Inventory.Get(crystal.Uid)!.Amount, Is.EqualTo(2));
@@ -370,9 +370,7 @@ public class ItemMergeHandlerTests {
         Send(session, 3, gear.Uid, crystal.Uid);
 
         Assert.Multiple(() => {
-            Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(new[] {
-                Hex(ItemMergePacket.Error(ItemMergeError.s_item_merge_option_error_lack_material)),
-            }));
+            Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(Refused(ItemMergeError.s_item_merge_option_error_lack_material)));
             Assert.That(session.Currency.Meso, Is.EqualTo(1000));
             Assert.That(Materials(session), Is.EqualTo(3));
             Assert.That(session.Item.Inventory.Get(crystal.Uid), Is.Not.Null);
@@ -450,7 +448,7 @@ public class ItemMergeHandlerTests {
     public void Choice_KeepOldAndRefusals() {
         GameSession session = Login(crystals: 3);
         Choose(session, true);
-        Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(new[] { Hex(ItemMergePacket.Error(ItemMergeError.s_item_merge_option_error_unknown)) }));
+        Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(Refused(ItemMergeError.s_item_merge_option_error_unknown)));
 
         EmpowerTwice(session);
         string before = Hex(ItemMergePacket.Empower(session.Item.Inventory.Get(gear.Uid)!));
@@ -465,7 +463,7 @@ public class ItemMergeHandlerTests {
         Assert.That(session.Item.Inventory.Remove(gear.Uid, out _), Is.True);
         test.TakeSent();
         Choose(session, true);
-        Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(new[] { Hex(ItemMergePacket.Error(ItemMergeError.s_item_merge_option_error_invalid_mergeitem)) }));
+        Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(Refused(ItemMergeError.s_item_merge_option_error_invalid_mergeitem)));
     }
 
     // A revert while a choice is pending is an unknown error; one without its price in mesos is lack-meso. Neither
