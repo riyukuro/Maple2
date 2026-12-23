@@ -877,10 +877,9 @@ public class RequestCubeHandler : FieldPacketHandler {
             Background = home.Background,
             Lighting = home.Lighting,
             Camera = home.Camera,
-        });
+        }, CubePacket.SaveLayoutError(UgcMapError.s_ugcmap_db));
         if (layout is null) {
             Logger.Error("Failed to save layout for {AccountId}", session.AccountId);
-            session.Send(CubePacket.SaveLayoutError(UgcMapError.s_ugcmap_db));
             return;
         }
 
@@ -889,36 +888,44 @@ public class RequestCubeHandler : FieldPacketHandler {
 
     // Puts a new layout in its slot of the home's saved layouts or blueprints. The new layout, the home row (which
     // lists the slots) and the removal of the slot's old layout are one transaction, and the slots in memory are put
-    // back when it is not stored: null then, and the slot still has its old layout. Before, the old one was removed
-    // first, so a failed save lost both.
-    private HomeLayout? StoreLayoutSlot(GameSession session, List<HomeLayout> slots, HomeLayout layout) {
+    // back when it is not stored: null then, the slot still has its old layout, and the player was sent refusal. Before,
+    // the old one was removed first, so a failed save lost both.
+    private HomeLayout? StoreLayoutSlot(GameSession session, List<HomeLayout> slots, HomeLayout layout, ByteWriter refusal) {
         HomeLayout[] before = slots.ToArray();
         HomeLayout[] replaced = slots.Where(slot => slot.Id == layout.Id).ToArray();
 
-        bool stored = false;
+        bool? stored = false;
         using GameStorage.Request db = session.GameStorage.Context();
         db.BeginTransaction();
         try {
             HomeLayout? saved = db.SaveHomeLayout(layout);
-            if (saved is null) {
-                return null;
+            if (saved is not null) {
+                slots.RemoveAll(replaced.Contains);
+                slots.Add(saved);
+                if (db.SaveHome(session.Player.Value.Home) && replaced.All(old => db.RemoveHomeLayout(old.Uid))) {
+                    stored = CommitLayout(session, db, saved.Uid, refusal);
+                }
+                if (stored == true) {
+                    return saved;
+                }
             }
-            slots.RemoveAll(replaced.Contains);
-            slots.Add(saved);
-            stored = db.SaveHome(session.Player.Value.Home) && replaced.All(old => db.RemoveHomeLayout(old.Uid)) && CommitLayout(session, db, saved.Uid);
-            return stored ? saved : null;
         } finally {
-            if (!stored) {
+            if (stored != true) {
                 slots.Clear();
                 slots.AddRange(before);
             }
         }
+        if (stored == false) { // unknown: told before the session's end (CommitLayout)
+            session.Send(refusal);
+        }
+        return null;
     }
 
     // When the commit throws, the new layout's row tells whether it was kept. Taken for a failed store, a kept one left
     // the old slots in memory, and the next save of the home listed the removed layout: both were lost. A row that
-    // cannot be read ends the session, and nothing more of it is stored (GameSession.EndUnknownStore).
-    private bool CommitLayout(GameSession session, GameStorage.Request db, long layoutUid) {
+    // cannot be read (null) ends the session after its refusal is sent, and nothing more of it is stored
+    // (GameSession.EndUnknownStore).
+    private bool? CommitLayout(GameSession session, GameStorage.Request db, long layoutUid, ByteWriter refusal) {
         try {
             return db.Commit();
         } catch (Exception ex) {
@@ -934,9 +941,9 @@ public class RequestCubeHandler : FieldPacketHandler {
             });
             Logger.Error(ex, "The commit of layout {LayoutUid} threw, kept: {Kept}", layoutUid, kept);
             if (kept == null) {
-                session.EndUnknownStore("HomeLayout");
+                session.EndUnknownStore("HomeLayout", refusal);
             }
-            return kept == true;
+            return kept;
         }
     }
 
@@ -1190,10 +1197,9 @@ public class RequestCubeHandler : FieldPacketHandler {
             Lighting = home.Lighting,
             Camera = home.Camera,
         };
-        HomeLayout? layout = StoreLayoutSlot(session, home.Blueprints, homeLayout);
+        HomeLayout? layout = StoreLayoutSlot(session, home.Blueprints, homeLayout, CubePacket.SaveLayoutError(UgcMapError.s_ugcmap_db, blueprint: true));
         if (layout is null) {
             Logger.Error("Failed to save layout for {AccountId}", session.AccountId);
-            session.Send(CubePacket.SaveLayoutError(UgcMapError.s_ugcmap_db, blueprint: true));
             return;
         }
 

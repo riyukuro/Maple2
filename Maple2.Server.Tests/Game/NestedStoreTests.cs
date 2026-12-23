@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using System.Threading;
 using Maple2.Database.Context;
 using Maple2.Database.Storage;
 using Maple2.Model.Enum;
@@ -191,15 +192,17 @@ public class NestedStoreTests {
 
         bool later = session.TrySavePurchase(_ => rowsRan = true);
         bool save = session.SessionSave();
+        List<string> errors;
+        lock (test.Errors) errors = test.Errors.ToList(); // the end on another thread adds its own
 
         Assert.Multiple(() => {
             Assert.That(purchase, Is.False);
-            Assert.That(Ended(), Is.True, "the session is cut");
+            Assert.That(SpinWait.SpinUntil(Ended, TimeSpan.FromSeconds(10)), Is.True, "the session is cut");
             Assert.That(later, Is.False);
             Assert.That(rowsRan, Is.False, "nothing more is stored");
             Assert.That(save, Is.False);
             Assert.That(test.World.Acquired, Is.EqualTo(acquired), "a refused store takes no lock");
-            Assert.That(test.Errors, Has.Some.Contains("ended unknown"));
+            Assert.That(errors, Has.Some.Contains("ended unknown"));
             Assert.That(nested, Is.Empty);
         });
     }

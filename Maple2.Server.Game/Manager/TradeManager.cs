@@ -530,7 +530,8 @@ public class TradeManager : IDisposable {
 
     // The end of a trade whose store may be in the database or not: nothing is given back or handed over, since a row
     // written to its giver now would undo the half of a trade that was kept (the giver then had the item and the mesos
-    // paid for it). Both sessions are ended by the store, and each next login loads the trade or the offers.
+    // paid for it). Both sessions are ended by the store once this handler is over, so the trade's end still reaches
+    // them, and each next login loads the trade or the offers.
     // |mutex| Locking is done externally.
     private void EndUnknown() {
         foreach (Trader trader in new[] { sender, receiver }) {

@@ -86,6 +86,9 @@ public class TradeMySqlTests {
     private static bool Ended(GameSession session) =>
         (int) typeof(Maple2.Server.Core.Network.Session).GetField("disconnecting", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(session)! == 1;
 
+    // A purchase whose end is unknown ends the session on another thread, once the handler is over.
+    private static bool Ends(GameSession session) => System.Threading.SpinWait.SpinUntil(() => Ended(session), TimeSpan.FromSeconds(10));
+
     // The trade's own commit, the first one made after this, throws.
     private static void ThrowOnCommit(bool afterIt) {
         DatabaseRequest<Ms2Context>.CommitFault = after => {
@@ -176,7 +179,7 @@ public class TradeMySqlTests {
 
         AssertTraded(kept);
         Assert.Multiple(() => {
-            Assert.That(Ended(giver) && Ended(taker), Is.True, "both sessions end");
+            Assert.That(Ends(giver) && Ends(taker), Is.True, "both sessions end");
             Assert.That(giver.SavePurchase() || taker.SavePurchase() || giver.SessionSave() || taker.SessionSave(), Is.False, "nothing more is stored");
         });
         AssertTraded(kept);

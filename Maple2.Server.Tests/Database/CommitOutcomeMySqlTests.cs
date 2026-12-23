@@ -68,6 +68,9 @@ public class CommitOutcomeMySqlTests {
     private bool Ended() =>
         (int) typeof(Maple2.Server.Core.Network.Session).GetField("disconnecting", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(session)! == 1;
 
+    // A purchase whose end is unknown ends the session on another thread, once the handler is over.
+    private bool Ends() => System.Threading.SpinWait.SpinUntil(() => Ended(), TimeSpan.FromSeconds(10));
+
     private bool Buy() {
         session.Currency.Meso -= 1000;
         return session.TrySavePurchase(_ => true, () => session.Currency.Meso += 1000);
@@ -127,7 +130,7 @@ public class CommitOutcomeMySqlTests {
 
         Assert.Multiple(() => {
             Assert.That(StoredMeso(), Is.EqualTo(4000));
-            Assert.That(Ended(), Is.True);
+            Assert.That(Ends(), Is.True);
         });
         session.Currency.Meso = 9000;
         Assert.That(session.SavePurchase(), Is.False, "a store after an unknown one is refused");
@@ -162,7 +165,7 @@ public class CommitOutcomeMySqlTests {
 
         Assert.Multiple(() => {
             Assert.That(StoredMeso(), Is.EqualTo(5000));
-            Assert.That(Ended(), Is.True);
+            Assert.That(Ends(), Is.True);
         });
     }
 
@@ -178,7 +181,7 @@ public class CommitOutcomeMySqlTests {
 
         Assert.Multiple(() => {
             Assert.That(StoredMeso(), Is.EqualTo(4321));
-            Assert.That(Ended(), Is.True);
+            Assert.That(Ends(), Is.True);
         });
         session.Currency.Meso = 9000;
         Assert.That(session.SavePurchase(), Is.False, "a store after an unknown one is refused");

@@ -72,8 +72,8 @@ public sealed partial class GameSession : Core.Network.Session {
     // a packet handled after it would change state no save stores (FieldManager.ProcessPackets drops it).
     internal bool MigrationSaved => preMigrationSaved;
     // Every packet after that save is dropped, also those of handlers that run on the receive thread; and every
-    // packet once the session closes (ClosePackets).
-    public override bool DropsPackets => preMigrationSaved || packetsClosed;
+    // packet once the session closes (ClosePackets) or a store of it ended unknown, which ends it (EndAfterHandler).
+    public override bool DropsPackets => preMigrationSaved || packetsClosed || storeUnknown;
     // The ops only the login server's handlers take (Maple2.Server.Login/PacketHandlers). The client sends ServerEnter on
     // each game server enter too (b0 00, language 0).
     public static readonly IReadOnlySet<RecvOp> LoginServerOps = new HashSet<RecvOp> {
@@ -2933,12 +2933,28 @@ public sealed partial class GameSession : Core.Network.Session {
 
     // A store made outside the session's saves (cubes placed or taken back, with their storage stacks) ended unknown:
     // as for a purchase save, nothing more of this session is stored and it is ended, and the next login loads what the
-    // database holds. The caller may hold the plot's and the item lock, so the session is ended on another thread.
-    internal void EndUnknownStore(string where) {
+    // database holds. answer: what the player is told, sent here, before the end, which drops every later packet.
+    internal void EndUnknownStore(string where, ByteWriter answer) {
         storeUnknown = true;
         Logger.Error("{Where}: the commit threw and whether it was kept cannot be read; nothing more of this session is stored and it is ended, the next login loads what the database holds AccountId={AccountId} CharacterId={CharacterId}",
             where, AccountId, CharacterId);
-        Task.Run(() => Cut());
+        Send(answer);
+        EndAfterHandler();
+    }
+
+    // Ends a session whose store ended unknown, once the handler that made the store is over: its error answer comes
+    // after the store, and a closed session sends nothing. On another thread, since the caller may hold the plot's and
+    // the item lock and runs inside the handler waited for (ClosePackets: the field's packet batch and the receive
+    // thread's handler, both waits bounded). The client has time to read the answer before the reset (CutAfterSend).
+    // No other packet of the session is handled meanwhile (DropsPackets), and nothing of it is stored (StoreRefused).
+    private void EndAfterHandler() {
+        Task.Run(() => {
+            try {
+                ClosePackets();
+            } finally {
+                CutAfterSend();
+            }
+        });
     }
 
     private bool StoreRefused(string where) {
@@ -3348,7 +3364,7 @@ public sealed partial class GameSession : Core.Network.Session {
             }
             EndStoreScope(outer);
             if (result == SaveResult.Unknown) {
-                Cut();
+                EndAfterHandler();
             }
         }
     }
@@ -3410,7 +3426,7 @@ public sealed partial class GameSession : Core.Network.Session {
             }
             EndStoreScope(outer);
             if (result == SaveResult.Unknown) {
-                Cut();
+                EndAfterHandler();
             }
         }
     }

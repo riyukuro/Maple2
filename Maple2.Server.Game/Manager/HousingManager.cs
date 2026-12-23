@@ -628,8 +628,7 @@ public class HousingManager {
         bool? kept = CommitOrSettle(db, $"new home {Home.Indoor.Id}", read => read.PlotNamed(Home.Indoor.Id, GameSession.MarkLockWaitSeconds));
         unknown = kept == null;
         if (unknown) {
-            session.Send(CubePacket.Error(UgcMapError.s_ugcmap_db));
-            session.EndUnknownStore("NewHome");
+            session.EndUnknownStore("NewHome", CubePacket.Error(UgcMapError.s_ugcmap_db));
         }
         return kept == true;
     }
@@ -1572,9 +1571,8 @@ public class HousingManager {
         unknown = kept == null;
         if (unknown) {
             plot.Unsettled = plot.MapId is not Constant.DefaultHomeMapId;
-            // Before the end, which closes the connection on another thread.
-            session.Send(CubePacket.EditError(placed ? CubePacket.Edit.Place : CubePacket.Edit.Remove, UgcMapError.s_ugcmap_db, session.Player.ObjectId));
-            session.EndUnknownStore(placed ? "PlaceCubes" : "ReturnCubes");
+            session.EndUnknownStore(placed ? "PlaceCubes" : "ReturnCubes",
+                CubePacket.EditError(placed ? CubePacket.Edit.Place : CubePacket.Edit.Remove, UgcMapError.s_ugcmap_db, session.Player.ObjectId));
         }
         return kept == true;
     }
