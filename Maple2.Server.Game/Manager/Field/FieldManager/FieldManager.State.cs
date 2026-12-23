@@ -1281,6 +1281,8 @@ public partial class FieldManager {
             }
         };
         Broadcast(FieldPacket.AddNpc(npc));
+        // The client's minimap makes its icons from the proxy objects.
+        Broadcast(ProxyObjectPacket.AddNpc(npc));
         logger.Information("[WorldBoss] Spawned {NpcId} (objectId={ObjectId}) for event {EventId} in map {MapId}", metadata.NpcIds[0], npc.ObjectId, eventId, MapId);
         return npc;
     }
