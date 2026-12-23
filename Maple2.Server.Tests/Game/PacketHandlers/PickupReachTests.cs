@@ -61,6 +61,65 @@ public class PickupReachTests {
         }));
     }
 
+    private static FieldItem DropAt(GameSession session, int itemId, float above) {
+        Item item = session.Field!.ItemDrop.CreateItem(itemId)!;
+        return session.Field.SpawnItem(session.Player.Position + new Vector3(0, 0, above), session.Player.Rotation, item, null);
+    }
+
+    // A drop further below the player than the reach (1350) stays, answered as any refused pickup. One above it is
+    // taken at any height: it falls to the ground on the client only.
+    [TestCase(-1300f, true)]
+    [TestCase(-1400f, false)]
+    [TestCase(5000f, true)]
+    public void Pickups_FarAboveTheDrop_AreRefused(float above, bool taken) {
+        GameSession session = Start();
+        FieldItem item = DropAt(session, Stackable, above);
+        FieldItem meso = DropAt(session, Meso, above);
+        long before = session.Currency.Meso;
+
+        PickItem(session, item);
+        PickMeso(session, meso);
+
+        byte[][] sent = test.TakeSent().ToArray();
+        int Refused(FieldItem drop) => sent.Count(packet => packet.SequenceEqual(ItemPickupPacket.Refuse(drop.ObjectId).ToArray()));
+        Assert.Multiple(() => {
+            Assert.That(session.Field!.TryGetItem(item.ObjectId, out _), Is.EqualTo(!taken));
+            Assert.That(session.Field!.TryGetItem(meso.ObjectId, out _), Is.EqualTo(!taken));
+            Assert.That(session.Currency.Meso > before, Is.EqualTo(taken));
+            Assert.That(Refused(item), Is.EqualTo(taken ? 0 : 1));
+            Assert.That(Refused(meso), Is.EqualTo(taken ? 0 : 1));
+        });
+    }
+
+    [Test]
+    public void Pickups_FarAboveTheDrop_LogOnly_AreTaken() {
+        ProgressCheckMode mode = ProgressCheckSetting.Mode;
+        ProgressCheckSetting.Mode = ProgressCheckMode.LogOnly;
+        try {
+            GameSession session = Start();
+            FieldItem item = DropAt(session, Stackable, -1400f);
+
+            PickItem(session, item);
+
+            Assert.That(session.Field!.TryGetItem(item.ObjectId, out _), Is.False);
+        } finally {
+            ProgressCheckSetting.Mode = mode;
+        }
+    }
+
+    // The pet's height is the pet's: it picks a drop far below its owner, and none far below itself.
+    [TestCase(-3000f, true)]
+    [TestCase(0f, false)]
+    public void ItemPickup_ThePetsHeightIsTested(float petAbove, bool taken) {
+        GameSession session = Start();
+        FieldItem drop = DropAt(session, Stackable, -3000f);
+        int petId = Summon(session, session.Player.Position + new Vector3(0, 0, petAbove));
+
+        PickItem(session, drop, pickerId: petId);
+
+        Assert.That(session.Field!.TryGetItem(drop.ObjectId, out _), Is.EqualTo(!taken));
+    }
+
     // KR DropItemMaxLength 300: the reach is the larger of it and the throw, plus the throw and the lag (1350).
     [TestCase(0f, true)]
     [TestCase(1300f, true)]

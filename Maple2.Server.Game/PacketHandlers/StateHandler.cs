@@ -30,6 +30,10 @@ public class StateHandler : FieldPacketHandler {
     }
 
     private static void HandleJump(GameSession session) {
+        // Only the count is held back: the client expects no answer and the jump itself is in its position syncs.
+        if (!session.Progress.TakeJump(session, Environment.TickCount64)) {
+            return;
+        }
         session.ConditionUpdate(ConditionType.jump, codeLong: session.Field?.MapId ?? 0);
     }
 }

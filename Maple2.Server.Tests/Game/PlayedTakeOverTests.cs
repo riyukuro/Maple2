@@ -336,11 +336,11 @@ public class PlayedTakeOverTests {
         var row = new XmlDocument();
         row.LoadXml(Pack[id]);
         var packData = (AdditionalEffectData) complete.Invoke(null, [row.DocumentElement!])!;
-        var pack = (AdditionalEffectMetadata) build.Invoke(mapper, [id, packData, 0, null])!;
+        var pack = (AdditionalEffectMetadata) build.Invoke(mapper, [id, packData, 0, false, null])!;
         var unread = new List<string>();
         XmlElement packRow = AdditionalEffectMapper.Serialized(packData);
         AdditionalEffectData playedData = AdditionalEffectMapper.PlayedOnly(played[id], 1, unread, packRow);
-        var mapped = (AdditionalEffectMetadata) build.Invoke(mapper, [id, playedData, 0, pack.Status])!;
+        var mapped = (AdditionalEffectMetadata) build.Invoke(mapper, [id, playedData, 0, false, pack.Status])!;
         return (pack, mapped, unread, played[id].Rows[1], packRow);
     }
 
@@ -371,7 +371,7 @@ public class PlayedTakeOverTests {
             var row = new XmlDocument();
             row.LoadXml($"""<level><BasicProperty level="1" buffType="2" buffSubType="8" durationTick="5000" />{motion}</level>""");
             var data = (AdditionalEffectData) typeof(AdditionalEffectMapper).GetMethod("Complete", Any, [typeof(XmlElement)])!.Invoke(null, [row.DocumentElement!])!;
-            return (AdditionalEffectMetadata) typeof(AdditionalEffectMapper).GetMethod("Build", Any)!.Invoke(Mapper([]), [1, data, 0, null])!;
+            return (AdditionalEffectMetadata) typeof(AdditionalEffectMapper).GetMethod("Build", Any)!.Invoke(Mapper([]), [1, data, 0, false, null])!;
         }
         Assert.Multiple(() => {
             Assert.That(Map("""<MotionProperty confusionMove="1" />""").Property.ConfusionMove, Is.True);

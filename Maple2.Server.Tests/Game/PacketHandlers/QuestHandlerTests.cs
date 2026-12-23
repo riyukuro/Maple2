@@ -1079,6 +1079,8 @@ public class QuestHandlerTests {
             Assert.That(session.Quest.TryGetQuest(QuestId, out _), Is.EqualTo(!fullBag));
             Assert.That(session.Item.Inventory.Get(held.Uid), fullBag ? Is.Not.Null : Is.Null);
             Assert.That(context.Item.Any(row => row.Id == held.Uid && row.OwnerId == test.CharacterId), Is.EqualTo(fullBag));
+            // A refused start says why; it said nothing.
+            Assert.That(test.TakeSent().Select(Convert.ToHexString).Contains(Error(QuestError.s_quest_error_inventory_full)), Is.EqualTo(fullBag));
         });
     }
 

@@ -169,4 +169,21 @@ public class InRangeConditionTests {
         scene.C.Session.Player.Position = new Vector3(160, 0, 0);
         Assert.That(two.Check(a, a, a), Is.False);
     }
+
+    // The two party fires of 50003080 and 50003085 as the ingest writes them: 40600060 burns a holder with another
+    // player within 5.75 m, 40600070 a holder with none within 4 m. A dead player is no company.
+    [Test]
+    public void OwnerCondition_TheTwoPartyFires() {
+        Scene scene = Start(500, 5000);
+        FieldPlayer a = scene.PlayerA;
+        BeginCondition apart = Condition(575, 1, 2, CompareType.GreaterEquals);
+        BeginCondition together = Condition(400, 1, 2, CompareType.Less);
+        Assert.That((apart.Check(a, a, a), together.Check(a, a, a)), Is.EqualTo((true, true)));
+        scene.B.Session.Player.Position = new Vector3(600, 0, 0);
+        Assert.That((apart.Check(a, a, a), together.Check(a, a, a)), Is.EqualTo((false, true)));
+        scene.B.Session.Player.Position = new Vector3(300, 0, 0);
+        Assert.That((apart.Check(a, a, a), together.Check(a, a, a)), Is.EqualTo((true, false)));
+        Dead(scene.B.Session.Player);
+        Assert.That((apart.Check(a, a, a), together.Check(a, a, a)), Is.EqualTo((false, true)));
+    }
 }

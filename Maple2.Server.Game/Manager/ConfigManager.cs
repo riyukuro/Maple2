@@ -57,15 +57,17 @@ public class ConfigManager {
     public readonly ClockRate CastClock = new(ClockRate.CastBoundMs, ClockRate.CastBackMs);
     public readonly ClockRate SyncClock = new(ClockRate.SyncBoundMs);
     // The log-only lines of the cast checks and of the attack point checks; the lines of the target packet hits skipped;
-    // the log-only lines of the arrow step checks.
+    // the arrow hits further than the arrow flew, and those behind a wall.
     public readonly LogGate CastLog = new();
     public readonly LogGate PointLog = new();
     public readonly LogGate HitLog = new();
     public readonly LogGate StepLog = new();
+    public readonly LogGate WallLog = new();
     // Region target packets whose owner position lies past SkillHitRules.RegionOwnerTrust (the server position stands in).
     public readonly LogGate RegionLog = new();
-    // Region hits past a box collider in the line of sight the client tests (SkillHitRules.SightBlocker), logged only.
+    // Region hits past a box collider in the line of sight the client tests (SkillHitRules.SightBlocker), refused.
     public readonly LogGate SightLog = new();
+    public readonly ArrowLag ArrowLag = new(); // arrow packets that arrive closer together than the arrow flew
     // InteractObject ends and StateReact packets that arrive early.
     public readonly LagBudget InteractLag = new();
     // InteractObject ends sooner than the object's cast after the start (InteractRules.EndTiming).

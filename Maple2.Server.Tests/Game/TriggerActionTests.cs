@@ -69,9 +69,12 @@ public abstract class TriggerTestBase {
         test.TakeSent();
     }
 
-    protected void SetTriggers(params Ms2Trigger[] triggers) {
+    protected void SetTriggers(params Ms2Trigger[] triggers) => SetTriggers(null, triggers);
+
+    // entityIds: the trigger of a map entity, by the entity's id.
+    protected void SetTriggers(IReadOnlyDictionary<string, int>? entityIds, params Ms2Trigger[] triggers) {
         var entities = (MapEntityMetadata) RuntimeHelpers.GetUninitializedObject(typeof(MapEntityMetadata));
-        typeof(MapEntityMetadata).GetField("<Trigger>k__BackingField", Any)!.SetValue(entities, new TriggerStorage(triggers.ToList()));
+        typeof(MapEntityMetadata).GetField("<Trigger>k__BackingField", Any)!.SetValue(entities, new TriggerStorage(triggers.ToList(), entityIds));
         typeof(FieldManager).GetField("<Entities>k__BackingField", Any)!.SetValue(Field, entities);
         typeof(FieldManager).GetField(nameof(FieldManager.TriggerObjects), Any)!.SetValue(Field, new TriggerCollection(entities));
         // The test field skips the FieldManager ctor, so its timer table is made here.
@@ -1310,7 +1313,9 @@ public class TriggerFieldStateTests : TriggerTestBase {
         var skills = new SkillMetadataStorage(new MetadataContext(new DbContextOptionsBuilder().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options));
         object cache = typeof(SkillMetadataStorage).BaseType!.GetField("Cache", Any)!.GetValue(skills)!;
         var property = (SkillMetadataProperty) RuntimeHelpers.GetUninitializedObject(typeof(SkillMetadataProperty));
-        cache.GetType().GetMethod("AddReplace")!.Invoke(cache, [(70000001, (short) 1), new SkillMetadata(70000001, 1, null, property, null!, null!)]);
+        var level = (SkillMetadataLevel) RuntimeHelpers.GetUninitializedObject(typeof(SkillMetadataLevel));
+        typeof(SkillMetadataLevel).GetField("<Motions>k__BackingField", Any)!.SetValue(level, Array.Empty<SkillMetadataMotion>());
+        cache.GetType().GetMethod("AddReplace")!.Invoke(cache, [(70000001, (short) 1), new SkillMetadata(70000001, 1, null, property, null!, level)]);
         typeof(FieldManager).GetField("<SkillMetadata>k__BackingField", Any)!.SetValue(Field, skills);
         var actor = (FieldActor) RuntimeHelpers.GetUninitializedObject(typeof(FieldActor));
         GC.SuppressFinalize(actor);
@@ -1368,6 +1373,12 @@ public class TriggerFieldStateTests : TriggerTestBase {
         FieldSkill region = Field.DebugFieldSkills.Single();
         region.Update(region.NextTick);
         Assert.That(region.NextTick, Is.EqualTo(long.MaxValue));
+        // It stands a little longer (SplashTiming.LingerMs), then goes.
+        long fired = Field.FieldTick;
+        typeof(FieldManager).GetField("<FieldTick>k__BackingField", Any)!.SetValue(Field, fired + SplashTiming.LingerMs);
+        region.Update(Field.FieldTick);
+        Assert.That(Field.DebugFieldSkills, Is.EqualTo(new[] { region }));
+        typeof(FieldManager).GetField("<FieldTick>k__BackingField", Any)!.SetValue(Field, fired + SplashTiming.LingerMs + 1);
         region.Update(Field.FieldTick);
         Assert.That(Field.DebugFieldSkills, Is.Empty);
         ByteReader removed = Sent(SendOp.RegionSkill).Single();

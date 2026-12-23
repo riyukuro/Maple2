@@ -426,6 +426,20 @@ public class UserChatHandlerTests {
         Assert.That(UserChatHandler.LinkedItemUids(session, message), Is.EqualTo(new[] { uid }));
     }
 
+    // Each link is looked up in the bag: a line hand-made of links is looked up to a bound.
+    [Test]
+    public void LinkedItemUids_AreBounded() {
+        test = new TestGameSession();
+        test.Store(TestGameSession.Metadata(11300001, EquipSlot.CP, slotMax: 1));
+        GameSession session = test.Start();
+        long uid = session.Item.Inventory.Find(11300001).Single().Uid;
+        string link = $"<A HREF=\"event:itemTooltip,{uid}\">[hat]</A>";
+        Assert.Multiple(() => {
+            Assert.That(UserChatHandler.LinkedItemUids(session, string.Concat(Enumerable.Repeat(link, UserChatHandler.MaxLinks))), Has.Count.EqualTo(UserChatHandler.MaxLinks));
+            Assert.That(UserChatHandler.LinkedItemUids(session, string.Concat(Enumerable.Repeat(link, 1000))), Has.Count.EqualTo(UserChatHandler.MaxLinks));
+        });
+    }
+
     // The party and chaos DPS reports are party lines the client builds itself, well past the input box limit; mini
     // game lines come from a string key. Neither is held to MaxChatLength.
     [Test]

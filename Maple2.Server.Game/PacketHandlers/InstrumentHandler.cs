@@ -367,7 +367,7 @@ public class InstrumentHandler : FieldPacketHandler {
     private void HandleEnterExitStage(GameSession session) => session.Field?.PerformanceStage?.EnterExitStage(session);
 
     private void HandleFireworks(GameSession session) {
-        if (session.Field?.PerformanceStage is null) {
+        if (session.Field?.PerformanceStage is null || !session.Progress.TakeCheer(session, Environment.TickCount64)) {
             return;
         }
 
@@ -388,7 +388,9 @@ public class InstrumentHandler : FieldPacketHandler {
         switch (skillId) {
             case 90210001: // Applaud
             case 90210002: // Glowstick
-                session.ConditionUpdate(ConditionType.music_concert_cheer_up);
+                if (session.Progress.TakeCheer(session, Environment.TickCount64)) {
+                    session.ConditionUpdate(ConditionType.music_concert_cheer_up);
+                }
                 break;
         }
     }

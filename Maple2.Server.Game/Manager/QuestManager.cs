@@ -529,10 +529,11 @@ public sealed class QuestManager {
 
                 int previousCounter = condition.Counter;
                 // set_mastery_grade reports the grade reached, so it keeps the highest as the trophies do (no KR
-                // quest has it; the trophies 23100330-23100337 do).
+                // quest has it; the trophies 23100330-23100337 do). level reports the level reached (every KR quest
+                // that has it asks for 1 with the level as its target).
                 long counted = type switch {
                     ConditionType.interior_point => InteriorPointRules.Counter(condition.Counter, counter),
-                    ConditionType.set_mastery_grade or ConditionType.adventure_level => Math.Max(condition.Counter, counter),
+                    ConditionType.set_mastery_grade or ConditionType.adventure_level or ConditionType.level => Math.Max(condition.Counter, counter),
                     _ => condition.Counter + counter,
                 };
                 condition.Counter = (int) Math.Min(condition.Metadata.Value, counted);

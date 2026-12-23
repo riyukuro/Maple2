@@ -9,13 +9,25 @@ namespace Maple2.Model.Game;
 public interface ITriggerObject : IByteSerializable {
     public int Id { get; }
     public bool Visible { get; }
+    // When it was last shown, in FieldManager.FieldTick's time.
+    public long ShownTick { get; }
 }
 
 public abstract class TriggerObject<T> : ITriggerObject where T : Ms2Trigger {
     public readonly T Metadata;
 
     public int Id => Metadata.TriggerId;
-    public bool Visible { get; set; }
+    public long ShownTick { get; set; }
+    private bool visible;
+    public bool Visible {
+        get => visible;
+        set {
+            if (value && !visible) {
+                ShownTick = Environment.TickCount64;
+            }
+            visible = value;
+        }
+    }
 
     public TriggerObject(T metadata) {
         Metadata = metadata;

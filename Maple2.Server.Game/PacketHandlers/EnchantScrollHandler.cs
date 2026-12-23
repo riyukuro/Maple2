@@ -286,13 +286,13 @@ public class EnchantScrollHandler : FieldPacketHandler {
         // transaction (StoredGift). Before, the rewards were written after the take's own save, so a crash or a failed
         // write in between lost them with the price paid.
         Dictionary<long, int>? ingredients = session.Item.Inventory.PickCraftIngredients(recipe.RequiredItems);
-        IEnumerable<ItemComponent> rewards = recipe.RewardScroll == null ? recipe.RewardItems : recipe.RewardItems.Prepend(recipe.RewardScroll);
+        List<ItemComponent> rewards = (recipe.RewardScroll == null ? recipe.RewardItems : recipe.RewardItems.Prepend(recipe.RewardScroll)).ToList();
         List<Item> items = rewards
             .Select(reward => session.Field.ItemDrop.CreateItem(reward.ItemId, reward.Rarity, reward.Amount))
             .OfType<Item>()
             .ToList();
-        // Nothing is taken when the ingredients are not there or no reward can be made.
-        if (ingredients == null || items.Count == 0) {
+        // Nothing is taken when the ingredients are not there or a reward cannot be made: the price is for all of them.
+        if (ingredients == null || items.Count == 0 || items.Count < rewards.Count) {
             session.Currency.ReturnMeso(recipe.RequiredMeso);
             return;
         }

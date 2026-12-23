@@ -18,6 +18,7 @@ public partial class GameStorage {
                 SkillCooldowns = row.SkillCooldowns,
                 PvpHeldCooldowns = row.PvpHeldCooldowns,
                 PvpStay = row.PvpStay,
+                EffectCooldowns = row.EffectCooldowns ?? [],
                 DeathCount = row.DeathCount,
                 DeathMsRemaining = row.DeathMsRemaining,
                 DeathStopTime = row.DeathStopTime,
@@ -40,6 +41,7 @@ public partial class GameStorage {
             row.SkillCooldowns = save.SkillCooldowns.ToList();
             row.PvpHeldCooldowns = save.PvpHeldCooldowns.ToList();
             row.PvpStay = save.PvpStay;
+            row.EffectCooldowns = save.EffectCooldowns.ToList();
             row.DeathCount = save.DeathCount;
             row.DeathMsRemaining = save.DeathMsRemaining;
             row.DeathStopTime = save.DeathStopTime;

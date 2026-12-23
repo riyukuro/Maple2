@@ -76,10 +76,16 @@ public class InventoryManager {
     // item. It now moves to a system mail of its own, as a reward that finds the bag full (ItemManager.MailItem); the
     // login's mail count (MailManager.Notify) shows it. When the mail is not made the row stays with the character,
     // out of the bag, and the next load tries again.
+    // The player did nothing to get this mail and its item was theirs before: it does not run out with the usual
+    // MailExpiryDays, which would delete the item (MailManager.DropExpired). The client hides a mail without an end and
+    // shows the days left of one with (GetDaysLeftString), so the end is a far one.
+    internal const int OverflowMailDays = 3650;
+
     private void MailOverflow(List<Item> overflow) {
         if (overflow.Count == 0) {
             return;
         }
+        long expiry = DateTimeOffset.UtcNow.AddDays(OverflowMailDays).ToUnixTimeSeconds();
         // Another request: the rows loaded above are tracked by the caller's context.
         using GameStorage.Request db = session.GameStorage.Context();
         foreach (Item item in overflow) {
@@ -90,6 +96,7 @@ public class InventoryManager {
                 Type = MailType.System,
                 ReceiverId = session.CharacterId,
                 Content = "50000000", // id from string/en/systemmailcontentna.xml
+                ExpiryTime = expiry,
             };
             mail.Items.Add(item);
             if (db.CreateMail(mail) is { } created) {

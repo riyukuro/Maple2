@@ -2,9 +2,11 @@
 using Maple2.Model.Enum;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Core.Network;
 using Maple2.Server.Core.PacketHandlers;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Session;
+using Serilog;
 
 namespace Maple2.Server.Game.PacketHandlers.Field;
 
@@ -13,29 +15,91 @@ public abstract class FieldPacketHandler : PacketHandler<GameSession> {
     protected FieldPacketHandler() { }
 
     public override bool TryHandleDeferred(GameSession session, IByteReader reader) {
-        return Queue(this, session, reader);
+        return Queue(this, session, reader, out _);
     }
 
-    private static bool Queue(FieldPacketHandler handler, GameSession session, IByteReader reader) {
+    // queuedOn: the field that has the packet, null when it was dropped.
+    private static bool Queue(FieldPacketHandler handler, GameSession session, IByteReader reader, out FieldManager? queuedOn) {
+        queuedOn = null;
         if (reader is not ByteReader packet) {
             return false;
         }
 
+        // Before any wait for room: what the receive thread has now is this packet's.
+        (long arrived, long since) = (session.LastReceivedMs, session.ReceivedSince);
         // No field: the session has not entered one (a game session gets its field in EnterServer and keeps one
         // after). The packet is dropped; before, it ran on the receive thread with no field.
-        if (session.Field is null) {
+        FieldManager? field = session.Field;
+        if (field is null) {
+            return true;
+        }
+
+        if (!FieldQueueLimit.HasRoom(PacketBudget.KindOf(handler.OpCode), session.QueuedForField.Packets, session.QueuedForField.Bytes, packet.Length)
+            && !WaitForRoom(handler, session, packet.Length, ref field)) {
             return true;
         }
 
         byte[] bufferCopy = ArrayPool<byte>.Shared.Rent(packet.Length);
         Array.Copy(packet.Buffer, bufferCopy, packet.Length);
-        long now = Environment.TickCount64;
         var packetCopy = new FieldPacketReader(bufferCopy, packet.Length, packet.Position) {
-            Arrival = new PacketArrival(now, session.SilenceBefore(now)),
+            ArrivedMs = arrived,
+            SinceMs = since,
+            Arrival = new PacketArrival(arrived, session.SilenceBefore(arrived)),
         };
 
-        session.Field.QueuePacket(handler, session, packetCopy);
+        field.QueuePacket(handler, session, packetCopy);
+        queuedOn = field;
 
+        return true;
+    }
+
+    // More of the session waits for the field than may (FieldQueueLimit): false for a packet that is dropped. One that is
+    // not a position waits here, on the receive thread, which reads no later packet meanwhile. field: the one the packet
+    // is for, the session's new one when it moved while the packet waited.
+    private static bool WaitForRoom(FieldPacketHandler handler, GameSession session, int size, ref FieldManager field) {
+        PacketBudget.Kind kind = PacketBudget.KindOf(handler.OpCode);
+        bool drop = kind == PacketBudget.Kind.Position;
+        if (session.PacketBudget.Log.ShouldLog(DateTime.UtcNow, out int count)) {
+            Log.Logger.ForContext<FieldPacketHandler>().Warning("Field queue: {Packets} packets ({Bytes} bytes) of {Session} wait for map {MapId}, {OpCode} is {Verdict:l}{LogOnly:l} (account {AccountId}, {Count} since the last line)",
+                session.QueuedForField.Packets, session.QueuedForField.Bytes, session, field.MapId, $"0x{(ushort) handler.OpCode:X4}",
+                drop ? "dropped" : "held back", PacketBudget.Enforce ? "" : ", log only", session.AccountId, count);
+        }
+        // The field's own thread is the one that makes room: it never waits here.
+        if (!PacketBudget.Enforce || field.OnFieldThread) {
+            return true;
+        }
+        if (drop) {
+            return false;
+        }
+
+        // The time waited, step by step: a process that stood still (a machine asleep, a debugger) counts as one step.
+        long waited = 0;
+        long last = Environment.TickCount64;
+        while (!FieldQueueLimit.HasRoom(kind, session.QueuedForField.Packets, session.QueuedForField.Bytes, size)) {
+            if (session.Closing || session.DropsPackets) {
+                return false;
+            }
+            // The connection is lost and the session is held, which waits for this thread. The packet is counted as
+            // received, so the client does not send it again: it is taken, one over the bound.
+            if (session.Held) {
+                break;
+            }
+            if (waited > FieldQueueLimit.RoomWait.TotalMilliseconds) {
+                Log.Logger.ForContext<FieldPacketHandler>().Error("Field queue: map {MapId} took no packet of {Session} in {Seconds} s, closing the session",
+                    field.MapId, session, FieldQueueLimit.RoomWait.TotalSeconds);
+                session.Cut();
+                return false;
+            }
+            Thread.Sleep(10);
+            long now = Environment.TickCount64;
+            waited += Math.Min(now - last, 1000);
+            last = now;
+            // The client is there: its packet is this one, so a long wait here is not its silence (HeartbeatRules).
+            if (now - session.LastReceivedMs >= FieldQueueLimit.ReceivedMarkMs) {
+                session.MarkReceived(now);
+            }
+        }
+        field = session.Field ?? field;
         return true;
     }
 
@@ -54,12 +118,11 @@ public abstract class FieldPacketHandler : PacketHandler<GameSession> {
     // sets the new field in the middle of the handler, while the player is still being moved over.
     protected bool QueueAndWait(GameSession session, IByteReader reader) {
         var awaited = new AwaitedPacket(this);
-        FieldManager? field = session.Field;
+        if (!Queue(awaited, session, reader, out FieldManager? field)) {
+            return false;
+        }
         if (field == null) {
             return true;
-        }
-        if (!Queue(awaited, session, reader)) {
-            return false;
         }
         long end = Environment.TickCount64 + (long) MoveWait.TotalMilliseconds;
         while (!awaited.Done.Wait(20)) {

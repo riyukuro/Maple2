@@ -5,6 +5,7 @@ using Maple2.Model.Game;
 using Maple2.Model.Game.Field;
 using Maple2.Model.Metadata;
 using Maple2.Model.Metadata.FieldEntity;
+using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
 using Maple2.Tools.Collision;
 using Maple2.Tools.VectorMath;
@@ -253,13 +254,71 @@ public static class SkillHitRules {
     // An arrow's packet carries the step it hit on: its last and its current point. KMS2 steps are at most 139 long
     // and 0.1 s of the path's velocity, but the client cuts a step (the time since its last frame) only at the flight
     // time left (magicdata.cpp:976-984; a homing path's is its target's distance, :1490), so a frame hitch makes one
-    // as long as the hitch, up to the rest of the flight. Chosen here: a step longer than this at the
-    // fastest of the paths is logged, never refused (both ends are held by ImpactTooFar and ReachTooFar).
-    public const float StepSeconds = 0.25f;
-    // Two packets of one arrow: its current point moves at most the velocity for the time between their arrivals
-    // and this long more. Arrival times are the server's, so a packet held up by the link makes the next one look
-    // fast: logged, never refused (chosen here).
-    public const long StepArrivalAllowanceMs = 500;
+    // as long as the hitch, up to the rest of the flight. The hitch passes on the server's clock too, so the arrow's whole
+    // way is held to the time since its attack point came and this long more (chosen here; ArrowLimit). The time a packet
+    // was held up by the link is known from the silence before it (SendGap) or drawn from the session's ArrowLag.
+    public const long StepArrivalAllowanceMs = 150;
+    // An arrow an invincible target turns away flies this much faster (CMagic::FUN_141465b30).
+    public const float DeflectedSpeed = 1.2f;
+    // A curved path takes the time of the straight line to its end (m_fTotalTime), so its speed is over the velocity on
+    // the way. Chosen here.
+    public const float CurvedSpeed = 2f;
+
+    // Whether one of the paths bends at control points.
+    public static bool Curved(IReadOnlyList<MagicPath>? paths) {
+        for (int i = 0; i < paths?.Count; i++) {
+            if (paths[i].ControlValue0 != Vector3.Zero || paths[i].ControlValue1 != Vector3.Zero) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // The fastest an arrow of these paths flies, 0 when no path moves.
+    public static float ArrowSpeed(IReadOnlyList<MagicPath>? paths) => Velocity(paths) * (Curved(paths) ? CurvedSpeed : DeflectedSpeed);
+
+    // How much longer an arrow's way may be than its speed and time tell: the offset it is fired from, and what a curve
+    // goes out of the way of the straight line. The client puts the control point at y times the straight distance along it
+    // and x and z beside it (CMagic::FUN_14145d9d0, magicdata.cpp:731), so the way is at most the straight one and twice that
+    // offset, and flies it in the straight line's time; a Catmull-Rom path reaches the control point at controlRate of that
+    // time (:966). A boomerang draws its curve anew for the way back (:1380).
+    public static float ArrowSlack(IReadOnlyList<MagicPath>? paths, bool returns) {
+        float offset = 0, curve = 0;
+        for (int i = 0; i < paths?.Count; i++) {
+            MagicPath path = paths[i];
+            offset = MathF.Max(offset, path.FireOffset.Length());
+            Vector3 control = Vector3.Max(Vector3.Abs(path.ControlValue0), Vector3.Abs(path.ControlValue1));
+            if (control == Vector3.Zero) {
+                continue;
+            }
+            float along = 2 * MathF.Max(0, control.Y - 1);
+            if (path.CatmullRom) {
+                along = MathF.Max(along, control.Y - CurvedSpeed * path.ControlRate);
+            }
+            curve = MathF.Max(curve, 2 * new Vector2(control.X, control.Z).Length() + MathF.Max(0, along) * path.Distance);
+        }
+        return offset + (returns ? 2 : 1) * curve;
+    }
+
+    // Whether a path starts at a fixed place of the map and not at its owner (magicdata.cpp:1411).
+    public static bool FiresFixed(IReadOnlyList<MagicPath>? paths) {
+        for (int i = 0; i < paths?.Count; i++) {
+            if (paths[i].FireFixed != Vector3.Zero) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // How far the point lies from the line between two others.
+    public static float DistanceToLine(Vector3 point, Vector3 from, Vector3 to) {
+        Vector3 way = to - from;
+        float length = way.LengthSquared();
+        return Vector3.Distance(point, length > 0 ? from + way * Math.Clamp(Vector3.Dot(point - from, way) / length, 0, 1) : from);
+    }
+
+    // How far an arrow of this speed can have flown in this time between two arrivals.
+    public static float ArrowLimit(float speed, long ms) => speed * (Math.Max(0, ms) + StepArrivalAllowanceMs) / 1000f + TargetMargin;
 
     // Whether a region packet's facing is near the cast's rotation or the player's synced facing (degrees).
     public static bool FacingNear(float facing, float castFacing, float syncedFacing) {
@@ -386,12 +445,6 @@ public static class SkillHitRules {
         return velocity;
     }
 
-    // Whether an arrow's step is longer than one step of its fastest path (not checked when no path moves). Log only:
-    // a frame hitch makes such a step.
-    public static bool StepTooLong(Vector3 last, Vector3 current, float velocity) {
-        return velocity > 0 && Vector3.Distance(last, current) > velocity * StepSeconds + TargetMargin;
-    }
-
     // Whether an arrow's point lies further from the cast than its paths fly: the longest path's distance (or
     // nonTargetMoveDistance) from its fire offset, and for a chain or range bounce each link's bounce radius (a link
     // starts where the one before it hit, BounceChain.PicksAround). Not checked when no path has a distance, or when
@@ -464,8 +517,7 @@ public static class SkillHitRules {
     }
 
     // What an arrow packet's points refuse its hits for: only a current point past the paths' reach (ReachTooFar).
-    // The step's length (StepTooLong) and the speed since the packet before (SkillHitBudget.TakeStep) are logged by
-    // the handler, never refused: a frame hitch and a held-up packet make both.
+    // How far it flew since the server last heard of it is SkillHitBudget.TakeStep's.
     public static HitRefusal ArrowRefusal(Vector3 current, Vector3 cast, Vector3 owner, SkillMetadataArrow arrow, IReadOnlyList<MagicPath>? paths) {
         return ReachTooFar(current, cast, arrow, paths, owner) ? HitRefusal.Reach : HitRefusal.None;
     }
@@ -539,7 +591,7 @@ public static class SkillHitRules {
             return null;
         }
         foreach (FieldBoxColliderEntity box in boxes) {
-            BoundingBox3 bounds = box.Bounds;
+            BoundingBox3 bounds = ClientBox(box);
             if (!SightGroup(box.CollisionGroup) || box.IsFluid || !QuarterTurned(box.Rotation) || owner.Z <= bounds.Min.Z || owner.Z >= bounds.Max.Z - SightFloorMargin) {
                 continue;
             }
@@ -587,17 +639,29 @@ public static class SkillHitRules {
     // The client moves an arrow with rayPhysxTest frame by frame (CMagic::FUN_14145ec50, magicdata.cpp:1011-1019): a
     // PhysX ray (groups 0x201) from the arrow's point along its direction over the frame's step and 1 more stops it 5
     // short of what it hits, and the arrow goes no further. A target packet's step (m_ptLast to m_ptCurrent, :1961) is
-    // one frame's, so an honest step never enters a box the ray tests. The first box collider (in a group the ray tests,
-    // not fluid, turned only by quarter turns, not holding the step's start) the step passes more than StepWallMargin
-    // into. Not strict: the client's ray runs along the arrow's direction, which on a curved path is not the step's.
-    public static FieldBoxColliderEntity? StepBlocker(Vector3 last, Vector3 current, IEnumerable<FieldBoxColliderEntity> boxes) {
+    // one frame's, so an honest step never enters a box the ray tests. The first box collider on the way (in a group the
+    // ray tests, not fluid, turned only by quarter turns, not holding the step's start) the step passes more than
+    // StepWallMargin into. Not strict: the client's ray runs along the arrow's direction, which on a curved path is not
+    // the step's.
+    public static FieldBoxColliderEntity? StepBlocker(Vector3 last, Vector3 current, List<FieldBoxColliderEntity> boxes) {
+        return StepBlocker(last, current, boxes, out _);
+    }
+
+    // How far from what it hit the client stops an arrow.
+    public const float StepWallStop = 5f;
+
+    // stop: where the step ends short of the box; its current point without one.
+    public static FieldBoxColliderEntity? StepBlocker(Vector3 last, Vector3 current, List<FieldBoxColliderEntity> boxes, out Vector3 stop) {
+        stop = current;
         Vector3 delta = current - last;
         if (delta.LengthSquared() <= 0) {
             return null;
         }
+        FieldBoxColliderEntity? first = null;
+        float at = float.PositiveInfinity;
         var margin = new Vector3(StepWallMargin);
         foreach (FieldBoxColliderEntity box in boxes) {
-            BoundingBox3 bounds = box.Bounds;
+            BoundingBox3 bounds = ClientBox(box);
             if (!SightGroup(box.CollisionGroup) || box.IsFluid || !QuarterTurned(box.Rotation)) {
                 continue;
             }
@@ -605,34 +669,69 @@ public static class SkillHitRules {
                 continue;
             }
             Vector3 min = bounds.Min + margin, max = bounds.Max - margin;
-            if (min.X < max.X && min.Y < max.Y && min.Z < max.Z && SegmentCrosses(last, delta, min, max)) {
-                return box;
+            if (min.X < max.X && min.Y < max.Y && min.Z < max.Z && SegmentCrosses(last, delta, min, max, out float enter) && enter < at) {
+                first = box;
+                at = enter;
             }
         }
-        return null;
+        if (first != null) {
+            float length = delta.Length();
+            stop = last + delta * (MathF.Max(0, at * length - StepWallStop) / length);
+        }
+        return first;
     }
 
     // The map's box colliders near an arrow's step; none when the field has no map data, or when a point is not finite
-    // (a NaN passes the reach check).
+    // (a NaN passes the reach check). The list is the thread's own and holds until its next call: an arrow hits often.
     public static List<FieldBoxColliderEntity> StepBoxes(FieldAccelerationStructure? map, Vector3 last, Vector3 current) {
-        var boxes = new List<FieldBoxColliderEntity>();
+        List<FieldBoxColliderEntity> boxes = stepBoxes ??= [];
+        boxes.Clear();
         if (map == null || !Finite(last) || !Finite(current)) {
             return boxes;
         }
         var pad = new Vector3(FieldAccelerationStructure.BLOCK_SIZE);
-        map.QueryBox(Vector3.Min(last, current) - pad, Vector3.Max(last, current) + pad, entity => {
-            if (entity is FieldBoxColliderEntity box) {
-                boxes.Add(box);
+        map.QueryBox(Vector3.Min(last, current) - pad, Vector3.Max(last, current) + pad, AddStepBox);
+        return boxes;
+    }
+
+    [ThreadStatic] private static List<FieldBoxColliderEntity>? stepBoxes;
+    private static readonly Action<FieldEntity> AddStepBox = entity => {
+        // Only what StepBlocker tests.
+        if (entity is FieldBoxColliderEntity { IsFluid: false } box && SightGroup(box.CollisionGroup)) {
+            stepBoxes!.Add(box);
+        }
+    };
+
+    // How long a shown trigger mesh is not yet a wall: a client on a slow line hears of it later (the most a session's lag
+    // allowance holds).
+    public const long MeshShownMs = 2000;
+
+    // Leaves out the colliders the map's triggers have hidden, or shown only now: the client moves the shapes of a hidden
+    // mesh, rope or ladder to a group no ray tests (FUN_140b60e40 @0x140b60e40, triggeractioncli.cpp:679,746). tick: when
+    // the ray can have been cast at the earliest. An object players use or carry off is never a wall here: the server does
+    // not know whether the client still has its shape.
+    public static List<FieldBoxColliderEntity> Standing(this List<FieldBoxColliderEntity> boxes, FieldManager? field, long tick) {
+        if (field == null) {
+            return boxes;
+        }
+        for (int i = boxes.Count - 1; i >= 0; i--) {
+            string id = boxes[i].Id.Id;
+            bool standing = field.TriggerObjects?.OfEntity(id) is { } shown
+                ? shown.Visible && tick - shown.ShownTick >= MeshShownMs
+                : !field.TryGetInteract(id, out _) && !field.TryGetLiftable(id, out _);
+            if (!standing) {
+                boxes.RemoveAt(i);
             }
-        });
+        }
         return boxes;
     }
 
     public static bool Finite(Vector3 point) => float.IsFinite(point.X) && float.IsFinite(point.Y) && float.IsFinite(point.Z);
 
-    // Whether the segment from start over delta passes through the inside of the box.
-    private static bool SegmentCrosses(Vector3 start, Vector3 delta, Vector3 min, Vector3 max) {
-        float enter = 0, leave = 1;
+    // Whether the segment from start over delta passes through the inside of the box; enter is the part of it before.
+    private static bool SegmentCrosses(Vector3 start, Vector3 delta, Vector3 min, Vector3 max, out float enter) {
+        enter = 0;
+        float leave = 1;
         for (int axis = 0; axis < 3; axis++) {
             float p = axis switch { 0 => start.X, 1 => start.Y, _ => start.Z };
             float d = axis switch { 0 => delta.X, 1 => delta.Y, _ => delta.Z };
@@ -649,6 +748,23 @@ public static class SkillHitRules {
             leave = Math.Min(leave, Math.Max(t1, t2));
         }
         return enter < leave;
+    }
+
+    // The box of a collider turned by quarter turns as the client makes it; the map data's Bounds differ. A whitebox reaches
+    // half its ShapeDimensions each way from its middle (PhysXWhiteboxService), Bounds holds the whole width and depth each
+    // way. A cube's GeneratePhysX box stands on the entity's position at its own size, not scaled with the entity
+    // (cubemapinformationservice_3.cpp:4307-4345), Bounds is scaled.
+    public static BoundingBox3 ClientBox(FieldBoxColliderEntity box) {
+        Vector3 half = 0.5f * box.Size;
+        if (Math.Abs(MathF.Round(box.Rotation.Z / 90f)) % 2 == 1) {
+            half = new Vector3(half.Y, half.X, half.Z);
+        }
+        Vector3 middle = box.Position + new Vector3(0, 0, half.Z);
+        if (box.IsWhiteBox) {
+            half *= box.Scale;
+            middle = 0.5f * (box.Bounds.Min + box.Bounds.Max);
+        }
+        return new BoundingBox3(middle - half, middle + half);
     }
 
     private static bool QuarterTurned(Vector3 rotation) {
@@ -717,6 +833,8 @@ public enum HitRefusal {
     NoActor, // no actor the range takes (FieldManager.FindTargets)
     Facing, // a region packet's facing far from the cast's and the player's
     Reach, // an arrow packet's point further from the cast than its paths fly
+    Wall, // an arrow packet's step starts past the box collider the arrow was stopped at (SkillHitRules.StepBlocker)
+    Step, // an arrow packet's step starts further from the arrow's last point than it can have flown
     Outside, // the object stands outside the attack's area (SkillHitRules.RegionArea, ArrowArea)
     Behind, // a region's hit past a box collider its line of sight stops at (SkillHitRules.SightTest)
     Overhead, // a region's hit straight above or below its owner, which its line of sight drops (SkillHitRules.SightTest)
@@ -746,16 +864,35 @@ public sealed class SkillHitBudget {
     private readonly Dictionary<(byte, int, int), List<long>> arrowAttacks = new();
     private readonly Dictionary<(byte, int, int), int> cappedAt = new();
 
-    private sealed class Attack(byte attackPoint, int targetId) {
+    // Where an arrow's step ends for the server (TakeStep). Over: how much further than it can have flown the client put it,
+    // 0 when it did not. Lost: the step starts out of reach already, so nothing on it is hit.
+    public readonly record struct ArrowStep(Vector3 End, float Over, bool Lost);
+
+    // How an arrow flies (TakeStep). Speed: SkillHitRules.ArrowSpeed, 0 for no check. Slack: SkillHitRules.ArrowSlack and, on
+    // a curved path, the way its target moved. Cast, Owner: the cast's place and the player's now, null when the path does
+    // not start at its owner (SkillHitRules.FiresFixed).
+    public readonly record struct ArrowFlight(float Speed, float Slack = 0, Vector3? Cast = null, Vector3? Owner = null);
+
+    // What the server knew when an attack was declared. Since: the earliest time it can have been fired at (SendGap).
+    // Position: the attack point's place. Owner: the player's. Target: its target's, when it had one. Link: how many arrows
+    // of its chain fly before it.
+    public readonly record struct ArrowShot(long Since, Vector3 Position, Vector3 Owner, Vector3? Target = null, int Link = 0);
+
+    // Longer than any map (chosen here).
+    private const float MaxWay = 1e6f;
+
+    private sealed class Attack(byte attackPoint, int targetId, long since, ArrowShot? shot) {
         public readonly byte AttackPoint = attackPoint;
         public readonly int TargetId = targetId;
         public int Uses;
         public HashSet<int>? Hit;
         public int Next; // the number the arrow's next hit carries at least
         public bool Returned;
-        public bool Stepped;
-        public Vector3 Point;
-        public long PointTick;
+        public readonly ArrowShot? Shot = shot;
+        public Vector3? Point; // where the arrow's last taken step ended
+        public long Since = since; // when its flight began at the earliest
+        public float Flown; // the way it is known to have flown since
+        public Vector3? Stopped; // where a wall stopped the arrow
         public Dictionary<int, (int Hits, long DueTick)>? Repierced; // per object: hits taken, the next one's time
     }
 
@@ -848,9 +985,14 @@ public sealed class SkillHitBudget {
     public int PointAttacks(byte attackPoint) => attacks.Values.Count(attack => attack.AttackPoint == attackPoint);
 
     // targetId: the object the attack point packet names for the attack (the client's tag caster id).
-    public void Declare(long attackUid, byte attackPoint, int targetId) {
-        attacks.TryAdd(attackUid, new Attack(attackPoint, targetId));
+    // tick: when the packet came. shot: what is known of an arrow's start, null for none (TakeStep).
+    public void Declare(long attackUid, byte attackPoint, int targetId, long tick = 0, ArrowShot? shot = null) {
+        attacks.TryAdd(attackUid, new Attack(attackPoint, targetId, Math.Min(tick, shot?.Since ?? tick), shot));
     }
+
+    // The target the attack was declared with and where it stood then; null without one.
+    public (int ObjectId, Vector3 Position)? TargetAt(long attackUid) =>
+        attacks.TryGetValue(attackUid, out Attack? attack) && attack.Shot?.Target is { } place ? (attack.TargetId, place) : null;
 
     // An arrow the attack point packet declares: the tag's index among the attack's (SkillTargetRecord::m_n84,
     // StateSkill::PickAttackTargets numbers them from 0; a bounce's linked tag carries 0) at the cast's send count
@@ -916,21 +1058,64 @@ public sealed class SkillHitBudget {
         return true;
     }
 
-    // An arrow packet's current point for the attack's uid: false when it moved further from the one before than the
-    // velocity covers in the time between their arrivals (SkillHitRules.StepArrivalAllowanceMs more). The point is
-    // kept either way. Log only: a packet the link held up makes the next one look fast.
-    public bool TakeStep(long attackUid, Vector3 point, long tick, float velocity) {
+    // The step of an arrow's target packet, from the last point to the current one, against what the arrow can have flown
+    // since it was fired (SkillHitRules.ArrowLimit): the whole way the server knows of, from where it was shot over the points
+    // of its packets. The points lie on its path in their order, so the way over them is never longer than the path. The
+    // first packet's way starts at the nearest place the arrow can have been shot from: the cast, the attack point, or the
+    // line from where the player stood then to where he is now (an arrow may leave its owner after the attack point); a
+    // chain's later arrow starts at what the one before hit, for which each link adds TargetMargin. Time missing is drawn
+    // from lag. With refuse set a step past the limit ends where the arrow can have come to, and its next step is measured
+    // from there; one that starts past it is lost and leaves the arrow where it was, so an arrow only shown too early is
+    // taken again as its time passes. Without it the arrow goes on from where the client put it.
+    public ArrowStep TakeStep(long attackUid, Vector3 last, Vector3 current, long tick, in ArrowFlight flight, ArrowLag? lag = null, bool refuse = true) {
         if (!attacks.TryGetValue(attackUid, out Attack? attack)) {
-            return false;
+            return new ArrowStep(last, 0, true);
         }
-        bool ok = !attack.Stepped || velocity <= 0
-            || Vector3.Distance(attack.Point, point)
-            <= velocity * (Math.Max(0, tick - attack.PointTick) + SkillHitRules.StepArrivalAllowanceMs) / 1000f + SkillHitRules.TargetMargin;
-        attack.Stepped = true;
-        attack.Point = point;
-        attack.PointTick = tick;
-        return ok;
+        float toLast = 0;
+        if (attack.Point is { } point) {
+            toLast = Vector3.Distance(point, last);
+        } else if (attack.Shot is { } shot && flight is { Cast: { } cast, Owner: { } owner }) {
+            toLast = MathF.Min(MathF.Min(Vector3.Distance(last, cast), Vector3.Distance(last, shot.Position)), SkillHitRules.DistanceToLine(last, shot.Owner, owner));
+        }
+        float length = Vector3.Distance(last, current);
+        // Points so far apart that a float does not hold the way: no arrow's, and the sums below would not hold either.
+        if (flight.Speed > 0 && toLast + length is not < MaxWay) {
+            return new ArrowStep(last, MaxWay, true);
+        }
+        float left = float.PositiveInfinity;
+        if (flight.Speed > 0) {
+            left = SkillHitRules.ArrowLimit(flight.Speed, tick - attack.Since) + flight.Slack + (attack.Shot?.Link ?? 0) * SkillHitRules.TargetMargin - attack.Flown;
+        }
+        float over = MathF.Max(0, toLast + length - left);
+        long missing = over > 0 ? (long) MathF.Ceiling(over / flight.Speed * 1000) : 0;
+        if (over > 0 && lag != null && lag.TryDraw(missing, tick)) {
+            attack.Since -= missing;
+            (over, left) = (0, toLast + length);
+        }
+
+        bool lost = over > 0 && toLast > left;
+        Vector3 end = over <= 0 ? current : lost || length <= 0 ? last : last + (current - last) * ((left - toLast) / length);
+        if (over > 0 && !refuse) {
+            attack.Since -= missing;
+            attack.Point = current;
+            attack.Flown += toLast + length;
+        } else if (!lost) {
+            attack.Point = end;
+            attack.Flown += toLast + Vector3.Distance(last, end);
+        }
+        return new ArrowStep(end, over, lost);
     }
+
+    // Ends the arrow's flight at the point, short of a wall: its next steps are measured and tested from there.
+    public void StopArrow(long attackUid, Vector3 point) {
+        if (attacks.TryGetValue(attackUid, out Attack? attack)) {
+            attack.Flown -= attack.Point is { } flownTo ? Vector3.Distance(flownTo, point) : 0;
+            attack.Point = attack.Stopped = point;
+        }
+    }
+
+    // Where a wall stopped the arrow, null when none did.
+    public Vector3? StoppedAt(long attackUid) => attacks.TryGetValue(attackUid, out Attack? attack) ? attack.Stopped : null;
 
     // One hit of a target packet the attack's uid took (TakeTarget): objectId with the number the client sent with
     // it. A taken hit counts whether or not the field finds its object, as the client counted it.

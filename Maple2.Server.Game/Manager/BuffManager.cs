@@ -27,11 +27,12 @@ public class BuffManager : IUpdatable {
     #endregion
     public IActor Actor { get; private set; }
     private readonly ConcurrentDictionary<int, List<Buff>> buffs = [];
-    public ConcurrentDictionary<int, long> CooldownTimes { get; } = new(); // TODO: Cache this
+    // The end of the cooldown of each effect a proc gave the actor (AddBuff with an event type), by effect id. The World
+    // keeps it with the skill cooldowns over a channel change, a dungeon entry and a relog (SetCacheCooldowns).
+    public ConcurrentDictionary<int, long> CooldownTimes { get; } = new();
     // The end of the cooldown of each effect a caster's hits gave the actor (AddBuff's onHit), by effect id and caster.
     private readonly ConcurrentDictionary<(int Id, int CasterId), long> hitCooldownTimes = new();
-    // The town effect cooldowns a PvP-zone entry ended, put back on the way out (kept in the session only, as
-    // CooldownTimes is).
+    // The town effect cooldowns a PvP-zone entry ended, put back on the way out (kept as CooldownTimes is).
     public PvpCooldownHold<long> PvpHold { get; } = new((endTick, _) => endTick);
     public ReflectRecord? Reflect;
     // The field tick a buff of each id was last lost (removed, or its begin condition turned it off), and the one a
@@ -106,7 +107,8 @@ public class BuffManager : IUpdatable {
     /// (coolDownTime), counted for each caster. In the original's packets no hit renews 10200235 (0.5 s), 10100272 (3 s) or
     /// 50000087 (1.9 s) on its target sooner, while 10200032 (0.8 s), which a skill gives its own caster, comes with every
     /// use. Chosen here: per caster, as those packets show one caster for each target.</param>
-    public bool AddBuff(IActor caster, IActor owner, int id, short level, long startTick, int stacks = 0, int durationMs = -1, bool notifyField = true, EventConditionType type = EventConditionType.Activate, bool restored = false, bool onHit = false) {
+    /// <param name="shieldHealth">What the shield of a saved buff had left; null gives it the whole.</param>
+    public bool AddBuff(IActor caster, IActor owner, int id, short level, long startTick, int stacks = 0, int durationMs = -1, bool notifyField = true, EventConditionType type = EventConditionType.Activate, bool restored = false, bool onHit = false, long? shieldHealth = null) {
         if (!owner.Field.SkillMetadata.TryGetEffect(id, level, out AdditionalEffectMetadata? additionalEffect)) {
             logger.Error("Invalid buff: {SkillId},{Level}", id, level);
             return false;
@@ -258,7 +260,7 @@ public class BuffManager : IUpdatable {
 
         // Set Reflect if applicable
         SetReflect(buff);
-        SetShield(buff);
+        SetShield(buff, shieldHealth);
         SetUpdates(buff);
         // A level with a delayTick cancels and changes stacks once the delay is over (Buff.Update), not on the add.
         if (buff.Metadata.Property.DelayTick <= 0) {
@@ -723,12 +725,15 @@ public class BuffManager : IUpdatable {
         return ((int) value, rate);
     }
 
-    private void SetShield(Buff buff) {
+    private void SetShield(Buff buff, long? left = null) {
         if (buff.Metadata.Shield == null) {
             return;
         }
 
-        if (buff.Metadata.Shield.HpValue > 0) {
+        // A shield that took exactly what it had is still held with 0 left (DamageCalculator.AbsorbShield).
+        if (left is { } rest) {
+            buff.ShieldHealth = rest;
+        } else if (buff.Metadata.Shield.HpValue > 0) {
             buff.ShieldHealth = buff.Metadata.Shield.HpValue;
         } else if (buff.Metadata.Shield.HpByTargetMaxHp > 0f) {
             buff.ShieldHealth = (long) (Actor.Stats.Values[BasicAttribute.Health].Total * buff.Metadata.Shield.HpByTargetMaxHp);
@@ -1009,6 +1014,26 @@ public class BuffManager : IUpdatable {
         Remove(ItemEffectIds(item).Select(id => (id, Actor.ObjectId)).ToArray());
     }
 
+    // The proc cooldowns still running and the ones held for the way out of a PvP zone, as the World keeps them.
+    public List<EffectCooldownInfo> GetSaveCacheCooldowns(long currentTick, long stopTime) {
+        return CooldownTimes.Select(cooldown => (cooldown.Key, cooldown.Value, false))
+            .Concat(PvpHold.Snapshot().Held.Select(cooldown => (cooldown.Key, cooldown.Value, true)))
+            .Where(cooldown => cooldown.Item2 > currentTick)
+            .Select(cooldown => new EffectCooldownInfo {
+                EffectId = cooldown.Item1,
+                MsRemaining = (int) Math.Min(cooldown.Item2 - currentTick, int.MaxValue),
+                StopTime = stopTime,
+                PvpHeld = cooldown.Item3,
+            }).ToList();
+    }
+
+    public void SetCacheCooldowns(IList<EffectCooldownInfo> cooldowns, bool pvpStay, long currentTick) {
+        foreach (EffectCooldownInfo info in cooldowns.Where(info => !info.PvpHeld)) {
+            CooldownTimes[info.EffectId] = currentTick + info.MsRemaining;
+        }
+        PvpHold.Load(cooldowns.Where(info => info.PvpHeld).Select(info => KeyValuePair.Create(info.EffectId, currentTick + info.MsRemaining)), pvpStay);
+    }
+
     public void SetCacheBuffs(IList<BuffInfo> cacheBuffs, long currentTick) {
         if (Actor is not FieldPlayer player) {
             return;
@@ -1021,7 +1046,7 @@ public class BuffManager : IUpdatable {
             }
 
             if (additionalEffect.Property.UseInGameTime || info.MsRemaining > 0) {
-                AddBuff(Actor, Actor, info.Id, (short) info.Level, currentTick, info.Stacks, info.MsRemaining, restored: true);
+                AddBuff(Actor, Actor, info.Id, (short) info.Level, currentTick, info.Stacks, info.MsRemaining, restored: true, shieldHealth: info.HasShieldHealth ? info.ShieldHealth : null);
             }
         }
     }

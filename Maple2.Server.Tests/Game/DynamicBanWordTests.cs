@@ -106,6 +106,51 @@ public class DynamicBanWordTests {
         Assert.That(Sent(test), Has.Length.EqualTo(1));
     }
 
+    // The database is read outside the gate, which every session of the channel shares.
+    [Test]
+    public void ServerEntry_ReadsTheListOutsideTheGate() {
+        var reads = new GateSeen();
+        var test = new TestGameSession(new DbContextOptionsBuilder().UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .ConfigureWarnings(warnings => warnings.Ignore(InMemoryEventId.TransactionIgnoredWarning)).AddInterceptors(reads).Options);
+        test.Start();
+        Add(test, "foo");
+        test.TakeSent();
+        reads.Held.Clear();
+        Enter(test, 0);
+        Assert.Multiple(() => {
+            Assert.That(Sent(test), Has.Length.EqualTo(1));
+            Assert.That(reads.Held, Is.Not.Empty.And.All.False);
+        });
+    }
+
+    private sealed class GateSeen : IMaterializationInterceptor {
+        public readonly List<bool> Held = [];
+        public object InitializedInstance(MaterializationInterceptionData data, object entity) {
+            Held.Add(System.Threading.Monitor.IsEntered(DynamicBanwordPacket.Gate));
+            return entity;
+        }
+    }
+
+    // A change that was sent while the entry read the list: the entry sends the new list, not the one it read.
+    [Test]
+    public void ServerEntry_ReadsAgainAfterAChange() {
+        var test = new TestGameSession();
+        test.Start();
+        test.TakeSent();
+        System.Threading.Tasks.Task entry;
+        IList<DynamicBanWord> words;
+        lock (DynamicBanwordPacket.Gate) {
+            entry = System.Threading.Tasks.Task.Run(() => Enter(test, 12345));
+            Assert.That(entry.Wait(300), Is.False);
+            Add(test, "foo");
+            DynamicBanwordPacket.Changed();
+            using GameStorage.Request db = test.Storage.Context();
+            words = db.GetDynamicBanWords();
+        }
+        Assert.That(entry.Wait(5000), Is.True);
+        Assert.That(Sent(test), Is.EqualTo(new[] { Convert.ToHexString(DynamicBanwordPacket.Load(DynamicBanWordRules.Version(words), words).ToArray()) }));
+    }
+
     // BannedWordData::Read: int id, int type, unicode word, unicode replacement.
     [Test]
     public void ThePacketsAreTheClientsLayout() {

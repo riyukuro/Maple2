@@ -1230,9 +1230,40 @@ public class QuestConditionWiringTests : TriggerTestBase {
 
         Assert.That(test.Errors, Is.Empty);
         Assert.That((pet.TamingPoint, quest.Conditions[0].Counter), Is.EqualTo((10000, expected)));
-        // Nothing gives the points a rate to fall at: a minute on, the gauge is still full.
+        // A full gauge does not fall (PetRules.FallenTaming): a minute on, it still waits for its trap.
         pet.Update(Field.FieldTick + 60_000);
         Assert.That(pet.TamingPoint, Is.EqualTo(10000));
+    }
+
+    // The snare that catches at once fills no gauge, though its skill row has 9000 points: a half fed pet caught with it
+    // was not pacified.
+    [Test]
+    public void PetTaming_90000792_ASnareThatCatchesAtOnceCountsNothing() {
+        StartField(2000001, Npc(21000001));
+        test.SetServerTable(test.ServerTableMetadata.ConstantsTable with { TamingPetMaxPoint = 10000 });
+        test.SetTable(new CommonExpTable(new Dictionary<ExpType, CommonExpTable.Entry>()));
+        test.SetTable(new MasteryRewardTable(new Dictionary<MasteryType, IReadOnlyDictionary<int, MasteryRewardTable.Entry>>()));
+        test.Register(TestGameSession.Metadata(61000002));
+        Quest quest = StartQuest(Condition(ConditionType.pet_taming, 1, ["61000002"], []));
+        Assert.That(Field.NpcMetadata.TryGet(21000001, out NpcMetadata? npc), Is.True);
+        var petMetadata = (PetMetadata) RuntimeHelpers.GetUninitializedObject(typeof(PetMetadata)) with { Id = 21000001, NpcId = 21000001 };
+        var pet = new FieldPet(Field, 901, Field.Navigation.AddAgent(npc!, new Vector3(100, 0, 0)), new Npc(npc!, null),
+            Field.ItemDrop.CreateItem(61000002)!, petMetadata, string.Empty) { Origin = new Vector3(100, 0, 0) };
+        var skill = new SkillMetadata(1, 1, null, (SkillMetadataProperty) RuntimeHelpers.GetUninitializedObject(typeof(SkillMetadataProperty)), null!, null!);
+        void Hit(int trapLevel, int points, bool forced) {
+            var attack = (SkillMetadataAttack) RuntimeHelpers.GetUninitializedObject(typeof(SkillMetadataAttack)) with {
+                CompulsionTypes = [],
+                Pet = new SkillMetadataPet(TamingGroup: 0, TrapLevel: trapLevel, TamingPoint: points, ForcedTaming: forced),
+                Damage = new SkillMetadataDamage(Count: 1, Rate: 0, HitSpeed: 0, HitDelay: 0, IsConstDamage: false, Value: 0,
+                    DamageByTargetMaxHp: 0, SuperArmorBreak: false, Push: null),
+            };
+            pet.ApplyDamage(test.Session.Player, new DamageRecord(skill, attack), attack);
+        }
+
+        Hit(0, 1000, false);
+        Hit(3, 9000, true);
+
+        Assert.That((pet.IsDead, quest.Conditions[0].Counter), Is.EqualTo((true, 0)));
     }
     #endregion
     #region item_add (InventoryManager.Add)

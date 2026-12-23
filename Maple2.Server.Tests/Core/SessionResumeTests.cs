@@ -42,6 +42,12 @@ public class SessionResumeTests {
 
         public void Agree(params ServerExtension[] extensions) => Extensions = ExtensionSet.Of(extensions);
 
+        public PacketCompressionTests.Output? Stream;
+        protected override PacketCompressor NewCompressor() => new(Stream = new PacketCompressionTests.Output());
+
+        // As after the key exchange: packets are compressed from here on.
+        public void LogIn() => AccountId = 1;
+
         public void Record() {
             OnPacket += (_, packet) => {
                 if (packet.Read<RecvOp>() == Request) {
@@ -94,6 +100,8 @@ public class SessionResumeTests {
         private bool resuming;
         public bool AnswersPing = true;
         public int CountError;
+        // The packets in compressed frames (the extension PacketCompression), and the frames; each connection is its own stream.
+        public int Unpacked, Frames;
         public readonly List<int> States = [];
         private readonly List<SendOp> ops = [];
 
@@ -168,6 +176,7 @@ public class SessionResumeTests {
             hello.CopyTo(data, 0);
             int length = hello.Length;
             bool greeted = false;
+            var frames = new PacketCompressionTests.Reader();
             try {
                 while (true) {
                     int n = from.GetStream().Read(data, length, data.Length - length);
@@ -178,7 +187,18 @@ public class SessionResumeTests {
                         if (used <= 0) break;
                         using (packet) {
                             lock (gate) {
-                                if (greeted && tcp == from) Take(packet);
+                                if (greeted && tcp == from) {
+                                    byte[] bytes = packet.ReadBytes(packet.Available);
+                                    if (PacketCompressionTests.IsFrame(bytes)) {
+                                        Frames++;
+                                        foreach (byte[] one in frames.Unpack(bytes)) {
+                                            Unpacked++;
+                                            Take(new ByteReader(one));
+                                        }
+                                    } else {
+                                        Take(new ByteReader(bytes));
+                                    }
+                                }
                                 greeted = true;
                             }
                         }
@@ -188,7 +208,7 @@ public class SessionResumeTests {
             } catch (Exception ex) when (ex is System.IO.IOException or InvalidOperationException) { /* closed */ }
         }
 
-        private void Take(PoolByteReader packet) {
+        private void Take(ByteReader packet) {
             Received++;
             var op = packet.Read<SendOp>();
             ops.Add(op);
@@ -222,10 +242,11 @@ public class SessionResumeTests {
         }
     }
 
-    private static HeldSession Login(Client client, double holdSeconds = 60, bool agreed = true) {
+    private static HeldSession Login(Client client, double holdSeconds = 60, bool agreed = true, bool compressed = false) {
         var session = (HeldSession) client.Connect(tcp => {
             var made = new HeldSession(tcp, TimeSpan.FromSeconds(holdSeconds));
-            made.Agree(agreed ? [ServerExtension.SessionResume] : []);
+            made.Agree([.. agreed ? [ServerExtension.SessionResume] : Array.Empty<ServerExtension>(), .. compressed ? [ServerExtension.PacketCompression] : Array.Empty<ServerExtension>()]);
+            made.LogIn();
             made.Record();
             return made;
         });
@@ -236,7 +257,11 @@ public class SessionResumeTests {
     }
 
     private static CoreSession Reconnect(Client client, HeldSession session, bool expected = true) {
-        CoreSession by = client.Connect(tcp => new HeldSession(tcp, TimeSpan.Zero));
+        CoreSession by = client.Connect(tcp => {
+            var made = new HeldSession(tcp, TimeSpan.Zero);
+            made.Agree(session.Extensions.Has(ServerExtension.PacketCompression) ? [ServerExtension.SessionResume, ServerExtension.PacketCompression] : []);
+            return made;
+        });
         // The request itself is unnumbered here: the client's own sending does the numbering.
         Assert.That(session.ResumeOn(by, client.LastReceived), Is.EqualTo(expected));
         return by;
@@ -245,6 +270,16 @@ public class SessionResumeTests {
     private static void Send(CoreSession session, params int[] values) {
         foreach (int value in values) {
             byte[] packet = Bytes(State, value);
+            session.Send(packet);
+        }
+    }
+
+    // States long enough to be compressed one by one. A short one goes out plain when the send worker finds it alone, so
+    // whether short ones ever make a stream depends on how fast that thread is.
+    private static void SendCompressed(CoreSession session, params int[] values) {
+        foreach (int value in values) {
+            byte[] packet = new byte[PacketCompressor.MIN_BYTES];
+            Bytes(State, value).CopyTo(packet, 0);
             session.Send(packet);
         }
     }
@@ -342,10 +377,12 @@ public class SessionResumeTests {
         Assert.That(session.Got(), Is.EqualTo(new[] { 0, 1 }));
     }
 
-    [Test]
-    public void ManyLossesUnderTraffic_LoseNothingAndRepeatNothing() {
+    // Compressed, every connection starts a stream of its own and the packets are counted, not the frames.
+    [TestCase(false)]
+    [TestCase(true)]
+    public void ManyLossesUnderTraffic_LoseNothingAndRepeatNothing(bool compressed) {
         using var client = new Client();
-        using HeldSession session = Login(client);
+        using HeldSession session = Login(client, compressed: compressed);
         int state = 0;
         bool stop = false;
         var sender = new Thread(() => {
@@ -374,6 +411,7 @@ public class SessionResumeTests {
         Assert.That(client.Got(), Is.EqualTo(Range(1, state)));
         Assert.That(session.Got(), Is.EqualTo(Range(0, request)));
         Assert.That(session.Disposes, Is.Zero);
+        Assert.That(client.Unpacked, compressed ? Is.GreaterThan(client.Frames) : Is.Zero);
     }
 
     [Test]
@@ -593,6 +631,53 @@ public class SessionResumeTests {
 
     // A move that begins between the loss and the hold (its save is written beside the field's thread): the session is
     // not held, so the hold's save does not run into the move's, and it closes.
+    // A handler on the field's thread closes the session while the client goes on sending: the receive thread would wait for
+    // that thread with the next packet, and the close for the receive thread.
+    [TestCase(false)]
+    [TestCase(true)]
+    public void ACloseOnTheFieldsThread_DoesNotWaitForThePacketsThatStillCome(bool resumable) {
+        using var client = new Client();
+        using HeldSession session = Login(client, agreed: resumable);
+        object field = new();
+        session.WhenRequest = _ => { lock (field) { } };
+        long took;
+        lock (field) {
+            var sender = new Thread(() => {
+                for (int i = 1; i < 40; i++) {
+                    Thread.Sleep(10);
+                    client.Send(i);
+                }
+            });
+            // The close first, as it is when the handler runs.
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            sender.Start();
+            session.CutAfterSend();
+            took = watch.ElapsedMilliseconds;
+            sender.Join();
+        }
+        Assert.That(took, Is.InRange(450, 1500));
+        Assert.That(session.Got(), Is.EqualTo(new[] { 0 }), "a session that closes handles nothing");
+    }
+
+    // A held session has no connection, so it keeps no stream either; the next connection makes its own.
+    [Test]
+    public void ALostConnection_GivesItsStreamBack() {
+        using var client = new Client();
+        using HeldSession session = Login(client, compressed: true);
+        SendCompressed(session, 1, 2, 3);
+        Until(() => client.Got().Length == 3, "the first states came");
+        PacketCompressionTests.Output first = session.Stream!;
+        Hold(client, session);
+        Until(() => first.Closed, "the lost connection's stream is closed");
+        var by = (HeldSession) Reconnect(client, session);
+        SendCompressed(session, 4, 5);
+        Until(() => client.Got().Length == 5, "the later states came");
+        Assert.That(session.Stream, Is.SameAs(first));
+        Assert.That(by.Stream!.Closed, Is.False);
+        session.Disconnect();
+        Until(() => by.Stream.Closed, "the new connection's stream is closed");
+    }
+
     [Test]
     public void AMoveThatBeginsBeforeTheHold_IsNotHeld() {
         using var client = new Client();

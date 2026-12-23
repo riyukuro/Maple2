@@ -1007,6 +1007,8 @@ public class MeretMarketHandler : FieldPacketHandler {
                 return;
             }
             marketItem = session.GetPremiumMarketItem((int) id);
+        } else if (CharacterLimits.RefuseLookup(session, Environment.TickCount64)) {
+            return;
         } else {
             using GameStorage.Request db = session.GameStorage.Context();
             marketItem = db.GetUgcMarketItem(id);
@@ -1330,6 +1332,11 @@ public class MeretMarketHandler : FieldPacketHandler {
         var ids = new long[count];
         for (int i = 0; i < count; i++) {
             ids[i] = packet.ReadLong();
+        }
+
+        if (CharacterLimits.RefuseLookup(session, Environment.TickCount64)) {
+            session.Send(MeretMarketPacket.UgcById([]));
+            return;
         }
 
         long now = DateTime.Now.ToEpochSeconds();

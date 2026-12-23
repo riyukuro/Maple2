@@ -26,6 +26,9 @@ public partial class FieldManager {
     // them, as the cinematic and the player lock are the field's, whichever trigger set them.
     private TriggerHold? triggerHold;
     internal TriggerHold CinematicHold => triggerHold ??= new TriggerHold();
+    // Asked by the trigger thread and the players' packet threads.
+    private MovieStarts? movieStarts;
+    internal MovieStarts MovieStarts => LazyInitializer.EnsureInitialized(ref movieStarts, () => new MovieStarts());
     // The score the score_board_score condition tests: score_board_set_score sets it, and while a board is open
     // AddScoreBoardScore adds kill and orb points to it; null until either, and score_board_create/remove clear it.
     public int? ScoreBoardScore;
