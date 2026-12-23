@@ -182,6 +182,22 @@ public class BalanceTablesTests {
         });
     }
 
+    // The client offers its own meso amounts up to the first key that is missing, so a server with fewer says how many it has.
+    [Test]
+    public void TheMesoMarketAmountsComeWithTheirCount() {
+        Dictionary<string, string> Texts(ConstantsTable constants) => BalanceTables.Constants(constants)
+            .Where(text => text.Key.Contains("MesoMarketProductUnit")).ToDictionary(text => text.Key, text => text.Value);
+
+        Assert.Multiple(() => {
+            Assert.That(Texts(new ConstantsTable(MesoMarketProductUnit0: 5, MesoMarketProductUnit1: 7)), Is.EquivalentTo(new Dictionary<string, string> {
+                ["MesoMarketProductUnit0"] = "5", ["MesoMarketProductUnit1"] = "7", ["count/MesoMarketProductUnit"] = "2",
+            }));
+            Assert.That(Texts(new ConstantsTable(MesoMarketProductUnit0: 0)), Is.EquivalentTo(new Dictionary<string, string> {
+                ["count/MesoMarketProductUnit"] = "0",
+            }));
+        });
+    }
+
     private static TestGameSession Start(ExtensionSet agreed) {
         var test = new TestGameSession();
         test.Start();

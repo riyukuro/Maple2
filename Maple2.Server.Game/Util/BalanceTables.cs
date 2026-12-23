@@ -112,14 +112,18 @@ public sealed class BalanceTables {
         "WeddingPromiseLimitDay", "WeddingProposeItemID", "fisherBoreDuration", "guildDonateMeso",
     ];
 
-    // The client ends its list of meso amounts at the first key that is not there, and the server takes a gear score
-    // divisor of 0 as not set: a 0 of these is no number to show.
+    // The amounts the meso market takes. The client offers its own up to the first key that is not there, so the set also says
+    // how many of them this server has.
+    private const string MESO_UNIT = "MesoMarketProductUnit";
+
+    // The server takes a gear score divisor of 0 as not set, and a meso amount of 0 as none: a 0 of these is no number to show.
     private static bool ZeroIsUnset(string key) =>
-        key == "BothHandGearScorePenaltyDiv" || key.StartsWith("MesoMarketProductUnit", StringComparison.Ordinal);
+        key == "BothHandGearScorePenaltyDiv" || key.StartsWith(MESO_UNIT, StringComparison.Ordinal);
 
     /// <summary>The constants as the client's text: a time in its unit (seconds), a number as it is. A constant without a
     /// row is 0 here as it is in the server's rules.</summary>
     internal static IEnumerable<(string Key, string Value)> Constants(ConstantsTable constants) {
+        var sent = new HashSet<string>();
         foreach (string key in ConstantKeys) {
             PropertyInfo property = typeof(ConstantsTable).GetProperty(key)
                                     ?? throw new InvalidOperationException($"ConstantsTable has no {key}");
@@ -131,9 +135,15 @@ public sealed class BalanceTables {
                 _ => throw new InvalidOperationException($"{key} is no number"),
             };
             if (text != "0" || !ZeroIsUnset(key)) {
+                sent.Add(key);
                 yield return (key, text);
             }
         }
+        int units = 0;
+        while (sent.Contains(MESO_UNIT + units)) {
+            units++;
+        }
+        yield return ("count/" + MESO_UNIT, units.ToString(CultureInfo.InvariantCulture));
     }
 
     private static byte[] Raw(Sources sources) {
