@@ -224,10 +224,13 @@ public class RefusedMoveTests {
     [TestCase(true)]
     public void DungeonLobby_RefusedMoveStays(bool badAddress) {
         Refuse(badAddress);
+        session.Player.Value.Character.ReturnChannel = 0;
+        session.Player.Value.Character.Channel = 3;
 
         MigrateToDungeon();
 
         AssertStays(badAddress);
+        Assert.That(session.Player.Value.Character.ReturnChannel, Is.Zero, "the way back of a move that did not go");
     }
 
     [Test]

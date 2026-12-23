@@ -2208,10 +2208,12 @@ public sealed partial class GameSession : Core.Network.Session {
         }
         // The home is on the instanced Game server when the server has one; the way back is to this channel.
         Character character = Player.Value.Character;
+        short returnBefore = character.ReturnChannel;
+        void Undo() => character.ReturnChannel = returnBefore;
         character.ReturnChannel = InstancedGameRules.ReturnChannelOnEntry(GameServer.InstancedContent, character.Channel, character.ReturnChannel);
         // Saved before the World is asked for the move (see Migrate).
         bool saved = !preMigrationSaved;
-        SaveForMove(undo: null, stored: () => MoveToPlanner(plotMode, saved), refused: () => {
+        SaveForMove(Undo, stored: () => MoveToPlanner(plotMode, saved, Undo), refused: () => {
             Send(MigrationPacket.GameToGameError(MoveSaveError));
             if (saved) {
                 MigrationRefused();
@@ -2219,7 +2221,7 @@ public sealed partial class GameSession : Core.Network.Session {
         });
     }
 
-    private void MoveToPlanner(PlotMode plotMode, bool saved) {
+    private void MoveToPlanner(PlotMode plotMode, bool saved, Action undo) {
         SessionState state = State;
         bool moved = false;
         try {
@@ -2254,6 +2256,7 @@ public sealed partial class GameSession : Core.Network.Session {
             if (!moved) {
                 // Not moved: the session's last save (at Dispose) stores it again, when this move made the save. A
                 // session the failed save ended stays closed.
+                undo();
                 if (State is not SessionState.Disconnected) {
                     State = state;
                 }
