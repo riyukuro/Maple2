@@ -1,12 +1,15 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using Maple2.Database.Context;
 using Maple2.Database.Extensions;
 using Maple2.Database.Storage;
 using Maple2.Model.Enum;
+using Maple2.Model.Game;
 using Maple2.Model.Game.Dungeon;
 using Maple2.Model.Metadata;
+using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Session;
 using Microsoft.EntityFrameworkCore;
 
@@ -138,6 +141,56 @@ public class DungeonClaimOrderTests {
         Clear(250, now);
         Assert.That(Mails(), Has.Count.EqualTo(2));
         Assert.That(StoredRankClaimed(), Is.EqualTo(2));
+    }
+
+    // A login or a channel move: the session has the player as the database holds it.
+    protected void LoadPlayerAgain() {
+        using GameStorage.Request db = test.Storage.Context();
+        Player player = db.LoadPlayer(test.AccountId, test.CharacterId, 1, 1)!;
+        typeof(Actor<Player>).GetField("<Value>k__BackingField", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(session.Player, player);
+    }
+
+    // The ranks given in a week are not given again after a login, and the next session save keeps them.
+    [Test]
+    public void AfterALogin_TheRanksGivenAreNotGivenAgain() {
+        StartInRoom();
+        long now = DateTime.Now.ToEpochSeconds();
+        Clear(250, now); // B: C and B
+        Assert.That(Mails(), Has.Count.EqualTo(2));
+
+        LoadPlayerAgain();
+        Clear(250, now);
+        Assert.That(Mails(), Has.Count.EqualTo(2));
+
+        using (GameStorage.Request db = test.Storage.Context()) {
+            Assert.That(db.SavePlayer(session.Player), Is.True);
+        }
+        Assert.That(StoredRankClaimed(), Is.EqualTo(2));
+
+        LoadPlayerAgain();
+        Clear(350, now); // A: only the rank above
+        Assert.That(Mails(), Is.EqualTo(new[] { FirstMail.ToString(), (FirstMail + 1).ToString(), (FirstMail + 2).ToString() }));
+    }
+
+    // The week's end is loaded with the ranks: until then they count as given, from then on they are given again.
+    [Test]
+    public void AfterALogin_TheRanksAreGivenAgainOnceTheirWeekEnds() {
+        StartInRoom();
+        long now = DateTime.Now.ToEpochSeconds();
+        Clear(250, now);
+        long expiry = session.Player.Value.Unlock.DungeonRankRewards[RewardId].ExpiryTimestamp;
+        Assert.That(expiry, Is.GreaterThan(now));
+
+        LoadPlayerAgain();
+        Assert.That(session.Player.Value.Unlock.DungeonRankRewards.TryGetValue(RewardId, out DungeonRankReward? loaded), Is.True);
+        Assert.That(loaded!.ExpiryTimestamp, Is.EqualTo(expiry));
+        Clear(250, expiry - 1);
+        Assert.That(Mails(), Has.Count.EqualTo(2));
+
+        LoadPlayerAgain();
+        Clear(250, expiry);
+        Assert.That(Mails(), Has.Count.EqualTo(4));
+        Assert.That(session.Player.Value.Unlock.DungeonRankRewards[RewardId].ExpiryTimestamp, Is.GreaterThan(expiry));
     }
 
     // A chaos raid room in a season whose week ended with a score of 500 (the season reward at 100).

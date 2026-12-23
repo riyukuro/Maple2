@@ -155,6 +155,14 @@ internal class CharacterUnlock {
                 unlock.FameLogs[logId] = time;
             }
         }
+        // Null in rows from before the column (DungeonInfo).
+        if (other.DungeonRankRewards != null) {
+            foreach ((int rewardId, DungeonRankReward? reward) in other.DungeonRankRewards) {
+                if (reward != null) {
+                    unlock.DungeonRankRewards[rewardId] = reward;
+                }
+            }
+        }
 
         return unlock;
     }
