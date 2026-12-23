@@ -208,11 +208,17 @@ public class PartyHandler : FieldPacketHandler {
         string name = packet.ReadUnicodeString();
         PartyInviteResponse response = (PartyInviteResponse) packet.ReadByte();
         int partyId = packet.ReadInt();
+        // The number is shown to the inviter's whole party as a party error, so only the client's own answers go on.
+        if (!Enum.IsDefined(response)) {
+            Logger.Debug("Party invite answer {Response} of {CharacterId} is none the client sends", (byte) response, session.CharacterId);
+            return;
+        }
         session.Party.InviteAnswered(partyId);
 
         // A party of one (a search or recruit party, or a party whose others left) may answer: the client shows the
-        // invite in any party (CPartyManager::OnPartyInvite) and World replaces that party on an accept.
-        if (session.Party.Party != null && session.Party.Party.Members.Count > 1) {
+        // invite in any party (CPartyManager::OnPartyInvite) and World replaces that party on an accept. Any party may
+        // decline: a player who took another invite meanwhile still answers this one, and the inviter hears it.
+        if (response == PartyInviteResponse.Accept && session.Party.Party is { Members.Count: > 1 }) {
             session.Send(PartyPacket.Error(PartyError.s_party_err_already));
             return;
         }
@@ -239,7 +245,7 @@ public class PartyHandler : FieldPacketHandler {
     }
 
     private void HandleLeave(GameSession session, IByteReader packet) {
-        if (session.Party.Party == null) {
+        if (session.Party.Party is not { } party) {
             session.Send(PartyPacket.Error(PartyError.s_party_err_not_found));
             return;
         }
@@ -247,10 +253,16 @@ public class PartyHandler : FieldPacketHandler {
         PartyResponse? response = TryParty(session, new PartyRequest {
             RequestorId = session.CharacterId,
             Leave = new PartyRequest.Types.Leave {
-                PartyId = session.Party.Id,
+                PartyId = party.Id,
             },
         });
         if (response == null) {
+            return;
+        }
+        if (response.Error == (int) PartyError.s_party_err_not_found && session.Party.Id == party.Id) {
+            // The World has no such party, or not with this player in it (a restarted World holds none): what is left
+            // of it here goes too, or the player could neither leave it nor join another.
+            session.Party.Disband(notify: true);
             return;
         }
         SendError(session, response);

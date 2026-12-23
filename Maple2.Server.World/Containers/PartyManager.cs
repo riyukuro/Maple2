@@ -187,6 +187,11 @@ public class PartyManager : IDisposable {
         // The invite is kept only once the invitee's channel took it: an invite that did not reach the invitee (a
         // failed call, or the channel's refusal) could not be shown there, so it cannot be accepted either. Kept
         // before the call, as the invitee may answer before it returns; dropped when it fails.
+        foreach ((long id, (string Name, DateTime Until) open) in pendingInvites) {
+            if (open.Until < DateTime.Now) {
+                DropInvite(id, open);
+            }
+        }
         (string, DateTime) invite = (requestor.Name, DateTime.Now.AddSeconds(30));
         pendingInvites[player.CharacterId] = invite;
         try {
@@ -577,6 +582,11 @@ public class PartyManager : IDisposable {
             Id = voteId,
             TargetMember = target,
         };
+        foreach ((long starter, DateTime start) in kickVoteStarts) {
+            if (now - start >= KickVoteWait) {
+                kickVoteStarts.Remove(starter);
+            }
+        }
         kickVoteStarts[requestorId] = now;
 
         BroadcastVote(new PartyRequest {

@@ -1089,6 +1089,11 @@ public class PartyLookupTests {
         Assert.That(party.VoteKick(others[0], others[1]), Is.EqualTo(PartyError.s_party_err_vote_cooldown));
         lookup.Now += TimeSpan.FromSeconds(1);
         Assert.That(party.VoteKick(others[0], others[1]), Is.EqualTo(PartyError.none));
+
+        // The waits that are over are not kept.
+        var starts = (System.Collections.IDictionary) typeof(PartyManager)
+            .GetField("kickVoteStarts", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(party)!;
+        Assert.That(starts.Keys, Is.EqualTo(new[] { others[0] }));
     }
 
     // A vote that removed its target leaves no wait: the next one may start at once.

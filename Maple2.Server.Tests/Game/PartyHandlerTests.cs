@@ -183,7 +183,7 @@ public class PartyHandlerTests {
 
         Send(2, writer => {
             writer.WriteUnicodeString("leader");
-            writer.WriteByte(0);
+            writer.WriteByte(1);
             writer.WriteInt(9);
         });
 

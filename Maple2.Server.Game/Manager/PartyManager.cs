@@ -50,7 +50,18 @@ public class PartyManager : IDisposable {
     // (30 seconds, World's PartyManager.Invite). The client answers each, also one that runs out (reply 12).
     private readonly ConcurrentDictionary<int, DateTime> invites = [];
 
-    internal void Invited(int partyId, int seconds = 30) => invites[partyId] = DateTime.UtcNow.AddSeconds(seconds);
+    internal void Invited(int partyId, int seconds = 30) {
+        DateTime now = DateTime.UtcNow;
+        // An invite whose answer never came (a client that ended its box without one) goes with the next one.
+        foreach ((int id, DateTime until) in invites) {
+            if (until <= now) {
+                invites.TryRemove(new KeyValuePair<int, DateTime>(id, until));
+            }
+        }
+        invites[partyId] = now.AddSeconds(seconds);
+    }
+
+    internal int InviteCount => invites.Count;
 
     internal void InviteAnswered(int partyId) => invites.TryRemove(partyId, out _);
 

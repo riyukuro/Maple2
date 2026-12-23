@@ -568,6 +568,61 @@ public class PartyTwoSessionTests {
         Assert.That(guest.Party.Party!.Members.ContainsKey(ThirdId), Is.True);
     }
 
+    // A party the World does not have (it was restarted): a leave ends it here. Before, the leave was refused as "not
+    // found" each time and the player could join no other.
+    [Test]
+    public void Leave_OfAPartyTheWorldDoesNotHave_EndsIt() {
+        Invite(guest.PlayerName);
+        Reply(PartyInviteResponse.Accept);
+        Party(guestTest);
+        guestTest.World.PartyWorld = _ => new PartyResponse { Error = (int) PartyError.s_party_err_not_found };
+
+        guestHandler.Handle(guest, TestGameSession.Packet(writer => writer.WriteByte(3)));
+
+        Assert.That(guest.Party.Party, Is.Null);
+        Assert.That(Party(guestTest).Select(Convert.ToHexString), Is.EqualTo(new[] { Hex(PartyPacket.Disband()) }));
+    }
+
+    // The answer's number is shown to the inviter's party as a party error: the client's own five go to the World, any
+    // other is dropped.
+    [TestCase(9, true)]
+    [TestCase(12, true)]
+    [TestCase(20, true)]
+    [TestCase(21, true)]
+    [TestCase(0, false)]
+    [TestCase(5, false)]
+    [TestCase(200, false)]
+    public void Reply_OnlyTheClientsAnswersGoOn(byte reply, bool goesOn) {
+        Invite(guest.PlayerName);
+        var replies = new System.Collections.Generic.List<int>();
+        guestTest.World.PartyWorld = request => {
+            replies.Add(request.RespondInvite.Reply);
+            return new PartyResponse { PartyId = PartyId };
+        };
+
+        Reply((PartyInviteResponse) reply);
+
+        Assert.That(replies, Is.EqualTo(goesOn ? new int[] { reply } : []));
+    }
+
+    // Two invites were open and the guest took one: the other's inviter hears the decline that follows.
+    [Test]
+    public void Decline_FromAPartyWithOthers_GoesOn() {
+        Invite(guest.PlayerName);
+        Reply(PartyInviteResponse.Accept);
+        Party(guestTest);
+        int? declined = null;
+        guestTest.World.PartyWorld = request => {
+            declined = request.RespondInvite.Reply;
+            return new PartyResponse { PartyId = PartyId };
+        };
+
+        Reply(PartyInviteResponse.RejectTimeout);
+
+        Assert.That(declined, Is.EqualTo((int) PartyInviteResponse.RejectTimeout));
+        Assert.That(Party(guestTest), Is.Empty);
+    }
+
     [Test]
     public void Invite_OfTheOwnNameIsRefused() {
         Invite(inviter.PlayerName);

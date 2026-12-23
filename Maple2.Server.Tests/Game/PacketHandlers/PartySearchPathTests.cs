@@ -362,6 +362,18 @@ public class PartySearchPathTests {
         Assert.That(Sent(), Is.EqualTo(new[] { Hex(PartySearchPacket.Error(PartySearchError.s_partysearch_err_server_not_find_recruit, 1)) }));
     }
 
+    // Invites that ran out without an answer are not kept.
+    [Test]
+    public void ExpiredInvites_GoWithTheNext() {
+        for (int partyId = 100; partyId < 150; partyId++) {
+            session.Party.Invited(partyId, -1);
+        }
+        session.Party.Invited(9);
+
+        Assert.That(session.Party.InviteCount, Is.EqualTo(1));
+        Assert.That(session.Party.HasInvite, Is.True);
+    }
+
     // A player with an invite to answer posts no listing ("...until you have dealt with the pending party invitation"),
     // and no party is made for it; an answered or expired invite does not hold it.
     [Test]

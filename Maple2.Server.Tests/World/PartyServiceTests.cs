@@ -369,6 +369,21 @@ public class PartyServiceTests {
         Assert.That(lookup.TryGet(partyId, out PartyManager? manager) && manager!.Party.Members.ContainsKey(Guest), Is.False);
     }
 
+    // Invites nobody answered go with the next one.
+    [Test]
+    public void ExpiredInvites_GoWithTheNext() {
+        int partyId = Create();
+        Assert.That(lookup.TryGet(partyId, out PartyManager? manager), Is.True);
+        var pending = (ConcurrentDictionary<long, (string, DateTime)>) typeof(PartyManager).GetField("pendingInvites", Any)!.GetValue(manager)!;
+        for (long id = 1; id <= 20; id++) {
+            pending[id] = ("Leader", DateTime.Now.AddSeconds(-1));
+        }
+
+        Assert.That(Invite(partyId, Leader, Guest).Error, Is.Zero);
+
+        Assert.That(pending.Keys, Is.EqualTo(new[] { Guest }));
+    }
+
     // A channel reads the party while the leader leaves: it waits for the step, so its answer never names a leader who is
     // no member.
     [Test]
