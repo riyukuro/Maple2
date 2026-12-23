@@ -175,6 +175,13 @@ public sealed class ClockRate {
         }
     }
 
+    // How long the last tick taken lies behind the lowest offset kept, however long that is (Holds' bounds do not apply).
+    public long Late() {
+        lock (mutex) {
+            return started ? Math.Max(0, offset - Math.Min(floor, windowMin)) : 0;
+        }
+    }
+
     // Takes a tick the client sent and the server's time at its arrival. True when this tick starts a fast time
     // (once for the time; to be logged).
     public bool Add(int tick, long now) {
@@ -228,7 +235,8 @@ public sealed class RecentHighest {
                 ended.Add((current, now));
             }
             current = value;
-            ended.RemoveAll(old => old.Value <= value || !SkillCastRules.ChangedWithinSlack(old.EndedAt, now));
+            // Kept for a cast the line held up too: Highest is then asked for the time it was sent at.
+            ended.RemoveAll(old => old.Value <= value || !SkillCastRules.ChangedWithinSlack(old.EndedAt, now - SkillCastRules.HeldUpMs));
         }
     }
 

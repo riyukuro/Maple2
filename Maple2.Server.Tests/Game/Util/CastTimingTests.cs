@@ -462,4 +462,16 @@ public class CastTimingTests {
         }
         Assert.That(lag.Level(8100), Is.InRange(1000, 1200), "one draw of the window's length for the burst");
     }
+
+    // A cast the line held up is timed by the attack speed and the cuts of when it was sent, so what a player lost
+    // is kept for that long too.
+    [Test]
+    public void RecentHighest_IsKeptForACastTheLineHeldUp() {
+        var speed = new RecentHighest();
+        speed.Set(150, 0);
+        speed.Set(100, 10_000);
+        speed.Set(100, 13_000);
+        Assert.That(speed.Highest(13_000), Is.EqualTo(100));
+        Assert.That(speed.Highest(10_500), Is.EqualTo(150), "sent then, arrived at 13 s");
+    }
 }

@@ -312,11 +312,12 @@ public class ConfigManager {
         }
         return cooldown.EndTick;
     }
-    public void SaveSkillCooldown(SkillMetadata skill, long startTick) {
+    // castTick: the tick the client sent with the cast, null for a use that carries none.
+    public void SaveSkillCooldown(SkillMetadata skill, long startTick, int? castTick = null) {
         lock (skillCooldowns) {
             // An accepted cast always starts its cooldown again (it may come up to the slack early); a skill with
             // recharge uses keeps the one that runs while uses are still out (SkillCastRules.SettleRecharge).
-            long lengthMs = CooldownMs(skill);
+            long lengthMs = CooldownMs(skill, castTick is { } sent ? SentTick(sent, startTick) : startTick);
             bool recharge = skill.State.RechargeMaxCount > 0 && !skill.Data.Consume.UseItem;
             skillCooldowns.TryGetValue(skill.Id, out SkillCooldown? cooldown);
             if (recharge && cooldown != null) {
@@ -339,8 +340,8 @@ public class ConfigManager {
 
     // The cooldown the client starts for a cast of the skill now (SkillCastRules.CooldownMs).
     // A reduction the player lost a moment ago counts too: the client may not have known when it sent the cast.
-    private long CooldownMs(SkillMetadata skill) {
-        long tick = session.Field?.FieldTick ?? Environment.TickCount64;
+    // tick: when it sent it (SentTick).
+    private long CooldownMs(SkillMetadata skill, long tick) {
         (int invokeSeconds, float invokeRate, float groupRate) =
             session.Player.Buffs.RecentCooldownCuts(skill.Id, skill.Property.SkillGroup, skill.State.CooldownGroupId, tick);
         return SkillCastRules.CooldownMs(skill.Data.Condition.CooldownTime, skill.State.IgnoreReduceCooldown, groupRate,
@@ -382,10 +383,11 @@ public class ConfigManager {
         lock (skillCooldowns) {
             clockTurnedFast = CastClock.Add(castTick, tick);
             bool ticksCount = CastClock.Holds(castTick, tick, SkillCastRules.HeldUpMs);
+            long attackSpeed = AttackSpeedAt(SentTick(castTick, tick));
             long motionMs = lastMotion is { } last
-                ? SkillCastRules.MotionShortfall(last, skill.Id, skill.Property.ImmediateActive, AttackSpeed, castTick, tick, ticksCount) : 0;
+                ? SkillCastRules.MotionShortfall(last, skill.Id, skill.Property.ImmediateActive, attackSpeed, castTick, tick, ticksCount) : 0;
             long cooldownMs = cooldown && skill.State.RechargeMaxCount <= 0
-                ? SkillCastRules.CooldownShortfall(lastCasts.Values, skill.Id, skill.State.CooldownGroupId, castTick, tick, AttackSpeed, ticksCount) : 0;
+                ? SkillCastRules.CooldownShortfall(lastCasts.Values, skill.Id, skill.State.CooldownGroupId, castTick, tick, attackSpeed, ticksCount) : 0;
             long rechargeMs = RechargeShortfall(skill, castTick, tick);
             cooldownMs = Math.Max(cooldownMs, rechargeMs);
             string? reason = SkillCastRules.TimingRefusal(Math.Max(motionMs, cooldownMs), CastClock.IsFast(tick), Lag, tick);
@@ -403,14 +405,14 @@ public class ConfigManager {
         if (!skillCooldowns.TryGetValue(skill.Id, out SkillCooldown? cooldown) || cooldown.RechargeMs <= 0) {
             return 0;
         }
-        ShortenRecharge(cooldown, CooldownMs(skill));
+        ShortenRecharge(cooldown, CooldownMs(skill, SentTick(castTick, tick)));
         (long endTick, int usesOut) = SkillCastRules.SettleRecharge(cooldown.EndTick, cooldown.Charges, cooldown.RechargeMs, tick);
         if (usesOut <= 0) {
             return 0;
         }
         bool ticksCount = CastClock.Holds(castTick, tick, SkillCastRules.HeldUpMs);
         long gapMs = lastCasts.TryGetValue(skill.Id, out SkillCastRules.LastCast last)
-            ? SkillCastRules.RechargeGapShortfall(skill.Data.Condition.RechargeGap, castTick, last.CastTick, tick, last.ServerTick, ticksCount) : 0;
+            ? SkillCastRules.RechargeGapShortfall(skill.Data.Condition.RechargeGap, castTick, last.CastTick, tick, last.ServerTick, ticksCount, last.CountedTick) : 0;
         if (syncUses != null && syncUses.TryGetValue(skill.Id, out (int CastTick, long ServerTick) use)) {
             gapMs = Math.Max(gapMs, SkillCastRules.RechargeGapShortfall(skill.Data.Condition.RechargeGap, castTick, use.CastTick, tick, use.ServerTick, ticksCount));
         }
@@ -458,10 +460,10 @@ public class ConfigManager {
     public void SaveCastTime(SkillMetadata skill, SkillMetadataMotionProperty motion, int castTick, long tick) {
         lock (skillCooldowns) {
             // A cooldown under 1 s is not reduced (SkillCastRules.RequiredGap); one that a reduction brings under 1 s
-            // is not checked. The check holds the cast to the length the client starts (CooldownMs); a share of the
-            // caster's rate the server does not count (the game rule's, CEquipment::GetAbilityTotal) is not allowed for.
+            // is not checked. The check holds the cast to the length the client starts (CooldownMs), by the
+            // same shares of the caster's rate (CEquipment::GetAbilityTotal: items, buffs, set items, SAHotTime events).
             long fullMs = (long) (skill.Data.Condition.CooldownTime * TimeSpan.FromSeconds(1).TotalMilliseconds);
-            long cooldownMs = fullMs < 1000 ? fullMs : CooldownMs(skill);
+            long cooldownMs = fullMs < 1000 ? fullMs : CooldownMs(skill, SentTick(castTick, tick));
             if (fullMs >= 1000 && cooldownMs < 1000) {
                 cooldownMs = 0;
             }
@@ -471,9 +473,21 @@ public class ConfigManager {
             if (!shown) {
                 cooldownMs = Math.Min(cooldownMs, fullMs);
             }
-            lastCasts[skill.Id] = new SkillCastRules.LastCast(skill.Id, skill.State.CooldownGroupId, cooldownMs, tick, castTick, AttackSpeed, motion.SequenceSpeed, motion.MoveType, shown);
+            long attackSpeed = AttackSpeedAt(SentTick(castTick, tick));
+            long gapMs = skill.State.RechargeMaxCount > 0 ? SkillCastRules.RechargeGapMs(skill.Data.Condition.RechargeGap) : 0;
+            int countedTick = SkillCastRules.CountedTick(castTick, CastClock.Late(), SkillCastRules.WaitedFor(lastCasts.Values, skill.Id, skill.State.CooldownGroupId)
+                .Select(last => (last.CountedTick ?? last.CastTick, skill.State.RechargeMaxCount > 0 ? gapMs : last.RequiredMs(attackSpeed))));
+            lastCasts[skill.Id] = new SkillCastRules.LastCast(skill.Id, skill.State.CooldownGroupId, cooldownMs, tick, castTick, attackSpeed, motion.SequenceSpeed, motion.MoveType, shown,
+                countedTick);
         }
     }
+
+    // When a cast that arrives now was sent, by the server's clock: earlier than now only by the time the line held it
+    // up, HeldUpMs at most (ClockRate.HeldUp). A cooldown cut or an attack speed the player lost since then, or shortly
+    // before it, was still the client's.
+    private long SentTick(int castTick, long tick) => tick - CastClock.HeldUp(castTick, tick, SkillCastRules.HeldUpMs);
+
+    private long AttackSpeedAt(long tick) => session.Player.Stats.RecentAttackSpeed(tick);
 
     private long AttackSpeed => session.Player.Stats.RecentAttackSpeed(session.Field?.FieldTick ?? Environment.TickCount64);
 
@@ -485,7 +499,10 @@ public class ConfigManager {
         if (sequence == null || SkillCastRules.MotionKeys(sequence.Keys) is not { } keys) {
             return;
         }
-        lastMotion = new SkillCastRules.LastMotion(skillId, keys.Next, keys.Self, motion.SequenceSpeed, AttackSpeed, tick, castTick, motion.MoveType);
+        long attackSpeed = AttackSpeedAt(SentTick(castTick, tick));
+        int countedTick = SkillCastRules.CountedTick(castTick, CastClock.Late(),
+            lastMotion is { } last ? [(last.CountedTick ?? last.CastTick, SkillCastRules.MotionRequiredMs(last, skillId, attackSpeed))] : []);
+        lastMotion = new SkillCastRules.LastMotion(skillId, keys.Next, keys.Self, motion.SequenceSpeed, attackSpeed, tick, castTick, motion.MoveType, countedTick);
     }
 
     // A cancelled cast's motion ends there: the next cast is not measured against it.

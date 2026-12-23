@@ -513,7 +513,7 @@ public class BuffManager : IUpdatable {
             return;
         }
         lock (lostCooldownBuffs) {
-            lostCooldownBuffs.RemoveAll(lost => !SkillCastRules.ChangedWithinSlack(lost.Tick, tick));
+            lostCooldownBuffs.RemoveAll(lost => !SkillCastRules.ChangedWithinSlack(lost.Tick, tick - SkillCastRules.HeldUpMs));
             lostCooldownBuffs.Add((buff, tick));
         }
     }

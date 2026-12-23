@@ -49,7 +49,7 @@ public class SkillCastTimingWiringTests : TriggerTestBase {
     }
 
     private static SkillMetadata Cooldown(SkillMetadata skill, float seconds) =>
-        skill with { Data = skill.Data with { Condition = skill.Data.Condition with { CooldownTime = seconds } } };
+        skill with { Data = skill.Data with { Condition = skill.Data.Condition with { CooldownTime = seconds, CooldownShownInUi = true } } };
 
     private void Handle(System.Action<Maple2.PacketLib.Tools.ByteWriter> write) {
         new SkillHandler { SkillMetadata = Field.SkillMetadata, TableMetadata = null! }.Handle(test.Session, TestGameSession.Packet(write));
@@ -170,6 +170,45 @@ public class SkillCastTimingWiringTests : TriggerTestBase {
         lastMotion.SetValue(test.Session.Config, new SkillCastRules.LastMotion(SkillId, 1f, 1f, 1f, 100, Field.FieldTick, (int) Field.FieldTick));
         CancelCast(7);
         Assert.That(lastMotion.GetValue(test.Session.Config), Is.Null, "before any attack point");
+    }
+
+    private void SetTick(long tick) => typeof(FieldManager).GetField("<FieldTick>k__BackingField", Any)!.SetValue(Field, tick);
+
+    // The ticks come from the client. One that sends an old tick with each cast that is on time by its arrival made the
+    // next cast on time by its ticks at once: two casts for each cooldown, for as long as it liked.
+    [Test]
+    public void OldTicks_GiveNoSecondCastInACooldown() {
+        SetUpSkill(skill => Cooldown(skill, 6));
+        test.Session.Player.Stats.Values[BasicAttribute.Health].Current = 100;
+        long start = Field.FieldTick;
+        test.Session.Config.CastClock.Start((int) start, start);
+        const long seconds = 120;
+        int casts = 0;
+        long uid = 100, now = start + 10_000;
+        // Never a step back in the ticks, which would count as clock trouble.
+        for (; now < start + 10_000 + seconds * 1000; now += 6000) {
+            SetTick(now);
+            casts += Cast(uid++, -4900) != null ? 1 : 0;
+            SetTick(now += 750);
+            casts += Cast(uid++, 0) != null ? 1 : 0;
+        }
+        // One per 5.5 s (the slack), the held-up time once, and the lag budget (2 s, and 1 s back in 10 s).
+        Assert.That(casts, Is.LessThanOrEqualTo((seconds * 1000 + SkillCastRules.HeldUpMs + LagBudget.CapacityMs + seconds * 100) / 5500 + 1));
+    }
+
+    // The line holds a cast up for 3 s; the next one arrives on time by its ticks and is taken, as before.
+    [Test]
+    public void CastAfterAHeldUpOne_IsTaken() {
+        SetUpSkill(skill => Cooldown(skill, 6));
+        long start = Field.FieldTick;
+        test.Session.Config.CastClock.Start((int) start, start);
+        SetTick(start + 10_000);
+        Assert.That(Cast(5, 0), Is.Not.Null);
+        SetTick(start + 19_000);
+        Assert.That(Cast(6, -3000), Is.Not.Null, "sent at 16 s, held up for 3 s");
+        SetTick(start + 22_000);
+        Assert.That(Cast(7, 0), Is.Not.Null, "sent at 22 s");
+        Assert.That(TimingFlagged(), Is.False);
     }
 
     private void CancelCast(long uid) {
