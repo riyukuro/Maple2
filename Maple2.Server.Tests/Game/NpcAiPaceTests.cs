@@ -174,8 +174,9 @@ public class NpcAiPaceTests : NpcCastFixture {
         }
     }
 
-    // King Slime 22090107: skill 7, 3 and then the summoning skill 5 with a cooltime of 10 s. It comes in every round,
-    // also 9.6 s after the last one (43.8 to 53.4 s of a recorded fight), and in the first one with its initialCooltime.
+    // The form of King Slime 22090107's chains (skill 3, then the summoning skill 5 with a cooltime of 10 s and an
+    // initialCooltime): it comes in every round, the first one too. His own recorded rounds of one chain are 10.1 and
+    // 10.7 s apart, so they do not tell; Mason's phases and the Steamspheres do (AiState.Process).
     [Test]
     public void ANodeAfterAnotherRunsInEveryRound() {
         List<(long Tick, int Skill, float Distance)> casts = FightWith(60_000, [1f, 1f],
