@@ -472,6 +472,27 @@ public class PaidItemChangeTests {
         Assert.That(sent.TakeLast(expected.Length), Is.EqualTo(expected));
     }
 
+    // A socket opened (its material used up) waits in memory for the session save. An enchant writes the item's whole
+    // row, so what the socket cost is stored with it.
+    [TestCase("enchant")]
+    [TestCase("merge")]
+    public void AnUnstoredChangeOfTheItem_IsStoredWithItsPrice(string change) {
+        Login(mysql: false);
+        Prepare(change);
+        Item material = session.Item.Inventory.Find(StackId).Single();
+        Assume.That(session.Item.Inventory.Consume(material.Uid, 1), Is.True);
+        gear.Socket = new ItemSocket(3, 1);
+
+        Run(change);
+
+        using GameStorage.Request db = test.Storage.Context();
+        Assert.Multiple(() => {
+            Assert.That(db.GetItem(gear.Uid)!.Socket?.UnlockSlots, Is.EqualTo(1));
+            Assert.That(Stacks(), Is.EqualTo(new[] { (test.CharacterId, 9) }));
+            Assert.That(InMemory(), Is.EqualTo(Stored()), "the enchant's own materials are not written back");
+        });
+    }
+
     // Slots of a coupon wait in memory with the used coupon. A bought expansion stores what was bought, of its tab
     // alone, and leaves the coupon's slots to the store that has the coupon.
     [TestCase(InventoryType.Misc)]

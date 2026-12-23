@@ -1460,10 +1460,15 @@ public class InventoryManager {
     // holds it, so its row is written back to the character right after the commit. Before, the row stayed owner 0
     // until the next save, and a crash in that time lost the item. Chosen here: a crash between the commit and that
     // write still loses it, and a failed write is logged and left to the next save.
-    public void Save(GameStorage.Request db) {
+    public void Save(GameStorage.Request db) => SaveBeside(db, new HashSet<long>());
+
+    // Save without the items of written: the caller's transaction wrote them as they will be, not as memory has them.
+    // False when a write was refused.
+    public bool SaveBeside(GameStorage.Request db, IReadOnlySet<long> written) {
         lock (session.Item) {
             Item[] discarded = delete.ToArray();
-            if (discarded.Length > 0 && db.SaveItems(0, discarded)) {
+            bool saved = true;
+            if (discarded.Length > 0 && (saved = db.SaveItems(0, discarded))) {
                 long[] emptied = discarded.Where(item => item.Amount == 0).Select(item => item.Uid).Distinct().ToArray();
                 db.AfterCommit(() => {
                     // Emptied stacks (merged away) are deleted, not left at owner 0 for the sweep of unowned rows. Once the
@@ -1493,8 +1498,9 @@ public class InventoryManager {
                 });
             }
             foreach (ItemCollection tab in tabs.Values) {
-                db.SaveItems(session.CharacterId, tab.ToArray());
+                saved &= db.SaveItems(session.CharacterId, tab.Where(item => !written.Contains(item.Uid)).ToArray());
             }
+            return saved;
         }
     }
 

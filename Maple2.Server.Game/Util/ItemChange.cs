@@ -7,9 +7,8 @@ namespace Maple2.Server.Game.Util;
 
 // A paid change of an item the character holds (its options, enchant, limit break, count of changes, binding), stored
 // in one transaction with its price and the bag stacks it uses up. A stop before the commit leaves the item, the price
-// and the materials as they were; one after it leaves them all as the change made them. Before, all of it waited in
-// memory: the item alone was written when it was traded, mailed or put in the storage, and a crash before the next
-// session save then gave the materials back.
+// and the materials as they were; one after it leaves them all as the change made them. Before, the item and its price
+// were written at different times.
 public static class ItemChange {
     // changed: a copy of item (Item.Clone) as the change leaves it. waiting: also writes this window's result
     // (PendingItemManager), null for none. give: new items stored with it (a refund). committed and taken: the packets
@@ -21,7 +20,7 @@ public static class ItemChange {
         bool written = false;
         return StoredGift.Give(session, give ?? [], take,
             alsoSave: db => {
-                if (changed != null && !Save(session, db, item, changed)
+                if (changed != null && !Save(session, db, item, changed, take ?? [])
                     || waiting is { } row && !session.PendingItem.Save(db, row.Kind, row.Result)) {
                     return false;
                 }
@@ -50,9 +49,16 @@ public static class ItemChange {
     }
 
     // Writes the item as changed has it; memory keeps the old one until the commit. False when it is no longer held.
-    private static bool Save(GameSession session, GameStorage.Request db, Item item, Item changed) {
+    // The row is written whole. An item that has a change of its own not stored yet (a gem put in or taken out, a
+    // socket opened, a repackage: they and what they used up wait for the session save) takes the rest of the bag with
+    // it into the transaction, so that change too is stored with its price.
+    private static bool Save(GameSession session, GameStorage.Request db, Item item, Item changed, IReadOnlyList<(long Uid, int Amount)> take) {
         lock (session.Item) {
             if (!Holds(session, item)) {
+                return false;
+            }
+            if (!db.IsStored(session.CharacterId, item)
+                && !session.Item.Inventory.SaveBeside(db, take.Select(part => part.Uid).Append(item.Uid).ToHashSet())) {
                 return false;
             }
             (ItemStats? stats, ItemEnchant? enchant, ItemLimitBreak? limitBreak, ItemTransfer? transfer, int changes) =
