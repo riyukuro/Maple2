@@ -28,7 +28,12 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
 
     public readonly Vector3[] Points;
     public readonly bool UseDirection;
+    // The end of the region's life; once it is spent, the tick it is taken off the field at (Spend).
     private long endTick;
+    // How long it stands after its last fire (SplashTiming.Linger).
+    private readonly long linger = SplashTiming.LingerMs;
+    // It fires no more and only waits to be taken off the field.
+    public bool Spent { get; private set; }
     // The time between two fires, and whether the second fire is due with the first (SplashTiming.SecondAtOnce).
     private readonly int spacing;
     private bool secondAtOnce;
@@ -48,8 +53,9 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
     // once its life is over, fires left or not. A region with a sensor and without that flag also fires when something
     // enters it, and at its own time (forceTick) when no one came.
     private readonly bool sensing;
-    // The first fire's tick the placement packet names: the row's own time, though the sensor may bring it forward.
-    private readonly long? ownTick;
+    // The first fire's tick the placement packet names: the row's own time, though the sensor may bring it forward. A
+    // player who enters once the region is spent is told of its last fire.
+    private long? ownTick;
     public long FirstTick => ownTick ?? NextTick;
     // The sensing look's prisms per motion and attack, made on its first look: it looks on every field update, and
     // the region does not move.
@@ -166,6 +172,7 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
         secondAtOnce = SplashTiming.SecondAtOnce(splash.ImmediateActive, splash.Interval, fireCount);
         FireCount = fireCount;
         UseDirection = splash.UseDirection;
+        linger = SplashTiming.Linger(splash.RemoveDelay);
 
         long baseTick = Field.FieldTick;
         NextTick = baseTick + SplashTiming.FirstFire(splash.ImmediateActive, splash.OnlySensingActive, splash.Delay, splash.Interval);
@@ -204,10 +211,19 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
         }
     }
 
+    // The region fires no more and is taken off the field after the tick.
+    private void Spend(long removeAfter) {
+        Spent = true;
+        ownTick ??= Field.FieldTick;
+        FireCount = 0;
+        NextTick = long.MaxValue;
+        endTick = removeAfter;
+    }
+
     // Fires a region that fires only when made to, once, unless it is gone or its invoke cool time has not passed.
     public bool Invoke() {
         long now = Field.FieldTick;
-        if (!ManualOnly || !SplashTiming.CanInvoke(now, endTick, nextInvokeTick)) {
+        if (!ManualOnly || Spent || !SplashTiming.CanInvoke(now, endTick, nextInvokeTick)) {
             return false;
         }
         nextInvokeTick = now + invokeCoolTick;
@@ -234,8 +250,8 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
                 goto activated;
             }
             if (tickCount > endTick) {
-                FireCount = 0;
-                NextTick = long.MaxValue;
+                // No one came: it goes now.
+                Spend(tickCount - 1);
                 return;
             }
             if (sensor != null) {
@@ -280,15 +296,13 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
         // A sensing region's fires end with its life, fires left or not: Mesla Coil 10600262 (30 fires, 15 s) found
         // at 14 s fires twice more, not 30 times.
         if (sensing && tickCount > endTick && !owed) {
-            FireCount = 0;
-            NextTick = long.MaxValue;
+            Spend(tickCount - 1);
             return;
         }
         owed = false;
         Fire();
         if (Interval == 0 && FireCount == int.MaxValue) {
             FireCount = 0;
-            NextTick = long.MaxValue;
         } else if (secondAtOnce) {
             // NextTick stays: the second fire goes out on the field's next update.
             secondAtOnce = false;
@@ -313,16 +327,11 @@ public class FieldSkill : FieldEntity<SkillMetadata> {
                     FireCount -= (int) Math.Min(missed, FireCount);
                 }
             }
-
-            if (FireCount <= 0) {
-                NextTick = long.MaxValue;
-            }
         }
 
-        // A sensing region is removed once its fires are spent (in KMS2 and GMS2 packets 0.2 to 0.3 s after its
-        // last fire), not left until its life ends.
-        if (sensing && NextTick == long.MaxValue) {
-            endTick = Math.Min(endTick, tickCount);
+        // Its last fire is out: it stands a little longer, a sensing region too, whatever is left of its life.
+        if (FireCount <= 0) {
+            Spend(tickCount + linger);
         }
     }
 

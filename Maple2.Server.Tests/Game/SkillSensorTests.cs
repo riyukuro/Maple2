@@ -229,8 +229,10 @@ public class SkillSensorTests {
         other.Position = new Vector3(50, 0, 0);
         Update(region, 1_750);
         Assert.That(region.FireCount, Is.EqualTo(0), "fired on the look that found someone");
-        SetTick(1_765);
-        Assert.That(region.Enabled, Is.False, "and is gone, its fire spent");
+        SetTick(1_950);
+        Assert.That(region.Enabled, Is.True, "stands 200 ms after its last fire");
+        SetTick(1_951);
+        Assert.That(region.Enabled, Is.False, "and is gone");
     }
 
     // 50100730 (delay 23000) fires in packets at 23 s when no one came, and its placement packet names that time.

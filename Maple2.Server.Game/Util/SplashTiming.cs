@@ -37,6 +37,14 @@ public static class SplashTiming {
     // their fires that no caster's state ends sent every fire. Later than that the field was asleep. Chosen here.
     public const int HitchMs = 1000;
 
+    // How long a region stands after its last fire, in ms. In packets a
+    // region is taken away about two steps after its last fire (KMS2: 2,433 regions, median 256 ms, 95% later than 204;
+    // GMS2: 11,765, median 181), one with a removeDelay a step after that time (GMS2: 1000 after 1107 ms, 1500 after
+    // 1619, 2000 after 2100). The client fades the region's effect out when it goes.
+    public const int LingerMs = 2 * FireStep;
+
+    public static long Linger(int removeDelay) => Math.Max(LingerMs, (long) removeDelay + FireStep);
+
     // Whether an immediateActive region's second fire comes with its first: its first one takes no interval, so with
     // interval 0 the next is due at once. In GMS2 packets the 5 fires of 10500244 go out at 0, 0, 100, 200 and 300 ms
     // (four regions, each with the first two at most 31 ms apart).
