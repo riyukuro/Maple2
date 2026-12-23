@@ -317,7 +317,8 @@ public abstract partial class Session {
         }
     }
 
-    private bool Closing => disposed || Volatile.Read(ref disconnecting) == 1;
+    /// <summary>The session closes or has closed: nothing more of its client is handled.</summary>
+    public bool Closing => disposed || Volatile.Read(ref disconnecting) == 1;
 
     // Begins the hold; false when the session may not be held and has to close. Under HoldGate.
     private bool Hold(Session from) {

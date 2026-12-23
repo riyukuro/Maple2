@@ -289,6 +289,10 @@ public abstract partial class Session : IDisposable {
     protected internal object InlineGate => LazyInitializer.EnsureInitialized(ref inlineGate);
     private object? inlineGate;
 
+    // The packets this connection may send (PacketRouter). Made on first use, as the gate above.
+    public PacketBudget PacketBudget => LazyInitializer.EnsureInitialized(ref packetBudget);
+    private PacketBudget? packetBudget;
+
     public void MarkReceived(long now) {
         Interlocked.Exchange(ref lastReceivedMs, now);
         Interlocked.Exchange(ref unansweredAsks, 0);

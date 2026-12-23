@@ -29,6 +29,7 @@ public class PacketRouter<T> where T : Session {
         if (sender is not T session) return;
         // A session that handles no more packets (a game session after its move's save, GameSession.DropsPackets).
         if (session.DropsPackets) return;
+        if (!WithinBudget(session, op)) return;
         // An op the session does not take yet (a game session before its login, GameSession.AcceptsPacket): dropped,
         // one line per op per session.
         if (!session.AcceptsPacket(op)) {
@@ -69,6 +70,37 @@ public class PacketRouter<T> where T : Session {
                 }
             }
         }
+    }
+
+    // The limit on the packets of a connection (PacketBudget): false for one that is not handled. One that has to wait is
+    // waited for here, on the receive thread, which reads no later packet meanwhile.
+    private bool WithinBudget(T session, RecvOp op) {
+        PacketBudget budget = session.PacketBudget;
+        PacketBudget.Kind kind = PacketBudget.KindOf(op);
+        PacketBudget.Verdict verdict = budget.Take(kind, Environment.TickCount64, false, out long waitMs);
+        if (verdict == PacketBudget.Verdict.Handle) {
+            return true;
+        }
+
+        if (budget.Log.ShouldLog(DateTime.UtcNow, out int count) || verdict == PacketBudget.Verdict.Disconnect && PacketBudget.Enforce) {
+            logger.Warning("Packet rate: {OpCode} is over the {Kind:l} budget ({Verdict:l}{LogOnly:l}) ({Session}, account {AccountId}, {Count} since the last line)",
+                $"0x{(ushort) op:X4}", kind.ToString(), verdict.ToString(), PacketBudget.Enforce ? "" : ", log only", session, session.AccountId, count);
+        }
+        if (!PacketBudget.Enforce) {
+            return true;
+        }
+        if (verdict == PacketBudget.Verdict.Disconnect) {
+            session.Cut();
+            return false;
+        }
+        while (verdict == PacketBudget.Verdict.Wait) {
+            Thread.Sleep((int) waitMs);
+            if (session.Closing || session.DropsPackets) {
+                return false;
+            }
+            verdict = budget.Take(kind, Environment.TickCount64, true, out waitMs);
+        }
+        return verdict == PacketBudget.Verdict.Handle;
     }
 
     private void Register(ImmutableDictionary<RecvOp, PacketHandler<T>>.Builder builder, PacketHandler<T> packetHandler) {
