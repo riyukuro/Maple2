@@ -222,7 +222,13 @@ public partial class TriggerContext {
         }
     }
 
+    // Every "on" goes out: the client starts the effect again on each one, also when it is on
+    // (TriggerObjectEffect::vfunc_2, triggeractioncli.cpp:785). An "off" of an effect that is off changes nothing.
+    // Chosen here, not known from the original server: the "on" of a state that goes straight back to itself is sent
+    // once, not again on each step. 02000337_bf and 02010087_bf turn an explosion on this way for as long as a player
+    // stands in the box, ten times a second.
     public void SetEffect(int[] triggerIds, bool visible, int startDelay, int interval) {
+        bool again = owner.Reentered;
         DebugLog("[SetEffect] triggerIds:{Ids}, visible:{Visible}, startDelay:{StartDelay}, interval:{Interval}", string.Join(", ", triggerIds), visible, startDelay, interval);
         for (int i = 0; i < triggerIds.Length; i++) {
             if (!Objects.Effects.TryGetValue(triggerIds[i], out TriggerObjectEffect? effect)) {
@@ -237,10 +243,8 @@ public partial class TriggerContext {
             }
         }
 
-        // Every "on" goes out: the client starts the effect again on each one, also when it is on
-        // (TriggerObjectEffect::vfunc_2, triggeractioncli.cpp:785). An "off" of an effect that is off changes nothing.
         void UpdateEffect(TriggerObjectEffect effect) {
-            if (!visible && !effect.Visible) {
+            if (effect.Visible == visible && (!visible || again)) {
                 return;
             }
 
