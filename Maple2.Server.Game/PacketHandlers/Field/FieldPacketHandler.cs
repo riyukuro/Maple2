@@ -2,9 +2,11 @@
 using Maple2.Model.Enum;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Core.Network;
 using Maple2.Server.Core.PacketHandlers;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Session;
+using Serilog;
 
 namespace Maple2.Server.Game.PacketHandlers.Field;
 
@@ -23,7 +25,13 @@ public abstract class FieldPacketHandler : PacketHandler<GameSession> {
 
         // No field: the session has not entered one (a game session gets its field in EnterServer and keeps one
         // after). The packet is dropped; before, it ran on the receive thread with no field.
-        if (session.Field is null) {
+        FieldManager? field = session.Field;
+        if (field is null) {
+            return true;
+        }
+
+        if (!FieldQueueLimit.HasRoom(PacketBudget.KindOf(handler.OpCode), session.QueuedForField.Packets, session.QueuedForField.Bytes, packet.Length)
+            && !WaitForRoom(handler, session, packet.Length, ref field)) {
             return true;
         }
 
@@ -31,8 +39,44 @@ public abstract class FieldPacketHandler : PacketHandler<GameSession> {
         Array.Copy(packet.Buffer, bufferCopy, packet.Length);
         var packetCopy = new FieldPacketReader(bufferCopy, packet.Length, packet.Position);
 
-        session.Field.QueuePacket(handler, session, packetCopy);
+        field.QueuePacket(handler, session, packetCopy);
 
+        return true;
+    }
+
+    // More of the session waits for the field than may (FieldQueueLimit): false for a packet that is dropped. One that is
+    // not a position waits here, on the receive thread, which reads no later packet meanwhile. field: the one the packet
+    // is for, the session's new one when it moved while the packet waited.
+    private static bool WaitForRoom(FieldPacketHandler handler, GameSession session, int size, ref FieldManager field) {
+        PacketBudget.Kind kind = PacketBudget.KindOf(handler.OpCode);
+        bool drop = kind == PacketBudget.Kind.Position;
+        if (session.PacketBudget.Log.ShouldLog(DateTime.UtcNow, out int count)) {
+            Log.Logger.ForContext<FieldPacketHandler>().Warning("Field queue: {Packets} packets ({Bytes} bytes) of {Session} wait for map {MapId}, {OpCode} is {Verdict:l}{LogOnly:l} (account {AccountId}, {Count} since the last line)",
+                session.QueuedForField.Packets, session.QueuedForField.Bytes, session, field.MapId, $"0x{(ushort) handler.OpCode:X4}",
+                drop ? "dropped" : "held back", PacketBudget.Enforce ? "" : ", log only", session.AccountId, count);
+        }
+        // The field's own thread is the one that makes room: it never waits here.
+        if (!PacketBudget.Enforce || field.OnFieldThread) {
+            return true;
+        }
+        if (drop) {
+            return false;
+        }
+
+        long end = Environment.TickCount64 + (long) FieldQueueLimit.RoomWait.TotalMilliseconds;
+        while (!FieldQueueLimit.HasRoom(kind, session.QueuedForField.Packets, session.QueuedForField.Bytes, size)) {
+            if (session.Closing || session.DropsPackets) {
+                return false;
+            }
+            if (Environment.TickCount64 > end) {
+                Log.Logger.ForContext<FieldPacketHandler>().Error("Field queue: map {MapId} took no packet of {Session} in {Seconds} s, closing the session",
+                    field.MapId, session, FieldQueueLimit.RoomWait.TotalSeconds);
+                session.Cut();
+                return false;
+            }
+            Thread.Sleep(10);
+        }
+        field = session.Field ?? field;
         return true;
     }
 

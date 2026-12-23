@@ -26,6 +26,7 @@ using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Manager.Items;
 using Maple2.Server.Game.Model;
+using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Util;
@@ -103,6 +104,8 @@ public sealed partial class GameSession : Core.Network.Session {
     };
     public override bool AcceptsPacket(RecvOp op) => (AccountId != 0 && Player is not null) || PreLoginOps.Contains(op);
     private volatile bool packetsClosed;
+    // The session's packets that wait for the field's thread (FieldQueueLimit).
+    internal FieldQueueCount QueuedForField;
     // How long a closing session waits for its field's running packet batch to end (ClosePackets).
     internal static TimeSpan PacketBatchWait { get; set; } = TimeSpan.FromSeconds(10); // tests shorten it
     // How long the close waits in all for its LeaveField on the field's thread (CloseLeaveField) and for a

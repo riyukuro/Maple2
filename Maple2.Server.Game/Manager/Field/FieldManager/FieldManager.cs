@@ -558,13 +558,41 @@ public partial class FieldManager : IField {
     // thread does not wait for the field here.
     public void QueuePacket(FieldPacketHandler handler, GameSession session, ByteReader reader) {
         lock (queuedPackets) {
-            queuedPackets.Add((handler, session, reader));
+            // A field that has ended handles nothing more.
+            if (!packetsEnded) {
+                session.QueuedForField.Add(FieldQueueLimit.Size(reader));
+                queuedPackets.Add((handler, session, reader));
+                return;
+            }
+        }
+        ArrayPool<byte>.Shared.Return(reader.Buffer);
+    }
+
+    // The packet waits no more: it was handled or is dropped.
+    private static void PacketDone(GameSession session, ByteReader reader) {
+        session.QueuedForField.Remove(FieldQueueLimit.Size(reader));
+        ArrayPool<byte>.Shared.Return(reader.Buffer);
+    }
+
+    // After the field's thread has ended: what still waits is dropped, and what comes later too.
+    private void EndPackets() {
+        lock (PacketBatchGate) {
+            lock (queuedPackets) {
+                packetsEnded = true;
+                foreach ((FieldPacketHandler _, GameSession session, ByteReader reader) in queuedPackets) {
+                    PacketDone(session, reader);
+                }
+                queuedPackets.Clear();
+            }
         }
     }
 
     // Held while a batch of packets runs. Made on first use (a field built without its constructor, as the tests make one).
     internal object PacketBatchGate => LazyInitializer.EnsureInitialized(ref packetBatchGate);
     private object? packetBatchGate;
+    private bool packetsEnded;
+    // A number for each update that runs packets, of all fields (FieldQueueCount.TakeShare).
+    private static long packetUpdates;
     private List<(FieldPacketHandler handler, GameSession session, ByteReader reader)>? packetBatch;
 
     // Runs action between two packet batches: a batch ProcessPackets runs ends first (up to timeout; false then, and
@@ -592,10 +620,13 @@ public partial class FieldManager : IField {
 
             List<(FieldPacketHandler handler, GameSession session, ByteReader reader)>? held = null;
             HashSet<GameSession>? waiting = null;
+            long update = Interlocked.Increment(ref packetUpdates);
             foreach ((FieldPacketHandler handler, GameSession session, ByteReader reader) packet in batch) {
                 // Its save is being written or the map it moves to is being made: what the player asks next waits for
-                // the end, in order, so the field's thread never waits for either itself.
-                if (waiting?.Contains(packet.session) == true || packet.session.HoldsPackets()) {
+                // the end, in order, so the field's thread never waits for either itself. And past its share of this
+                // update (FieldQueueLimit.PerUpdate), for the next one.
+                if (waiting?.Contains(packet.session) == true || packet.session.HoldsPackets()
+                    || !packet.session.QueuedForField.TakeShare(update) && PacketBudget.Enforce) {
                     (held ??= []).Add(packet);
                     (waiting ??= []).Add(packet.session);
                     continue;
@@ -621,7 +652,7 @@ public partial class FieldManager : IField {
                         logger.Error(ex, "Error processing handler {Handler} for account ID {AccountId}. Packet: {Packet}", packet.handler.OpCode, packet.session.AccountId, packet.ToString());
                     }
                 } finally {
-                    ArrayPool<byte>.Shared.Return(packet.reader.Buffer);
+                    PacketDone(packet.session, packet.reader);
                 }
             }
 
@@ -1734,6 +1765,7 @@ public partial class FieldManager : IField {
         }
         // The loop reads the token until it ends: it is disposed after the join.
         thread.Join();
+        EndPackets();
         cancel.Dispose();
         // The lab's script state and all it made go with the room. A failure there must not stop the rest of the
         // dispose (or the thread that disposes fields).

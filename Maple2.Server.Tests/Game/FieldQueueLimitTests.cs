@@ -16,8 +16,8 @@ using Maple2.Server.Game.Session;
 
 namespace Maple2.Server.Tests.Game;
 
-// The packets that wait for the field's thread: taken in while a handler runs (FieldManager.QueuePacket,
-// ProcessPackets).
+// The packets that wait for the field's thread: taken in while a handler runs, bounded for each player, dropped with the
+// field (FieldManager.QueuePacket, ProcessPackets; FieldQueueLimit).
 [NonParallelizable] // PacketBudget.Enforce is process wide
 public class FieldQueueLimitTests {
     private const BindingFlags Any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
@@ -102,6 +102,144 @@ public class FieldQueueLimitTests {
         });
         Update();
         Assert.That(handled, Is.EqualTo(new[] { 1, 2 }));
+    }
+
+    // The most of recorded play for a field in five seconds, three times over and at once: all handled, in order.
+    [Test]
+    public void AHeldLineReleased_IsHandledWholeAndInOrder() {
+        const int count = 682 * 3;
+        for (int i = 0; i < count; i++) {
+            Send(session, i % 8 == 0 ? buy : move, i);
+        }
+        int updates = 0;
+        while (Queued > 0) {
+            Update();
+            Assert.That(++updates, Is.LessThan(100));
+        }
+        Assert.Multiple(() => {
+            Assert.That(handled, Is.EqualTo(Enumerable.Range(0, count)));
+            Assert.That(updates, Is.EqualTo((count + FieldQueueLimit.PerUpdate - 1) / FieldQueueLimit.PerUpdate));
+            Assert.That(session.QueuedForField.Packets, Is.Zero);
+            Assert.That(session.QueuedForField.Bytes, Is.Zero);
+        });
+    }
+
+    // What one player sends does not hold up the others: they are handled in the same update.
+    [Test]
+    public void OnePlayersPackets_DoNotHoldUpAnother() {
+        GameSession other = Playing(new TestGameSession().Start());
+        typeof(GameSession).GetProperty("Field", Any)!.SetValue(other, field);
+        for (int i = 0; i < FieldQueueLimit.PerUpdate + 100; i++) {
+            Send(session, move, i);
+        }
+        Send(other, buy, -7);
+        Update();
+        Assert.Multiple(() => {
+            Assert.That(handled, Has.Count.EqualTo(FieldQueueLimit.PerUpdate + 1));
+            Assert.That(handled, Does.Contain(-7));
+            Assert.That(Queued, Is.EqualTo(100));
+        });
+    }
+
+    [Test]
+    public void OverTheBound_APositionIsDropped_AndAPurchaseIsHandledLater() {
+        for (int i = 0; i < FieldQueueLimit.Positions + 500; i++) {
+            Send(session, move, i);
+        }
+        Assert.That(Queued, Is.EqualTo(FieldQueueLimit.Positions));
+        for (int i = FieldQueueLimit.Positions; i < FieldQueueLimit.Packets; i++) {
+            Send(session, buy, 100_000 + i);
+        }
+        Assert.That(Queued, Is.EqualTo(FieldQueueLimit.Packets));
+
+        Task waits = Task.Run(() => Send(session, buy, -1));
+        Assert.That(waits.Wait(200), Is.False, "no room: the receive thread waits");
+        Update();
+        Assert.That(waits.Wait(Long), Is.True);
+        while (Queued > 0) {
+            Update();
+        }
+        Assert.Multiple(() => {
+            Assert.That(handled[^1], Is.EqualTo(-1), "handled, after all that was sent before it");
+            Assert.That(handled, Has.Count.EqualTo(FieldQueueLimit.Packets + 1));
+            Assert.That(session.QueuedForField.Packets, Is.Zero);
+        });
+    }
+
+    [Test]
+    public void TheBytesAreBoundedToo_ButOnePacketAlwaysFits() {
+        const int size = 1 << 20;
+        for (int i = 0; i < 4; i++) {
+            Send(session, buy, i, size);
+        }
+        Task waits = Task.Run(() => Send(session, buy, 4, size));
+        Assert.That(waits.Wait(200), Is.False);
+        Update();
+        Assert.Multiple(() => {
+            Assert.That(waits.Wait(Long), Is.True);
+            Assert.That(FieldQueueLimit.HasRoom(PacketBudget.Kind.Request, 0, 0, FieldQueueLimit.Bytes * 2), Is.True);
+        });
+    }
+
+    [Test]
+    public void ACloseEndsTheWaitForRoom() {
+        for (int i = 0; i < FieldQueueLimit.Packets; i++) {
+            Send(session, buy, i);
+        }
+        Task waits = Task.Run(() => Send(session, buy, -1));
+        Assert.That(waits.Wait(100), Is.False);
+        typeof(GameSession).GetField("packetsClosed", Any)!.SetValue(session, true);
+        Assert.Multiple(() => {
+            Assert.That(waits.Wait(Long), Is.True);
+            Assert.That(Queued, Is.EqualTo(FieldQueueLimit.Packets));
+        });
+    }
+
+    // A field that takes nothing any more ends the session, so its client does not wait for an answer for ever.
+    [Test]
+    public void AFieldThatStands_EndsTheSession() {
+        TimeSpan before = FieldQueueLimit.RoomWait;
+        FieldQueueLimit.RoomWait = TimeSpan.FromMilliseconds(100);
+        try {
+            for (int i = 0; i < FieldQueueLimit.Packets; i++) {
+                Send(session, buy, i);
+            }
+            Task waits = Task.Run(() => Send(session, buy, -1));
+            Assert.Multiple(() => {
+                Assert.That(waits.Wait(Long), Is.True);
+                Assert.That(session.Closing, Is.True);
+            });
+        } finally {
+            FieldQueueLimit.RoomWait = before;
+        }
+    }
+
+    [Test]
+    public void LogOnly_TakesAndHandlesEverything() {
+        PacketBudget.Enforce = false;
+        int count = FieldQueueLimit.Packets + 500;
+        for (int i = 0; i < count; i++) {
+            Send(session, move, i);
+        }
+        Update();
+        Assert.That(handled, Is.EqualTo(Enumerable.Range(0, count)));
+    }
+
+    // A field that has ended drops what waits, and what comes later.
+    [Test]
+    public void AfterTheField_NothingWaits() {
+        for (int i = 0; i < 10; i++) {
+            Send(session, buy, i);
+        }
+        typeof(FieldManager).GetMethod("EndPackets", Any)!.Invoke(field, null);
+        Send(session, buy, 10);
+        Update();
+        Assert.Multiple(() => {
+            Assert.That(handled, Is.Empty);
+            Assert.That(Queued, Is.Zero);
+            Assert.That(session.QueuedForField.Packets, Is.Zero);
+            Assert.That(session.QueuedForField.Bytes, Is.Zero);
+        });
     }
 
     // The last packet's half second (Session.CutAfterSend) is not the field's: a quit that fails ends on another thread.
