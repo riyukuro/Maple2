@@ -163,12 +163,41 @@ public class PlayedTablesIngestTests {
         int[] after = new Source(packs.Data, packs.Played, packs.Locale).Read<WorldMapTable>("ParseWorldMapTable").Entries.Select(map => map.Code).ToArray();
         TestContext.Out.WriteLine($"{packs.Locale} newworldmap.xml: {before.Length} maps from the pack, {after.Length} now, "
             + $"added {string.Join(' ', after.Except(before))}; gone {string.Join(' ', before.Except(after))}");
-        Assert.That(before, Has.Length.EqualTo(packs.Locale == "KR" ? 257 : 256));
+        Assert.That(before, Is.Not.Empty.And.EqualTo(Drawn(ClientListedRows.PlayedTable(packs.Data, PackTables.Locale, "newworldmap.xml")!)));
         if (packs.Played == null || packs.Locale != "KR") {
             Assert.That(after, Is.EqualTo(before));
             return;
         }
-        Assert.That(new[] { 2000554, 2020066, 2020067, 2020068, 2020069, 2020070, 2020071 }, Is.SubsetOf(after));
+        Assert.That(after, Is.Not.Empty.And.EqualTo(Drawn(ClientListedRows.PlayedTable(packs.Played, packs.Locale, "newworldmap.xml")!)));
+
+        // The public maps of the available environment of the highest feature, whichever version the pack is.
+        static int[] Drawn(XmlDocument document) => document.DocumentElement!.ChildNodes.OfType<XmlElement>()
+            .Where(row => row.Name == "environment" && ClientListedRows.Available(row))
+            .MaxBy(row => FeatureLocaleFilter.Features.GetValueOrDefault(row.GetAttribute("feature")))!
+            .ChildNodes.OfType<XmlElement>()
+            .Where(row => row.Name == "map" && ClientListedRows.Available(row) && row.GetAttribute("public") is not ("" or "0"))
+            .Select(row => int.Parse(row.GetAttribute("code"))).ToArray();
+    }
+
+    // A table taken whole loses what only the pack's rows say: no attribute the ingest reads may be the pack's alone.
+    [Test]
+    public void OverTheData_ATableTakenWholeLosesNoColumn() {
+        using var packs = new Packs();
+        if (packs.Played == null || packs.Locale != "KR") {
+            Assert.Ignore("needs the played client's pack");
+        }
+        // The ingest reads none of these three (ItemRemakeScrollMetadata).
+        string[] notRead = ["remakeScroll.representOpValue", "remakeScroll.mainOpKind", "remakeScroll.mainOpValue"];
+        Assert.Multiple(() => {
+            foreach (PlayedTables.Table table in PlayedTables.All.Where(table => table.Take == PlayedTables.Take.Whole)) {
+                IEnumerable<string> lost = Columns(ClientListedRows.PlayedTable(packs.Data, PackTables.Locale, table.File)!)
+                    .Except(Columns(ClientListedRows.PlayedTable(packs.Played, packs.Locale, table.File)!)).Except(notRead);
+                Assert.That(lost, Is.Empty, table.File);
+            }
+        });
+
+        static IEnumerable<string> Columns(XmlDocument document) => document.SelectNodes("//*")!.OfType<XmlElement>()
+            .SelectMany(row => row.Attributes.OfType<XmlAttribute>().Where(attribute => attribute.Value.Length > 0).Select(attribute => $"{row.Name}.{attribute.Name}")).ToHashSet();
     }
 
     // The environment of the highest feature level is drawn, wherever it stands in the file.

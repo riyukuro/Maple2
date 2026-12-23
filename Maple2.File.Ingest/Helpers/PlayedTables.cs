@@ -14,7 +14,8 @@ namespace Maple2.File.Ingest.Helpers;
 // stored ids with the ids the played client shows.
 public sealed class PlayedTables {
     public enum Take {
-        // The played client's table alone. For a table without server columns: a row only the pack has goes, the client
+        // The played client's table alone. For a table without a server column
+        // the ingest reads: a row only the pack has goes, the client
         // has no such row to show or to ask for.
         Whole,
         // The played client's rows and values over the pack's (ClientListedRows.Read). For a table with columns only the
