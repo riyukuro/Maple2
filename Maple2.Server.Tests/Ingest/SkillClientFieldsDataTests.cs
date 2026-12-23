@@ -147,6 +147,7 @@ public class SkillClientFieldsDataTests {
         yield return ("attack attackMethodType", $"{stored.AttackMethodType}", $"{client.AttackMethodType}");
         yield return ("attack unrideOnHit", $"{stored.UnrideOnHit}", $"{client.UnrideOnHit}");
         yield return ("attack splashes", Splashes(stored), Splashes(client));
+        yield return ("attack damageByTargetMaxHP", $"{stored.Damage.DamageByTargetMaxHp}", $"{client.Damage.DamageByTargetMaxHp}");
     }
 
     // The splashes an attack fires: each row's skills and levels, fire count, delay and interval.

@@ -695,9 +695,10 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
     // A paired data pack attack (MotionAttacks: same point, same place in the client's motion) with the values the
     // played client's attack row gives (SkillAttackData::Load, commonfiles/skillattackdata.cpp:574-600;
     // PlayedClientSkills.BuildAttack): its point group, magic paths, hit immune break, broken offence, compulsion
-    // types, grab target, target order (direction 3, nearest first, is null), object weapon release and attack type.
+    // types, grab target, target order (direction 3, nearest first, is null), object weapon release, attack type and
+    // damageByTargetMaxHP (99910221: 1.3, none in the pack).
     // The target count stays as TargetCount took it (the client's 0 keeps the data pack's,
-    // PlayedClientSkills.WithTargetCount); the range, damage, arrow, push, unride, method and splash ids are taken
+    // PlayedClientSkills.WithTargetCount); the range, damage rate, arrow, push, unride, method and splash ids are taken
     // field by field elsewhere. A cube magic path of int.MaxValue is 9000073111 as for the data pack's (90000775).
     private SkillMetadataAttack WithClientAttack(SkillMetadataAttack pack, System.Xml.XmlElement row) {
         SkillMetadataAttack client = PlayedClientSkills.BuildAttack(row);
@@ -713,6 +714,9 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
             Direction = Take("attack direction", pack.Direction, client.Direction),
             KeepObjectWeaponOnHit = Take("attack releaseObjectWeaponOnHit", pack.KeepObjectWeaponOnHit, client.KeepObjectWeaponOnHit),
             AttackType = Take("attack attacktype", pack.AttackType, client.AttackType),
+            Damage = pack.Damage with {
+                DamageByTargetMaxHp = Take("attack damageByTargetMaxHP", pack.Damage.DamageByTargetMaxHp, client.Damage.DamageByTargetMaxHp),
+            },
         };
     }
 
