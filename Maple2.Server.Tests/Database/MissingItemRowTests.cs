@@ -224,4 +224,63 @@ public class MissingItemRowTests {
         Assert.That(context.Quest.AsNoTracking().Any(quest => quest.OwnerId == owner && quest.Id == goneId), Is.False);
         Assert.That(context.Quest.AsNoTracking().Single(quest => quest.OwnerId == owner && quest.Id == keptId).CompletionCount, Is.EqualTo(leaveOut ? 4 : 0));
     }
+
+    // The row went to another owner while this object still says it is its own (an account entered twice, a session whose
+    // place another took): a write by the row's id alone would take the item from that owner, or make it two.
+    [TestCase(false)]
+    [TestCase(true)]
+    public void ItemThatIsAnotherOwners_IsNotTakenBack(bool leaveOut) {
+        Item item = Store();
+        Item other = Store(OtherItemId);
+        Assume.That(Save(test.CharacterId, item, other), Is.True);
+        GiveAway(item.Uid);
+
+        for (int round = 1; round <= 2; round++) {
+            item.Amount = 10 + round;
+            other.Amount = 20 + round;
+            using GameStorage.Request db = test.Storage.Context();
+            db.LeaveOutGoneRows = leaveOut;
+            Assert.That(db.SaveItems(test.CharacterId, item, other), Is.EqualTo(leaveOut), $"round {round}");
+            Assert.That(db.FailedSaves, Is.EqualTo(leaveOut ? 0 : 1));
+            Assert.That(db.LeftOutItems, Is.EqualTo(leaveOut ? new[] { item.Uid } : Array.Empty<long>()));
+            Assert.That(Stored(item.Uid), Is.EqualTo(Row(OtherOwner, 3)));
+            Assert.That(Stored(other.Uid), Is.EqualTo(Row(test.CharacterId, leaveOut ? 20 + round : 3)));
+        }
+        Assert.That(Save(0, item), Is.False, "a drop of it");
+        Assert.That(Save(OtherOwner + 1, item), Is.False, "a trade or mail of it");
+        Assert.That(Stored(item.Uid), Is.EqualTo(Row(OtherOwner, 3)));
+    }
+
+    // The same inside a purchase's own transaction: what was stored before it goes back with it.
+    [Test]
+    public void ItemThatIsAnotherOwners_RefusesTheTransaction() {
+        if (Connection == null) {
+            Assert.Ignore("the in-memory store has no rollback: set MS2_TEST_GAME_DB");
+        }
+        Item item = Store();
+        Item other = Store(OtherItemId);
+        Assume.That(Save(test.CharacterId, item, other), Is.True);
+        GiveAway(item.Uid);
+        other.Amount = 9;
+        item.Amount = 9;
+        using (GameStorage.Request db = test.Storage.Context()) {
+            db.BeginTransaction();
+            Assert.That(db.SaveItems(test.CharacterId, other), Is.True);
+            Assert.That(db.SaveItems(test.CharacterId, item), Is.False);
+            Assert.That(db.FailedSaves, Is.EqualTo(1));
+        }
+        Assert.That(Stored(other.Uid), Is.EqualTo(Row(test.CharacterId, 3)));
+        Assert.That(Stored(item.Uid), Is.EqualTo(Row(OtherOwner, 3)));
+    }
+
+    // Every place an item goes to and comes back from with one object is no other owner's.
+    [Test]
+    public void ItemThatGoesAroundWithItsObject_IsWritten() {
+        Item item = Store();
+        foreach (long owner in new[] { test.CharacterId, 0, test.CharacterId, test.AccountId, test.CharacterId, OtherOwner, test.CharacterId }) {
+            item.Amount++;
+            Assert.That(Save(owner, item), Is.True);
+            Assert.That(Stored(item.Uid), Is.EqualTo(Row(owner, item.Amount)));
+        }
+    }
 }

@@ -129,6 +129,9 @@ public abstract class DatabaseRequest<TContext> : IDisposable
     // A save that failed and was then made good (its rows are stored) no longer counts.
     protected void SaveMadeGood(int failedBefore) => FailedSaves = failedBefore;
 
+    // A save refused before it was sent to the database counts as one that failed.
+    protected void CountFailedSave() => FailedSaves++;
+
     protected DatabaseRequest(TContext context, ILogger logger) {
         Context = context;
         Logger = logger;
