@@ -11,7 +11,7 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 namespace Maple2.Server.World.Migrations
 {
     [DbContext(typeof(Ms2Context))]
-    [Migration("20261231080000_AddUploadToken")]
+    [Migration("20261231110000_AddUploadToken")]
     partial class AddUploadToken
     {
         /// <inheritdoc />
@@ -1530,6 +1530,8 @@ namespace Maple2.Server.World.Migrations
                         .HasColumnType("bigint");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("OwnerId");
 
                     b.ToTable("item", (string)null);
                 });
