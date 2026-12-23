@@ -609,6 +609,7 @@ public partial class FieldManager {
                 field.fieldEmptySince = null;
                 return;
             }
+            field.ForgetWorldBoss(); // a boss nobody fights any more goes with its field
             DisposeLogged(field);
             RemoveField(mapId, roomId, field);
         }

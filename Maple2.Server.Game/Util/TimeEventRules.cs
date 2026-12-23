@@ -1,4 +1,5 @@
 using Maple2.Model.Enum;
+using Maple2.Model.Metadata;
 
 namespace Maple2.Server.Game.Util;
 
@@ -27,5 +28,12 @@ public static class TimeEventRules {
     // idle monitor, which warns before it lets the boss leave.
     public static bool BossLeavesAtClose(long lastDamageTick, long nowTick, TimeSpan idleThreshold, TimeSpan warningDelay) {
         return BossLeaves(lastDamageTick, nowTick, idleThreshold + warningDelay);
+    }
+
+    // Whether a run's living boss keeps its field open without players: until the run's close is due (holdEnd), and
+    // after it for as long as the idle monitor lets a boss stay that was hit.
+    public static bool BossHoldsField(long holdEnd, long lastDamageTick, long nowTick) {
+        TimeSpan idle = Constant.WorldBossDespawnThreshold + Constant.WorldBossMonitorInterval;
+        return nowTick < holdEnd || !BossLeaves(lastDamageTick, nowTick, idle);
     }
 }

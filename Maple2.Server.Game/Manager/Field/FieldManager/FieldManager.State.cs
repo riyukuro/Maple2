@@ -209,6 +209,8 @@ public partial class FieldManager {
     private int worldBossObjectId;
     // The time event row and run of that boss; run 0 is the debug command's spawn on this field alone.
     private (int MetadataId, int EventId) worldBossRun;
+    // Environment.TickCount64 until which that run keeps the field open without players (TimeEventRules.BossHoldsField).
+    private long worldBossHoldEnd;
 
     private string? background;
     private readonly ConcurrentDictionary<FieldProperty, IFieldProperty> fieldProperties = new();
@@ -1262,6 +1264,11 @@ public partial class FieldManager {
         }
 
         if (metadata.Unique && worldBossObjectId != 0) {
+            // The boss that stands here (still fought from the run before, or the debug command's) is this run's boss: the
+            // World lists this channel for the new run, and hears of that run when the boss goes.
+            if (eventId != 0 && worldBossRun.MetadataId == metadata.Id && GetWorldBossNpc() != null) {
+                HoldForRun(metadata, eventId);
+            }
             logger.Warning("[WorldBoss] Unique boss {Id} already present in map {MapId}, skipping spawn", metadata.Id, MapId);
             return null;
         }
@@ -1282,19 +1289,30 @@ public partial class FieldManager {
             return null;
         }
 
-        worldBossRun = (metadata.Id, eventId);
+        HoldForRun(metadata, eventId);
         worldBossObjectId = npc.ObjectId;
-        npc.WorldBossDeathCallback = killedNpc => {
-            worldBossObjectId = 0;
-            // The kill notice (s_hunting_kill_boss) is the boss kill message every field boss death sends
-            // (FieldNpc.SendKillNotices); a second notice here showed it twice.
-            ReportWorldBossGone(metadata.Id, eventId);
-        };
+        // The kill notice (s_hunting_kill_boss) is the boss kill message every field boss death sends
+        // (FieldNpc.SendKillNotices); a second notice here showed it twice.
+        npc.WorldBossDeathCallback = _ => ForgetWorldBoss();
         Broadcast(FieldPacket.AddNpc(npc));
         // The client's minimap makes its icons from the proxy objects.
         Broadcast(ProxyObjectPacket.AddNpc(npc));
         logger.Information("[WorldBoss] Spawned {NpcId} (objectId={ObjectId}) for event {EventId} in map {MapId}", metadata.NpcIds[0], npc.ObjectId, eventId, MapId);
         return npc;
+    }
+
+    private void HoldForRun(WorldBossMetadata metadata, int eventId) {
+        worldBossRun = (metadata.Id, eventId);
+        worldBossHoldEnd = Environment.TickCount64 + (long) (metadata.LifeTime + Constant.WorldBossLeaveDelay + Constant.WorldBossMonitorInterval).TotalMilliseconds;
+    }
+
+    // The boss died, left or goes with its field: the World hears of it once. Returns its object id, 0 when it was gone.
+    internal int ForgetWorldBoss() {
+        int objectId = Interlocked.Exchange(ref worldBossObjectId, 0);
+        if (objectId != 0) {
+            ReportWorldBossGone(worldBossRun.MetadataId, worldBossRun.EventId);
+        }
+        return objectId;
     }
 
     public FieldNpc? GetWorldBossNpc() {
@@ -1306,10 +1324,9 @@ public partial class FieldManager {
     // Called from World calls and the idle monitor (other threads): the boss id is taken once, so two despawns that
     // meet remove the boss once.
     public void DespawnWorldBoss() {
-        int objectId = Interlocked.Exchange(ref worldBossObjectId, 0);
+        int objectId = ForgetWorldBoss();
         if (objectId != 0) {
             RemoveNpc(objectId);
-            ReportWorldBossGone(worldBossRun.MetadataId, worldBossRun.EventId);
         }
     }
 
@@ -1334,10 +1351,12 @@ public partial class FieldManager {
 
     // Whether the field stays open without players: a player's ad balloon that still runs, or the living boss of a run.
     // The boss is announced to every player for its LifeTime, and only the announce spawns it: a field closed in between
-    // came back without it.
+    // came back without it. Only for the run's time and while the boss is fought: a World that stopped during the run
+    // never closes it, and the empty field would stay until the next run.
     private bool StaysOpen => fieldAdBalloons.Values.Any(fieldInteract => fieldInteract.Object is InteractBillBoardObject billboard
                                                                           && DateTime.Now.ToEpochSeconds() < billboard.ExpirationTime)
-                              || worldBossRun.EventId != 0 && GetWorldBossNpc() != null;
+                              || worldBossRun.EventId != 0 && GetWorldBossNpc() is { } boss
+                                                             && TimeEventRules.BossHoldsField(worldBossHoldEnd, boss.LastDamageTick, Environment.TickCount64);
 
     public void ToggleNpcSpawnPoint(int spawnId) {
         List<FieldSpawnPointNpc> spawns = fieldSpawnPointNpcs.Values.Where(spawn => spawn.Value.SpawnPointId == spawnId).ToList();
