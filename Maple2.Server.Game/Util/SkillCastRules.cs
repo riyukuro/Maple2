@@ -409,6 +409,15 @@ public static class SkillCastRules {
     public static bool CancelledRefuses(long cancelTick, long tick, long flightMs = 0) =>
         cancelTick != 0 && tick - cancelTick > CancelledAttackWindowMs + Math.Max(0, flightMs);
 
+    // dependOnCasterState of a splash (the client loads it and shows no use): the region ends when its caster leaves the
+    // skill state. In 4,532 regions of the three Rune Blader skills 10900151, 10900153 and 10900155 in GMS2 packets it
+    // is the state the caster's client last synced, not the cancel packet: a cancel with the next cast right behind it
+    // leaves the region its whole life, and a caster who walks on, jumps or is hit (no cancel is sent then) loses it at
+    // its next fire. A cast taken counts as the skill state until the next sync. A caster who is dead or held by a stun
+    // here holds none, whatever its client syncs.
+    public static bool HoldsRegions(ActorState synced, bool castSinceSync, bool dead, bool stunned) =>
+        !dead && !stunned && (castSinceSync || synced == ActorState.PcSkill);
+
     // The speed of a motion (calc_pc_asiR): the attack speed scales it between 0.1 and 1.5 times.
     public const int UnscaledMoveType = 3;
 

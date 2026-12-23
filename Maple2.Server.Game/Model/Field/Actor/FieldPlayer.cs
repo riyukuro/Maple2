@@ -63,6 +63,12 @@ public class FieldPlayer : Actor<Player> {
             StateSyncTimeTracking = 0; // Reset time tracking on state change
         }
     }
+    // A cast taken since the last state sync: its client is in the skill state already, and the sync that says so is
+    // still to come.
+    private volatile bool castSinceSync;
+    public void CastTaken() => castSinceSync = true;
+    // Whether the player still holds a region that depends on its caster's state (FieldSkill, dependOnCasterState).
+    public bool HoldsRegions => SkillCastRules.HoldsRegions(State, castSinceSync, IsDead, Buffs.Stunned);
     // The last state sync, for the hold of a lost connection (HeldPose).
     public StateSync? LastSync { get; private set; }
     // The actor the last state sync names for a hold or a grab (AiTargetState), else 0.
@@ -518,6 +524,7 @@ public class FieldPlayer : Actor<Player> {
 
         State = stateSync.State;
         SubState = stateSync.SubState;
+        castSinceSync = false;
         if (BattleStanceRules.DropsStance(State, SubState)) {
             DropBattleStance();
         }

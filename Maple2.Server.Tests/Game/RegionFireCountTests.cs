@@ -35,6 +35,8 @@ public class RegionFireCountTests {
         FieldManager field = test.Session.Field!;
         void SetTick(long tick) => typeof(FieldManager).GetField("<FieldTick>k__BackingField", Any)!.SetValue(field, tick);
         SetTick(Placed);
+        // The caster stays in the skill state: a row with dependOnCasterState ends when it leaves.
+        test.Session.Player.CastTaken();
         var region = new FieldSkill(field, 905, test.Session.Player, Skill(), fireCount, splash, Vector3.Zero) { Position = Vector3.Zero };
         var fires = new List<long>();
         long after = 0;
