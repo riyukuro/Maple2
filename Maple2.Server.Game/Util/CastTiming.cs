@@ -12,11 +12,11 @@ public enum CastCheckMode {
 }
 
 public static class CastCheckSetting {
-    // Environment variable: "cooldown", the default, refuses the cooldown and recharge checks of a cast only and logs the
-    // rest; "enforce" refuses all of them; "log" (or off, 0, false) only logs what would be refused.
+    // Environment variable: "enforce", the default, refuses all of them; "cooldown" refuses the cooldown and recharge
+    // checks of a cast only and logs the rest; "log" (or off, 0, false) only logs what would be refused.
     public const string Option = "MS2_CAST_CHECKS";
 
-    public const CastCheckMode Default = CastCheckMode.Cooldown;
+    public const CastCheckMode Default = CastCheckMode.Enforce;
 
     // Set by tests only.
     public static CastCheckMode Mode = Parse(Environment.GetEnvironmentVariable(Option));
