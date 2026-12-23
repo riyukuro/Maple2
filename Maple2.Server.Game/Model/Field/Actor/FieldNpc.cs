@@ -1744,14 +1744,21 @@ public class FieldNpc : Actor<Npc> {
     // The npc data's additionalEffect rewardCodes: every living dealer gets each once, in the order of the list, cast by
     // itself (the npc is gone). The client only loads the list. Chosen here: the dealers, as for the kill's exp and drops.
     // Not everybody near: in the one room that has the list (02100001_bf) the second code takes the other kinds' stacks
-    // away, so a kill would undo the work of a bystander who gathers another kind.
+    // away, so a kill would undo the work of a bystander who gathers another kind. That second code lasts a second and
+    // keeps its end when it is given again (resetCondition 1), so it takes them once more by itself for each kill: kills
+    // of the kinds A, B and A within the second left stacks of both.
     private void GiveRewardBuffs(FieldPlayer player) {
         if (player.IsDead || Value.Metadata.Property?.RewardBuffs is not { Length: > 0 } buffs) {
             return;
         }
         foreach (NpcMetadataBuff buff in buffs) {
-            if (Field.SkillMetadata.TryGetEffect(buff.Id, (short) buff.Level, out _)) {
-                player.Buffs.AddBuff(player, player, buff.Id, (short) buff.Level, Field.FieldTick);
+            if (!Field.SkillMetadata.TryGetEffect(buff.Id, (short) buff.Level, out _)) {
+                continue;
+            }
+            bool held = player.Buffs.HasBuff(buff.Id);
+            player.Buffs.AddBuff(player, player, buff.Id, (short) buff.Level, Field.FieldTick);
+            if (held) {
+                player.Buffs.CancelAgain(buff.Id);
             }
         }
     }

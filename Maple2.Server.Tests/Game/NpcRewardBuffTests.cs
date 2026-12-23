@@ -145,6 +145,60 @@ public class NpcRewardBuffTests : NpcCastFixture {
         Assert.That(Stacks(test.Session.Player, StackId), Is.EqualTo(1));
     }
 
+    // Kills of the kinds A, B and A within a second: the second effect of kind A is still held from the first kill and keeps
+    // its end (resetCondition 1), and takes kind B's stack away all the same.
+    [Test]
+    public void AKindKilledAgainWithinASecond_TakesTheOtherKindsStacks() {
+        const int cancelsOther = 90000203, cancelsStack = 90000204;
+        StartRewards();
+        AdditionalEffectMetadataProperty stacks = DisabledBuffTests.Property with { DurationTick = 60000, MaxCount = 5 };
+        AdditionalEffectMetadataProperty second = DisabledBuffTests.Property with { DurationTick = 1000, ResetCondition = BuffResetCondition.PersistEndTick };
+        AdditionalEffectMetadata Effect(int id, AdditionalEffectMetadataProperty property) =>
+            BuffAttributeTests.Effect(id, property) with { Dot = new AdditionalEffectMetadataDot(null, null) };
+        AdditionalEffectMetadata Canceller(int id, int takes) => Effect(id, second) with {
+            Update = new AdditionalEffectMetadataUpdate(new AdditionalEffectMetadataUpdate.CancelEffect(false, true, [takes], []), [], [], [], []),
+        };
+        UseEffects([Effect(StackId, stacks), Effect(OtherId, stacks), Canceller(cancelsOther, OtherId), Canceller(cancelsStack, StackId)]);
+        NpcMetadata kindA = Rewards(AiStateTests.Npc(CasterId), new NpcMetadataBuff(StackId, 1), new NpcMetadataBuff(cancelsOther, 1));
+        NpcMetadata kindB = Rewards(AiStateTests.Npc(CasterId), new NpcMetadataBuff(OtherId, 1), new NpcMetadataBuff(cancelsStack, 1));
+        FieldPlayer player = test.Session.Player;
+
+        KillAnother(player, kindA);
+        RunBuffs(player, 200);
+        KillAnother(player, kindB);
+        RunBuffs(player, 200);
+        Assert.That((Stacks(player, StackId), Stacks(player, OtherId)), Is.EqualTo((0, 1)));
+        long end = player.Buffs.EnumerateBuffs(cancelsOther).Single().EndTick;
+
+        KillAnother(player, kindA);
+        RunBuffs(player, 200);
+        Assert.That((Stacks(player, StackId), Stacks(player, OtherId)), Is.EqualTo((1, 0)));
+        Assert.That(player.Buffs.EnumerateBuffs(cancelsOther).Single().EndTick, Is.EqualTo(end), "its end is kept");
+    }
+
+    // The same in the room's own data, for every two kinds.
+    [Test]
+    public void AKindKilledAgainWithinASecond_TakesTheOtherKindsStacks_InTheRoom() {
+        List<AdditionalEffectMetadata> effects = RoomEffects();
+        CasterMetadata = Row(Kinds[0]);
+        StartCaster(Rig);
+        UseEffects(effects);
+        FieldPlayer player = test.Session.Player;
+        foreach (Kind kind in Kinds) {
+            foreach (Kind other in Kinds.Where(other => other != kind)) {
+                foreach (Kind killed in new[] { kind, other, kind }) {
+                    KillAnother(player, Row(killed));
+                    RunBuffs(player, 200);
+                }
+                Assert.That((Stacks(player, kind.Stack), Stacks(player, other.Stack)), Is.EqualTo((1, 0)), $"{kind}, {other}, {kind}");
+                foreach (Kind held in Kinds) {
+                    player.Buffs.Remove(held.Stack, player.ObjectId);
+                    player.Buffs.Remove(held.Canceller, player.ObjectId);
+                }
+            }
+        }
+    }
+
     private static M2dReader OpenPack() {
         // Loads the feature filter too, and ignores the test without a pack.
         NpcDataRulesTests.Rows();
