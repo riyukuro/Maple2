@@ -44,7 +44,7 @@ public static partial class PlayedClientSkills {
     // m_bBattle; StateSkill takes the battle stance on it, stateskill.cpp:431).
     public static SkillMetadataState BuildState(int id, XmlElement skill) {
         XmlElement? state = Child(Child(skill, "basic"), "stateAttr");
-        int origin = Number(skill, "originID");
+        int rechargeOrigin = RechargeOrigin(id, skill, state);
         return new SkillMetadataState(
             InBattle: Number(state, "battle", 1) != 0,
             SuperArmor: (SuperArmor) Number(state, "superArmor"),
@@ -52,11 +52,12 @@ public static partial class PlayedClientSkills {
             CooldownGroupId: Number(state, "cooldownGroupID"),
             IgnoreReduceCooldown: Number(state, "ignoreReduceCooldown") != 0,
             RechargeMaxCount: Number(state, "rechargeMaxCount"),
-            RechargeShared: Number(state, "rechargeShareOrigin") != 0 && origin != 0 && origin != id,
+            RechargeShared: rechargeOrigin != 0,
             ClearCooldownOnPvpZone: Number(state, "clearCooldownFromPVPZone") != 0,
             SuperArmorApplyField: Number(state, "superArmorApplyFieldType"),
             SplashMaxCount: Number(state, "splashMaxCount"),
-            ChargingSkill: Number(Child(Child(skill, "basic"), "combo"), "chargingSkill") != 0);
+            ChargingSkill: Number(Child(Child(skill, "basic"), "combo"), "chargingSkill") != 0,
+            RechargeOriginId: rechargeOrigin);
     }
 
     // One <level> of the skill. The condition is the skill's <condition> (SkillCondition::Load,

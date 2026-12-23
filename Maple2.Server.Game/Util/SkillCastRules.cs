@@ -161,6 +161,11 @@ public static class SkillCastRules {
         return (endTick, Math.Max(uses - Math.Max(count, 0), 0));
     }
 
+    // The skill whose cooldown record a cast of this one is kept on (SkillData::GetRechargeId): the skills that share
+    // recharge uses count them, and run one timer, on one of them (10700271 for 10700271 to 10700274).
+    public static int RechargeId(SkillMetadata skill) =>
+        skill.State is { RechargeMaxCount: > 0, RechargeOriginId: not 0 } && !skill.Data.Consume.UseItem ? skill.State.RechargeOriginId : skill.Id;
+
     // The recharge uses a cooldown record stands at by this tick, as the client counts them (CSkillSystem::Update
     // with FUN_1417687e0): each ended cooldown gives one use back, and starts again from its end while uses are
     // still out. Returns the end tick and uses left out.

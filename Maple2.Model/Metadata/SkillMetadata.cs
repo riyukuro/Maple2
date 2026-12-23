@@ -70,7 +70,8 @@ public record SkillMetadataState(
     bool IgnoreReduceCooldown,
     // The played client's count when a played client was given (PlayedClientSkills), else the data pack's.
     int RechargeMaxCount,
-    // The skill counts its recharge uses on its origin skill (PlayedClientSkills).
+    // The skill counts its recharge uses on another skill (PlayedClientSkills): RechargeOriginId, which is 0 in metadata
+    // ingested before it was added.
     bool RechargeShared = false,
     // stateAttr clearCooldownFromPVPZone: entering a PvP zone ends the skill's cooldown.
     bool ClearCooldownOnPvpZone = false,
@@ -82,7 +83,10 @@ public record SkillMetadataState(
     // basic/combo chargingSkill (SkillLevelData, skillleveldata.cpp:493; loaded at skilloverlapcompare.cpp:874): a
     // held repeat of the skill does not wait for its cooldown (StateSkill, stateskill.cpp:917). The server pack's
     // skill data has no combo element; read from the played client (PlayedClientSkills).
-    bool ChargingSkill = false);
+    bool ChargingSkill = false,
+    // The skill whose record the recharge uses are counted on (SkillData::GetRechargeId): stateAttr
+    // rechargeOriginSkillID, or originID of a skill with rechargeShareOrigin; 0 for the skill's own record.
+    int RechargeOriginId = 0);
 
 public record SkillMetadataLevel(
     BeginCondition Condition,

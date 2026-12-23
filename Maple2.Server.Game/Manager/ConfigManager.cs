@@ -50,9 +50,9 @@ public class ConfigManager {
     private readonly PvpCooldownHold<SkillCastRules.LastCast> pvpCastHold = new(CastHoldEnd);
     // When the server last ended a skill's cooldown or gave it uses back (ResendCooldownAfterReset).
     private Dictionary<int, long>? resetTicks;
-    // The recharge uses a held repeat took at a tick sync (TakeSyncRechargeUse): the cast tick and server tick of
-    // the last one of each skill, for the skill's gap. Cleared with lastCasts; made at the first such use.
-    private Dictionary<int, (int CastTick, long ServerTick)>? syncUses;
+    // The last recharge use, a cast's or one a held repeat took at a tick sync (TakeSyncRechargeUse), of each record
+    // (SkillCastRules.RechargeId), for the skill's gap. Cleared with lastCasts; made at the first such use.
+    private Dictionary<int, (int CastTick, long ServerTick, int? CountedTick)>? rechargeUses;
     private SkillCastRules.LastMotion? lastMotion;
     public readonly LagBudget Lag = new(); // casts and held-skill iterations that arrive early
     public readonly LagBudget MoveLag = new(); // position syncs that arrive early
@@ -336,20 +336,23 @@ public class ConfigManager {
         lock (skillCooldowns) {
             // An accepted cast always starts its cooldown again (it may come up to the slack early); a skill with
             // recharge uses keeps the one that runs while uses are still out (SkillCastRules.SettleRecharge).
-            long lengthMs = CooldownMs(skill, castTick is { } sent ? SentTick(sent, startTick) : startTick);
+            // Skills that share their uses keep one record, on the skill they are counted on.
+            long sentTick = castTick is { } sent ? SentTick(sent, startTick) : startTick;
+            long lengthMs = CooldownMs(skill, sentTick);
             bool recharge = skill.State.RechargeMaxCount > 0 && !skill.Data.Consume.UseItem;
-            skillCooldowns.TryGetValue(skill.Id, out SkillCooldown? cooldown);
+            (int recordId, short level, int groupId, long stepMs) = recharge ? RechargeRecord(skill, lengthMs, sentTick) : (skill.Id, skill.Level, skill.State.CooldownGroupId, 0);
+            skillCooldowns.TryGetValue(recordId, out SkillCooldown? cooldown);
             if (recharge && cooldown != null) {
-                ShortenRecharge(cooldown, lengthMs);
+                ShortenRecharge(cooldown, stepMs);
                 (cooldown.EndTick, cooldown.Charges) = SkillCastRules.SettleRecharge(cooldown.EndTick, cooldown.Charges, cooldown.RechargeMs, startTick);
             }
             if (cooldown == null || !recharge || cooldown.Charges <= 0) {
-                cooldown = new SkillCooldown(skill.Id, skill.Level) {
-                    EndTick = lengthMs + startTick,
-                    GroupId = skill.State.CooldownGroupId,
-                    RechargeMs = recharge ? lengthMs : 0,
+                cooldown = new SkillCooldown(recordId, level) {
+                    EndTick = (lengthMs > 0 ? lengthMs : stepMs) + startTick,
+                    GroupId = groupId,
+                    RechargeMs = stepMs,
                 };
-                skillCooldowns[skill.Id] = cooldown;
+                skillCooldowns[recordId] = cooldown;
             }
             if (skill.State.RechargeMaxCount > 0) {
                 cooldown.Charges = Math.Clamp(cooldown.Charges + 1, cooldown.Charges, skill.State.RechargeMaxCount);
@@ -366,6 +369,26 @@ public class ConfigManager {
         return SkillCastRules.CooldownMs(skill.Data.Condition.CooldownTime, skill.State.IgnoreReduceCooldown, groupRate,
             session.Player.Stats.RecentReduceCooldown(tick) / 1000.0, invokeSeconds, invokeRate);
     }
+
+    // The record a recharge skill's uses are counted on (SkillCastRules.RechargeId), and the length its timer starts again
+    // at while uses are out. A skill counted on another one may have no cooldown itself: the client then starts the
+    // other one's, at the level the player has it (the cast's level when the job has no such skill).
+    private (int SkillId, short Level, int GroupId, long StepMs) RechargeRecord(SkillMetadata skill, long lengthMs, long tick) {
+        int recordId = SkillCastRules.RechargeId(skill);
+        if (recordId == skill.Id) {
+            return (skill.Id, skill.Level, skill.State.CooldownGroupId, lengthMs);
+        }
+        short level = Skill?.SkillInfo.TreeLevel(recordId) is { } learned and > 0 ? learned : skill.Level;
+        if (!session.SkillMetadata.TryGet(recordId, level, out SkillMetadata? origin)) {
+            return (recordId, skill.Level, skill.State.CooldownGroupId, lengthMs);
+        }
+        long originMs = CooldownMs(origin, tick);
+        return (recordId, origin.Level, origin.State.CooldownGroupId, originMs > 0 ? originMs : lengthMs);
+    }
+
+    // The skill a cooldown of this one is kept on (SkillCastRules.RechargeId); the skill itself when the metadata does not have it.
+    private int CooldownIdOf(int skillId, short level = 1) =>
+        session.SkillMetadata.TryGet(skillId, level, out SkillMetadata? skill) ? SkillCastRules.RechargeId(skill) : skillId;
 
     // Takes the length the client would start a recharge cooldown at now when it is shorter than the kept one
     // (SkillCastRules.ShortenRecharge).
@@ -416,27 +439,34 @@ public class ConfigManager {
 
     // The time a recharge skill's cast comes too early by: with no use left, or within the skill's gap after its
     // last use (SkillCastRules.RechargeEmptyShortfall, RechargeGapShortfall). Not checked for a skill that uses an
-    // item (its cooldown is checked on its own) or one that counts its uses on its origin skill.
+    // item (its cooldown is checked on its own) or one that counts its uses on a skill the metadata does not name (older
+    // metadata, UncountedRecharge).
     private long RechargeShortfall(SkillMetadata skill, int castTick, long tick) {
-        if (skill.State.RechargeMaxCount <= 0 || skill.State.RechargeShared || skill.Data.Consume.UseItem) {
+        if (UncountedRecharge(skill)) {
             return 0;
         }
-        if (!skillCooldowns.TryGetValue(skill.Id, out SkillCooldown? cooldown) || cooldown.RechargeMs <= 0) {
+        int recordId = SkillCastRules.RechargeId(skill);
+        if (!skillCooldowns.TryGetValue(recordId, out SkillCooldown? cooldown) || cooldown.RechargeMs <= 0) {
             return 0;
         }
-        ShortenRecharge(cooldown, CooldownMs(skill, SentTick(castTick, tick)));
+        long sentTick = SentTick(castTick, tick);
+        ShortenRecharge(cooldown, RechargeRecord(skill, CooldownMs(skill, sentTick), sentTick).StepMs);
         (long endTick, int usesOut) = SkillCastRules.SettleRecharge(cooldown.EndTick, cooldown.Charges, cooldown.RechargeMs, tick);
         if (usesOut <= 0) {
             return 0;
         }
         bool ticksCount = CastClock.Holds(castTick, tick, SkillCastRules.HeldUpMs);
-        long gapMs = lastCasts.TryGetValue(skill.Id, out SkillCastRules.LastCast last)
-            ? SkillCastRules.RechargeGapShortfall(skill.Data.Condition.RechargeGap, castTick, last.CastTick, tick, last.ServerTick, ticksCount, last.CountedTick) : 0;
-        if (syncUses != null && syncUses.TryGetValue(skill.Id, out (int CastTick, long ServerTick) use)) {
-            gapMs = Math.Max(gapMs, SkillCastRules.RechargeGapShortfall(skill.Data.Condition.RechargeGap, castTick, use.CastTick, tick, use.ServerTick, ticksCount));
-        }
+        long gapMs = rechargeUses != null && rechargeUses.TryGetValue(recordId, out (int CastTick, long ServerTick, int? CountedTick) use)
+            ? SkillCastRules.RechargeGapShortfall(skill.Data.Condition.RechargeGap, castTick, use.CastTick, tick, use.ServerTick, ticksCount, use.CountedTick) : 0;
         return Math.Max(gapMs, SkillCastRules.RechargeEmptyShortfall(usesOut, skill.State.RechargeMaxCount, endTick, tick));
     }
+
+    private static bool UncountedRecharge(SkillMetadata skill) =>
+        skill.State.RechargeMaxCount <= 0 || skill.State is { RechargeShared: true, RechargeOriginId: 0 } || skill.Data.Consume.UseItem;
+
+    // Keeps the last use of a recharge record for its gap; the caller holds the lock.
+    private void SaveRechargeUse(SkillMetadata skill, int castTick, long tick, int? countedTick) =>
+        (rechargeUses ??= [])[SkillCastRules.RechargeId(skill)] = (castTick, tick, countedTick);
 
     // Why a held repeat's tick sync comes before the client would send it, null when it does not. At a loop end the
     // client sends the repeat (CSkillRecord::SendSkill) only when the skill's cooldown, its own or its group's, has
@@ -465,14 +495,14 @@ public class ConfigManager {
     // uses out go up by one and the gap starts again); no other cooldown starts again. A skill that continues while
     // held or a charging skill takes one too: the client sends its repeat with no wait and takes the use at every
     // loop end (stateskill.cpp:917-927, the else branch), so it is counted, never refused (SyncTimingRefusal). Not for
-    // a skill that uses an item or counts its uses on its origin skill (RechargeShortfall).
+    // a skill whose uses are not counted (UncountedRecharge).
     public void TakeSyncRechargeUse(SkillMetadata skill, int syncTick, long tick) {
-        if (skill.State.RechargeMaxCount <= 0 || skill.State.RechargeShared || skill.Data.Consume.UseItem) {
+        if (UncountedRecharge(skill)) {
             return;
         }
         SaveSkillCooldown(skill, tick);
         lock (skillCooldowns) {
-            (syncUses ??= new Dictionary<int, (int CastTick, long ServerTick)>())[skill.Id] = (syncTick, tick);
+            SaveRechargeUse(skill, syncTick, tick, null);
         }
     }
 
@@ -498,6 +528,9 @@ public class ConfigManager {
                 .Select(last => (last.CountedTick ?? last.CastTick, skill.State.RechargeMaxCount > 0 ? gapMs : last.RequiredMs(attackSpeed))));
             lastCasts[skill.Id] = new SkillCastRules.LastCast(skill.Id, skill.State.CooldownGroupId, cooldownMs, tick, castTick, attackSpeed, motion.SequenceSpeed, motion.MoveType, shown,
                 countedTick);
+            if (skill.State.RechargeMaxCount > 0) {
+                SaveRechargeUse(skill, castTick, tick, countedTick);
+            }
         }
     }
 
@@ -508,15 +541,19 @@ public class ConfigManager {
     public void ResendCooldownAfterReset(int skillId, int castTick, long tick) {
         SkillCooldown sent;
         lock (skillCooldowns) {
-            if (resetTicks == null || !resetTicks.TryGetValue(skillId, out long resetTick) || !SkillCastRules.ChangedWithinSlack(resetTick, SentTick(castTick, tick))) {
+            if (resetTicks == null) {
                 return;
             }
-            if (!skillCooldowns.TryGetValue(skillId, out SkillCooldown? cooldown) || !lastCasts.TryGetValue(skillId, out SkillCastRules.LastCast last)
+            int recordId = CooldownIdOf(skillId);
+            if (!resetTicks.TryGetValue(recordId, out long resetTick) || !SkillCastRules.ChangedWithinSlack(resetTick, SentTick(castTick, tick))) {
+                return;
+            }
+            if (!skillCooldowns.TryGetValue(recordId, out SkillCooldown? cooldown) || !lastCasts.TryGetValue(skillId, out SkillCastRules.LastCast last)
                 || cooldown.RechargeMs <= 0 && last.CooldownMs < 1000) {
                 return;
             }
             long leftMs = cooldown.RechargeMs > 0 ? cooldown.EndTick - tick : last.RequiredMs(last.AttackSpeed) + SkillCastRules.JobCooldownSlackMs;
-            sent = new SkillCooldown(skillId, cooldown.Level) {
+            sent = new SkillCooldown(recordId, cooldown.Level) {
                 GroupId = cooldown.GroupId,
                 EndTick = castTick + leftMs,
                 Charges = cooldown.Charges,
@@ -591,24 +628,26 @@ public class ConfigManager {
     }
     private ConcurrentDictionary<string, bool>? loopUnknown;
 
+    // The skill's cooldown record, or the one its recharge uses are counted on.
     public SkillCooldown? GetSkillCooldown(int skillId) {
         lock (skillCooldowns) {
-            return skillCooldowns.TryGetValue(skillId, out SkillCooldown? cooldown) ? cooldown : null;
+            return skillCooldowns.TryGetValue(skillId, out SkillCooldown? cooldown) || skillCooldowns.TryGetValue(CooldownIdOf(skillId), out cooldown) ? cooldown : null;
         }
     }
 
     // Gives the skill count recharge uses back (an effect's <RemoveRechargingCount>, SkillCastRules.GiveBackRecharge)
-    // and tells the client (min 0: chosen here, no data gives another). The record is the skill's own, as casts keep
-    // it; the client takes the skill's recharge origin itself. None out drops the record, as the client ends the
+    // and tells the client (min 0: chosen here, no data gives another). The record is the one casts of
+    // the skill are counted on; the client takes the skill's recharge origin itself. None out drops the record, as the client ends the
     // cooldown.
     public void GiveBackRecharge(int skillId, int count) {
         lock (skillCooldowns) {
-            (resetTicks ??= [])[skillId] = Environment.TickCount64;
-            if (skillCooldowns.TryGetValue(skillId, out SkillCooldown? cooldown) && cooldown.RechargeMs > 0) {
+            int recordId = CooldownIdOf(skillId);
+            (resetTicks ??= [])[recordId] = Environment.TickCount64;
+            if (skillCooldowns.TryGetValue(recordId, out SkillCooldown? cooldown) && cooldown.RechargeMs > 0) {
                 (cooldown.EndTick, cooldown.Charges) = SkillCastRules.GiveBackRecharge(cooldown.EndTick, cooldown.Charges, cooldown.RechargeMs,
                     Environment.TickCount64, count);
                 if (cooldown.Charges <= 0) {
-                    skillCooldowns.Remove(skillId);
+                    skillCooldowns.Remove(recordId);
                 }
             }
         }
@@ -628,26 +667,29 @@ public class ConfigManager {
             }
             skillCooldowns.Clear();
             lastCasts.Clear();
-            syncUses?.Clear();
+            rechargeUses?.Clear();
         }
         session.Send(SkillPacket.ResetCooldown());
         return count;
     }
 
+    // The cooldown of a skill that counts its recharge uses on another one is that one's.
     public void SetSkillCooldown(int skillId, short level = 1, int endTick = 0) {
         lock (skillCooldowns) {
+            int recordId = CooldownIdOf(skillId, level);
             // The client keeps a cooldown under its group and its skill (the first 8 bytes sent, CSceneStateGame::
             // OnSkillCooldown): with another group it ends nothing.
-            int groupId = skillCooldowns.TryGetValue(skillId, out SkillCooldown? held) && held.GroupId != 0 ? held.GroupId : CooldownGroupOf(skillId, level) ?? 0;
-            var cooldown = new SkillCooldown(skillId, level) {
+            int groupId = skillCooldowns.TryGetValue(recordId, out SkillCooldown? held) && held.GroupId != 0 ? held.GroupId : CooldownGroupOf(recordId, level) ?? 0;
+            var cooldown = new SkillCooldown(recordId, level) {
                 EndTick = endTick,
                 GroupId = groupId,
             };
-            skillCooldowns[skillId] = cooldown;
-            (resetTicks ??= [])[skillId] = Environment.TickCount64;
+            skillCooldowns[recordId] = cooldown;
+            (resetTicks ??= [])[recordId] = Environment.TickCount64;
             // A reset cooldown lets the next cast come at once.
             lastCasts.Remove(skillId);
-            syncUses?.Remove(skillId);
+            lastCasts.Remove(recordId);
+            rechargeUses?.Remove(recordId);
 
             session.Send(SkillPacket.Cooldown(cooldown));
         }

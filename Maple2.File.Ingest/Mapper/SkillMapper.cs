@@ -364,6 +364,10 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
                 MainType: client?.MainType ?? 0,
                 DisableWater: data.basic.kinds.disableWater,
                 MagicControl: client is { } clientEntry ? clientEntry.MagicControl : PackMagicControl(data.level));
+            int rechargeOrigin = client?.RechargeOriginId ?? data.basic.stateAttr.rechargeOriginSkillID;
+            if (rechargeOrigin == id) {
+                rechargeOrigin = 0;
+            }
             var state = new SkillMetadataState(
                 InBattle: data.basic.stateAttr.battle == 1,
                 SuperArmor: (SuperArmor) data.basic.stateAttr.superArmor,
@@ -371,11 +375,12 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
                 IgnoreReduceCooldown: data.basic.stateAttr.ignoreReduceCooldown == 1,
                 CooldownGroupId: data.basic.stateAttr.cooldownGroupID,
                 RechargeMaxCount: client?.RechargeMaxCount ?? data.basic.stateAttr.rechargeMaxCount,
-                RechargeShared: client?.RechargeShared ?? false,
+                RechargeShared: rechargeOrigin != 0,
                 ClearCooldownOnPvpZone: data.basic.stateAttr.clearCooldownFromPVPZone != 0,
                 SuperArmorApplyField: data.basic.stateAttr.superArmorApplyFieldType,
                 SplashMaxCount: client?.SplashMaxCount ?? data.basic.stateAttr.splashMaxCount,
-                ChargingSkill: client?.ChargingSkill ?? false);
+                ChargingSkill: client?.ChargingSkill ?? false,
+                RechargeOriginId: rechargeOrigin);
             if (playedSkills.TryGetValue(id, out var playedBasic)) {
                 property = WithClientProperty(property, PlayedClientSkills.BuildProperty(playedBasic.Skill, property.MaxLevel));
                 state = WithClientState(state, PlayedClientSkills.BuildState(id, playedBasic.Skill));

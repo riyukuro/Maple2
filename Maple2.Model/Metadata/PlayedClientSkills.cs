@@ -11,7 +11,8 @@ namespace Maple2.Model.Metadata;
 // - mainType: the server pack's skill data has none. The client takes the caster off the ride before a cast of a
 //   skill of the main types in UnrideMainType, whatever its unrideOnUse says (SkillData::IsUnrideOnUse).
 // - rechargeMaxCount: the uses the client lets out before it stops casting (CSkillSystem::GetRechargeRemainCount).
-// - rechargeShareOrigin with originID: the skill counts its uses on its origin skill (SkillData::GetRechargeId).
+// - rechargeOriginSkillID, or rechargeShareOrigin with originID: the skill counts its uses on that skill
+//   (SkillData::GetRechargeId).
 // - the <weapon lh rh> rows of <condition>: the hand weapons the client casts the skill with (SkillCondition::Load,
 //   CSkillSystem::FUN_14176a8c0). The data pack's beginCondition differs for two skills (11000146, 10100061).
 // - the onlyShadowWorld, onlyFlyableMap, allowBattleRidingState and onlyBattleRidingState flags of <condition>, which
@@ -34,16 +35,25 @@ public static partial class PlayedClientSkills {
     public readonly record struct Entry(int MainType, int RechargeMaxCount, bool RechargeShared, (int LeftHand, int RightHand)[] Weapons,
         int SplashMaxCount = 0, bool OnlyShadowWorld = false, bool OnlyFlyableMap = false, bool AllowBattleRiding = false,
         bool OnlyBattleRiding = false, int[]? RequireEffects = null, int[]? NotEffectGroups = null, bool ChargingSkill = false, bool CooldownShownInUi = false,
-        SkillMetadataMagicControl? MagicControl = null);
+        SkillMetadataMagicControl? MagicControl = null, int RechargeOriginId = 0);
 
     public static bool IsSkillFile(string name) => name.StartsWith(SkillFolder, StringComparison.OrdinalIgnoreCase);
+
+    // The other skill this one counts its recharge uses on (SkillData::GetRechargeId), 0 for none.
+    private static int RechargeOrigin(int id, XmlElement skill, XmlElement? state) {
+        int origin = Number(state, "rechargeOriginSkillID");
+        if (origin == 0 && Number(state, "rechargeShareOrigin") != 0) {
+            origin = Number(skill, "originID");
+        }
+        return origin == id ? 0 : origin;
+    }
 
     public static Dictionary<int, Entry> Read(IEnumerable<XmlDocument> skillFiles) {
         var entries = new Dictionary<int, Entry>();
         foreach ((int id, (XmlElement skill, _)) in SelectSkills(skillFiles)) {
             XmlElement? basic = skill.ChildNodes.OfType<XmlElement>().FirstOrDefault(child => child.Name == "basic");
             XmlElement? state = basic?.ChildNodes.OfType<XmlElement>().FirstOrDefault(child => child.Name == "stateAttr");
-            int origin = Number(skill, "originID");
+            int rechargeOrigin = RechargeOrigin(id, skill, state);
             XmlElement? condition = basic?.ChildNodes.OfType<XmlElement>().FirstOrDefault(child => child.Name == "condition");
             XmlElement? combo = basic?.ChildNodes.OfType<XmlElement>().FirstOrDefault(child => child.Name == "combo");
             (int, int)[] weapons = condition?.ChildNodes.OfType<XmlElement>().Where(child => child.Name == "weapon")
@@ -51,7 +61,7 @@ public static partial class PlayedClientSkills {
             entries[id] = new Entry(
                 MainType: Number(basic, "mainType"),
                 RechargeMaxCount: Number(state, "rechargeMaxCount"),
-                RechargeShared: Number(state, "rechargeShareOrigin") != 0 && origin != 0 && origin != id,
+                RechargeShared: rechargeOrigin != 0,
                 Weapons: weapons,
                 SplashMaxCount: Number(state, "splashMaxCount"),
                 OnlyShadowWorld: Number(condition, "onlyShadowWorld") != 0,
@@ -62,7 +72,8 @@ public static partial class PlayedClientSkills {
                 NotEffectGroups: NotEffectGroupIds(condition),
                 ChargingSkill: Number(combo, "chargingSkill") != 0,
                 CooldownShownInUi: Number(condition, "useCoolDownShowUI") != 0,
-                MagicControl: ReadMagicControl(basic));
+                MagicControl: ReadMagicControl(basic),
+                RechargeOriginId: rechargeOrigin);
         }
         return entries;
     }
