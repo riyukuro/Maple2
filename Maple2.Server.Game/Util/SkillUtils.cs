@@ -280,6 +280,9 @@ public static class SkillUtils {
     // buff's caster. The client only loads the flag; its one reader of the same field family, the range select's
     // targetHasBuffOwner, takes a buff cast by the searching actor (CBaseCollision, HasEnabledWithIdAndCaster). Before,
     // the test compared the holder's object id with 0 and never failed.
+    // checkActivateBuff (OnlyEnabledBuffs): a buff held but switched off (Buff.Enabled) counts only without the flag. In the
+    // original's packets 120020213 (no flag) stays on through every switch of the 10900271 it names, and 11000332 (with
+    // the flag) goes off within 0.2 s of each time its 11000241 does.
     private static bool Check(this BeginConditionTarget? condition, IActor target, IActor ownedBy, EventConditionType eventType = EventConditionType.Activate, int eventSkillId = 0, int eventBuffId = 0, bool eventNamedElsewhere = false) {
         if (condition == null) {
             return true;
@@ -297,6 +300,9 @@ public static class SkillUtils {
                     continue;
                 }
                 if (owned && buff.Caster.ObjectId != ownedBy.ObjectId) {
+                    continue;
+                }
+                if (condition.OnlyEnabledBuffs && !buff.Enabled) {
                     continue;
                 }
 
@@ -346,7 +352,9 @@ public static class SkillUtils {
 
         // hasNotBuffOwner (HasNotBuffOwned): only a buff ownedBy cast fails the test, as hasBuffOwner counts only one.
         // Only an enabled copy fails it, as the client's buff tests count only enabled records (HasEnabledWithId /
-        // HasEnabledWithIdAndCaster, basecollision.cpp:333-336) and as RangeTargetSelect.Excludes does.
+        // HasEnabledWithIdAndCaster, basecollision.cpp:333-336) and as RangeTargetSelect.Excludes does. That holds with and
+        // without checkActivateBuff: the original's packets show it only for a test with the flag (11100291 stays on beside
+        // a 11100302 that is switched off).
         if (condition.HasNotBuffIds.Length > 0 && condition.HasNotBuffIds.Any(id => BuffManager.CopyFromHandler(() => target.Buffs.EnumerateBuffs(id))
                 .Any(buff => buff.Enabled && (!condition.HasNotBuffOwned || buff.Caster.ObjectId == ownedBy.ObjectId)))) {
             return false;
