@@ -45,19 +45,21 @@ public class TriggerObjectMesh : TriggerObject<Ms2TriggerMesh> {
     // The fade the retail server sends for set_mesh without a fade argument and for every set_random_mesh mesh.
     public const int DefaultFade = 3;
 
-    public bool MinimapVisible { get; init; }
+    // The mesh's own animations run (TriggerObjectMesh::vfunc_2, triggeractioncli.cpp:643, passes it to the entity's
+    // animation controller: 0 stops them). Only set_mesh_animation changes it; a mesh starts with 0 and set_mesh sends it
+    // as it is, as the retail server does.
+    public bool Animate { get; set; }
     public int Fade { get; set; }
     public float Scale { get; set; }
 
     public TriggerObjectMesh(Ms2TriggerMesh metadata) : base(metadata) {
-        MinimapVisible = metadata.MinimapInvisible;
         Scale = metadata.Scale;
         Visible = metadata.Visible;
     }
 
     public override void WriteTo(IByteWriter writer) {
         base.WriteTo(writer);
-        writer.WriteBool(MinimapVisible);
+        writer.WriteBool(Animate);
         writer.WriteInt(Fade); // tenths of a second: the client fades over Fade * 0.1 s
         writer.WriteUnicodeString();
         writer.WriteFloat(Scale);

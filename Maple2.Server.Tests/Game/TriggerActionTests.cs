@@ -417,15 +417,37 @@ public class TriggerFieldObjectTests : TriggerTestBase {
         Assert.That(Updates().Select(update => (update.Id, update.Visible)), Is.EqualTo(new[] { (701, true) }));
     }
 
-    // set_mesh_animation (288): each named mesh that changes is sent once; one already in that state is not.
+    // set_mesh_animation (288): the animation flag of each named mesh, not whether it is shown; one that already has the
+    // flag is not sent.
     [Test]
-    public void SetMeshAnimation_ChangedMeshes() {
+    public void SetMeshAnimation_ChangesTheAnimationOnly() {
         Start(Mesh(1101), Mesh(1102, visible: true));
 
+        Action("""<action name="set_mesh_animation" trigger_ids="1101,1102,1199" visible="1" />""");
         Action("""<action name="set_mesh_animation" trigger_ids="1101,1102" visible="1" />""");
 
-        Assert.That(Field.TriggerObjects.Meshes[1101].Visible, Is.True);
-        Assert.That(Updates().Select(update => (update.Id, update.Visible)), Is.EqualTo(new[] { (1101, true) }));
+        Assert.That(Updates().Select(update => (update.Id, update.Visible, update.Body.ReadBool())),
+            Is.EqualTo(new[] { (1101, false, true), (1102, true, true) }));
+        Assert.That(Field.TriggerObjects.Meshes[1101].Visible, Is.False);
+    }
+
+    // The updates a recorded KMS2 server sent in map 52000135, whose script shows mesh 3000 with set_mesh and then
+    // set_mesh_animation, and later hides it the same way and shows 3001: shown, then animated; hidden while it is still
+    // animated, then stopped. The map data's minimap flag, true on every mesh, has no part in it.
+    [Test]
+    public void SetMeshAndItsAnimation_SendWhatTheRecordedServerSent() {
+        Start(new Ms2TriggerMesh(1, 3000, false, true), new Ms2TriggerMesh(1, 3001, false, true));
+
+        Action("""<action name="set_mesh" trigger_ids="3000" visible="1" />""");
+        Action("""<action name="set_mesh_animation" trigger_ids="3000" visible="1" />""");
+        Action("""<action name="set_mesh" trigger_ids="3000" visible="0" />""");
+        Action("""<action name="set_mesh_animation" trigger_ids="3000" visible="0" />""");
+        Action("""<action name="set_mesh" trigger_ids="3001" visible="1" />""");
+        Action("""<action name="set_mesh_animation" trigger_ids="3001" visible="1" />""");
+
+        Assert.That(Updates().Select(update => (update.Id, update.Visible, update.Body.ReadBool(), update.Body.ReadInt())), Is.EqualTo(new[] {
+            (3000, true, false, 3), (3000, true, true, 3), (3000, false, true, 3), (3000, false, false, 3), (3001, true, false, 3), (3001, true, true, 3),
+        }));
     }
 
     // set_random_mesh (361): the named meshes change (in a random order).
