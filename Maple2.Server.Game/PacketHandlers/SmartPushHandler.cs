@@ -6,6 +6,7 @@ using Maple2.Model.Metadata;
 using Maple2.Model.Validators;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Game.Session;
@@ -88,6 +89,8 @@ public class SmartPushHandler : FieldPacketHandler {
     // has. The client takes an object within its row's interactionDistance (KR 155 for each gathered object) and a cube
     // within FunctionCubeDistance (125); the reach of a gather by hand (MasteryObjectInteractionDistance, 150) covers
     // the cube. The state is not tested: another player can take the object or cube during the cast.
+    // The client offers a cube only in a home of the character's own account (CSmartPushAutoFunctionCubeObject::vfunc_6,
+    // smartpush.cpp; the owner test, cubemapinformationservice_3.cpp:1186), so a cube of another's home does not count.
     private static bool GatherInReach(GameSession session, MasteryRecipeTable.Entry recipe) {
         if (session.Field is not { } field) {
             return false;
@@ -96,7 +99,7 @@ public class SmartPushHandler : FieldPacketHandler {
         float reach = session.ServerTableMetadata.ConstantsTable.MasteryObjectInteractionDistance;
         return field.EnumerateInteract().Any(interact => interact.Value.Type == InteractType.Gathering && interact.Value.Item.RecipeId == recipe.Id
                    && InteractRules.InReach(position, interact.Position, Math.Max(reach, interact.Value.InteractionDistance)))
-               || field.EnumerateFunctionInteract().Any(cube => cube.Value.ControlType is InteractCubeControlType.Farming or InteractCubeControlType.Breeding
+               || field is HomeFieldManager home && home.OwnerId == session.AccountId && field.EnumerateFunctionInteract().Any(cube => cube.Value.ControlType is InteractCubeControlType.Farming or InteractCubeControlType.Breeding
                    && cube.Value.RecipeId == recipe.Id && InteractRules.InReach(position, cube.Position, reach));
     }
 

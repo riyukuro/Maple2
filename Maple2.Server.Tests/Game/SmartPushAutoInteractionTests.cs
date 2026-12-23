@@ -18,7 +18,8 @@ namespace Maple2.Server.Tests.Game;
 // gather. The client asks for min(items held, gathers left) (CSmartPushAutoInteraction::vfunc_3, smartpush.cpp); the
 // recipe's count today stops the gathers at the recipe's max count, and a gather that is not made takes no item.
 // The client offers it for an object (mining, gathering) or a cube (breeding, farming) of the push's life skill in reach,
-// with the recipe's level and quest; a request without one of these is refused whole, before an item is taken.
+// with the recipe's level and quest, and a cube only in a home of the character's own account; a request without one of
+// these is refused whole, before an item is taken.
 public class SmartPushAutoInteractionTests {
     private const int PushId = 5;
     private const int RecipeId = 30000001; // KR limits: high 8, normal 10, max count 13
@@ -161,7 +162,10 @@ public class SmartPushAutoInteractionTests {
     [TestCase(PushId, FarmingRecipeId)]
     [TestCase(FarmingPushId, RecipeId)]
     public void RecipeOfAnotherLifeSkill_IsRefused(int pushId, int recipeId) {
+        test.EnterHome();
+        AddObject(RecipeId);
         AddFarm(distance: 0);
+        test.TakeSent();
         Push(2, recipeId, pushId);
         AssertRefused(recipeId, 0);
     }
@@ -187,13 +191,25 @@ public class SmartPushAutoInteractionTests {
     [TestCase(295, true)]
     [TestCase(310, false)]
     public void Cube_MustBeInReach(float distance, bool gathers) {
+        test.EnterHome();
         AddFarm(distance);
+        test.TakeSent();
         Push(2, FarmingRecipeId, FarmingPushId);
         if (gathers) {
             AssertGathered(FarmingRecipeId, 2);
         } else {
             AssertRefused(FarmingRecipeId, 0);
         }
+    }
+
+    // The farm of another account's home, right where the visitor stands: the client offers nothing there.
+    [Test]
+    public void CubeInAnotherHome_IsRefused() {
+        test.EnterHome(owner: test.AccountId + 1);
+        AddFarm(distance: 0);
+        test.TakeSent();
+        Push(2, FarmingRecipeId, FarmingPushId);
+        AssertRefused(FarmingRecipeId, 0);
     }
 
     // Only an object of the recipe itself counts: the field has one of another mining recipe.

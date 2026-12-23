@@ -765,14 +765,16 @@ public sealed class TestGameSession {
         typeof(ConfigManager).GetField(nameof(ConfigManager.GatheringCounts), Any)!.SetValue(Session.Config, new Dictionary<int, int>());
     }
 
-    // The session stands in its own home, whose plot is returned (cubes can be put into Plot.Cubes).
-    public Plot EnterHome() {
-        Home home = Session.Player.Value.Home;
+    // The session stands in its own home, whose plot is returned (cubes can be put into Plot.Cubes), or in the home of
+    // another account (owner).
+    public Plot EnterHome(long owner = 0) {
+        Home own = Session.Player.Value.Home;
+        Home home = owner == 0 ? own : new Home { AccountId = owner, Indoor = own.Indoor };
         var field = NewField<HomeFieldManager>(Map(home.Indoor.MapId));
         typeof(HomeFieldManager).GetField("<Home>k__BackingField", Any)!.SetValue(field, home);
         var plot = new Plot(home.Indoor.Metadata) {
             Number = home.Indoor.Number,
-            OwnerId = AccountId,
+            OwnerId = home.AccountId,
             MapId = home.Indoor.MapId,
             Name = home.Indoor.Name,
         };
