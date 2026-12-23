@@ -1,5 +1,6 @@
 ﻿using System.Numerics;
 using Maple2.Model.Enum;
+using Maple2.Model.Metadata;
 
 namespace Maple2.Server.Game.Util;
 
@@ -50,10 +51,22 @@ public static class MoveRules {
     public const float BudgetKnownMax = 4000f;
     // The room for the client's bursts and rounding.
     public const float BudgetSlack = 1.25f;
+    // A line that brought nothing for longer than the window brings the way of all that time at once: the budget and the
+    // window take it on top for this long after the first position, for at most LongestGapMs of silence. It is the way a
+    // player goes in that time anyway.
+    public const long LateMs = 2000;
+    public const long LongestGapMs = 30_000;
 
-    // On a named object of the map (a moving platform, a tram) the player goes with it: at most 1,091 units a second in the
-    // recorded play of both clients.
-    public const float CarriedPerSecond = 1100f * BudgetSlack;
+    // A skill's motion of more than one pass (loopCount) moves its caster in each. In the recorded play the longest of them
+    // (48 passes of 600) moved it 1,908 units in 4 s: the passes counted on top of the first are these.
+    public const int MostPasses = 3;
+
+    // On a moving object of the map the player goes with it, at its moveDistance in its moveDuration (CBreakableObject,
+    // breakableobject.cpp:419). One that does not go back (moveRoundType 1) starts again at its base, all the way at once.
+    public static float ObjectSpeed(float moveDistance, float moveDuration, int moveRoundType) {
+        float speed = moveDuration > 0 ? Math.Abs(moveDistance) / moveDuration : 0;
+        return float.IsFinite(speed) ? moveRoundType == 1 ? 2 * speed : speed : 0;
+    }
 
     // A single step this long, and this many times what the player goes in the time between the two positions, is tested
     // against the map's walls. Steps of casts, hits and grabs are as long.
@@ -67,6 +80,19 @@ public static class MoveRules {
     // Farther outside the map's box than any place of a map: the waiting rooms of 61000007 lie 7,522 units off it.
     public const float FarOutside = 10000f;
 
+    // How far a cast moves its caster at most: each motion by its movedistance, else its keyMove, or all the way to the target
+    // the client picked where the skill moves to it (autoTargetUseMove; CSkillRecord, skillrecord.cpp:281).
+    public static float CastDistance(SkillMetadataLevel skill) {
+        float target = skill.AutoTargeting is { UseMove: true } aim && float.IsFinite(aim.MaxDistance) ? aim.MaxDistance : 0;
+        float way = 0;
+        foreach (SkillMetadataMotion motion in skill.Motions) {
+            SkillMetadataMotionProperty property = motion.MotionProperty;
+            float once = Math.Max(Math.Abs(property.MoveDistance), Math.Abs(property.KeyMove));
+            way += Math.Max(once, target) + once * Math.Clamp(property.LoopCount, 0, MostPasses);
+        }
+        return way;
+    }
+
     // The states that move a player up, or place it, themselves.
     public static bool Climbs(ActorState state) => state is ActorState.JumpTo or ActorState.Ladder or ActorState.Rope or ActorState.Hit
         or ActorState.Push or ActorState.Swim or ActorState.SwimDash or ActorState.Climb or ActorState.Glide or ActorState.Hold
@@ -74,12 +100,16 @@ public static class MoveRules {
 
     // How far a player goes on foot in a second in this state, with the room. A glide is 7 (700 units a second) in the
     // fastest rows (glidedata.xml), the swim dash 5.4 (swimDashSpeed), a walk or swim 3.5 and less.
-    public static float FootPerSecond(ActorState state, double moveSpeedStat) {
+    // swimRate: what special ability 3 adds in the water (the client's own speed there is times 1 + it, PC::vfunc_95).
+    public static float FootPerSecond(ActorState state, double moveSpeedStat, double swimRate = 0) {
         float speed = state switch {
             ActorState.Glide => 700f,
             ActorState.SwimDash => 540f,
             _ => 350f,
         };
+        if (state is (ActorState.Swim or ActorState.SwimDash) && swimRate > 0 && double.IsFinite(swimRate)) {
+            speed *= 1f + (float) swimRate;
+        }
         return FootMaxDistance(moveSpeedStat) / MaxDistance * speed * BudgetSlack;
     }
 
@@ -113,6 +143,38 @@ public static class MoveRules {
     }
 }
 
+// What a position was found by, each counted and logged on its own (MoveLog).
+public enum MoveFinding {
+    InASecond,
+    InTenSeconds,
+    OutsideTheMap,
+    AfterAServerMove, // neither where the server moved the player to nor where it was: not passed on
+    FastClock, // the ones from here on are only logged
+    Climb,
+    ThroughAWall,
+}
+
+// How often each finding came up for a player: a line for each kind once in MoveRules.LogEveryMs, with the count.
+public sealed class MoveLog {
+    private static readonly int Kinds = Enum.GetValues<MoveFinding>().Length;
+    private readonly long[] next = Enumerable.Repeat(long.MinValue, Kinds).ToArray();
+    private readonly int[] unlogged = new int[Kinds];
+
+    // Counts one; how many to log now (those since the kind's last line), 0 when it had a line a moment ago.
+    public int Count(MoveFinding kind, long now) {
+        lock (next) {
+            unlogged[(int) kind]++;
+            if (now < next[(int) kind]) {
+                return 0;
+            }
+            next[(int) kind] = now + MoveRules.LogEveryMs;
+            int count = unlogged[(int) kind];
+            unlogged[(int) kind] = 0;
+            return count;
+        }
+    }
+}
+
 // Whether a fast move is only logged or also refused: the position is not passed on to the other players and the
 // player is put back where the window started (PortalPacket.MoveByPortal).
 public enum MoveCheckMode {
@@ -142,8 +204,6 @@ public sealed class MoveWindow {
     private const int MaxSamples = 4096;
 
     private readonly object mutex = new();
-    private long nextLog = long.MinValue;
-    private int unlogged;
     private int fast;
 
     internal int Count => samples.Count; // the positions kept, for the tests
@@ -169,9 +229,17 @@ public sealed class MoveWindow {
 
     private long lastPullBack = long.MinValue;
 
-    // The moves the server knows of that have not run out yet, summed: how far they move the player.
-    private float known;
-    private long knownUntil = long.MinValue;
+    // The moves the server knows of, how far each moves the player and until when it counts. With no room left the shortest
+    // one goes.
+    private readonly (float Distance, long Until)[] knownMoves = new (float, long)[16];
+    private long knownUntil = long.MinValue; // the last of them
+    private float highestRate; // the highest way in a second within MoveRules.BoundHoldMs
+    private long highestRateUntil = long.MinValue;
+    // The silence before the positions that come now, and until when it counts (MoveRules.LateMs).
+    private long gap;
+    private long gapUntil = long.MinValue;
+    private bool heard; // a position came, or the player's entry was told (Entered): silence counts from there
+    private float gapRate; // the way in a second the budget got back for it
     private float highest; // the highest bound within MoveRules.BoundHoldMs
     private long highestUntil = long.MinValue;
 
@@ -181,16 +249,70 @@ public sealed class MoveWindow {
             return;
         }
         lock (mutex) {
-            known = (now < knownUntil ? known : 0) + distance;
-            knownUntil = Math.Max(knownUntil, now + Math.Max(0, forMs) + MoveRules.KnownMoveMs);
+            long until = now + Math.Max(0, forMs) + MoveRules.KnownMoveMs;
+            int slot = 0;
+            for (int i = 0; i < knownMoves.Length; i++) {
+                if (now >= knownMoves[i].Until) {
+                    slot = i;
+                    break;
+                }
+                if (knownMoves[i].Distance < knownMoves[slot].Distance) {
+                    slot = i;
+                }
+            }
+            if (now >= knownMoves[slot].Until || knownMoves[slot].Distance < distance) {
+                knownMoves[slot] = (distance, until);
+            }
+            knownUntil = Math.Max(knownUntil, until);
             budgetKnown = Math.Min(budgetKnown + distance, MoveRules.BudgetKnownMax);
         }
     }
 
-    // A position the server can place without the client's word (next to the npc the player holds on to): the ones
-    // after it are measured from there.
-    public void Carried(int tick, Vector3 position, long now) {
+    // The player came to the field: a line that stands still from here on is one of the silences.
+    public void Entered(long now) {
         lock (mutex) {
+            (heard, lastNow) = (true, now);
+        }
+    }
+
+    // How old the positions that come now can be: the silence before them.
+    public long LateBy(long now) {
+        lock (mutex) {
+            return Math.Max(!heard ? 0 : Math.Min(now - lastNow, MoveRules.LongestGapMs), now < gapUntil ? gap : 0);
+        }
+    }
+
+    private float Known(long now) {
+        float sum = 0;
+        foreach ((float distance, long until) in knownMoves) {
+            if (now < until) {
+                sum += distance;
+            }
+        }
+        return sum;
+    }
+
+    private int carrier; // the actor the player goes with, by its last position
+    private long carriedAt = long.MinValue;
+
+    // Whether the player already went with this actor: its first place there is measured like any other.
+    public bool GoesWith(int actor, long now) {
+        lock (mutex) {
+            return actor != 0 && carrier == actor && now - carriedAt < MoveRules.OldPlaceMs;
+        }
+    }
+
+    // A position the server can place without the client's word (next to the npc the player holds on to): the ones
+    // after it are measured from there. The budget gets back a walk's way meanwhile.
+    public void Carried(int tick, Vector3 position, long now, int actor = 0) {
+        lock (mutex) {
+            if (budget is { } left) {
+                float walk = MoveRules.WalkPerSecond * Math.Clamp(now - budgetAt, 0, MoveRules.BudgetMs) / 1000f;
+                budget = Math.Max(left, Math.Min(left + walk, MoveRules.WalkPerSecond * MoveRules.BudgetMs / 1000f));
+                budgetAt = now;
+            }
+            carrier = actor;
+            carriedAt = now;
             samples.Clear();
             quiet = null;
             samples.Enqueue((tick, position, now));
@@ -231,8 +353,19 @@ public sealed class MoveWindow {
     // Takes the way from the last position out of the budget; false when it is not in it. An empty budget starts again
     // with a second's way, for the player put back.
     private bool Spend(float way, long now, float perSecond) {
-        float most = perSecond * MoveRules.BudgetMs / 1000f;
-        float left = budget is { } before ? Math.Max(before, Math.Min(most, before + perSecond * Math.Max(0, now - budgetAt) / 1000f)) : most;
+        if (perSecond >= highestRate || now >= highestRateUntil) {
+            highestRate = perSecond;
+            highestRateUntil = now + MoveRules.BoundHoldMs;
+        }
+        float rate = highestRate;
+        float most = rate * MoveRules.BudgetMs / 1000f + (now < gapUntil ? rate * gap / 1000f : 0);
+        float left = budget is { } before ? before + rate * Math.Max(0, now - budgetAt) / 1000f : most;
+        if (now < gapUntil) {
+            // The first position of those a line brings at once is a walk's, the ones after it a glide's or a mount's.
+            left += Math.Max(0, rate - gapRate) * gap / 1000f;
+            gapRate = Math.Max(rate, gapRate == float.MaxValue ? 0 : gapRate);
+        }
+        left = Math.Min(left, most);
         budgetAt = now;
         left -= way;
         if (left < 0 && budgetKnown > 0) {
@@ -251,7 +384,7 @@ public sealed class MoveWindow {
             highest = maxDistance;
             highestUntil = now + MoveRules.BoundHoldMs;
         }
-        return now < knownUntil ? highest + Math.Max(0, known - MoveRules.KnownMoveRoom) : highest;
+        return now < knownUntil ? highest + Math.Max(0, Known(now) - MoveRules.KnownMoveRoom) : highest;
     }
 
     // Where the server moved the player to and when, until its positions come from there, and the last position before.
@@ -271,18 +404,26 @@ public sealed class MoveWindow {
         }
     }
 
+    // Whether the last position Add took is at neither place of a move by the server that has just been: it is no move of
+    // the player's, and not one to pass on. Nothing is put back, as the server's move is on its way.
+    public bool Elsewhere { get; private set; }
+
     // After a server move with a known place. False: the position is not measured, as it is still one from the old place
     // (held up on the line for up to MoveRules.OldPlaceMs) or within the grace time. True: it is measured from the new
     // place on, which is also where a player that went anywhere else is put back to.
-    private bool Settles(int tick, Vector3 position, long now, float bound) {
+    private bool Settles(int tick, Vector3 position, long now, float bound, float perSecond) {
         if (moved is not { } move) {
             return now >= graceUntil;
         }
-        float walk = MoveRules.QuietMaxDistance(bound, now - move.Now, 0, true);
+        // The old place's positions are from before the move, a walk away at the most.
+        float elapsed = Math.Max(0, now - move.Now) / 1000f;
+        float walk = bound + (perSecond > 0 ? perSecond : bound) * elapsed;
         float toNew = MoveRules.Distance(move.To, position);
         float toOld = movedFrom is { } old ? MoveRules.Distance(old, position) : float.MaxValue;
         bool there = toNew <= toOld && toNew <= walk;
-        if (!there && (now < graceUntil || toOld <= walk && now - move.Now < MoveRules.OldPlaceMs)) {
+        bool late = toOld <= walk && now - move.Now < MoveRules.OldPlaceMs;
+        if (!there && (now < graceUntil || late)) {
+            Elsewhere = movedFrom != null && !late;
             return false;
         }
         moved = null;
@@ -319,21 +460,6 @@ public sealed class MoveWindow {
         }
     }
 
-    // Counts a fast move; returns how many to log now (those since the last line), 0 when a line was logged less
-    // than MoveRules.LogEveryMs ago.
-    public int CountFast(long now) {
-        lock (mutex) {
-            unlogged++;
-            if (now < nextLog) {
-                return 0;
-            }
-            nextLog = now + MoveRules.LogEveryMs;
-            int count = unlogged;
-            unlogged = 0;
-            return count;
-        }
-    }
-
     // Takes a synced position. Returns the position of up to MoveRules.WindowMs before when this one is further
     // from it than MoveRules.MaxDistance, and starts again from this one then.
     // tick: the client's tick of the position. now: the server's clock. lag: the budget for positions that arrive
@@ -351,6 +477,9 @@ public sealed class MoveWindow {
     // (ExtensionCommand.RemoteMotion), which is measured itself when it comes in its sync.
     public bool Near(Vector3 position, long now, float maxDistance = MoveRules.MaxDistance) {
         lock (mutex) {
+            if (moved is { } move && movedFrom is { } old) {
+                return !MoveRules.TooFar(move.To, position, maxDistance) || !MoveRules.TooFar(old, position, maxDistance);
+            }
             if (now < graceUntil || moved != null) {
                 return true;
             }
@@ -383,15 +512,27 @@ public sealed class MoveWindow {
 
     private Vector3? AddLocked(int tick, Vector3 position, long now, LagBudget? lag, bool clockFast, float maxDistance, float perSecond) {
         float bound = Bound(maxDistance, now);
-        Vector3? before = moved == null && now >= graceUntil ? lastPosition : null;
-        if (!Settles(tick, position, now, bound)) {
+        if (heard && now - lastNow > MoveRules.WindowMs) {
+            gap = Math.Min(now - lastNow, MoveRules.LongestGapMs);
+            gapUntil = now + MoveRules.LateMs;
+            gapRate = float.MaxValue;
+        }
+        heard = true;
+        Elsewhere = false;
+        Vector3? before = moved is { } placed ? placed.To : now >= graceUntil ? lastPosition : null;
+        bool settled = moved == null;
+        if (!Settles(tick, position, now, bound, perSecond)) {
             samples.Clear();
             quiet = null;
-            lastPosition = position;
+            lastTick = tick;
+            lastNow = now;
+            if (!Elsewhere) {
+                lastPosition = position;
+            }
             return null;
         }
         LongStepFrom = null;
-        if (before is { } stepFrom && now >= knownUntil && MoveRules.Distance(stepFrom, position) is var way and > MoveRules.LongStep
+        if (settled && before is { } stepFrom && now >= knownUntil && MoveRules.Distance(stepFrom, position) is var way and > MoveRules.LongStep
             && way > MoveRules.LongStepFactor * perSecond * Math.Max(0, unchecked(tick - lastTick)) / 1000f) {
             LongStepFrom = stepFrom;
         }
@@ -421,8 +562,8 @@ public sealed class MoveWindow {
         if (samples.Count > 0) {
             // Positions held up for longer than the lag budget gives arrive within the window with ticks over a longer
             // time: the bound is that time's, as after a quiet time. The ticks are the server's time over the session
-            // (ClockRate); once they run fast the arrivals alone count.
-            int span = clockFast || lag == null ? 0 : unchecked(tick - samples.Peek().Tick);
+            // (ClockRate); once they run fast the arrivals alone count, with the silence before them.
+            long span = lag == null ? 0 : clockFast ? now < gapUntil ? gap : 0 : unchecked(tick - samples.Peek().Tick);
             if (MoveRules.TooFar(samples.Peek().Position, position, bound * Math.Max(1f, span / (float) MoveRules.WindowMs))) {
                 from = samples.Peek().Position;
             }

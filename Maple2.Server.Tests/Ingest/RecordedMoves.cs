@@ -11,7 +11,8 @@ namespace Maple2.Server.Tests.Ingest;
 // runs it, over a good line and over bad ones. Line kinds of the rows: F file; N new sync number; E field entry;
 // Y the server moved the player; A move speed; U mount or dismount; C a cast; H a hit on the player; M positions.
 public static class RecordedMoves {
-    public static readonly string[] Lines = ["none", "200 ms", "500 ms", "0 to 500 ms", "stalls of 1.5 s", "stalls of 3 s", "stalls of 5 s"];
+    public static readonly string[] Lines = ["none", "200 ms", "500 ms", "0 to 500 ms", "stalls of 1.5 s", "stalls of 3 s", "stalls of 5 s",
+        "stalls of 10 s", "stalls of 15 s", "two stalls of 5 s in a row", "two stalls of 10 s in a row", "bursts of 0.7 s", "bursts of 1.5 s, 200 ms late"];
 
     // The time a line of play waits on its way to the server, by the time it was sent.
     public static Func<long, long> Line(string name) {
@@ -25,9 +26,22 @@ public static class RecordedMoves {
             "stalls of 1.5 s" => t => Math.Max(0, 1500 - t % 20_000),
             "stalls of 3 s" => t => Math.Max(0, 3000 - t % 20_000),
             "stalls of 5 s" => t => Math.Max(0, 5000 - t % 30_000),
+            "stalls of 10 s" => t => Math.Max(0, 10_000 - t % 40_000),
+            "stalls of 15 s" => t => Math.Max(0, 15_000 - t % 60_000),
+            // The line comes back for 1 s between the two.
+            "two stalls of 5 s in a row" => t => TwoStalls(t % 40_000, 5000),
+            "two stalls of 10 s in a row" => t => TwoStalls(t % 60_000, 10_000),
+            // A phone's line: what was sent waits and comes at once, again and again.
+            "bursts of 0.7 s" => t => 700 - t % 700,
+            "bursts of 1.5 s, 200 ms late" => t => 1700 - t % 1500,
             _ => throw new ArgumentOutOfRangeException(name),
         };
+
+        static long TwoStalls(long t, long length) => t < length ? length - t : t < length + 1000 ? 0 : Math.Max(0, 2 * length + 1000 - t);
     }
+
+    // The rows do not name the map object a player stood on: the fastest of them.
+    private const float ObjectSpeed = 1100f;
 
     // What the data says of a skill's way, a hit's push and a ride's bound.
     public interface IData {
@@ -42,7 +56,7 @@ public static class RecordedMoves {
     public sealed class Result {
         public float LeastBudget = float.MaxValue; // the least left, in units
         public string LeastAt = "";
-        public int Positions, Files, FilesLeftOut, OldNumbers, BeforeEntry, Held;
+        public int Positions, Files, FilesLeftOut, OldNumbers, BeforeEntry, Held, Dropped;
         public readonly List<Finding> Found = [];
         public readonly List<Finding> Logged = [];
     }
@@ -86,7 +100,7 @@ public static class RecordedMoves {
             }
             long sent = long.Parse(f[1], CultureInfo.InvariantCulture);
             // The packets of one connection arrive in their order.
-            long now = arrived = Math.Max(arrived, start + sent + (f[0] is "M" or "C" ? delay(sent) : 0));
+            long now = arrived = Math.Max(arrived, start + sent + (f[0] is "M" or "C" or "U" ? delay(sent) : 0));
             switch (f[0]) {
                 case "N":
                     (number, numberAt) = ((byte) Int(f[2]), now);
@@ -97,6 +111,7 @@ public static class RecordedMoves {
                     break;
                 case "E":
                     window = new MoveWindow();
+                    window.Entered(now);
                     climb = new ClimbWatch();
                     entry = new Vector3(Int(f[4]), Int(f[5]), Int(f[6]));
                     entryUntil = now + 10_000;
@@ -148,18 +163,30 @@ public static class RecordedMoves {
                         clock.Add(tick, now);
                         if (state is (int) ActorState.Hold or (int) ActorState.GrabTarget && r[7] != "0") {
                             // The npc's place is not in the rows: taken as next to it.
-                            window.Carried(tick, position, now);
-                            climb.Clear();
                             result.Held++;
+                            climb.Clear();
+                            if (window.GoesWith(1, now)) {
+                                window.Carried(tick, position, now, 1);
+                                continue;
+                            }
+                            // The first place there is measured (MoveCheck.Takes).
+                            float reach = state == (int) ActorState.GrabTarget ? 0 : MoveRules.FootPerSecond(ActorState.Hold, speed);
+                            if (window.Add(tick, position, now, lag, clock.IsFast(now), bound, reach) is { } let) {
+                                result.Found.Add(new Finding(file, sent, "hold", let, position, state, false, bound));
+                            }
+                            window.Carried(tick, position, now, 1);
                             continue;
                         }
-                        float perSecond = MoveRules.FootPerSecond((ActorState) state, speed) + (r[8] != "0" ? MoveRules.CarriedPerSecond : 0);
+                        float perSecond = MoveRules.FootPerSecond((ActorState) state, speed) + (r[8] != "0" ? ObjectSpeed * MoveRules.BudgetSlack : 0);
                         if (ride != 0 || f[2] == "1") {
                             perSecond = Math.Max(perSecond, data.RidePerSecond(ride));
                         }
                         bool moved = window.MovedByServer(now);
                         if (window.Add(tick, position, now, lag, clock.IsFast(now), bound, perSecond) is { } from) {
                             result.Found.Add(new Finding(file, sent, window.OverBudget ? "budget" : "far", from, position, state, f[2] == "1", bound));
+                        }
+                        if (window.Elsewhere) {
+                            result.Dropped++;
                         }
                         // The checks that only log (MoveCheck.Watch); the walls are not known here.
                         if (MoveRules.Climbs((ActorState) state) || ride != 0 || f[2] == "1" || r[8] != "0" || moved) {

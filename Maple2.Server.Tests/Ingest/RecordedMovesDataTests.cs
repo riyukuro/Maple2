@@ -21,11 +21,14 @@ namespace Maple2.Server.Tests.Ingest;
 [NonParallelizable]
 public class RecordedMovesDataTests {
     private sealed class PackData(Dictionary<int, StoredSkillMetadata> skills, Dictionary<int, RideMetadata> rides) : RecordedMoves.IData {
+        public IEnumerable<RideMetadata> Rides => rides.Values;
+
         private SkillMetadataMotion? Motion(int skillId, short level, int motion) =>
             skills.TryGetValue(skillId, out StoredSkillMetadata? skill) && skill.Levels.TryGetValue(level, out SkillMetadataLevel? data)
                 ? data.Motions.ElementAtOrDefault(motion) : null;
 
-        public float CastDistance(int skillId, short level, byte motion) => Motion(skillId, level, motion)?.MotionProperty.MoveDistance ?? 0;
+        public float CastDistance(int skillId, short level, byte motion) =>
+            skills.TryGetValue(skillId, out StoredSkillMetadata? skill) && skill.Levels.TryGetValue(level, out SkillMetadataLevel? data) ? MoveRules.CastDistance(data) : 0;
 
         public (int Type, float Distance, float Duration)? Push(int skillId, short level, int motion, int attack) =>
             Motion(skillId, level, motion)?.Attacks.ElementAtOrDefault(attack)?.Damage.Push is { Type: not 0 } push ? (push.Type, push.Distance, push.Duration) : null;
@@ -73,6 +76,16 @@ public class RecordedMovesDataTests {
                 MappedRows.Get("en", pack, playedFile, _ => new RideMapper(reader, played)).ToDictionary(ride => ride.Id));
         } finally {
             FeatureLocaleFilter.Features = features;
+        }
+    }
+
+    // No ride of the data goes a way in a second its bound does not hold, at the highest rates.
+    [Test]
+    public void EveryRide_StaysWithinItsBound() {
+        foreach (RideMetadata ride in data.Rides) {
+            float fastest = Math.Max(Math.Max(ride.Speed.WalkSpeed, ride.Speed.RunSpeed), Math.Max(ride.Speed.RunXSpeed, ride.Speed.SwimSpeed)) * 100 * RideSpeed.MaxMoveRate * 1.25f;
+            Assert.That(fastest, Is.LessThanOrEqualTo(RideSpeed.MaxPerSecond(ride.Speed, 0, 0) + 0.1f), $"ride {ride.Id}");
+            Assert.That(fastest, Is.LessThan(RideSpeed.MaxDistance(ride.Speed, 0, 0)), $"ride {ride.Id}");
         }
     }
 

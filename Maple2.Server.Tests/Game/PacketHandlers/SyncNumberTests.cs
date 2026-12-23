@@ -37,7 +37,7 @@ public class SyncNumberTests {
         // The position checks of a sync, which the test session is made without.
         typeof(ConfigManager).GetField(nameof(ConfigManager.SyncClock))!.SetValue(test.Session.Config, new ClockRate(ClockRate.SyncBoundMs));
         typeof(ConfigManager).GetField(nameof(ConfigManager.MoveLag))!.SetValue(test.Session.Config, new LagBudget());
-        foreach (string name in new[] { nameof(FieldPlayer.Moves), nameof(FieldPlayer.Climb), nameof(FieldPlayer.TrophyMoves) }) {
+        foreach (string name in new[] { nameof(FieldPlayer.Moves), nameof(FieldPlayer.Climb), nameof(FieldPlayer.MoveLog), nameof(FieldPlayer.TrophyMoves) }) {
             FieldInfo field = typeof(FieldPlayer).GetField(name)!;
             field.SetValue(test.Session.Player, field.GetValue(test.Session.Player) ?? System.Activator.CreateInstance(field.FieldType));
         }

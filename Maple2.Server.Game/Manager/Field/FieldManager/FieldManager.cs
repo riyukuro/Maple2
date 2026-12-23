@@ -902,6 +902,12 @@ public partial class FieldManager : IField {
         return objectId != 0 && (Npcs.TryGetValue(objectId, out FieldNpc? npc) || Mobs.TryGetValue(objectId, out npc)) && !npc.IsDead ? npc : null;
     }
 
+    // How fast the map object goes that the client says it stands on; 0 for one the map does not have there.
+    public float ObjectSpeed(StateSync sync) =>
+        sync.Flag5Unknown2 is { Length: > 0 } name && fieldBreakables.TryGetValue(name, out FieldBreakable? stood)
+        && !MoveRules.TooFar(stood.Value.Position, sync.Position, Math.Abs(stood.Value.MoveDistance) + MoveRules.LongStep)
+            ? MoveRules.ObjectSpeed(stood.Value.MoveDistance, stood.Value.MoveDuration, stood.Value.MoveRoundType) : 0;
+
     // Whether a place lies farther outside the map's box than any place of a map (MoveRules.FarOutside), to a side or above;
     // below it a player falls, and is returned (EnsurePlayerPosition).
     public bool FarOutside(Vector3 position) {
@@ -1559,7 +1565,7 @@ public partial class FieldManager : IField {
 
             dummyNpc.SetPatrolData(patrolData);
             dummyNpc.MovementState.CleanupPatrolData(player);
-            player.ServerLeads();
+            player.ServerLeads(dummyNpc);
             player.Session.Send(FollowNpcPacket.FollowNpc(dummyNpc.ObjectId));
         }
     }

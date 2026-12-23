@@ -1,4 +1,7 @@
+using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.Numerics;
+using Maple2.Model.Metadata;
 using Maple2.Server.Game.Util;
 
 namespace Maple2.Server.Tests.Game.Util;
@@ -90,13 +93,15 @@ public class KnownMoveTests {
         Assert.That(window.Add(6200, new Vector3(x, 0, 0), 6200), Is.Not.Null, "back at the old place");
     }
 
-    // Within the grace time anything goes; after it a player that is at neither place is put where the server moved it.
+    // Within the grace time a third place is not passed on (Elsewhere); after it a player that is at neither place is put where the server moved it.
     [Test]
     public void AfterAServerMove_AThirdPlaceIsPutBackToTheNewOne() {
         MoveWindow window = Walked(out float _);
         var to = new Vector3(20_000, 0, 0);
         window.ServerMoved(2000, to);
         Assert.That(window.Add(2100, new Vector3(0, 30_000, 0), 2100), Is.Null);
+        Assert.That(window.Elsewhere, Is.True);
+        Assert.That(window.Near(new Vector3(0, 30_000, 0), 2100), Is.False, "its early copy");
         Assert.That(window.Add(4100, new Vector3(0, 30_000, 0), 4100), Is.EqualTo(to));
     }
 
@@ -119,6 +124,81 @@ public class KnownMoveTests {
         window.Carried(2100, new Vector3(5000, 0, 0), 2100);
         Assert.That(window.Add(2200, new Vector3(5100, 0, 0), 2200), Is.Null);
         Assert.That(window.Add(2300, new Vector3(0, 0, 0), 2300), Is.Not.Null);
+    }
+
+    // A silence after a server move is no way of 1,800 for each second of it.
+    [Test]
+    public void SilenceAfterAServerMove_IsNoFreeWay() {
+        MoveWindow window = Walked(out float _);
+        var to = new Vector3(20_000, 0, 0);
+        window.ServerMoved(2000, to);
+        Assert.That(window.Add(14_000, to + new Vector3(0, 15_000, 0), 14_000, perSecond: MoveRules.WalkPerSecond), Is.EqualTo(to));
+    }
+
+    // Nor is a place far from the old one a late position from there: those are a walk away at the most.
+    [Test]
+    public void SomeSecondsAfterAServerMove_AFarPlaceIsNotTheOldOne() {
+        MoveWindow window = Walked(out float x);
+        var to = new Vector3(20_000, 0, 0);
+        window.ServerMoved(2000, to);
+        Assert.That(window.Add(7000, new Vector3(x, 6000, 0), 7000, perSecond: MoveRules.WalkPerSecond), Is.EqualTo(to));
+    }
+
+    // Casts and pushes one after another do not add up for ever: each counts for its own time.
+    [Test]
+    public void KnownMovesOfLongAgo_AreGone() {
+        var window = new MoveWindow();
+        for (int t = 0; t <= 60_000; t += 100) {
+            if (t % 2000 == 0) window.Allow(450, t);
+            Assert.That(window.Add(t, Vector3.Zero, t), Is.Null);
+        }
+        Assert.That(window.Add(60_100, new Vector3(3000, 0, 0), 60_100), Is.Not.Null);
+    }
+
+    // More at once than are kept: the longest stay.
+    [Test]
+    public void AmongManyKnownMoves_TheLongestCount() {
+        MoveWindow window = Walked(out float x);
+        window.Allow(2000, 2000);
+        for (int i = 0; i < 40; i++) window.Allow(1, 2000);
+        Assert.That(window.Add(2100, new Vector3(x + 2100, 0, 0), 2100), Is.Null);
+    }
+
+    // Only the actor the player already goes with places it.
+    [Test]
+    public void AnotherNpc_IsNotTheOneThePlayerGoesWith() {
+        MoveWindow window = Walked(out float _);
+        Assert.That(window.GoesWith(7, 2100), Is.False);
+        window.Carried(2100, new Vector3(500, 0, 0), 2100, 7);
+        Assert.That(window.GoesWith(7, 2200), Is.True);
+        Assert.That(window.GoesWith(8, 2200), Is.False);
+        Assert.That(window.GoesWith(7, 20_000), Is.False, "long ago");
+    }
+
+    [TestCase(1200f, 2f, 0, 600f)]
+    [TestCase(1200f, 2f, 1, 1200f)]
+    [TestCase(1200f, 0f, 0, 0f)]
+    [TestCase(-1200f, 2f, 0, 600f)]
+    public void AMapObjectGoesItsDistanceInItsTime(float distance, float duration, int round, float speed) {
+        Assert.That(MoveRules.ObjectSpeed(distance, duration, round), Is.EqualTo(speed));
+    }
+
+    private static SkillMetadataLevel Cast(float move, float keyMove, int loops, float target, bool useMove) {
+        var level = (SkillMetadataLevel) RuntimeHelpers.GetUninitializedObject(typeof(SkillMetadataLevel));
+        return level with {
+            AutoTargeting = new SkillMetadataAutoTargeting(0, target, 0, useMove),
+            Motions = [new SkillMetadataMotion(new SkillMetadataMotionProperty("", 1, move, false, KeyMove: keyMove, LoopCount: loops), [], new Dictionary<string, byte>())],
+        };
+    }
+
+    [TestCase(450, 0, 0, 0, false, 450)]
+    [TestCase(0, 600, 0, 0, false, 600)]
+    [TestCase(450, 0, 0, 1200, true, 1200, Description = "all the way to the target")]
+    [TestCase(450, 0, 0, 1200, false, 450)]
+    [TestCase(0, 600, 48, 0, false, 2400)]
+    [TestCase(-300, 0, 0, 0, false, 300)]
+    public void ACastMovesItsCaster(float move, float keyMove, int loops, float target, bool useMove, float way) {
+        Assert.That(MoveRules.CastDistance(Cast(move, keyMove, loops, target, useMove)), Is.EqualTo(way));
     }
 
     // A client whose ticks stand still: its positions never leave the window by their ticks.

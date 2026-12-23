@@ -260,6 +260,7 @@ public partial class FieldManager {
         session.Stats.ResetActor(fieldPlayer);
         session.Buffs.ResetActor(fieldPlayer);
         session.Animation.ResetActor(fieldPlayer);
+        fieldPlayer.Moves.Entered(Environment.TickCount64);
 
         // Use Portal if needed. Portal id 0 is no portal (a portal or a move without a target portal): the xblock's
         // portals without an id are read as id 0, such as the hidden marker outside Blaknov No. 1: Cabin (2000336), and
@@ -1540,7 +1541,7 @@ public partial class FieldManager {
     // The players a skill can reach: every player but a rank duel's onlookers.
     private IEnumerable<FieldPlayer> TargetPlayers => Players.Values.Where(player => !IsOnlooker(player));
 
-    private bool IsOnlooker(FieldPlayer player) => RankDuel?.IsOnlooker(player.Value.Character.Id) == true;
+    internal bool IsOnlooker(FieldPlayer player) => RankDuel?.IsOnlooker(player.Value.Character.Id) == true;
 
     // The living actors on the center's hostile or friendly side (as its skills pick them, GetTargetPool) whose
     // position lies between minRange and maxRange of its own; the center itself is not counted, nor the npcs on a

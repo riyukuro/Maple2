@@ -13,6 +13,7 @@ public class MoveBudgetTests {
     // Goes at speed for so long, a position each 100 ms, the line held up for the first stall ms of each 30 s. When it is found, or null.
     private static int? Found(float speed, int seconds, float perSecond, int stall = 0, Action<MoveWindow, int> each = null) {
         var window = new MoveWindow();
+        window.Entered(0);
         var lag = new LagBudget();
         for (int t = 0; t <= seconds * 1000; t += 100) {
             each?.Invoke(window, t);
@@ -29,6 +30,8 @@ public class MoveBudgetTests {
     [TestCase(1500)]
     [TestCase(3000)]
     [TestCase(5000)]
+    [TestCase(10_000)]
+    [TestCase(20_000)]
     public void AWalk_NeverRunsOut(int stall) {
         Assert.That(Found(350, 600, Walk, stall), Is.Null);
     }
@@ -39,6 +42,47 @@ public class MoveBudgetTests {
     public void TheFastestOfAState_NeverRunsOut(ActorState state, float speed) {
         Assert.That(Found(speed, 600, MoveRules.FootPerSecond(state, 100), 5000), Is.Null);
         Assert.That(Found(speed * 1.5f, 600, MoveRules.FootPerSecond(state, 150), 5000), Is.Null, "with move speed 150");
+    }
+
+    [Test]
+    public void SwimmingWithTheSwimAbility_NeverRunsOut() {
+        Assert.That(MoveRules.FootPerSecond(ActorState.SwimDash, 100, 0.55), Is.EqualTo(540 * 1.55f * 1.25f).Within(0.1f));
+        Assert.That(MoveRules.FootPerSecond(ActorState.Walk, 100, 0.55), Is.EqualTo(Walk), "in the water only");
+        Assert.That(Found(540 * 1.55f, 600, MoveRules.FootPerSecond(ActorState.SwimDash, 100, 0.55), 5000), Is.Null);
+    }
+
+    // A line that stands still while the player goes from a walk into a glide: the first position is a walk's.
+    [Test]
+    public void AGlideWithinASilence_IsTaken() {
+        var window = new MoveWindow();
+        var lag = new LagBudget();
+        float glide = MoveRules.FootPerSecond(ActorState.Glide, 100), x = 0;
+        for (int t = 0; t <= 30_000; t += 100) {
+            bool glides = t > 11_000;
+            x += glides ? 70 : 35;
+            long now = t is >= 10_000 and < 25_000 ? 25_000 : t;
+            Assert.That(window.Add(t, new Vector3(x, 0, 0), now, lag, false, MoveRules.MaxDistance, glides ? glide : Walk), Is.Null, $"at {t}");
+        }
+    }
+
+    // A mount's positions of 5 s at once from a clock taken for a fast one: the silence before them is their time.
+    [Test]
+    public void ASilence_CountsForAFastClockToo() {
+        var window = new MoveWindow();
+        for (int t = 0; t <= 20_000; t += 100) {
+            long now = t is >= 10_000 and < 15_000 ? 15_000 : t;
+            Assert.That(window.Add(t, new Vector3(t * 1.7f, 0, 0), now, new LagBudget(), true, 2800, 2125), Is.Null, $"at {t}");
+        }
+    }
+
+    // What a mount's budget had left is not a walker's.
+    [Test]
+    public void AMountsBudget_IsGoneAfterIt() {
+        var window = new MoveWindow();
+        int t = 0;
+        for (; t <= 5000; t += 100) window.Add(t, Vector3.Zero, t, perSecond: 2125);
+        for (; t <= 9000; t += 100) window.Add(t, Vector3.Zero, t, perSecond: Walk);
+        Assert.That(window.BudgetLeft, Is.LessThanOrEqualTo(Walk * 10));
     }
 
     // Far below the bound of a second, which leaves room for skills.
