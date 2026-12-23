@@ -18,7 +18,7 @@ namespace Maple2.Server.Tests.Game.PacketHandlers;
 
 // The client sends StateReact for a reactor with a reactTimeMSec only when the react state's cast of that time is over
 // (actionkeyobject.cpp:2909-2934, statereact.cpp:157-168, 302-314), one react at a time. The server logs a react that
-// comes sooner than its cast after the last one, and handles it as before.
+// comes sooner than its cast after the last one, and refuses it with MS2_INTERACT_CHECKS=enforce.
 public class StateReactCastTests {
     private const int ObjectId = 7001;
 
@@ -30,6 +30,7 @@ public class StateReactCastTests {
     [SetUp]
     public void Capture() {
         lines.Clear();
+        handler.Checks = InteractCheckMode.Objects;
         ILogger logger = new LoggerConfiguration().MinimumLevel.Information().WriteTo.Sink(new Lines(lines)).CreateLogger();
         typeof(PacketHandler<GameSession>).GetField("Logger", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(handler, logger);
     }
@@ -46,6 +47,8 @@ public class StateReactCastTests {
         }
         var reactors = (ConcurrentDictionary<int, FieldReactor>) field.GetValue(session.Field)!;
         reactors[ObjectId] = new FieldReactor(session.Field!, ObjectId, "a", metadata, session.Player.Position, default);
+        // What the link may hold up passes once; used up here.
+        Assert.That(session.Config.InteractLag.TryDraw(LagBudget.CapacityMs, session.Field!.FieldTick), Is.True);
     }
 
     private void React(int objectId = ObjectId) {
@@ -58,13 +61,14 @@ public class StateReactCastTests {
     private List<string> Early() => lines.Where(line => line.Contains("before its cast")).ToList();
 
     [Test]
-    public void ReactTooSoon_TheCastLessTheSlack() {
+    public void ReactEarlyBy_TheCastLessTheSlack() {
         Assert.Multiple(() => {
-            Assert.That(ReactorRules.ReactTooSoon(null, 1000, 1500), Is.False, "no react before");
-            Assert.That(ReactorRules.ReactTooSoon(1000, 1500, 1500), Is.True);
-            Assert.That(ReactorRules.ReactTooSoon(1000, 2000, 1500), Is.False, "within the slack");
-            Assert.That(ReactorRules.ReactTooSoon(1000, 1000, 500), Is.False, "a cast of 500 ms or less is not tested");
-            Assert.That(ReactorRules.ReactTooSoon(1000, 1000, 0), Is.False, "no cast");
+            Assert.That(ReactorRules.ReactEarlyBy(null, 1000, 1500), Is.Zero, "no react before");
+            Assert.That(ReactorRules.ReactEarlyBy(1000, 1500, 1500), Is.EqualTo(500));
+            Assert.That(ReactorRules.ReactEarlyBy(1000, 2000, 1500), Is.Zero, "within the slack");
+            Assert.That(ReactorRules.ReactEarlyBy(1000, 1500, 1500, lastSilence: 700), Is.Zero, "the last one was held up");
+            Assert.That(ReactorRules.ReactEarlyBy(1000, 1000, 500), Is.Zero, "a cast of 500 ms or less is not tested");
+            Assert.That(ReactorRules.ReactEarlyBy(1000, 1000, 0), Is.Zero, "no cast");
         });
     }
 
@@ -122,6 +126,24 @@ public class StateReactCastTests {
         React();
 
         Assert.That(Early(), Has.Count.EqualTo(1));
+        Assert.That(Reactor().IsConnected(session.CharacterId), Is.True);
+    }
+
+    // Enforced, an early react does nothing, and the time until the next is counted from the last one taken.
+    [Test]
+    public void AnEarlyReact_IsRefusedWhenEnforced() {
+        handler.Checks = InteractCheckMode.Enforce;
+        Start(1500, ReactorStateType.Connect);
+        React(ObjectId + 1);
+        long? first = session.LastReactTick;
+
+        React();
+        Assert.That(Early()[0], Does.Contain("(refused)"));
+        Assert.That(Reactor().IsConnected(session.CharacterId), Is.False);
+        Assert.That(session.LastReactTick, Is.EqualTo(first));
+
+        session.LastReactTick = session.Field!.FieldTick - 1500;
+        React();
         Assert.That(Reactor().IsConnected(session.CharacterId), Is.True);
     }
 

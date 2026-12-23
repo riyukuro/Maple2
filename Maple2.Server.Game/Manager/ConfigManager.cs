@@ -66,9 +66,11 @@ public class ConfigManager {
     public readonly LogGate RegionLog = new();
     // Region hits past a box collider in the line of sight the client tests (SkillHitRules.SightBlocker), logged only.
     public readonly LogGate SightLog = new();
-    // InteractObject ends sooner than the object's cast after the start (InteractRules.EndTiming), logged only.
+    // InteractObject ends and StateReact packets that arrive early.
+    public readonly LagBudget InteractLag = new();
+    // InteractObject ends sooner than the object's cast after the start (InteractRules.EndTiming).
     public readonly LogGate InteractLog = new();
-    // StateReact packets sooner than the reactor's cast after the last one (ReactorRules.ReactTooSoon), logged only.
+    // StateReact packets sooner than the reactor's cast after the last one (ReactorRules.ReactEarlyBy).
     public readonly LogGate ReactLog = new();
     // StateFallDamage heights above the z range of the records since the last one (FallHeightWatch), logged only.
     public readonly FallHeightWatch FallWatch = new();

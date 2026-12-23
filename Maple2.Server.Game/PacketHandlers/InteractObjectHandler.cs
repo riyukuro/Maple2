@@ -15,6 +15,8 @@ namespace Maple2.Server.Game.PacketHandlers;
 public class InteractObjectHandler : FieldPacketHandler {
     public override RecvOp OpCode => RecvOp.InteractObject;
 
+    internal InteractCheckMode Checks = InteractCheckSetting.Mode;
+
     private enum Command : byte {
         DebugCreate = 9,
         Start = 11,
@@ -64,7 +66,8 @@ public class InteractObjectHandler : FieldPacketHandler {
     // Start and End carry a count, then that many object names (CInteractObject and StateInteraction senders).
     private void HandleStart(GameSession session, IByteReader packet) {
         // The tick of every start, kept or not: the client casts from it (InteractRules.EndTiming).
-        session.InteractStartTick = session.Field?.FieldTick;
+        session.InteractStartTick = session.Arrival?.Tick ?? session.Field?.FieldTick;
+        session.InteractStartSilence = session.Arrival is { } arrival ? InteractRules.HeldUp(arrival.SilenceMs, arrival.Tick, session.InteractCastTick) : 0;
         session.InteractStartMasteryReduce = EventSaleRules.HighestRate(session.FindEvent(GameEventType.MasteryReduce));
         // The names are kept: the end of a gathered object is taken only if this start named it.
         // The client starts only on an object within reach (interactobject.cpp:1075, stateinteractdata.cpp:283, 382).
@@ -74,6 +77,19 @@ public class InteractObjectHandler : FieldPacketHandler {
             }
             return InReach(session, interact);
         });
+        // The cast bar runs the cast of the nearest object, which need not be the one the end names
+        // (StateInteraction::vfunc_4, stateinteractdata.cpp:268-293).
+        session.InteractStartCast = null;
+        foreach (string name in session.InteractStarted) {
+            if (session.Field?.TryGetInteract(name, out FieldInteract? interact) == true) {
+                int cast = CastTime(interact, session.InteractStartMasteryReduce);
+                session.InteractStartCast = Math.Min(session.InteractStartCast ?? cast, cast);
+            }
+        }
+    }
+
+    private static int CastTime(FieldInteract interact, int masteryReduce) {
+        return InteractRules.CastTime(interact.Value.Time.React, interact.Value.Type == InteractType.Gathering, masteryReduce);
     }
 
     private static bool InReach(GameSession session, FieldInteract interact) {
@@ -92,33 +108,64 @@ public class InteractObjectHandler : FieldPacketHandler {
             }
             return (interact.Value.Type == InteractType.Gathering, InReach(session, interact));
         });
+        bool taken = false;
         foreach (string name in ends) {
-            LogEarlyEnd(session, name);
-            End(session, name);
+            if (!RefuseEarlyEnd(session, name)) {
+                taken = true;
+                End(session, name);
+            }
+        }
+        // The client sends one end packet for a start.
+        if (taken) {
+            session.InteractStartTick = null;
+            session.InteractStartCast = null;
         }
     }
 
     // An end the client could not have sent yet: its cast bar runs the object's cast from the start (InteractRules.CastTime).
-    // Logged only until honest play shows none.
-    private void LogEarlyEnd(GameSession session, string name) {
+    // True when it is refused (InteractCheckSetting); the log line comes either way.
+    private bool RefuseEarlyEnd(GameSession session, string name) {
         if (session.Field is not { } field || !field.TryGetInteract(name, out FieldInteract? interact) || interact == null) {
-            return;
+            return false;
         }
         bool gathered = interact.Value.Type == InteractType.Gathering;
+        // A used or hidden object takes no end whatever its time (End).
+        if (!gathered && interact.State != InteractState.Reactable) {
+            return false;
+        }
         // The client takes the rate at the start; one running at either end is taken, the shorter cast.
-        int masteryReduce = gathered ? Math.Max(session.InteractStartMasteryReduce, EventSaleRules.HighestRate(session.FindEvent(GameEventType.MasteryReduce))) : 0;
-        int castTime = InteractRules.CastTime(interact.Value.Time.React, gathered, masteryReduce);
-        long now = field.FieldTick;
+        int masteryReduce = Math.Max(session.InteractStartMasteryReduce, EventSaleRules.HighestRate(session.FindEvent(GameEventType.MasteryReduce)));
+        int castTime = CastTime(interact, masteryReduce);
+        if (session.InteractStartCast is { } startCast) {
+            castTime = Math.Min(castTime, startCast);
+        }
         // An object that is not gathered and turned reactable after the last start (or with none) may have been cast on
         // without a start: the client casts on an object not usable yet and sends no start for it (FieldInteract.ReactableTick).
         if (!gathered && interact.ReactableTick != 0 && interact.ReactableTick > (session.InteractStartTick ?? long.MinValue)) {
-            return;
+            return false;
         }
-        InteractRules.EarlyEnd early = InteractRules.EndTiming(session.InteractStartTick, now, castTime);
-        if (early != InteractRules.EarlyEnd.None && session.Config.InteractLog.Count(now) is > 0 and int unlogged) {
-            Logger.Information("InteractObject end before its cast (logged only): {Early}, {Elapsed} ms since the start of a {CastTime} ms cast, object {Name} ({InteractId}), {Unlogged} since the last line, {Player}",
-                early, now - session.InteractStartTick, castTime, name, interact.Value.Id, unlogged, session.PlayerName);
+        long now = session.Arrival?.Tick ?? field.FieldTick;
+        (InteractRules.EarlyEnd early, long byMs) = InteractRules.EndTiming(session.InteractStartTick, now, castTime, session.InteractStartSilence);
+        if (early == InteractRules.EarlyEnd.None
+            || early == InteractRules.EarlyEnd.Soon && session.Config.InteractLag.TryDraw(byMs, now)) {
+            if (session.InteractStartTick is { } start) {
+                session.InteractCastTick = Math.Min(now, start - session.InteractStartSilence + castTime);
+            }
+            return false;
         }
+
+        bool refused = Checks == InteractCheckMode.Enforce || Checks == InteractCheckMode.Objects && !gathered;
+        if (session.Config.InteractLog.Count(now) is > 0 and int unlogged) {
+            Logger.Information("InteractObject end before its cast ({Outcome:l}): {Early}, {Elapsed} ms since the start of a {CastTime} ms cast, {Silence} ms silent before the start, object {Name} ({InteractId}), {Unlogged} since the last line, {Player}",
+                refused ? "refused" : "logged only", early, now - session.InteractStartTick, castTime, session.InteractStartSilence, name, interact.Value.Id, unlogged, session.PlayerName);
+        }
+        // A gathered object answers every end, here as a failed try with no count (End). Another one that is not taken
+        // gets no answer, as a used one: the client left its cast when it sent the end and waits for nothing.
+        if (refused && gathered) {
+            session.Send(InteractObjectPacket.Interact(interact, GatherResult.Fail, decreaseAmount: 0));
+            session.Send(InteractObjectPacket.Result(InteractResult.none, interact));
+        }
+        return refused;
     }
 
     // The interaction (5) and the result (13) as KMS2 sends them for the object's kind.

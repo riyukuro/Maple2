@@ -29,7 +29,10 @@ public abstract class FieldPacketHandler : PacketHandler<GameSession> {
 
         byte[] bufferCopy = ArrayPool<byte>.Shared.Rent(packet.Length);
         Array.Copy(packet.Buffer, bufferCopy, packet.Length);
-        var packetCopy = new FieldPacketReader(bufferCopy, packet.Length, packet.Position);
+        long now = Environment.TickCount64;
+        var packetCopy = new FieldPacketReader(bufferCopy, packet.Length, packet.Position) {
+            Arrival = new PacketArrival(now, session.SilenceBefore(now)),
+        };
 
         session.Field.QueuePacket(handler, session, packetCopy);
 

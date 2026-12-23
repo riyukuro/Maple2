@@ -28,6 +28,7 @@ using Maple2.Server.Game.Manager.Items;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.PacketHandlers;
+using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Game.Util;
 using Maple2.Server.Game.Util.Sync;
 using Maple2.Server.World.Service;
@@ -211,14 +212,25 @@ public sealed partial class GameSession : Core.Network.Session {
     public PartyManager Party { get; set; } = null!;
     // The object names of the last InteractObject start packet; used by the session's own packet thread only.
     public readonly HashSet<string> InteractStarted = [];
-    // The field tick of the last InteractObject start packet, null for none in this field; same thread rule.
+    // When the packet being handled on the field's thread arrived, null outside of one; field thread only.
+    public PacketArrival? Arrival;
+    // The arrival tick of the last InteractObject start packet no end was taken for yet, null for none in this field;
+    // same thread rule.
     public long? InteractStartTick;
+    // How long the client was silent just before that start: it was held up on its way by no more than this.
+    public long InteractStartSilence;
+    // The shortest cast of the objects that start named, null for none: the cast bar runs the nearest object's cast.
+    public int? InteractStartCast;
+    // The soonest the cast of the last end taken can have been over, null for none in this field (InteractRules.HeldUp).
+    public long? InteractCastTick;
     // The highest running MasteryReduce rate at that start: the client works a gather's cast out as it starts.
     public int InteractStartMasteryReduce;
     // The farming and breeding cube ids of the last FunctionCube begin packet; same thread rule.
     public readonly HashSet<string> CubeStarted = [];
-    // The field tick of the last StateReact packet, null for none in this field; same thread rule.
+    // The arrival tick of the last StateReact packet, null for none in this field; same thread rule.
     public long? LastReactTick;
+    // How long the client was silent just before that react.
+    public long LastReactSilence;
     // The attends at game start a reset being stored refused (AttendanceHandler), by event id, each with its try
     // again: run 2 s later on the field's queue, or at the next field entry once the session left that field.
     private readonly Dictionary<int, Action> attendRefused = [];
@@ -804,6 +816,10 @@ public sealed partial class GameSession : Core.Network.Session {
         InteractStartTick = null;
         LastReactTick = null;
         InteractStartMasteryReduce = 0;
+        InteractStartSilence = 0;
+        InteractStartCast = null;
+        InteractCastTick = null;
+        LastReactSilence = 0;
         CubeStarted.Clear();
         Array.Clear(ItemLockStaging);
         Array.Clear(DismantleStaging);
