@@ -24,7 +24,7 @@ public partial class ChannelService {
     private PartySearchResponse Set(int partyId, IEnumerable<long> receiverIds, PartySearchRequest.Types.Set set) {
         PartySearchError error = PartySearchError.none;
         foreach (long receiverId in receiverIds) {
-            if (!server.GetSession(receiverId, out GameSession? session) || partyId != session.Party.Party?.Id) {
+            if (!TryGetMember(receiverId, partyId, out GameSession? session) || session.Party.Party is not { } party) {
                 error = PartySearchError.s_partysearch_err_server_db;
                 continue;
             }
@@ -39,13 +39,13 @@ public partial class ChannelService {
                 NoApproval = info.NoApproval,
             });
 
-            if (session.Party.Party.Search == null) {
+            if (party.Search is not { } listing) {
                 error = PartySearchError.s_partysearch_err_server_db;
                 continue;
             }
 
             if (receiverId == set.RequestorId) {
-                session.Send(PartySearchPacket.Add(session.Party.Party.Search));
+                session.Send(PartySearchPacket.Add(listing));
             }
         }
 
@@ -55,7 +55,7 @@ public partial class ChannelService {
     private PartySearchResponse Remove(int partyId, IEnumerable<long> receiverIds, PartySearchRequest.Types.Remove remove) {
         PartySearchError error = PartySearchError.none;
         foreach (long receiverId in receiverIds) {
-            if (!server.GetSession(receiverId, out GameSession? session) || partyId != session.Party.Party?.Id) {
+            if (!TryGetMember(receiverId, partyId, out GameSession? session)) {
                 error = PartySearchError.s_partysearch_err_server_db;
                 continue;
             }

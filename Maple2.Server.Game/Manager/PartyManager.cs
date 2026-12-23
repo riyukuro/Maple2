@@ -63,6 +63,61 @@ public class PartyManager : IDisposable {
 
     internal void RunPendingReload() => Interlocked.Exchange(ref pendingReload, null)?.Invoke();
 
+    // The party as this session sets, changes and shows it is one step: a member told of between the party's set and
+    // its Load would stand in the server's copy and not in the client's. No World call is made under it.
+    private readonly object partyLock = new();
+
+    // Whether the session is in this party, asked by every change the World tells of one. A change of a party it is not
+    // in is dropped, but noted: the session may be about to set that party from an answer read before the change (a
+    // join or an invite's accept is answered, and the leader leaves or a second player joins, before the session has
+    // it; or the session still logs in and has no PartyManager). CatchUp then reads the party again. The note is made
+    // before the second look, and CatchUp looks for it after the party is set, so one of the two sees the other.
+    public static bool IsIn(GameSession session, int partyId) {
+        if (session.Party?.Party?.Id == partyId) {
+            return true;
+        }
+        Interlocked.Exchange(ref session.PartyChangeMissed, 1);
+        return session.Party?.Party?.Id == partyId;
+    }
+
+    // Reads the party again when a change was dropped (IsIn) before it was set here. One that is not what the World
+    // holds is set anew: the client's Load replaces all it had (OnPartyInfo). One the World has no more goes.
+    internal void CatchUp() {
+        while (Interlocked.Exchange(ref session.PartyChangeMissed, 0) != 0) {
+            PartyInfo? info;
+            try {
+                info = world.PartyInfo(new PartyInfoRequest { CharacterId = session.CharacterId }).Party;
+            } catch (RpcException ex) {
+                logger.Error(ex, "Party of {CharacterId}: a change was missed and the World server did not answer", session.CharacterId);
+                Interlocked.Exchange(ref session.PartyChangeMissed, 1);
+                ReloadLater(joinNotify: false, 0);
+                return;
+            }
+            if (info == null) {
+                Disband(notify: true);
+                return;
+            }
+            if (Party is { } party && IsAsHeld(party, info)) {
+                continue;
+            }
+            logger.Information("Party {PartyId} of {CharacterId} changed before it was set, loaded again", info.Id, session.CharacterId);
+            RemoveParty();
+            SetParty(info, joinNotify: false, notifyFailure: false);
+        }
+    }
+
+    private static bool IsAsHeld(Party party, PartyInfo info) {
+        return party.Id == info.Id
+               && party.LeaderCharacterId == info.LeaderCharacterId
+               && party.DungeonSet == info.DungeonSet
+               && party.DungeonId == info.DungeonId
+               && party.DungeonLobbyRoomId == info.DungeonRoomId
+               && party.DungeonMatchKind == info.DungeonMatchKind
+               && party.Search?.Id == info.PartySearch?.Id
+               && party.Members.Count == info.Members.Count
+               && info.Members.All(member => party.Members.ContainsKey(member.CharacterId));
+    }
+
     private void Load(PartyInfoRequest request, bool joinNotify, string when) {
         try {
             PartyInfoResponse response = world.PartyInfo(request);
@@ -104,15 +159,18 @@ public class PartyManager : IDisposable {
             ReloadLater(joinNotify, attempt + 1);
             return;
         }
-        if (info == null) {
-            return; // The World has no party of this player (any more).
-        }
-
         if (Party == null) {
-            SetParty(info, joinNotify, notifyFailure: false, attempt: attempt + 1);
+            if (info != null) {
+                SetParty(info, joinNotify, notifyFailure: false, attempt: attempt + 1);
+            }
+            return; // else the World has no party of this player (any more).
+        }
+        if (Volatile.Read(ref session.PartyChangeMissed) != 0) {
+            // A change was missed and its read failed (CatchUp): the party may be another or gone.
+            CatchUp();
             return;
         }
-        if (Party.Id != info.Id) {
+        if (info == null || Party.Id != info.Id) {
             return;
         }
         bool whole = true;
@@ -272,7 +330,6 @@ public class PartyManager : IDisposable {
             CreationTime = info.CreationTime,
         };
         ApplyInfo(party, info);
-        Party = party;
         foreach (PartyMember member in members) {
             party.Members.TryAdd(member.CharacterId, member);
         }
@@ -280,8 +337,8 @@ public class PartyManager : IDisposable {
         // The listing is the Load's last row and the client's own listing (OnPartyInfo, partymanager.cpp:1131-1135),
         // so it is set before the Load goes.
         if (info.PartySearch != null) {
-            Party.Search = new PartySearch(info.PartySearch.Id, info.PartySearch.Name, info.PartySearch.Size) {
-                PartyId = Party.Id,
+            party.Search = new PartySearch(info.PartySearch.Id, info.PartySearch.Name, info.PartySearch.Size) {
+                PartyId = party.Id,
                 CreationTime = info.PartySearch.CreationTime,
                 NoApproval = info.PartySearch.NoApproval,
                 LeaderAccountId = info.PartySearch.LeaderAccountId,
@@ -291,16 +348,22 @@ public class PartyManager : IDisposable {
             };
         }
 
-        session.Send(PartyPacket.Load(Party, joinNotify));
+        lock (partyLock) {
+            if (Party != null) {
+                return false; // set by the World's own call (LoadMoved) while the members were read
+            }
+            Party = party;
+            session.Send(PartyPacket.Load(party, joinNotify));
+        }
 
-        session.Dungeon.SetDungeon(Party.DungeonId, Party.DungeonLobbyRoomId, Party.DungeonSet);
+        session.Dungeon.SetDungeon(party.DungeonId, party.DungeonLobbyRoomId, party.DungeonSet);
 
         // Listening happens after loading the party
         foreach (PartyMember member in party.Members.Values) {
             BeginListen(member);
         }
 
-        session.Player.Value.Character.PartyId = Party.Id;
+        session.Player.Value.Character.PartyId = party.Id;
 
         // A member the World gave no information on is not in the Load: it joins once the World has it.
         if (members.Length < info.Members.Count) {
@@ -309,6 +372,7 @@ public class PartyManager : IDisposable {
             Volatile.Write(ref pendingReload, null);
         }
 
+        CatchUp();
         return true;
     }
 
@@ -324,33 +388,43 @@ public class PartyManager : IDisposable {
     // The members' info listeners end with the party (a self leave and an invite's replaced party of one too).
     public void RemoveParty() {
         Volatile.Write(ref pendingReload, null);
-        if (Party == null) {
-            return;
-        }
+        lock (partyLock) {
+            if (Party == null) {
+                return;
+            }
 
-        foreach (PartyMember member in Party.Members.Values) {
-            EndListen(member);
+            foreach (PartyMember member in Party.Members.Values) {
+                EndListen(member);
+            }
+            Party = null;
         }
-        Party = null;
         session.Player.Value.Character.PartyId = 0;
         // A party recall can no longer be answered out of the party.
         session.CloseRecall(RecallScrollType.Party);
     }
 
     public bool AddMember(PartyMember member) {
-        if (Party == null) {
-            return false;
-        }
-        if (!Party.Members.TryAdd(member.CharacterId, member)) {
-            return false;
-        }
+        lock (partyLock) {
+            if (Party == null || Party.Id != member.PartyId) {
+                return false;
+            }
+            if (!Party.Members.TryAdd(member.CharacterId, member)) {
+                return false;
+            }
 
-        BeginListen(member);
-        session.Send(PartyPacket.Joined(member));
-        return true;
+            BeginListen(member);
+            session.Send(PartyPacket.Joined(member));
+            return true;
+        }
     }
 
     public bool RemoveMember(long characterId, bool isKick, bool isSelf) {
+        lock (partyLock) {
+            return RemoveMemberLocked(characterId, isKick, isSelf);
+        }
+    }
+
+    private bool RemoveMemberLocked(long characterId, bool isKick, bool isSelf) {
         if (Party == null) {
             return false;
         }
@@ -378,6 +452,12 @@ public class PartyManager : IDisposable {
     }
 
     public bool UpdateLeader(long newLeaderCharacterId) {
+        lock (partyLock) {
+            return UpdateLeaderLocked(newLeaderCharacterId);
+        }
+    }
+
+    private bool UpdateLeaderLocked(long newLeaderCharacterId) {
         if (Party == null) {
             return false;
         }
@@ -399,15 +479,17 @@ public class PartyManager : IDisposable {
 
     // notify: tell the client even for a party of one (World's dungeon match party of one whose search ended).
     public bool Disband(bool notify = false) {
-        if (Party == null) {
-            return false;
-        }
+        lock (partyLock) {
+            if (Party == null) {
+                return false;
+            }
 
-        if (Party.Members.Count > 1 || notify) {
-            session.Send(PartyPacket.Disband());
+            if (Party.Members.Count > 1 || notify) {
+                session.Send(PartyPacket.Disband());
+            }
+            RemoveParty();
+            return true;
         }
-        RemoveParty();
-        return true;
     }
 
     // World moved this player into a party (a dungeon match join or merge, or the party of one made for a solo
@@ -415,6 +497,8 @@ public class PartyManager : IDisposable {
     public void LoadMoved(int partyId) {
         RemoveParty();
         Load(new PartyInfoRequest { PartyId = partyId }, joinNotify: true, "after a move");
+        // An answer the session still waits for may name the party it was moved out of (CatchUp).
+        Interlocked.Exchange(ref session.PartyChangeMissed, 1);
     }
 
     public void CheckDisband() {

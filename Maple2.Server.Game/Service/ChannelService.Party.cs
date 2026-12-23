@@ -1,9 +1,11 @@
-﻿using Grpc.Core;
+﻿using System.Diagnostics.CodeAnalysis;
+using Grpc.Core;
 using Maple2.Model.Error;
 using Maple2.Model.Game;
 using Maple2.Model.Game.Party;
 using Maple2.Server.Channel.Service;
 using Maple2.PacketLib.Tools;
+using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
@@ -22,11 +24,11 @@ public partial class ChannelService {
             case PartyRequest.PartyOneofCase.RemoveMember:
                 return Task.FromResult(RemovePartyMember(request.PartyId, request.ReceiverIds, request.RemoveMember));
             case PartyRequest.PartyOneofCase.UpdateLeader:
-                return Task.FromResult(UpdatePartyLeader(request.ReceiverIds, request.UpdateLeader));
+                return Task.FromResult(UpdatePartyLeader(request.PartyId, request.ReceiverIds, request.UpdateLeader));
             case PartyRequest.PartyOneofCase.Disband:
                 return Task.FromResult(Disband(request.PartyId, request.ReceiverIds, request.Disband));
             case PartyRequest.PartyOneofCase.StartReadyCheck:
-                return Task.FromResult(StartReadyCheck(request.ReceiverIds, request.StartReadyCheck));
+                return Task.FromResult(StartReadyCheck(request.PartyId, request.ReceiverIds, request.StartReadyCheck));
             case PartyRequest.PartyOneofCase.VoteReply:
                 return Task.FromResult(ReadyCheckReply(request.ReceiverIds, request.VoteReply));
             case PartyRequest.PartyOneofCase.EndVote:
@@ -81,6 +83,10 @@ public partial class ChannelService {
             if (!server.GetSession(receiverId, out GameSession? session)) {
                 return new PartyResponse { Error = (int) PartyError.s_party_err_alreadyInvite };
             }
+            if (session.Party == null || session.Buddy == null) {
+                // It still loads (a map change to another server): it can show no invite yet.
+                return new PartyResponse { Error = (int) PartyError.s_party_err_cannot_invite };
+            }
             if (session.Buddy.IsBlocked(invite.SenderId)) {
                 return new PartyResponse { Error = (int) PartyError.s_party_err_cannot_invite };
             }
@@ -112,13 +118,13 @@ public partial class ChannelService {
         return new PartyResponse();
     }
 
-    private PartyResponse AddPartyMember(long partyId, IEnumerable<long> receiverIds, PartyRequest.Types.AddMember add) {
+    private PartyResponse AddPartyMember(int partyId, IEnumerable<long> receiverIds, PartyRequest.Types.AddMember add) {
         if (!playerInfos.GetOrFetch(add.CharacterId, out PlayerInfo? info)) {
             return new PartyResponse { Error = (int) PartyError.s_party_err_cannot_invite };
         }
 
         foreach (long characterId in receiverIds) {
-            if (!server.GetSession(characterId, out GameSession? session)) {
+            if (!TryGetMember(characterId, partyId, out GameSession? session)) {
                 continue;
             }
 
@@ -132,10 +138,16 @@ public partial class ChannelService {
         return new PartyResponse();
     }
 
-    // A remove or disband for a party the session has already left (a matchmaker move, rv44 MINOR 1) is skipped.
+    // A receiver's session, when it is here and in this party. A change for a party the session has left already (a
+    // matchmaker move, rv44 MINOR 1) is skipped, and so is one that comes before the session has the party: it reads
+    // the party again then (PartyManager.IsIn). One receiver that still loads has no party manager; it was not looked
+    // for, and the members after it in the list were not told.
+    private bool TryGetMember(long characterId, int partyId, [NotNullWhen(true)] out GameSession? session) =>
+        server.GetSession(characterId, out session) && PartyManager.IsIn(session, partyId);
+
     private PartyResponse RemovePartyMember(int partyId, IEnumerable<long> receiverIds, PartyRequest.Types.RemoveMember remove) {
         foreach (long characterId in receiverIds) {
-            if (!server.GetSession(characterId, out GameSession? session) || session.Party.Party?.Id != partyId) {
+            if (!TryGetMember(characterId, partyId, out GameSession? session)) {
                 continue;
             }
 
@@ -149,9 +161,9 @@ public partial class ChannelService {
         return new PartyResponse();
     }
 
-    private PartyResponse UpdatePartyLeader(IEnumerable<long> receiverIds, PartyRequest.Types.UpdateLeader update) {
+    private PartyResponse UpdatePartyLeader(int partyId, IEnumerable<long> receiverIds, PartyRequest.Types.UpdateLeader update) {
         foreach (long characterId in receiverIds) {
-            if (!server.GetSession(characterId, out GameSession? session)) {
+            if (!TryGetMember(characterId, partyId, out GameSession? session)) {
                 continue;
             }
 
@@ -163,7 +175,7 @@ public partial class ChannelService {
 
     private PartyResponse Disband(int partyId, IEnumerable<long> receiverIds, PartyRequest.Types.Disband disband) {
         foreach (long characterId in receiverIds) {
-            if (!server.GetSession(characterId, out GameSession? session) || session.Party.Party?.Id != partyId) {
+            if (!TryGetMember(characterId, partyId, out GameSession? session)) {
                 continue;
             }
 
@@ -179,15 +191,20 @@ public partial class ChannelService {
                 continue;
             }
 
+            if (session.Party == null) {
+                // It still loads: it reads its party once it is in (CatchUp).
+                Interlocked.Exchange(ref session.PartyChangeMissed, 1);
+                continue;
+            }
             session.Party.LoadMoved(partyId);
         }
 
         return new PartyResponse();
     }
 
-    private PartyResponse StartReadyCheck(IEnumerable<long> receiverIds, PartyRequest.Types.StartReadyCheck startReadyCheck) {
+    private PartyResponse StartReadyCheck(int partyId, IEnumerable<long> receiverIds, PartyRequest.Types.StartReadyCheck startReadyCheck) {
         foreach (long characterId in receiverIds) {
-            if (!server.GetSession(characterId, out GameSession? session)) {
+            if (!TryGetMember(characterId, partyId, out GameSession? session)) {
                 continue;
             }
 
@@ -199,11 +216,7 @@ public partial class ChannelService {
 
     private PartyResponse ReadyCheckReply(IEnumerable<long> receiverIds, PartyRequest.Types.VoteReply reply) {
         foreach (long characterId in receiverIds) {
-            if (!server.GetSession(characterId, out GameSession? session)) {
-                continue;
-            }
-
-            if (session.Party.Id != reply.PartyId) {
+            if (!TryGetMember(characterId, reply.PartyId, out GameSession? session)) {
                 continue;
             }
 
@@ -215,11 +228,7 @@ public partial class ChannelService {
 
     private PartyResponse EndVote(IEnumerable<long> receiverIds, PartyRequest.Types.EndVote endVote) {
         foreach (long characterId in receiverIds) {
-            if (!server.GetSession(characterId, out GameSession? session)) {
-                continue;
-            }
-
-            if (session.Party.Id != endVote.PartyId) {
+            if (!TryGetMember(characterId, endVote.PartyId, out GameSession? session)) {
                 continue;
             }
 
@@ -231,11 +240,7 @@ public partial class ChannelService {
 
     private PartyResponse ExpiredVote(IEnumerable<long> receiverIds, PartyRequest.Types.ExpiredVote expiredVote) {
         foreach (long characterId in receiverIds) {
-            if (!server.GetSession(characterId, out GameSession? session)) {
-                continue;
-            }
-
-            if (session.Party.Id != expiredVote.PartyId) {
+            if (!TryGetMember(characterId, expiredVote.PartyId, out GameSession? session)) {
                 continue;
             }
 
@@ -247,11 +252,7 @@ public partial class ChannelService {
 
     private PartyResponse StartVoteKick(IEnumerable<long> receiverIds, int partyId, PartyRequest.Types.StartVoteKick startVoteKick) {
         foreach (long characterId in receiverIds) {
-            if (!server.GetSession(characterId, out GameSession? session)) {
-                continue;
-            }
-
-            if (session.Party.Id != partyId) {
+            if (!TryGetMember(characterId, partyId, out GameSession? session)) {
                 continue;
             }
 
@@ -263,11 +264,7 @@ public partial class ChannelService {
 
     private PartyResponse SetDungeon(IEnumerable<long> receiverIds, PartyRequest.Types.SetDungeon setDungeon) {
         foreach (long characterId in receiverIds) {
-            if (!server.GetSession(characterId, out GameSession? session)) {
-                continue;
-            }
-
-            if (session.Party.Party?.Id != setDungeon.PartyId) {
+            if (!TryGetMember(characterId, setDungeon.PartyId, out GameSession? session)) {
                 continue;
             }
 
@@ -279,7 +276,7 @@ public partial class ChannelService {
 
     private PartyResponse DungeonMatch(int partyId, IEnumerable<long> receiverIds, PartyRequest.Types.DungeonMatch match) {
         foreach (long characterId in receiverIds) {
-            if (!server.GetSession(characterId, out GameSession? session) || session.Party.Party?.Id != partyId) {
+            if (!TryGetMember(characterId, partyId, out GameSession? session)) {
                 continue;
             }
             session.Party.SetDungeonMatch((byte) match.Kind, match.Registered);
@@ -290,11 +287,7 @@ public partial class ChannelService {
 
     private PartyResponse Recall(int partyId, IEnumerable<long> receiverIds, PartyRequest.Types.Recall recall) {
         foreach (long characterId in receiverIds) {
-            if (characterId == recall.CharacterId || !server.GetSession(characterId, out GameSession? session)) {
-                continue;
-            }
-
-            if (session.Party.Party?.Id != partyId) {
+            if (characterId == recall.CharacterId || !TryGetMember(characterId, partyId, out GameSession? session)) {
                 continue;
             }
 

@@ -431,6 +431,143 @@ public class PartyTwoSessionTests {
         Assert.That(inviter.Party.Party!.Search, Is.Null);
     }
 
+    private const long ThirdId = 987650;
+
+    private void Tell(Action<ChannelPartyRequest> fill, int partyId = PartyId, params long[] receivers) {
+        var request = new ChannelPartyRequest { PartyId = partyId };
+        request.ReceiverIds.Add(receivers.Length > 0 ? receivers : [guest.CharacterId]);
+        fill(request);
+        channel.Party(request, null!).GetAwaiter().GetResult();
+    }
+
+    // The guest's accept, with the World telling the guest of a change before it answers: the answer is older than it.
+    private void AcceptWhile(Action change, Func<PartyInfo?> held) {
+        Invite(guest.PlayerName);
+        Party(inviterTest);
+        Party(guestTest);
+        guestTest.World.PartyInfoWorld = _ => new PartyInfoResponse { Party = held() };
+        guestTest.World.PartyWorld = request => {
+            PartyResponse response = World(request).Clone();
+            change();
+            return response;
+        };
+        Reply(PartyInviteResponse.Accept);
+    }
+
+    // The leader leaves right after the accept, before the guest's session has the party. Before, the disband was dropped
+    // and the guest stayed in a party the World did not have, which could not be left either.
+    [Test]
+    public void Accept_PartyEndedBeforeTheAnswer_LeavesNoParty() {
+        AcceptWhile(() => Tell(request => request.Disband = new ChannelPartyRequest.Types.Disband { Notify = true }), () => null);
+
+        Assert.That(guest.Party.Party, Is.Null);
+        Assert.That(guest.Player.Value.Character.PartyId, Is.Zero);
+        Assert.That(Party(guestTest).Last()[2], Is.EqualTo(7));
+    }
+
+    // A third player joins, or the lead changes, before the guest's session has the party.
+    [TestCase(true)]
+    [TestCase(false)]
+    public void Accept_PartyChangedBeforeTheAnswer_IsLoadedAgain(bool join) {
+        guestTest.World.AddPlayer(ThirdId + 1000, ThirdId, "third");
+        inviterTest.World.AddPlayer(ThirdId + 1000, ThirdId, "third"); // the channel reads players with this one
+        AcceptWhile(() => {
+            if (join) {
+                Tell(request => request.AddMember = new ChannelPartyRequest.Types.AddMember { CharacterId = ThirdId, JoinTime = 3000 });
+            } else {
+                Tell(request => request.UpdateLeader = new ChannelPartyRequest.Types.UpdateLeader { CharacterId = guest.CharacterId });
+            }
+        }, () => {
+            PartyInfo now = party.Clone();
+            if (join) {
+                now.Members.Add(new PartyInfo.Types.Member { CharacterId = ThirdId, JoinTime = 3000 });
+            } else {
+                now.LeaderCharacterId = guest.CharacterId;
+            }
+            return now;
+        });
+
+        Assert.That(guest.Party.Party!.Members.ContainsKey(ThirdId), Is.EqualTo(join));
+        Assert.That(guest.Party.Party.LeaderCharacterId, Is.EqualTo(join ? inviter.CharacterId : guest.CharacterId));
+        // The last thing the client gets is the whole party.
+        Assert.That(Convert.ToHexString(Party(guestTest).Last()), Is.EqualTo(Hex(PartyPacket.Load(guest.Party.Party, false))));
+    }
+
+    // The World moved the guest on into another party (a searching party that joined a larger one) before the answer.
+    [Test]
+    public void Accept_MovedOnBeforeTheAnswer_EndsInTheOtherParty() {
+        const int OtherPartyId = 9;
+        PartyInfo Other() {
+            PartyInfo other = party.Clone();
+            other.Id = OtherPartyId;
+            return other;
+        }
+        AcceptWhile(() => Tell(request => request.LoadParty = new ChannelPartyRequest.Types.LoadParty(), OtherPartyId), Other);
+
+        Assert.That(guest.Party.Party?.Id, Is.EqualTo(OtherPartyId));
+        Assert.That(guest.Player.Value.Character.PartyId, Is.EqualTo(OtherPartyId));
+    }
+
+    // Nothing changed meanwhile: one Load, and the World is not asked again.
+    [Test]
+    public void Accept_WithNoChange_AsksTheWorldNoMore() {
+        int asked = 0;
+        AcceptWhile(() => { }, () => {
+            asked++;
+            return party;
+        });
+
+        Assert.That(asked, Is.Zero);
+        Assert.That(Party(guestTest).Select(packet => packet[2]), Is.EqualTo(new[] { Load }));
+    }
+
+    // Changes of another party than the session's: a member who joined there, or its new leader, is not taken in here.
+    [Test]
+    public void ChangesOfAnotherParty_AreNotTakenIn() {
+        Invite(guest.PlayerName);
+        Reply(PartyInviteResponse.Accept);
+        Party(guestTest);
+        guestTest.World.AddPlayer(ThirdId + 1000, ThirdId, "third");
+        inviterTest.World.AddPlayer(ThirdId + 1000, ThirdId, "third");
+
+        Tell(request => request.AddMember = new ChannelPartyRequest.Types.AddMember { CharacterId = ThirdId, JoinTime = 3000 }, partyId: 8);
+        Tell(request => request.UpdateLeader = new ChannelPartyRequest.Types.UpdateLeader { CharacterId = guest.CharacterId }, partyId: 8);
+        Tell(request => request.StartReadyCheck = new ChannelPartyRequest.Types.StartReadyCheck { CharacterId = guest.CharacterId, VoteId = 1 }, partyId: 8);
+
+        Assert.That(guest.Party.Party!.Members.Keys, Is.EquivalentTo(new[] { inviter.CharacterId, guest.CharacterId }));
+        Assert.That(guest.Party.Party.LeaderCharacterId, Is.EqualTo(inviter.CharacterId));
+        Assert.That(guest.Party.Party.Vote, Is.Null);
+        Assert.That(Party(guestTest), Is.Empty);
+    }
+
+    // A member still loading (a map change to this server) has no party manager yet. The members after them in the list
+    // are told all the same, and the loading one reads the party once it is in. Before, the call threw at the first.
+    [Test]
+    public void AMemberStillLoading_DoesNotHoldTheOthers() {
+        Invite(guest.PlayerName);
+        Reply(PartyInviteResponse.Accept);
+        Party(inviterTest);
+        inviterTest.World.AddPlayer(ThirdId + 1000, ThirdId, "third");
+        PartyManager loaded = guest.Party;
+        guest.Party = null!;
+
+        Assert.DoesNotThrow(() => {
+            Tell(request => request.AddMember = new ChannelPartyRequest.Types.AddMember { CharacterId = ThirdId, JoinTime = 3000 },
+                receivers: [guest.CharacterId, inviter.CharacterId]);
+            Tell(request => request.LoadParty = new ChannelPartyRequest.Types.LoadParty(), 9);
+            Tell(request => request.Invite = new ChannelPartyRequest.Types.Invite { SenderId = inviter.CharacterId, SenderName = inviter.PlayerName }, 9);
+        });
+
+        Assert.That(inviter.Party.Party!.Members.ContainsKey(ThirdId), Is.True);
+        guest.Party = loaded;
+        PartyInfo now = party.Clone();
+        now.Members.Add(new PartyInfo.Types.Member { CharacterId = ThirdId, JoinTime = 3000 });
+        guestTest.World.AddPlayer(ThirdId + 1000, ThirdId, "third");
+        guestTest.World.PartyInfoWorld = _ => new PartyInfoResponse { Party = now };
+        guest.Party.CatchUp();
+        Assert.That(guest.Party.Party!.Members.ContainsKey(ThirdId), Is.True);
+    }
+
     [Test]
     public void Invite_OfTheOwnNameIsRefused() {
         Invite(inviter.PlayerName);

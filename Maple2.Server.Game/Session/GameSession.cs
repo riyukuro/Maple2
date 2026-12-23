@@ -219,6 +219,9 @@ public sealed partial class GameSession : Core.Network.Session {
     public FieldManager? Field { get; set; }
     public FieldPlayer Player { get; private set; } = null!;
     public PartyManager Party { get; set; } = null!;
+    // 1: the World told of a change of a party this session was not in then (PartyManager.IsIn, CatchUp). It is here
+    // and not on the manager, as the World's calls reach a session that still loads and has none.
+    internal int PartyChangeMissed;
     // The object names of the last InteractObject start packet; used by the session's own packet thread only.
     public readonly HashSet<string> InteractStarted = [];
     // The field tick of the last InteractObject start packet, null for none in this field; same thread rule.
@@ -769,6 +772,7 @@ public sealed partial class GameSession : Core.Network.Session {
         // The design market's charge table, where KMS2 sends it.
         Send(UgcPacket.CostTable(UgcMarketRules.CostRows));
         Party = new PartyManager(World, this);
+        Party.CatchUp();
         Send(HomeCommandPacket.LoadHome(AccountId, db.GetLastHomeCommend(AccountId)));
         // ResponseCube
         // Mentor: the stored requests and pairs while a ReturnUser season runs, and the account's registered

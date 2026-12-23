@@ -26,6 +26,7 @@ public class PartyServiceTests {
         public readonly List<ChannelPartyRequest> Requests = [];
         public int InviteAnswer;
         public bool Throw;
+        public Action<ChannelPartyRequest>? OnParty;
 
         public readonly List<PartySearchRequest> Searches = [];
 
@@ -36,6 +37,7 @@ public class PartyServiceTests {
 
         public override ChannelPartyResponse Party(ChannelPartyRequest request, CallOptions options) {
             Requests.Add(request.Clone());
+            OnParty?.Invoke(request);
             if (Throw) {
                 throw new RpcException(new Status(StatusCode.Unavailable, "channel down"));
             }
@@ -365,6 +367,56 @@ public class PartyServiceTests {
 
         Assert.That(Respond(partyId, Guest, PartyInviteResponse.Accept).Error, Is.EqualTo((int) PartyError.s_party_err_cannot_invite));
         Assert.That(lookup.TryGet(partyId, out PartyManager? manager) && manager!.Party.Members.ContainsKey(Guest), Is.False);
+    }
+
+    // A channel reads the party while the leader leaves: it waits for the step, so its answer never names a leader who is
+    // no member.
+    [Test]
+    public void PartyInfo_WaitsForTheRunningStep() {
+        int partyId = Create();
+        foreach (long member in new[] { Guest, Third }) {
+            Assert.That(Invite(partyId, Leader, member).Error, Is.Zero);
+            Assert.That(Respond(partyId, member, PartyInviteResponse.Accept).Error, Is.Zero);
+        }
+        Assert.That(lookup.TryGet(partyId, out PartyManager? manager), Is.True);
+
+        PartyInfo? read = null;
+        var reader = new System.Threading.Thread(() => read = world.PartyInfo(new PartyInfoRequest { PartyId = partyId }, null!).GetAwaiter().GetResult().Party);
+        lookup.DungeonMatchStep(() => {
+            manager!.FindNewLeader(Leader);
+            reader.Start();
+            System.Threading.SpinWait.SpinUntil(() => (reader.ThreadState & (System.Threading.ThreadState.WaitSleepJoin | System.Threading.ThreadState.Stopped)) != 0, 5000);
+            Assert.That(manager.Leave(Leader), Is.EqualTo(PartyError.none));
+        });
+        Assert.That(reader.Join(5000), Is.True);
+
+        Assert.That(read!.Members.Select(member => member.CharacterId), Is.EquivalentTo(new[] { Guest, Third }));
+        Assert.That(read.Members.Any(member => member.CharacterId == read.LeaderCharacterId), Is.True);
+    }
+
+    // The joined party ends while the join's channel calls are made, before the answer: the joiner is told there is no
+    // party. Before, the answer held the ended party, and the joiner's channel set it.
+    [TestCase(false)]
+    [TestCase(true)]
+    public void Join_OfAPartyThatEndsBeforeTheAnswer_IsNotFound(bool listing) {
+        int partyId = Create();
+        if (listing) {
+            Assert.That(world.PartySearch(new PartySearchRequest {
+                PartyId = partyId,
+                Create = new PartySearchRequest.Types.Create { Name = "open", Size = 4, NoApproval = true, RequestorId = Leader },
+            }, null!).GetAwaiter().GetResult().Error, Is.Zero);
+        } else {
+            Assert.That(Invite(partyId, Leader, Guest).Error, Is.Zero);
+        }
+        channel.OnParty = request => {
+            if (request.AddMember != null) {
+                lookup.Disband(partyId);
+            }
+        };
+
+        PartyResponse joined = listing ? JoinListing(partyId, Guest) : Respond(partyId, Guest, PartyInviteResponse.Accept);
+
+        Assert.That((joined.Error, joined.Party), Is.EqualTo(((int) PartyError.s_party_err_not_found, (PartyInfo?) null)));
     }
 
     private PartyResponse JoinListing(int partyId, long characterId) {
