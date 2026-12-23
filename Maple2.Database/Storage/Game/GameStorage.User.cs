@@ -1,4 +1,6 @@
-﻿using System.Text.Json;
+﻿using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using Maple2.Database.Extensions;
 using Maple2.Database.Model;
 using Maple2.Model.Enum;
@@ -367,6 +369,32 @@ public partial class GameStorage {
             } finally {
                 Context.Database.CloseConnection();
             }
+        }
+
+        // A new token for the account's upload address (UploadToken), random and in place of the one of its last login.
+        public string NewUploadToken(long accountId) {
+            string token = Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
+            if (Context.Database.IsRelational()) {
+                Context.Database.ExecuteSqlRaw(
+                    "INSERT INTO `upload-token` (`AccountId`, `Token`) VALUES ({0}, {1}) ON DUPLICATE KEY UPDATE `Token` = {1}", accountId, token);
+                return token;
+            }
+            Model.UploadToken? row = Context.UploadToken.Find(accountId);
+            if (row == null) {
+                Context.UploadToken.Add(new Model.UploadToken { AccountId = accountId, Token = token });
+            } else {
+                row.Token = token;
+                Context.UploadToken.Update(row);
+            }
+            Context.SaveChanges();
+            return token;
+        }
+
+        // Whether the token is the one of the account's last login.
+        public bool IsUploadToken(long accountId, string token) {
+            string? stored = Context.UploadToken.AsNoTracking().Where(row => row.AccountId == accountId).Select(row => row.Token).FirstOrDefault();
+            return stored != null
+                && CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(stored), Encoding.UTF8.GetBytes(token));
         }
 
         // A character of the account that is in a game channel now: the game entry stamps the account online and the

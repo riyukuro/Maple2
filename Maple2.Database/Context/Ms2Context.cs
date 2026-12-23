@@ -73,6 +73,7 @@ public sealed class Ms2Context(DbContextOptions options) : DbContext(options) {
     internal DbSet<NurturingDaily> NurturingDaily { get; set; } = null!;
     internal DbSet<PromotionCount> PromotionCount { get; set; } = null!;
     internal DbSet<StoreMark> StoreMark { get; set; } = null!;
+    internal DbSet<UploadToken> UploadToken { get; set; } = null!;
     internal DbSet<CashInventoryItem> CashInventory { get; set; } = null!;
     internal DbSet<CashBuyLimitHistory> CashBuyLimitHistory { get; set; } = null!;
     internal DbSet<UgdProject> UgdProject { get; set; } = null!;
@@ -154,6 +155,7 @@ public sealed class Ms2Context(DbContextOptions options) : DbContext(options) {
         modelBuilder.Entity<NurturingDaily>(Maple2.Database.Model.NurturingDaily.Configure);
         modelBuilder.Entity<PromotionCount>(Maple2.Database.Model.PromotionCount.Configure);
         modelBuilder.Entity<StoreMark>(Maple2.Database.Model.StoreMark.Configure);
+        modelBuilder.Entity<UploadToken>(Maple2.Database.Model.UploadToken.Configure);
         modelBuilder.Entity<CashInventoryItem>(Maple2.Database.Model.CashInventoryItem.Configure);
         modelBuilder.Entity<CashBuyLimitHistory>(Maple2.Database.Model.CashBuyLimitHistory.Configure);
         modelBuilder.Entity<UgdProject>(Maple2.Database.Model.UgdProject.Configure);

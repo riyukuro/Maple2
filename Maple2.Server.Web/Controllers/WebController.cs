@@ -13,6 +13,7 @@ using Maple2.Model.Game.Dungeon;
 using Maple2.Model.Metadata;
 using Maple2.Model.Validators;
 using Maple2.PacketLib.Tools;
+using Maple2.Server.Core.Packets;
 using Maple2.Server.Login.Service;
 using Maple2.Server.Web.Packet;
 using Maple2.Tools;
@@ -68,7 +69,11 @@ public class WebController : ControllerBase {
     public static readonly TimeSpan RankingWindow = TimeSpan.FromMinutes(1);
     private static readonly AddressRateLimiter RankingLimiter = new(RankingLimit, RankingWindow);
 
+    // The client's three pages are also served behind the upload token of its login (UgcPacket.SetEndpoint).
+    private const string TokenPath = UgcPacket.UploadTokenPath + "/{token}/";
+
     [HttpPost("irrq.aspx")]
+    [HttpPost(TokenPath + "irrq.aspx")]
     [RequestSizeLimit(SmallRequestLimit)]
     public async Task<IResult> Rankings() {
         // Before the body is read: a refused request costs no copy of it.
@@ -136,6 +141,7 @@ public class WebController : ControllerBase {
     }
 
     [HttpPost("ruq.aspx")]
+    [HttpPost(TokenPath + "ruq.aspx")]
     [RequestSizeLimit(SmallRequestLimit)]
     public async Task<IResult> Info() {
         if (!MenteeSearchLimiter.TryAcquire(AddressRateLimiter.Key(HttpContext.Connection.RemoteIpAddress), Environment.TickCount64)) {
@@ -213,9 +219,54 @@ public class WebController : ControllerBase {
     public static readonly TimeSpan UploadLimitWindow = TimeSpan.FromMinutes(1);
     private static readonly AddressRateLimiter UploadLimiter = new(UploadLimit, UploadLimitWindow);
 
+    // The refusal of an upload whose address does not carry the token of the last login of the account it names.
+    public const string WrongToken = "Not the account's upload address.";
+    // Environment variable: "refuse" refuses such an upload; anything else, or unset, only logs it.
+    public const string TokenOption = "MS2_UPLOAD_TOKEN";
+    public bool RefusesWrongToken = RefuseToken(Environment.GetEnvironmentVariable(TokenOption));
+
+    public static bool RefuseToken(string? value) => string.Equals(value?.Trim(), "refuse", StringComparison.OrdinalIgnoreCase);
+
+    // The log line of a wrong token at most once per 10 s (chosen here), with the count since the last one.
+    private static readonly LogEvery TokenLog = new(10000);
+
+    // Whether the upload is refused for its address; logged either way.
+    private bool RefuseUploadToken(GameStorage.Request db, string? token, UgcType type, long accountId, long characterId) {
+        if (token != null && db.IsUploadToken(accountId, token)) {
+            return false;
+        }
+        if (TokenLog.Count(Environment.TickCount64) is > 0 and int unlogged) {
+            Log.Logger.Warning("Upload with {Address:l} ({Outcome:l}): type={Type}, accountId={AccountId}, characterId={CharacterId}, {Unlogged} since the last line",
+                token == null ? "no token in its address" : "a token that is not the account's", RefusesWrongToken ? "refused" : "logged only", type, accountId, characterId, unlogged);
+        }
+        return RefusesWrongToken;
+    }
+
+    // Holds a log line that can come with every request to one per everyMs.
+    private sealed class LogEvery(long everyMs) {
+        private readonly object mutex = new();
+        private int unlogged;
+        private long next = long.MinValue;
+
+        // How many to log now (those since the last line), 0 while the last line is too recent.
+        public int Count(long now) {
+            lock (mutex) {
+                unlogged++;
+                if (now < next) {
+                    return 0;
+                }
+                next = now + everyMs;
+                int count = unlogged;
+                unlogged = 0;
+                return count;
+            }
+        }
+    }
+
     [HttpPost("urq.aspx")]
+    [HttpPost(TokenPath + "urq.aspx")]
     [RequestSizeLimit(UploadHeaderSize + MaxUploadFileSize)]
-    public async Task<IResult> Upload() {
+    public async Task<IResult> Upload(string? token = null) {
         // Before the body is read: a refused request costs no copy of it.
         if (!UploadLimiter.TryAcquire(AddressRateLimiter.Key(HttpContext.Connection.RemoteIpAddress), Environment.TickCount64)) {
             return Results.BadRequest("Too many uploads.");
@@ -242,6 +293,11 @@ public class WebController : ControllerBase {
         }
 
         Log.Logger.Debug("Upload: type={Type}, accountId={AccountId}, characterId={CharacterId}, ugcUid={UgcUid}", type, accountId, characterId, ugcUid);
+        using (GameStorage.Request db = gameStorage.Context()) {
+            if (RefuseUploadToken(db, token, type, accountId, characterId)) {
+                return Results.BadRequest(WrongToken);
+            }
+        }
 
         UgcResource? resource = null;
         if (ugcUid != 0) {
