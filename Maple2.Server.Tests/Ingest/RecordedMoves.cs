@@ -40,9 +40,6 @@ public static class RecordedMoves {
         static long TwoStalls(long t, long length) => t < length ? length - t : t < length + 1000 ? 0 : Math.Max(0, 2 * length + 1000 - t);
     }
 
-    // The rows do not name the map object a player stood on: the fastest of them.
-    private const float ObjectSpeed = 1100f;
-
     // What the data says of a skill's way, a hit's push and a ride's bound.
     public interface IData {
         float CastDistance(int skillId, short level, byte motion);
@@ -177,7 +174,8 @@ public static class RecordedMoves {
                             window.Carried(tick, position, now, 1);
                             continue;
                         }
-                        float perSecond = MoveRules.FootPerSecond((ActorState) state, speed) + (r[8] != "0" ? ObjectSpeed * MoveRules.BudgetSlack : 0);
+                        // A map object the player stands on adds its speed on a server; these rows do not say which it was: nothing.
+                        float perSecond = MoveRules.FootPerSecond((ActorState) state, speed);
                         if (ride != 0 || f[2] == "1") {
                             perSecond = Math.Max(perSecond, data.RidePerSecond(ride));
                         }
