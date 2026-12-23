@@ -31,6 +31,7 @@ public class CharacterCreateOutfitTests {
 
     [SetUp]
     public void SetUp() {
+        colorIndex = 3;
         test = new TestLoginSession();
         var words = new MetadataContext(new DbContextOptionsBuilder().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
         var tutorial = new JobTable.Tutorial(2000023, 0, 0, [], [], [], []);
@@ -64,6 +65,8 @@ public class CharacterCreateOutfitTests {
         session.Dispose();
     }
 
+    private int colorIndex;
+
     private static void Color(Maple2.PacketLib.Tools.ByteWriter writer, int index) {
         writer.WriteInt(unchecked((int) 0xFF102030));
         writer.WriteInt(unchecked((int) 0xFF405060));
@@ -86,7 +89,7 @@ public class CharacterCreateOutfitTests {
             foreach ((int id, EquipSlot slot) in items) {
                 writer.WriteInt(id);
                 writer.WriteByte((byte) slot);
-                Color(writer, 3);
+                Color(writer, colorIndex);
                 if (slot == EquipSlot.HR) {
                     writer.WriteFloat(1.5f);
                     for (int i = 0; i < 6; i++) {
@@ -100,6 +103,24 @@ public class CharacterCreateOutfitTests {
             }
             writer.WriteInt(0);
         }));
+    }
+
+    // A create with a hair the client's creation window does not offer (LookRules): the lengths are the ones Create sends.
+    [TestCase(1.5f, true)]
+    [TestCase(1.4f, false)]
+    public void AHair_IsOneTheWindowOffers(float longest, bool offered) {
+        ItemMetadata hair = TestGameSession.Metadata(Hair, EquipSlot.HR);
+        test.Rows.Register(hair with {
+            Customize = hair.Customize with {
+                Look = new ItemMetadataLook(0, true) { Hair = new HairLook([new LookSize(0f, longest, []), new LookSize(0f, 2.5f, [])], [], true) },
+            },
+        });
+
+        colorIndex = -1; // a mixed color
+        Create(JobCode.Knight, "Fresh", Gender.Male, (Hair, EquipSlot.HR));
+
+        Assert.That(Count("Fresh"), Is.EqualTo(offered ? 1 : 0));
+        Assert.That(test.TakeSent().Any(packet => Convert.ToHexString(packet) == Error(s_char_err_invalid_def_item)), Is.EqualTo(!offered));
     }
 
     private int Count(string name) {

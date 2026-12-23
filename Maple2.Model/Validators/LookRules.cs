@@ -1,0 +1,152 @@
+using System.Numerics;
+using Maple2.Model.Common;
+using Maple2.Model.Enum;
+using Maple2.Model.Game;
+using Maple2.Model.Metadata;
+
+namespace Maple2.Model.Validators;
+
+/// <summary>
+/// Whether a color, size or place a client sends for a hair, face, makeup, hat or dyed item is one its dialogs offer: a
+/// palette's row, a color mixed within the item's flags, a value between the ends of the item's slider, a preset, or a
+/// place the item can be dragged to (<see cref="ItemMetadataLook"/>). A value the item already has always passes, so an
+/// item keeps what it was given before. An item without that data (ingested before it existed) is not checked.
+/// </summary>
+public static class LookRules {
+    // The palette of the colors trophies open (NaColorSystem): offered for every item beside its own.
+    public const int TrophyPaletteId = 100000000;
+    public const string FreeColorFeature = "EnableCustomColor";
+    public const string TrophyPaletteFeature = "NaColorSystem";
+
+    // The client computes its values in floats from the same ends; a slider's end may come back this far off.
+    private const float Tolerance = 0.001f;
+    // A place on the face's texture, from its middle (CMakeupController, u - 0.5 and v - 0.5).
+    public const float FaceReach = 0.5f;
+    // A dragged hair part or hat is put on the hair of the wearer. Chosen here: one block (150) each way from the node it
+    // hangs on, more than any hair is wide; the presets reach 58.
+    public const float HairReach = 150f;
+    // The size a dragged hat takes from the place it is put on; 1 on every body.
+    public const float AttachedSize = 2f;
+    private const float FullTurn = 360f;
+    // The end of a drag squeezes a makeup to this part of its size and back in 0.35 s (CMakeupController::vfunc_33 and
+    // UpdateScaleAnimation, makeupcontroller.cpp:353 and 515), and one saved in that time is sent with the size it has then.
+    public const float MakeupSqueeze = 0.8f;
+
+    public static bool IsOffered(ItemAppearance look, ItemAppearance? worn, ItemMetadata item, ColorPaletteTable palettes, FeatureTable features) =>
+        IsColorOffered(look.Color, worn?.Color, item, palettes, features) && IsPlaceOffered(look, worn, item);
+
+    public static bool IsColorOffered(EquipColor color, EquipColor? worn, ItemMetadata item, ColorPaletteTable palettes, FeatureTable features) {
+        if (color.Equals(EquipColor.None) || color.Equals(worn) || item.Customize.Look is not { } look) {
+            return true;
+        }
+        var offered = new List<int> { look.ColorPalette, item.Customize.ColorPalette };
+        if (worn is { PaletteId: > 0 } old) {
+            offered.Add(old.PaletteId);
+        }
+        if (features.IsOn(TrophyPaletteFeature)) {
+            offered.Add(TrophyPaletteId);
+        }
+
+        // A mixed color has no palette and no index (CItemExtraData::SetSlotRgbComponent, itemextradata.cpp:334). The
+        // dialogs mix the first and the third channel; the second stays as the color before it had it.
+        if (color.PaletteId == 0 && color.Index == -1) {
+            return look.FreeColor && features.IsOn(FreeColorFeature)
+                && (!palettes.ClientRows || color.Secondary == default || color.Secondary == worn?.Secondary
+                    || offered.Any(id => palettes.Entries.TryGetValue(id, out IReadOnlyDictionary<int, ColorPaletteTable.Entry>? rows)
+                        && rows.Values.Any(row => row.Secondary == color.Secondary)));
+        }
+        if (color.PaletteId <= 0 || !offered.Contains(color.PaletteId)) {
+            return false;
+        }
+        if (!palettes.ClientRows) {
+            return true;
+        }
+        if (!palettes.Entries.TryGetValue(color.PaletteId, out IReadOnlyDictionary<int, ColorPaletteTable.Entry>? palette)
+            || !palette.TryGetValue(color.Index, out ColorPaletteTable.Entry? entry) || color.Secondary != entry.Secondary) {
+            return false;
+        }
+        // A face takes a trophy color's eye values (CItemExtraData::SetSlotColor, itemextradata.cpp:310).
+        return color.Primary == entry.Primary && color.Tertiary == entry.Tertiary
+            || item.SlotNames.FirstOrDefault(EquipSlot.Unknown) == EquipSlot.FA && entry.EyePrimary is { } primary
+            && entry.EyeTertiary is { } tertiary && color.Primary == primary && color.Tertiary == tertiary;
+    }
+
+    /// <summary>The sizes, positions and angles of a hair, makeup or hat.</summary>
+    public static bool IsPlaceOffered(ItemAppearance look, ItemAppearance? worn, ItemMetadata item) {
+        if (!look.HasFiniteValues()) {
+            return false;
+        }
+        return look switch {
+            HairAppearance hair when item.Customize.Look?.Hair is { } model => IsHair(hair, worn as HairAppearance, model),
+            DecalAppearance decal when item.Customize.Look?.Decal is { } model => IsDecal(decal, worn as DecalAppearance, model),
+            CapAppearance cap when item.Customize.Look?.Cap is { } model => IsCap(cap, worn as CapAppearance, model),
+            _ => true,
+        };
+    }
+
+    // Two parts of size, position and rotation (CHairExtraData::vfunc_5, itemextradata.cpp:656). A hair in one size gives it
+    // to both parts (CPonyTailController::vfunc_14, ponytailphysxhelper.cpp:423).
+    private static bool IsHair(HairAppearance hair, HairAppearance? worn, HairLook model) {
+        LookSize? first = model.Sizes.ElementAtOrDefault(0), second = model.Sizes.ElementAtOrDefault(1);
+        return (hair.BackLength == worn?.BackLength || IsSize(hair.BackLength, first))
+            && (hair.FrontLength == worn?.FrontLength || IsSize(hair.FrontLength, second) || IsSize(hair.FrontLength, first))
+            && IsPart(hair.BackPosition1, hair.BackPosition2, worn?.BackPosition1, worn?.BackPosition2)
+            && IsPart(hair.FrontPosition1, hair.FrontPosition2, worn?.FrontPosition1, worn?.FrontPosition2);
+
+        bool IsPart(Vector3 position, Vector3 rotation, Vector3? wornPosition, Vector3? wornRotation) =>
+            position == wornPosition && rotation == wornRotation || IsPreset(position, rotation, model.Places)
+            || model.Movable && Within(position, HairReach) && Within(rotation, FullTurn);
+    }
+
+    // x, y, size and angle (CDecalExtraData::vfunc_5, itemextradata.cpp:512). The angle grows past a full turn as the player
+    // turns it on (CMakeupController::vfunc_35), so a turnable makeup takes any.
+    private static bool IsDecal(DecalAppearance decal, DecalAppearance? worn, DecalLook model) {
+        (float x, float y, float size, float angle) = (decal.Position1, decal.Position2, decal.Position3, decal.Position4);
+        bool placed = x == worn?.Position1 && y == worn.Position2 || x == 0f && y == 0f
+            || model.Places.Any(place => Near(place.X, x) && Near(place.Y, y))
+            || model.Movable && MathF.Abs(x) <= FaceReach + Tolerance && MathF.Abs(y) <= FaceReach + Tolerance;
+        bool sized = size == worn?.Position3 || IsSize(size, model.Size) || model.Movable && IsSqueezed(size, model.Size);
+        return placed && sized
+            && (angle == worn?.Position4 || angle == 0f || model.Turnable || model.Places.Any(place => Near(place.Z, angle)));
+    }
+
+    // The preset's position and rotation, the dragged position, the angles and the size (CCapExtraData::vfunc_5).
+    private static bool IsCap(CapAppearance cap, CapAppearance? worn, CapLook model) {
+        bool preset = cap.Position1 == worn?.Position1 && cap.Position2 == worn.Position2 || IsPreset(cap.Position1, cap.Position2, model.Places);
+        bool dragged = cap.Position3 == worn?.Position3 || cap.Position3 == Vector3.Zero || model.Attach && Within(cap.Position3, HairReach);
+        // A hat put on the hair is turned by the place it is put on, else within its own ends (caprotationcontroller.cpp:277-429).
+        bool turned = cap.Position4 == worn?.Position4 || cap.Position4 == Vector3.Zero || model.Attach && Within(cap.Position4, FullTurn)
+            || model.Turns.Any(turn => Within(cap.Position4 - turn, 0f)) || InEnds(cap.Position4, model.TurnMin, model.TurnMax);
+        bool sized = cap.Unknown == worn?.Unknown || IsSize(cap.Unknown, model.Size) || model.Size == null && cap.Unknown == 0f
+            || model.Attach && cap.Unknown is >= 0f and <= AttachedSize;
+        return preset && dragged && turned && sized;
+    }
+
+    // The slider's range or one of the values a new item starts with; 1 without a list (ModelFloatList::GetRandomValue
+    // @0x140544c20), and never below 0 (CHairExtraData::ClampScales).
+    private static bool IsSize(float value, LookSize? size) {
+        if (size == null) {
+            return Near(value, 1f);
+        }
+        return value >= size.Min - Tolerance && value <= size.Max + Tolerance && value >= 0f
+            || size.Values.Any(offered => Near(Math.Max(offered, 0f), value)) || size.Values.Length == 0 && Near(value, 1f);
+    }
+
+    private static bool IsSqueezed(float value, LookSize? size) {
+        float smallest = size == null ? 1f : size.Values.Append(size.Min).Min(), largest = size == null ? 1f : size.Values.Append(size.Max).Max();
+        return value >= smallest * MakeupSqueeze - Tolerance && value <= largest + Tolerance && value >= 0f;
+    }
+
+    private static bool IsPreset(Vector3 position, Vector3 rotation, LookPlace[] places) =>
+        position == Vector3.Zero && rotation == Vector3.Zero
+        || places.Any(place => Within(position - place.Position, 0f) && Within(rotation - place.Rotation, 0f));
+
+    private static bool InEnds(Vector3 value, Vector3 min, Vector3 max) =>
+        value.X >= min.X - Tolerance && value.X <= max.X + Tolerance && value.Y >= min.Y - Tolerance && value.Y <= max.Y + Tolerance
+        && value.Z >= min.Z - Tolerance && value.Z <= max.Z + Tolerance;
+
+    private static bool Within(Vector3 value, float reach) =>
+        MathF.Abs(value.X) <= reach + Tolerance && MathF.Abs(value.Y) <= reach + Tolerance && MathF.Abs(value.Z) <= reach + Tolerance;
+
+    private static bool Near(float a, float b) => MathF.Abs(a - b) <= Tolerance;
+}

@@ -290,6 +290,9 @@ public class BeautyHandler : FieldPacketHandler {
             && RefusedColor(session, picked)) {
             return;
         }
+        if (RefusedLook(session, created, worn: session.Item.Equips.Get(created.Metadata.SlotNames[0])?.Appearance)) {
+            return;
+        }
         bool discounted = !useVoucher && SaleCost(session, session.BeautyShop, entry.Cost).Price < entry.Cost.Price;
         if (HoldFee(session, useVoucher, session.BeautyShop, entry.Cost) is not { } fee) {
             return;
@@ -320,10 +323,12 @@ public class BeautyHandler : FieldPacketHandler {
         // Only for cap rotation/positioning. Used in mirror npc and also when changing hair while hat is equipped.
         if (cosmetic.Type.IsHat) {
             var appearance = packet.ReadClass<CapAppearance>();
-            if (!appearance.HasFiniteValues()) {
+            if (!LookRules.IsPlaceOffered(appearance, cosmetic.Appearance, cosmetic.Metadata)) {
                 return;
             }
-            cosmetic.Appearance = appearance;
+            // Only the placement is the player's here: a hat's color is changed by a paid dye alone (mode 22).
+            cosmetic.Appearance = new CapAppearance(cosmetic.Appearance?.Color ?? EquipColor.None, appearance.Position1, appearance.Position2,
+                appearance.Position3, appearance.Position4, appearance.Unknown);
             session.Field?.Broadcast(ItemUpdatePacket.Update(session.Player, cosmetic));
             return;
         }
@@ -349,6 +354,9 @@ public class BeautyHandler : FieldPacketHandler {
         EquipColor? startColor = cosmetic.Appearance?.Color;
         bool recolor = startColor != null && !Equals(changed.Appearance?.Color, startColor);
         if (recolor && changed.Appearance?.Color is { } newColor && RefusedColor(session, newColor)) {
+            return;
+        }
+        if (RefusedLook(session, changed, cosmetic.Appearance)) {
             return;
         }
         HeldFee? fee = null;
@@ -713,6 +721,10 @@ public class BeautyHandler : FieldPacketHandler {
             if (!Equals(appearance.Color, item.Appearance?.Color) && RefusedColor(session, appearance.Color)) {
                 continue;
             }
+            if (!IsOfferedLook(session, appearance, item.Appearance, item.Metadata)) {
+                session.Send(BeautyPacket.Error(BeautyError.s_beauty_msg_error_color));
+                continue;
+            }
             if (HoldFee(session, useVoucher, session.BeautyShop, session.BeautyShop.Metadata.ColorCostMetadata) is not { } fee) {
                 // The client waits for one answer per entry: an item update or an error with a code
                 // other than 0 (uiitemcoloringdialog.cpp:577-591, 939-955, 1044, 1321-1327), and while
@@ -1022,6 +1034,18 @@ public class BeautyHandler : FieldPacketHandler {
         session.Send(BeautyPacket.Error(BeautyError.s_beauty_msg_error_color));
         return true;
     }
+
+    // A look the client's own dialogs do not offer (LookRules), refused with the color error before any fee.
+    private static bool RefusedLook(GameSession session, Item item, ItemAppearance? worn) {
+        if (item.Appearance == null || IsOfferedLook(session, item.Appearance, worn, item.Metadata)) {
+            return false;
+        }
+        session.Send(BeautyPacket.Error(BeautyError.s_beauty_msg_error_color));
+        return true;
+    }
+
+    private static bool IsOfferedLook(GameSession session, ItemAppearance look, ItemAppearance? worn, ItemMetadata item) =>
+        LookRules.IsOffered(look, worn, item, session.TableMetadata.ColorPaletteTable, session.ServerTableMetadata.FeatureTable);
 
     internal static bool PaletteLocked(GameSession session, EquipColor color) {
         if (color.PaletteId <= 0 || color.Index < 0
