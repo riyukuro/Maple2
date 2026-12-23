@@ -175,6 +175,7 @@ public class SkillHandler : FieldPacketHandler {
         if (!laterMotion) {
             session.Config.SaveSkillCooldown(record.Metadata, startTick, serverTick);
             session.Config.SaveCastTime(record.Metadata, record.Motion.MotionProperty, serverTick, startTick);
+            session.Config.ResendCooldownAfterReset(record.SkillId, serverTick, startTick);
         }
         session.Config.SaveCastMotion(record.Motion.MotionProperty, record.SkillId, serverTick, startTick);
     }

@@ -48,6 +48,8 @@ public class ConfigManager {
     // The last town casts of those skills, put back with them: a job skill's cooldown is checked on its last cast
     // (CastTimingRefusal). Over a session move both are made again from the cooldowns kept (LastCastOf).
     private readonly PvpCooldownHold<SkillCastRules.LastCast> pvpCastHold = new(CastHoldEnd);
+    // When the server last ended a skill's cooldown or gave it uses back (ResendCooldownAfterReset).
+    private Dictionary<int, long>? resetTicks;
     // The recharge uses a held repeat took at a tick sync (TakeSyncRechargeUse): the cast tick and server tick of
     // the last one of each skill, for the skill's gap. Cleared with lastCasts; made at the first such use.
     private Dictionary<int, (int CastTick, long ServerTick)>? syncUses;
@@ -496,6 +498,30 @@ public class ConfigManager {
         }
     }
 
+    // Tells the client the cooldown of a cast that came just after the server ended the skill's last one or gave it uses
+    // back: a cast sent before that answer arrived has its cooldown in the client ended by it, while it runs here, and the
+    // client's next cast would be refused. The end is given by the cast's own tick, so a client that started it after
+    // the answer sees no change. Not for a cooldown under 1 s.
+    public void ResendCooldownAfterReset(int skillId, int castTick, long tick) {
+        SkillCooldown sent;
+        lock (skillCooldowns) {
+            if (resetTicks == null || !resetTicks.TryGetValue(skillId, out long resetTick) || !SkillCastRules.ChangedWithinSlack(resetTick, SentTick(castTick, tick))) {
+                return;
+            }
+            if (!skillCooldowns.TryGetValue(skillId, out SkillCooldown? cooldown) || !lastCasts.TryGetValue(skillId, out SkillCastRules.LastCast last)
+                || cooldown.RechargeMs <= 0 && last.CooldownMs < 1000) {
+                return;
+            }
+            long leftMs = cooldown.RechargeMs > 0 ? cooldown.EndTick - tick : last.RequiredMs(last.AttackSpeed) + SkillCastRules.JobCooldownSlackMs;
+            sent = new SkillCooldown(skillId, cooldown.Level) {
+                GroupId = cooldown.GroupId,
+                EndTick = castTick + leftMs,
+                Charges = cooldown.Charges,
+            };
+        }
+        session.Send(SkillPacket.Cooldown(sent));
+    }
+
     // When a cast that arrives now was sent, by the server's clock: earlier than now only by the time the line held it
     // up, HeldUpMs at most (ClockRate.HeldUp). A cooldown cut or an attack speed the player lost since then, or shortly
     // before it, was still the client's.
@@ -574,6 +600,7 @@ public class ConfigManager {
     // cooldown.
     public void GiveBackRecharge(int skillId, int count) {
         lock (skillCooldowns) {
+            (resetTicks ??= [])[skillId] = Environment.TickCount64;
             if (skillCooldowns.TryGetValue(skillId, out SkillCooldown? cooldown) && cooldown.RechargeMs > 0) {
                 (cooldown.EndTick, cooldown.Charges) = SkillCastRules.GiveBackRecharge(cooldown.EndTick, cooldown.Charges, cooldown.RechargeMs,
                     Environment.TickCount64, count);
@@ -593,6 +620,9 @@ public class ConfigManager {
         int count;
         lock (skillCooldowns) {
             count = skillCooldowns.Count;
+            foreach (int skillId in skillCooldowns.Keys) {
+                (resetTicks ??= [])[skillId] = Environment.TickCount64;
+            }
             skillCooldowns.Clear();
             lastCasts.Clear();
             syncUses?.Clear();
@@ -603,10 +633,15 @@ public class ConfigManager {
 
     public void SetSkillCooldown(int skillId, short level = 1, int endTick = 0) {
         lock (skillCooldowns) {
+            // The client keeps a cooldown under its group and its skill (the first 8 bytes sent, CSceneStateGame::
+            // OnSkillCooldown): with another group it ends nothing.
+            int groupId = skillCooldowns.TryGetValue(skillId, out SkillCooldown? held) && held.GroupId != 0 ? held.GroupId : CooldownGroupOf(skillId, level) ?? 0;
             var cooldown = new SkillCooldown(skillId, level) {
                 EndTick = endTick,
+                GroupId = groupId,
             };
             skillCooldowns[skillId] = cooldown;
+            (resetTicks ??= [])[skillId] = Environment.TickCount64;
             // A reset cooldown lets the next cast come at once.
             lastCasts.Remove(skillId);
             syncUses?.Remove(skillId);

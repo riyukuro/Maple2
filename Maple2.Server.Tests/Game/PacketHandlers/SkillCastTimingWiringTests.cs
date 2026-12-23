@@ -238,6 +238,41 @@ public class SkillCastTimingWiringTests : TriggerTestBase {
         Assert.That(Cast(6, 0), Is.Not.Null);
     }
 
+    // The client keeps a cooldown under its group and its skill: a reset sent with group 0 ended nothing there for a
+    // skill of a group.
+    [Test]
+    public void ResetOfAGroupsSkill_NamesTheGroup() {
+        SetUpSkill(skill => Cooldown(skill, 30) with { State = skill.State with { CooldownGroupId = 7 } });
+        Assert.That(Cast(5, 0), Is.Not.Null);
+        test.TakeSent();
+        test.Session.Config.SetSkillCooldown(SkillId);
+        (int skillId, int group, int end, int _) = SentCooldown();
+        Assert.That((skillId, group, end), Is.EqualTo((SkillId, 7, 0)));
+        Assert.That(Cast(6, 0), Is.Not.Null);
+    }
+
+    // The server ends a cooldown while a cast of the skill is on its way: the client's new cooldown is ended by that, the
+    // server's runs, and the next cast would be refused. The client is told the cooldown of the cast, by the cast's tick.
+    [Test]
+    public void CastThatCrossesAReset_TellsTheClientItsCooldown() {
+        SetUpSkill(skill => Cooldown(skill, 30));
+        Assert.That(Cast(5, 0), Is.Not.Null);
+        test.TakeSent();
+        Assert.That(Cast(6, 0), Is.Null);
+        test.Session.Config.SetSkillCooldown(SkillId);
+        test.TakeSent();
+        Assert.That(Cast(7, -200), Is.Not.Null);
+        (int skillId, int _, int end, int _) = SentCooldown();
+        Assert.That((skillId, end), Is.EqualTo((SkillId, (int) Field.FieldTick - 200 + 30_000)));
+    }
+
+    // The one cooldown sent since the last look.
+    private (int SkillId, int Group, int End, int Uses) SentCooldown() {
+        byte[] packet = test.TakeSent().Single(sent => System.BitConverter.ToUInt16(sent, 0) == (ushort) SendOp.SkillCooldown);
+        Assert.That(packet[2], Is.EqualTo(1));
+        return (System.BitConverter.ToInt32(packet, 3), System.BitConverter.ToInt32(packet, 7), System.BitConverter.ToInt32(packet, 11), System.BitConverter.ToInt32(packet, 15));
+    }
+
     private void CancelCast(long uid) {
         Handle(writer => {
             writer.WriteByte(4);

@@ -770,6 +770,7 @@ public class BuffAttributeTests {
         typeof(ConfigManager).GetField("session", Any)!.SetValue(config, test.Session);
         typeof(ConfigManager).GetField("skillCooldowns", Any)!.SetValue(config, new Dictionary<int, SkillCooldown>());
         typeof(ConfigManager).GetField("lastCasts", Any)!.SetValue(config, new Dictionary<int, Maple2.Server.Game.Util.SkillCastRules.LastCast>());
+        typeof(Maple2.Server.Game.Session.GameSession).GetField("<SkillMetadata>k__BackingField", Any)!.SetValue(test.Session, test.Session.Field!.SkillMetadata);
         config.SetSkillCooldown(10200051, endTick: 60000);
         config.SetSkillCooldown(10200052, endTick: 60000);
 
@@ -1695,6 +1696,7 @@ public class BuffAttributeTests {
         typeof(ConfigManager).GetField("session", Any)!.SetValue(config, test.Session);
         typeof(ConfigManager).GetField("skillCooldowns", Any)!.SetValue(config, new Dictionary<int, SkillCooldown>());
         typeof(ConfigManager).GetField("lastCasts", Any)!.SetValue(config, new Dictionary<int, Maple2.Server.Game.Util.SkillCastRules.LastCast>());
+        typeof(Maple2.Server.Game.Session.GameSession).GetField("<SkillMetadata>k__BackingField", Any)!.SetValue(test.Session, test.Session.Field!.SkillMetadata);
         config.SetSkillCooldown(11100101, endTick: 60000);
 
         Add(11100005);
