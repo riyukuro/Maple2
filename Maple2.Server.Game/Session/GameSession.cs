@@ -140,6 +140,8 @@ public sealed partial class GameSession : Core.Network.Session {
     // since their load are not written, see GameStorage.SaveItems).
     private bool firstSaveLogged;
     private bool adminLevelLogged;
+    // Set once the level trophies were compared with the levels reached (AchievementManager.CatchUpLevel).
+    private bool levelTrophiesCaughtUp;
     private int lastSaveItemRows;
 
     #region Autofac Autowired
@@ -1275,6 +1277,17 @@ public sealed partial class GameSession : Core.Network.Session {
         }
     }
 
+    // Once per login, on its first field: a trophy's reward is given only in a field, and a room without rewards counts
+    // nothing (ConditionUpdate), so the next field does it then.
+    private void CatchUpLevelTrophies() {
+        if (levelTrophiesCaughtUp || Field == null || Field.NoRewards) {
+            return;
+        }
+        levelTrophiesCaughtUp = true;
+        StateChanged();
+        Achievement.CatchUpLevel();
+    }
+
     public bool EnterField() {
         if (Field == null) return false;
 
@@ -1364,6 +1377,7 @@ public sealed partial class GameSession : Core.Network.Session {
         // The quest "map" condition: one count per field entry, whatever the way in (a portal, a warp, a login). Chosen
         // here: the client does not show when the server counts it.
         EntryConditions();
+        CatchUpLevelTrophies();
 
         // A save that cannot be stored ends the session: nothing more is done on it.
         if (!SaveAtEntry()) {

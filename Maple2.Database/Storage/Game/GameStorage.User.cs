@@ -120,6 +120,12 @@ public partial class GameStorage {
             return (model, characters);
         }
 
+        // The highest level stored for the account's characters, 0 without one.
+        public short GetHighestLevel(long accountId) {
+            return Context.Character.Where(character => character.AccountId == accountId)
+                .Max(character => (short?) character.Level) ?? 0;
+        }
+
         public int CountCharacters(long accountId) {
             return Context.Character.Count(character => character.AccountId == accountId);
         }

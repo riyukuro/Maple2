@@ -16,6 +16,7 @@ using Maple2.Server.Game.Session;
 using Maple2.Server.Tests.Game;
 using Maple2.Server.Tests.Game.PacketHandlers;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Migrations.Operations;
 
 namespace Maple2.Server.Tests.Database;
 
@@ -186,6 +187,125 @@ public class LevelTrophyTests(bool mysql) {
         session.Exp.AddStaticExp(1700);
 
         Assert.That(Trophy(), Is.EqualTo((31L, 5)));
+        Assert.That(test.Errors, Is.Empty);
+    }
+
+    // The row a login finds: the grades up to `grades` finished.
+    private static void StoreTrophy(TestGameSession player, long count, int grades, int id = LevelTrophy) {
+        using GameStorage.Request db = player.Storage.Context();
+        AchievementMetadata metadata = TestGameSession.Trophy(id, ConditionType.level, id == LevelTrophy ? [10, 15, 20, 25, 30, 35, 40, 45, 50] : [15, 25, 35])
+            with { AccountWide = id == LevelTrophy };
+        var trophy = new Achievement(metadata) {
+            Counter = count,
+            CurrentGrade = Math.Min(grades + 1, metadata.Grades.Count),
+            RewardGrade = grades + 1,
+        };
+        for (int grade = 1; grade <= grades; grade++) {
+            trophy.Grades[grade] = 1000;
+        }
+        Assert.That(db.CreateAchievement(id == LevelTrophy ? player.AccountId : player.CharacterId, trophy), Is.Not.Null);
+    }
+
+    private (long Count, int Grades) Stored(int id = LevelTrophy) {
+        using GameStorage.Request db = test.Storage.Context();
+        return db.GetAchievements(id == LevelTrophy ? test.AccountId : test.CharacterId).TryGetValue(id, out Achievement? trophy)
+            ? (trophy.Counter, trophy.Grades.Count) : (0, 0);
+    }
+
+    // An account from before: a level 31 character and a level 12 one that logs in, and a count of 4 level ups.
+    [Test]
+    public void ALogin_RaisesTheCountToTheHighestLevelOnce() {
+        StoreTrophy(test, 4, 0);
+        TestGameSession higher = test;
+        Login(higher, 31);
+        TestGameSession lower = Player(higher);
+        Login(lower, 12);
+
+        session.Achievement.CatchUpLevel();
+
+        Assert.That(Trophy(), Is.EqualTo((31L, 5)));
+        Assert.That(Trophy(CharacterTrophy), Is.EqualTo((12L, 0)));
+        Assert.That(session.Achievement.TryGetAchievement(LevelTrophy, out Achievement? trophy) ? trophy.RewardGrade : 0, Is.EqualTo(6));
+        test.TakeSent();
+        session.Achievement.CatchUpLevel();
+        Assert.That(test.TakeSent(), Is.Empty);
+        session.SessionSave();
+        Assert.That(Stored(), Is.EqualTo((31L, 5)));
+
+        // The other character's login finds it done, but for its own trophy.
+        Login(higher, 31);
+        session.Achievement.CatchUpLevel();
+        Assert.That(Trophy(), Is.EqualTo((31L, 5)));
+        Assert.That(Trophy(CharacterTrophy), Is.EqualTo((31L, 2)));
+        Assert.That(test.Errors, Is.Empty);
+    }
+
+    // A crash before the session's save: nothing of it is stored, and the next login does all of it.
+    [Test]
+    public void ALoginWithoutItsSave_IsRepeatedByTheNext() {
+        StoreTrophy(test, 4, 0);
+        Login(test, 31);
+        session.Achievement.CatchUpLevel();
+        Assert.That(Stored(), Is.EqualTo((4L, 0)));
+
+        Login(test, 31);
+        session.Achievement.CatchUpLevel();
+        session.SessionSave();
+
+        Assert.That(Stored(), Is.EqualTo((31L, 5)));
+        Assert.That(test.Errors, Is.Empty);
+    }
+
+    [Test]
+    public void ALevelOneCharacter_StartsNoTrophy() {
+        Login(test, 1);
+        session.Achievement.CatchUpLevel();
+
+        Assert.That(session.Achievement.TryGetAchievement(LevelTrophy, out _), Is.False);
+        Assert.That(test.TakeSent(), Is.Empty);
+    }
+
+    // The level of a character deleted since stays reached.
+    [Test]
+    public void ADeletedCharactersLevel_StaysReached() {
+        StoreTrophy(test, 48, 8);
+        Login(test, 20);
+
+        session.Achievement.CatchUpLevel();
+
+        Assert.That(Trophy(), Is.EqualTo((48L, 8)));
+        Assert.That(test.TakeSentOps().Count(op => op == SendOp.Achieve), Is.EqualTo(1), "only the character's own trophy");
+    }
+
+    private void Migrate() {
+        using var context = new Ms2Context(test.Options);
+        foreach (MigrationOperation operation in new Maple2.Server.World.Migrations.LevelTrophyHighest().UpOperations) {
+            context.Database.ExecuteSqlRaw(((SqlOperation) operation).Sql);
+        }
+    }
+
+    // The migration lowers a count of level ups above the highest level, and only that: the grades stay.
+    [TestCase(70, 9, 31, 31)] // two characters' level ups together
+    [TestCase(4, 0, 31, 4)] // the login raises it
+    [TestCase(31, 5, 31, 31)]
+    public void TheMigration_LowersACountAboveTheHighestLevel(long count, int grades, short level, long migrated) {
+        if (!mysql) {
+            Assert.Ignore("the statements are MySQL's");
+        }
+        StoreTrophy(test, count, grades);
+        StoreTrophy(test, 40, 2, CharacterTrophy);
+        Login(test, level);
+        Login(Player(test), 12);
+        StoreTrophy(test, 40, 2, CharacterTrophy);
+
+        Migrate();
+        Migrate();
+
+        Assert.That(Stored(), Is.EqualTo((migrated, grades)));
+        Assert.That(Stored(CharacterTrophy), Is.EqualTo((12L, 2)), "the character's own level");
+        Login(test, 12);
+        session.Achievement.CatchUpLevel();
+        Assert.That(Trophy(), Is.EqualTo((31L, Math.Max(grades, 5))));
         Assert.That(test.Errors, Is.Empty);
     }
 }
