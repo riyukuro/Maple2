@@ -10,6 +10,7 @@ using Maple2.Server.Login;
 using Maple2.Server.Login.PacketHandlers;
 using Maple2.Server.Login.Session;
 using Maple2.Server.Tests.Game;
+using Maple2.Server.World.Service;
 using Microsoft.EntityFrameworkCore;
 
 namespace Maple2.Server.Tests.Login;
@@ -66,6 +67,20 @@ public class CharacterSelectHomeTests {
             Assert.That(test.World.Moves[0].InstancedContent, Is.True);
             Assert.That(test.World.Moves[0].MapId, Is.EqualTo(Constant.DefaultHomeMapId));
             Assert.That(test.World.Moves[0].OwnerId, Is.EqualTo(test.AccountId));
+        });
+    }
+
+    // The account is still in game: that session is ended, and its last save says where the character is now.
+    [Test]
+    public void ALoginThatEndsALiveSession_UsesTheMapOfItsLastSave() {
+        test.World.Account = new PlayerInfoResponse { AccountId = test.AccountId, CharacterId = test.CharacterId, Channel = 2 };
+        test.World.OnDisconnect = _ => SavedOn(Constant.DefaultHomeMapId);
+
+        Select();
+
+        Assert.Multiple(() => {
+            Assert.That(test.World.Moves.Single().InstancedContent, Is.True);
+            Assert.That(test.World.Moves.Single().MapId, Is.EqualTo(Constant.DefaultHomeMapId));
         });
     }
 
