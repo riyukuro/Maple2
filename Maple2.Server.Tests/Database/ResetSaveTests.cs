@@ -334,8 +334,9 @@ public class ResetSaveTests {
         } else {
             RunQueued(field);
         }
+        // The completion of a quest done once asks for a save soon after, on the field the session is on now.
         Assert.That((quest.State, quest.CompletionCount, test.Errors.Count, field.Scheduler.Count),
-            Is.EqualTo((QuestState.Completed, 1, 0, queued)));
+            Is.EqualTo((QuestState.Completed, 1, 0, leftTheField ? queued : queued + 1)));
 
         // Never twice: the next field entry and a later update leave it completed once.
         session.Quest.CompleteFieldMissions();
