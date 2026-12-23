@@ -105,6 +105,11 @@ public abstract partial class Session {
     // One decrypted packet of this connection.
     private void Receive(PoolByteReader packet) {
         Session target = served ?? this;
+        // A session that closes handles nothing more. A close by a handler on the field's thread also waits for this thread,
+        // which would wait for that field with the next packet.
+        if (target.Closing) {
+            return;
+        }
         if (target.window == null) {
             if (OpOf(packet.Buffer, packet.Available) == (ushort) RecvOp.ResponseKey) {
                 target.StartWindow();

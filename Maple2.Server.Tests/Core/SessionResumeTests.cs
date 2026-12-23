@@ -618,6 +618,34 @@ public class SessionResumeTests {
 
     // A move that begins between the loss and the hold (its save is written beside the field's thread): the session is
     // not held, so the hold's save does not run into the move's, and it closes.
+    // A handler on the field's thread closes the session while the client goes on sending: the receive thread would wait for
+    // that thread with the next packet, and the close for the receive thread.
+    [TestCase(false)]
+    [TestCase(true)]
+    public void ACloseOnTheFieldsThread_DoesNotWaitForThePacketsThatStillCome(bool resumable) {
+        using var client = new Client();
+        using HeldSession session = Login(client, agreed: resumable);
+        object field = new();
+        session.WhenRequest = _ => { lock (field) { } };
+        long took;
+        lock (field) {
+            var sender = new Thread(() => {
+                for (int i = 1; i < 40; i++) {
+                    Thread.Sleep(10);
+                    client.Send(i);
+                }
+            });
+            // The close first, as it is when the handler runs.
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            sender.Start();
+            session.CutAfterSend();
+            took = watch.ElapsedMilliseconds;
+            sender.Join();
+        }
+        Assert.That(took, Is.InRange(450, 1500));
+        Assert.That(session.Got(), Is.EqualTo(new[] { 0 }), "a session that closes handles nothing");
+    }
+
     [Test]
     public void AMoveThatBeginsBeforeTheHold_IsNotHeld() {
         using var client = new Client();
