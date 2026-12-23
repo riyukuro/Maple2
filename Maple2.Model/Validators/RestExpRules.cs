@@ -3,6 +3,8 @@ namespace Maple2.Model.Validators;
 // Rest exp spent on an exp gain, as KMS2 sends it in ExpUp: every gain takes its own amount off the rest exp (down to 0).
 // Only a kill gets a bonus, and only a whole one: the gain times 1 + RestExpAcquireRate / 10000 (3x at 20000) when the
 // rest exp covers the larger gain, else the plain gain. Quests, chests and the other sources never get a bonus.
+// The global client's row is 10000 (2x, the "100%" of its exp bar's tooltip, UIExpBar). In recorded global play a kill gave
+// the same exp with rest exp as without; the row is followed, since it is what that client tells the player.
 public static class RestExpRules {
     public static (long Gain, long RestLeft) Spend(long gain, long rest, bool kill, int acquireRate) {
         if (gain <= 0) {

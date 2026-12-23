@@ -95,6 +95,20 @@ public class ClientLimitConstantsTests {
         });
     }
 
+    // A data folder whose client pack has no constants table (or that has no client pack): every limit is the server pack's
+    // row, on every locale, as before the client's rows were read.
+    [Test]
+    public void ParseConstants_WithoutTheClientsTable_KeepsTheServerPacksLimits() {
+        Data data = Load();
+
+        Assert.Multiple(() => {
+            foreach (string key in Properties.Keys.Where(key => ClientPriceConstants.IsClientLimit(key) && data.Server.ContainsKey(key))) {
+                Assert.That(Text(Properties[key].GetValue(data.ServerOnly)), Is.EqualTo(data.Server[key].Replace(" ", "")), key);
+                Assert.That(Text(Properties[key].GetValue(data.TableLess)), Is.EqualTo(data.Server[key].Replace(" ", "")), $"{key}, client pack without the table");
+            }
+        });
+    }
+
     // The ingested limits reach the checks: what the client's window allows passes, one more is refused.
     [Test]
     public void ParseConstants_NaLimitsHoldInTheChecks() {
@@ -124,7 +138,7 @@ public class ClientLimitConstantsTests {
         });
     }
 
-    private sealed record Data(string Locale, Dictionary<string, string> Server, Dictionary<string, string> Client, ConstantsTable ServerOnly, ConstantsTable Constants);
+    private sealed record Data(string Locale, Dictionary<string, string> Server, Dictionary<string, string> Client, ConstantsTable ServerOnly, ConstantsTable TableLess, ConstantsTable Constants);
 
     private static readonly Dictionary<string, PropertyInfo> Properties = typeof(ConstantsTable).GetProperties()
         .Where(property => property.PropertyType.IsPrimitive || property.PropertyType.IsArray || property.PropertyType == typeof(string)
@@ -161,7 +175,10 @@ public class ClientLimitConstantsTests {
             FeatureLocaleFilter.Features = features;
         }
         return new Data(locale, Rows(serverReader, "table/Server/constants.xml"), Rows(clientReader, "table/constants.xml"),
-            new ServerTableMapper(serverReader).ParseConstants(), new ServerTableMapper(serverReader, clientReader, playedReader).ParseConstants());
+            new ServerTableMapper(serverReader).ParseConstants(),
+            // The server pack has no table/constants.xml: it stands for a client pack without one.
+            new ServerTableMapper(serverReader, serverReader).ParseConstants(),
+            new ServerTableMapper(serverReader, clientReader, playedReader).ParseConstants());
     }
 
     private static Dictionary<string, string> Rows(M2dReader reader, string name) => ClientPriceConstants.Select(
