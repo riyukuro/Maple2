@@ -23,6 +23,9 @@ public class SendWriteTests {
 
     private sealed class LinkSession(TcpClient client) : CoreSession(client) {
         protected override PatchType Type => PatchType.Ignore;
+        // One the worker cannot send.
+        public void QueueNothing() =>
+            ((System.Collections.Concurrent.BlockingCollection<(byte[], int)>) typeof(CoreSession).GetField("sendQueue", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(this)!).Add((null!, 5));
     }
 
     // The session's stream: notes the writes, and holds them while Open is not set.
@@ -30,11 +33,13 @@ public class SendWriteTests {
         public readonly List<int> Sizes = [];
         public readonly ManualResetEventSlim Open = new(true);
         public readonly ManualResetEventSlim Held = new();
+        public volatile bool Fails;
 
         public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) {
             lock (Sizes) Sizes.Add(count);
             if (!Open.IsSet) Held.Set();
             Open.Wait(cancellationToken);
+            if (Fails) throw new System.IO.IOException("no connection");
             return base.WriteAsync(buffer, offset, count, cancellationToken);
         }
     }
@@ -165,5 +170,23 @@ public class SendWriteTests {
             Assert.That(link.Next(), Is.EqualTo(packet));
         }
         Assert.That(closing.Join(10000), Is.True);
+    }
+
+    // The worker itself closes the session then: it does not wait for its own end.
+    [TestCase(false)]
+    [TestCase(true)]
+    public void AWorkerThatCannotSend_EndsTheSessionAtOnce(bool write) {
+        using var link = new Link();
+        link.Session.Send(Packet(0, 40));
+        link.Next();
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        if (write) {
+            link.Stream.Fails = true;
+            link.Session.Send(Packet(1, 40));
+        } else {
+            link.Session.QueueNothing();
+        }
+        Assert.That(SpinWait.SpinUntil(() => link.Session.Closed, 10000), Is.True);
+        Assert.That(watch.ElapsedMilliseconds, Is.LessThan(1500));
     }
 }

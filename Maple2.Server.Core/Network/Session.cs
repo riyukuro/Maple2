@@ -215,7 +215,12 @@ public abstract partial class Session : IDisposable {
         // Drain the send queue before disposing — ensures queued packets (e.g. migration)
         // are delivered to the client before the connection is closed.
         try { sendQueue.CompleteAdding(); } catch (ObjectDisposedException) { }
-        try { sendWorkerThread?.Join(STOP_TIMEOUT); } catch (Exception ex) {
+        try {
+            // A write that failed closes the session from the worker itself, which would only wait for itself.
+            if (Thread.CurrentThread != sendWorkerThread) {
+                sendWorkerThread?.Join(STOP_TIMEOUT);
+            }
+        } catch (Exception ex) {
             Logger.Debug(ex, "SendWorker drain join failed");
         }
 
@@ -680,6 +685,13 @@ public abstract partial class Session : IDisposable {
         } catch (Exception ex) {
             if (!disposed) {
                 Logger.Error(ex, "SendWorker exception account={AccountId} char={CharacterId}", AccountId, CharacterId);
+            }
+            // Nobody sends this connection's packets any more: it ends, or they would pile up behind an open one.
+            sendFailed = true;
+            try {
+                LinkEnded(true);
+            } catch (Exception end) {
+                Logger.Error(end, "The end of {Session} failed", this);
             }
         } finally {
             compressor?.Dispose();
