@@ -16,6 +16,7 @@ using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
+using Maple2.Server.Game.Util.Sync;
 using Maple2.Tools.Extensions;
 
 namespace Maple2.Server.Game.PacketHandlers;
@@ -602,12 +603,7 @@ public class MeretMarketHandler : FieldPacketHandler {
                 bagRow.Id, bagRow.Amount, buy.Price, buy.Currency, session.CharacterId, mailedNow ? "mailed" : "not mailed, the row stays the character's");
         }
         if (mailed != null) {
-            try {
-                session.World.MailNotification(new MailNotificationRequest {
-                    CharacterId = session.CharacterId,
-                    MailId = mailed.Id,
-                });
-            } catch { /* ignored: the mail is there at the next mailbox load */ }
+            session.World.NotifyMail(session.CharacterId, mailed.Id);
         }
         if (paybackCounted && PaybackService.Shown(session, DateTime.Now)) {
             PaybackService.SendStatus(session, DateTime.Now);
@@ -886,20 +882,18 @@ public class MeretMarketHandler : FieldPacketHandler {
         Settle(session, price, MeretMarketCurrencyType.Meret, stored: true, mesoSends: 0);
 
         Item gifted = mail.Items[0];
-        try {
-            session.World.MailNotification(new MailNotificationRequest {
-                CharacterId = receiverId,
-                MailId = mail.Id,
-                Gift = new MailGift {
-                    Sender = session.PlayerName,
-                    ItemId = gifted.Id,
-                    Rarity = gifted.Rarity,
-                    Amount = gifted.Amount,
-                    UgcUrl = ugcItem.Look.Url,
-                    UgcTitle = ugcItem.Name,
-                },
-            });
-        } catch { /* ignored: the mail is there at the next mailbox load */ }
+        session.World.NotifyMail(new MailNotificationRequest {
+            CharacterId = receiverId,
+            MailId = mail.Id,
+            Gift = new MailGift {
+                Sender = session.PlayerName,
+                ItemId = gifted.Id,
+                Rarity = gifted.Rarity,
+                Amount = gifted.Amount,
+                UgcUrl = ugcItem.Look.Url,
+                UgcTitle = ugcItem.Name,
+            },
+        });
         return 0;
     }
 

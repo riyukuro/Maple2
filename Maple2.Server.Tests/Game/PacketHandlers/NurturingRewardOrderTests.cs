@@ -280,6 +280,21 @@ public class NurturingRewardOrderTests {
         Assert.That(db.GetAllMail(test.AccountId + 1000).Count, Is.EqualTo(mails));
     }
 
+    // The World is told of the owner's mail, by the owner's account, and not waited for.
+    [Test]
+    public void OwnerMail_DoesNotWaitForAHungWorld() {
+        (GameSession session, FieldFunctionInteract nest) = Start(true, false, mailGift: MailGift, stageExp: 0, FeedItem, MailGift);
+
+        bool ended = test.World.EndsWhileMailNoticesHang(() => Use(session, nest));
+
+        using GameStorage.Request db = test.Storage.Context();
+        Assert.Multiple(() => {
+            Assert.That(ended, Is.True, "the play waited for the World's answer to the notice");
+            Assert.That(test.World.MailNotifications.Select(notice => (notice.AccountId, notice.CharacterId, notice.MailId)),
+                Is.EqualTo(new[] { (test.AccountId + 1000, 0L, db.GetAllMail(test.AccountId + 1000).Single().Id) }));
+        });
+    }
+
     // The gift's row not stored: no mail. Before, the mail was written first and the owner got it empty.
     [Test]
     public void OwnerMail_GiftNotStored_NoMail() {

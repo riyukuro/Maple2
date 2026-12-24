@@ -118,6 +118,21 @@ public class MeretMarketGiftTests {
         });
     }
 
+    // The World is told of the gift and not waited for: one that hangs held the buyer's answer.
+    [Test]
+    public void AGift_DoesNotWaitForAHungWorld() {
+        long id = List(sellerTest.AccountId);
+
+        bool ended = buyerTest.World.EndsWhileMailNoticesHang(() => Buy(id, receiverName, PayMeret));
+
+        Assert.Multiple(() => {
+            Assert.That(ended, Is.True, "the purchase waited for the World's answer to the notice");
+            Assert.That(Answer()[2], Is.EqualTo(0x1E));
+            Assert.That(buyerTest.World.MailNotifications.Select(notice => (notice.CharacterId, notice.MailId, notice.Gift.ItemId)),
+                Is.EqualTo(new[] { (receiverTest.CharacterId, ReceiverMail().Single().Id, Design) }));
+        });
+    }
+
     [Test]
     public void AGift_GoesToTheReceiversMailbox_PaidInMerets() {
         long id = List(sellerTest.AccountId);

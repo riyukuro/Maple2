@@ -397,6 +397,26 @@ public class MeretMarketPremiumTests {
             Assert.That(test.World.MailNotifications.Select(notice => notice.MailId), Is.EqualTo(new[] { mail.Id }));
         });
     }
+
+    // The buyer's own mail: the World is told of it and not waited for.
+    [Test]
+    public void APremiumBuyIntoAFullBag_DoesNotWaitForAHungWorld() {
+        SetMarket(Row(Package));
+        var tabs = (Dictionary<InventoryType, Maple2.Server.Game.Manager.Items.ItemCollection>) typeof(Maple2.Server.Game.Manager.Items.InventoryManager)
+            .GetField("tabs", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(session.Item.Inventory)!;
+        tabs[session.Field!.ItemDrop.CreateItem(ItemId)!.Inventory] = new Maple2.Server.Game.Manager.Items.ItemCollection(0);
+
+        bool ended = test.World.EndsWhileMailNoticesHang(() => Buy(Package));
+
+        using GameStorage.Request db = test.Storage.Context();
+        Mail mail = db.GetAllMail(test.CharacterId).Single();
+        Assert.Multiple(() => {
+            Assert.That(ended, Is.True, "the purchase waited for the World's answer to the notice");
+            Assert.That(Answer().Sub, Is.EqualTo(0x1E));
+            Assert.That(test.World.MailNotifications.Select(notice => (notice.CharacterId, notice.MailId)), Is.EqualTo(new[] { (test.CharacterId, mail.Id) }));
+        });
+    }
+
     // The bag fills between the room check and the add (here while the purchase is stored): the stored item is mailed
     // (the handler logs an error naming the character, the item and the price). Before, the row stayed unshown.
     [Test]

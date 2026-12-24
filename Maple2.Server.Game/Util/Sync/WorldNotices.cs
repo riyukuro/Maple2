@@ -26,19 +26,24 @@ public static class WorldNotices {
 
     // Tells the recipient's game server about a new mail (the mailbox badge), if they are online.
     public static void NotifyMail(this WorldClient world, long characterId, long mailId) {
+        world.NotifyMail(new MailNotificationRequest {
+            CharacterId = characterId,
+            MailId = mailId,
+        });
+    }
+
+    // As above for a notice that says more: a recipient known by account, or the gift the mail brings.
+    public static void NotifyMail(this WorldClient world, MailNotificationRequest notice) {
         try {
-            AsyncUnaryCall<MailNotificationResponse> call = world.MailNotificationAsync(new MailNotificationRequest {
-                CharacterId = characterId,
-                MailId = mailId,
-            }, deadline: DateTime.UtcNow + NoticeWait);
+            AsyncUnaryCall<MailNotificationResponse> call = world.MailNotificationAsync(notice, deadline: DateTime.UtcNow + NoticeWait);
             call.ResponseAsync.ContinueWith(task => {
                 if (task.Exception?.InnerException is { } ex and not RpcException { StatusCode: StatusCode.NotFound }) {
-                    Logger.Debug(ex, "Mail notice not delivered CharacterId={CharacterId} MailId={MailId}", characterId, mailId);
+                    Logger.Debug(ex, "Mail notice not delivered CharacterId={CharacterId} AccountId={AccountId} MailId={MailId}", notice.CharacterId, notice.AccountId, notice.MailId);
                 }
                 call.Dispose();
             }, TaskScheduler.Default);
         } catch (Exception ex) {
-            Logger.Debug(ex, "Mail notice not sent CharacterId={CharacterId} MailId={MailId}", characterId, mailId);
+            Logger.Debug(ex, "Mail notice not sent CharacterId={CharacterId} AccountId={AccountId} MailId={MailId}", notice.CharacterId, notice.AccountId, notice.MailId);
         }
     }
 }
