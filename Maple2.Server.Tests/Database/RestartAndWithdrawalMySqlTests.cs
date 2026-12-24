@@ -103,8 +103,10 @@ public class RestartAndWithdrawalMySqlTests : MySqlSessionTests {
         int[] all = [EpicRestartTests.Kept, EpicRestartTests.InRange, EpicRestartTests.Dropped, EpicRestartTests.World];
         int[] left = [EpicRestartTests.Kept, EpicRestartTests.InRange, EpicRestartTests.World];
         using (GameStorage.Request db = test.Storage.Context()) {
-            Assume.That(db.SaveQuests(test.CharacterId, all.Select(id => session.Quest.TryGetQuest(id, out Maple2.Model.Game.Quest? quest) ? quest : null!).ToList())
-                        && session.Config.Save(db));
+            // The config row names the character's stored skill tab.
+            session.Config.Skill.SkillBook.ActiveSkillTabId = test.CharacterId;
+            Assert.That(db.SaveQuests(test.CharacterId, all.Select(id => session.Quest.TryGetQuest(id, out Maple2.Model.Game.Quest? quest) ? quest : null!).ToList())
+                        && session.Config.Save(db), Is.True);
         }
         Assert.That((StoredQuests(), StoredPoints()), Is.EqualTo((string.Join(",", all), (2, 1, 7))));
         Stop(at);
