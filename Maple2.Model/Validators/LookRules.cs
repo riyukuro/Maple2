@@ -44,7 +44,8 @@ public static class LookRules {
 
     public static bool IsColorOffered(EquipColor color, EquipColor? worn, ItemMetadata item, ColorPaletteTable palettes, FeatureTable features,
                                       ItemMetadata? wornItem = null) {
-        if (color.Equals(EquipColor.None) || color.Equals(worn) || item.Customize.Look is not { } look) {
+        // A zeroed record (index 0, no palette) says no color as well: MS2Godot sent it for an item without a palette.
+        if (color.Equals(EquipColor.None) || color.Equals(default(EquipColor)) || color.Equals(worn) || item.Customize.Look is not { } look) {
             return true;
         }
         var offered = new List<int> { look.ColorPalette, item.Customize.ColorPalette };
