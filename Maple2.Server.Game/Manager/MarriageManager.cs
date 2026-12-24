@@ -896,7 +896,7 @@ public sealed class MarriageManager {
                     stored = session.TrySavePurchase(purchase => {
                         refused = !purchase.FileDivorce(marriageId, session.CharacterId, now.FromEpochSeconds());
                         return !refused;
-                    }, () => refused, () => session.Currency.ChangeMeso(DivorceRules.MesoAfterFiling(0, fee, stored: false)), out _);
+                    }, () => refused, () => session.Currency.ReturnMeso(DivorceRules.MesoAfterFiling(0, fee, stored: false)), out _);
                     if (stored) {
                         string end = MailDate(DivorceRules.CoolingOffEnd(now, constants.WeddingCoolingOffDay));
                         SendDivorceMail(db, session.CharacterId, MailFiled, 0, partnerName, end);

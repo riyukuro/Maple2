@@ -555,9 +555,9 @@ public class QuestHandler : FieldPacketHandler {
 
     // The epic quest restart (EpicRestart). The game menu sends it while the event runs, after its own checks
     // (FUN_14193c000, uigamemenudialog.cpp:1946): not restarted yet (user value 1100 of the event), not on a field of
-    // the event's value3. The server checks the same, then marks the restart done (stored at once: once per
-    // character), deletes the epic quests the event's table does not keep, takes back the points of the chapters it
-    // opens again (end quest removed), and
+    // the event's value3. The server checks the same, then in one store marks the restart done (once per
+    // character), deletes the epic quests the event's table does not keep and takes back the points of the chapters it
+    // opens again (end quest removed); a refused store leaves all of it as it was. Then it
     // moves the character to value2's map and portal. Chosen here: the skills are reset (both ranks, as the job
     // reset does) only when the stored tree no longer passes the client's check with the points left; the auto start
     // quests start again at once. With two EpicRestart events running at once the newest start is used; the client
@@ -582,18 +582,26 @@ public class QuestHandler : FieldPacketHandler {
         }
 
         session.GameEvent.Get(GameEventUserValueType.EpicRestartDone, gameEvent.Id, gameEvent.EndTime);
-        session.GameEvent.Set(gameEvent.Id, GameEventUserValueType.EpicRestartDone, 1);
-        if (!session.GameEvent.Store(gameEvent.Id, GameEventUserValueType.EpicRestartDone)) {
-            Logger.Error("Failed to store the epic restart of {CharacterId} in event {EventId}", session.CharacterId, gameEvent.Id);
-            // Nothing was reset: the flag goes back, so a retry is not refused and the logout save does not store it.
-            session.GameEvent.Set(gameEvent.Id, GameEventUserValueType.EpicRestartDone, 0);
+        if (EventClaim.Marks(session, [new EventClaim.Mark(gameEvent.Id, GameEventUserValueType.EpicRestartDone, "1")]) is not var (saveMark, setMark)) {
             return;
         }
 
         List<ChapterBookTable.Entry> paid = session.Quest.PaidChapters();
-        List<int> removed = session.Quest.ResetEpicQuests(restart.Kept);
-        var removedIds = removed.ToHashSet();
-        session.Config.TakeChapterPoints(paid.Where(entry => removedIds.Contains(entry.EndQuestId)));
+        (Action PutBack, Action Notify)? points = null;
+        List<int>? removed = session.Quest.ResetEpicQuests(restart.Kept, (db, removedIds) => {
+            points = session.Config.TakeChapterPoints(paid.Where(entry => removedIds.Contains(entry.EndQuestId)));
+            if (!saveMark(db) || !session.Config.Save(db)) {
+                return false;
+            }
+            db.AfterCommit(setMark);
+            return true;
+        }, undo: () => points?.PutBack());
+        if (removed == null) {
+            Logger.Error("Failed to store the epic restart of {CharacterId} in event {EventId}", session.CharacterId, gameEvent.Id);
+            return;
+        }
+
+        points?.Notify();
         Maple2.Server.Game.Manager.SkillManager skills = session.Config.Skill;
         if (skills.Check(skills.Tree()) != JobSkillError.None) {
             skills.ResetSkills();

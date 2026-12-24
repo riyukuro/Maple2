@@ -89,8 +89,7 @@ public sealed class BeautyManager : IDisposable {
             session.Send(BeautyPacket.Error(BeautyError.s_err_lack_merat_ask));
             return false;
         }
-        if (!session.TrySavePurchase(db => db.SaveHairSlotExpand(session.Player.Value, (short) extended))) {
-            session.Currency.ReturnMeret(price);
+        if (!session.TrySavePurchase(db => db.SaveHairSlotExpand(session.Player.Value, (short) extended), undo: () => session.Currency.ReturnMeret(price))) {
             Log.Error("Style slot extension of {CharacterId} not stored; merets given back", session.CharacterId);
             // The style window's default code shows the system error box and closes (uibeautyshopstyledialog.cpp:1360).
             session.Send(BeautyPacket.Error(BeautyError.s_beauty_msg_error_code));

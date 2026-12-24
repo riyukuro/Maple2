@@ -45,6 +45,14 @@ public partial class GameStorage {
             return SaveChanges();
         }
 
+        // Deletes the rows the owner has of the quests; one never stored has none.
+        public bool DeleteQuests(long ownerId, IReadOnlyCollection<int> questIds) {
+            Context.ChangeTracker.QueryTrackingBehavior = QueryTrackingBehavior.TrackAll;
+
+            Context.Quest.RemoveRange(Context.Quest.Where(quest => quest.OwnerId == ownerId && questIds.Contains(quest.Id)).ToList());
+            return Context.TrySaveChanges();
+        }
+
         // Deletes the owner's accept reward grants of the quests that match, for a restart of quests whose rows an
         // abandon already deleted.
         public bool DeleteQuestAcceptRewards(long ownerId, Func<int, bool> match) {

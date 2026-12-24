@@ -1923,25 +1923,39 @@ public sealed class QuestManager {
 
     // The epic quest restart (EpicRestart): every epic quest of the character the event does not keep is deleted,
     // done or not, and the client drops each with Quest 5 (questId, 0), its forced removal (questmanager_2.cpp:1053:
-    // RemoveQuest(id, 1); the abandon and expiry modes keep a rewarded quest). The removed ids.
-    public List<int> ResetEpicQuests(Func<int, bool> kept) {
-        var removed = new List<int>();
-        foreach (Quest quest in characterValues.Values.ToList()) {
-            if (quest.Metadata.Basic.Type != QuestType.EpicQuest || quest.Metadata.Basic.Account > 0 || kept(quest.Id)) {
-                continue;
-            }
-            if (!Remove(quest)) {
-                logger.Error("Failed to delete quest {QuestId} for the epic restart of {CharacterId}", quest.Id, session.CharacterId);
-                continue;
-            }
-            session.Send(QuestPacket.Reset(quest.Id));
-            removed.Add(quest.Id);
-        }
+    // RemoveQuest(id, 1); the abandon and expiry modes keep a rewarded quest). The rows of all of them go in one store
+    // with what alsoSave writes for the removed ids; undo puts back what alsoSave changed in memory. The removed ids, or
+    // null when the store was refused: then every quest is held as before and nothing was sent.
+    public List<int>? ResetEpicQuests(Func<int, bool> kept, Func<GameStorage.Request, IReadOnlySet<int>, bool>? alsoSave = null, Action? undo = null) {
+        List<int> removed = characterValues.Values
+            .Where(quest => quest.Metadata.Basic is { Type: QuestType.EpicQuest, Account: <= 0 } && !kept(quest.Id))
+            .Select(quest => quest.Id)
+            .ToList();
+        HashSet<int> removedIds = removed.ToHashSet();
         // The epic quests abandoned before the restart too: only their accept grants are left.
-        using GameStorage.Request db = session.GameStorage.Context();
-        if (!db.DeleteQuestAcceptRewards(session.CharacterId, id => !kept(id) && !characterValues.ContainsKey(id)
-                && session.QuestMetadata.TryGet(id, out QuestMetadata? metadata) && metadata.Basic.Type == QuestType.EpicQuest)) {
-            logger.Error("Failed to delete the accept grants for the epic restart of {CharacterId}", session.CharacterId);
+        bool Restarted(int id) => removedIds.Contains(id) || (!kept(id) && !characterValues.ContainsKey(id)
+            && session.QuestMetadata.TryGet(id, out QuestMetadata? metadata) && metadata.Basic.Type == QuestType.EpicQuest);
+
+        bool stored = session.TrySavePurchase(db => {
+            if (!db.DeleteQuests(session.CharacterId, removed) || !db.DeleteQuestAcceptRewards(session.CharacterId, Restarted)) {
+                return false;
+            }
+            if (alsoSave != null && !alsoSave(db, removedIds)) {
+                return false;
+            }
+            // Under the account lock, so no session save after the commit writes the rows again.
+            db.AfterCommit(() => {
+                foreach (int questId in removed) {
+                    characterValues.Remove(questId);
+                }
+            });
+            return true;
+        }, () => undo?.Invoke());
+        if (!stored) {
+            return null;
+        }
+        foreach (int questId in removed) {
+            session.Send(QuestPacket.Reset(questId));
         }
         return removed;
     }

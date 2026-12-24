@@ -352,19 +352,6 @@ public class CurrencyManager {
         GiveBack(amount, notify: false, sendsBefore);
     }
 
-    // Takes amount, or all that is held when that is less, in one step, and returns what was taken. Nothing is sent
-    // (the caller sends the balance with NotifyMeso).
-    public long TakeMesoUpTo(long amount) {
-        if (amount <= 0) {
-            return 0;
-        }
-        lock (walletLock) {
-            long taken = Math.Min(amount, Currency.Meso);
-            Currency.Meso -= taken;
-            return taken;
-        }
-    }
-
     // Adds mesos and merets inside a purchase transaction: nothing is sent and no quest is counted there, since a
     // quest it completes starts a purchase save of its own, which would wait on this one's account lock and rows.
     // Returns what was added (each capped at its maximum); the caller sends it with NotifyAdded once the save is
