@@ -130,7 +130,7 @@ public static class SkillCastCheck {
         bool holdAttack = SkillCastRules.IsHoldAttackCast(record.SkillId, record.Level, session.ServerTableMetadata.ConstantsTable.HoldAttackSkillID,
             SkillCastRules.InHold(session.Player.State, session.Player.SubState), session.Player.Value.Character.Job.Code() == JobCode.Thief,
             record.IsHold, record.HoldInt);
-        if (SkillCastRules.TreeRefuses(inAnyTree, skillInfo.TreeLevel(record.SkillId), record.Level, setLevel, holdAttack)) {
+        if (SkillCastRules.TreeRefuses(inAnyTree, skillInfo.TreeLevel(record.SkillId), record.Level, setLevel, holdAttack) && !IsNormalAttack(session, record)) {
             Logger.Debug("Cast refused, skill {SkillId} level {Level} is not in the tree of {Job} at that level (held skill set {SkillSet}: level {SetLevel})",
                 record.SkillId, record.Level, skillInfo.Job, heldSet, setLevel);
             return false;
@@ -257,15 +257,27 @@ public static class SkillCastCheck {
         static (long, long) Pool(Stats stats, BasicAttribute attribute) => (stats[attribute].Current, stats[attribute].Total);
     }
 
+    private static (int Right, int Left) HeldHands(GameSession session) {
+        Item? right = session.Item.Equips.Get(EquipSlot.RH);
+        Item? left = session.Item.Equips.Get(EquipSlot.LH);
+        return SkillCastRules.HandTypes(right?.Type.Type ?? 0, right?.Uid ?? 0, right == null || PcItemUse.CanUseItem(session, right),
+            left?.Type.Type ?? 0, left?.Uid ?? 0, left == null || PcItemUse.CanUseItem(session, left));
+    }
+
+    // The basic attack of the weapon held, or its jump skill (SkillCastRules.IsNormalAttackCast).
+    private static bool IsNormalAttack(GameSession session, SkillRecord record) {
+        (int right, int left) = HeldHands(session);
+        int normalAttack = session.TableMetadata.WeaponActionTable.NormalAttack(right, left);
+        int jump = session.SkillMetadata.TryGet(normalAttack, 1, out SkillMetadata? skill) ? skill.Property.JumpSkillId : 0;
+        return SkillCastRules.IsNormalAttackCast(record.SkillId, record.Level, normalAttack, jump);
+    }
+
     // A skill's weapon condition and spirit threshold, tested for every skill as the client tests them (FUN_14176a8c0;
     // no KR item skill has either).
     private static bool HandsAndSpiritAllow(GameSession session, SkillRecord record) {
         BeginCondition condition = record.Metadata.Data.Condition;
         if (condition.Weapon is { Length: > 0 } weapons) {
-            Item? right = session.Item.Equips.Get(EquipSlot.RH);
-            Item? left = session.Item.Equips.Get(EquipSlot.LH);
-            (int heldRight, int heldLeft) = SkillCastRules.HandTypes(right?.Type.Type ?? 0, right?.Uid ?? 0, right == null || PcItemUse.CanUseItem(session, right),
-                left?.Type.Type ?? 0, left?.Uid ?? 0, left == null || PcItemUse.CanUseItem(session, left));
+            (int heldRight, int heldLeft) = HeldHands(session);
             WeaponActionTable.Action? held = session.TableMetadata.WeaponActionTable.Held(heldRight, heldLeft);
             int disabledSlot = session.Player.Buffs.ItemSlotDisable();
             if (SkillCastRules.WeaponRefuses(weapons.Select(weapon => ((int) weapon.LeftHand.Type, (int) weapon.RightHand.Type)).ToArray(), held, disabledSlot)) {

@@ -23,4 +23,10 @@ public record WeaponActionTable(
     public Action? Held(int rightHand, int leftHand) {
         return Find(rightHand, IsAllowed(rightHand, leftHand) ? leftHand : 0);
     }
+
+    // The basic attack of the hands held (PC::GetNormalAttackSkillId, pc.cpp:2877): the action's, or the bare hands' when
+    // no action has these hands. 0 when the table gives none.
+    public int NormalAttack(int rightHand, int leftHand) {
+        return (Held(rightHand, leftHand) ?? Find(0, 0))?.NormalAttack ?? 0;
+    }
 }

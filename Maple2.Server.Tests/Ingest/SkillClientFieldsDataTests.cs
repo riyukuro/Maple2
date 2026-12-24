@@ -107,6 +107,13 @@ public class SkillClientFieldsDataTests {
         return basics;
     }
 
+    // The basic attacks the GMS2 trees list, with the skill cast in a jump (SkillCastRules.IsNormalAttackCast).
+    [TestCase(1000001, 1000011)]
+    [TestCase(1200001, 1200011)]
+    public void ABasicAttack_NamesItsJumpSkill(int skillId, int jumpSkillId) {
+        Assert.That(data!.Mapped[skillId].Property.JumpSkillId, Is.EqualTo(jumpSkillId));
+    }
+
     // The fields compared, by the client's attribute name: the stored value and the client's, as text.
     private static IEnumerable<(string Field, string Stored, string Client)> BasicFields(StoredSkillMetadata stored, SkillMetadataProperty property, SkillMetadataState state) {
         yield return ("kinds rangeType", $"{stored.Property.RangeType}", $"{property.RangeType}");
