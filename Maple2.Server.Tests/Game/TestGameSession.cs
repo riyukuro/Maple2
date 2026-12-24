@@ -953,7 +953,37 @@ public sealed class TestGameSession {
         public Func<PlayerWarpRequest, PlayerWarpResponse>? PlayerWarpRelay;
         public readonly List<PlayerWarpRequest> PlayerWarps = [];
 
+        // The calls whose answer nobody reads are not waited for (WorldNotices.Tell): a waited one is refused here, so
+        // it is not recorded and the test that looks for it fails.
+        private static void Refuse(bool oneWay, object request) {
+            if (oneWay) {
+                throw new InvalidOperationException($"Waited for the World's answer to {request}");
+            }
+        }
+
+        public static AsyncUnaryCall<T> Unwaited<T>(Func<T> ask) {
+            System.Threading.Tasks.Task<T> answer;
+            try {
+                answer = System.Threading.Tasks.Task.FromResult(ask());
+            } catch (Exception ex) {
+                answer = System.Threading.Tasks.Task.FromException<T>(ex);
+            }
+            return new AsyncUnaryCall<T>(answer, System.Threading.Tasks.Task.FromResult(new Grpc.Core.Metadata()), () => Status.DefaultSuccess, () => new Grpc.Core.Metadata(), () => { });
+        }
+
+        public override AsyncUnaryCall<PlayerWarpResponse> PlayerWarpAsync(PlayerWarpRequest request, CallOptions options) => Unwaited(() => Warp(request));
+        public override AsyncUnaryCall<TimeEventResponse> TimeEventAsync(TimeEventRequest request, CallOptions options) => Unwaited(() => AskTimeEvent(request, options));
+        public override AsyncUnaryCall<GuildResponse> GuildAsync(GuildRequest request, CallOptions options) => Unwaited(() => AskGuild(request));
+        public override AsyncUnaryCall<ChatResponse> ChatAsync(ChatRequest request, CallOptions options) => Unwaited(() => AskChat(request, options));
+        public override AsyncUnaryCall<MentoringResponse> MentoringAsync(MentoringRequest request, CallOptions options) => Unwaited(() => AskMentoring(request));
+        public override AsyncUnaryCall<MarriageResponse> MarriageAsync(MarriageRequest request, CallOptions options) => Unwaited(() => AskMarriage(request));
+
         public override PlayerWarpResponse PlayerWarp(PlayerWarpRequest request, CallOptions options) {
+            Refuse(request.RecallResult != null || request.HomeInviteResult != null, request);
+            return Warp(request);
+        }
+
+        private PlayerWarpResponse Warp(PlayerWarpRequest request) {
             PlayerWarps.Add(request);
             if (PlayerWarpRelay != null) {
                 return PlayerWarpRelay(request);
@@ -1077,6 +1107,11 @@ public sealed class TestGameSession {
         public readonly List<TimeEventRequest.Types.StartFieldWar> FieldWarStarts = [];
 
         public override TimeEventResponse TimeEvent(TimeEventRequest request, CallOptions options) {
+            Refuse(request.WorldBossGone != null, request);
+            return AskTimeEvent(request, options);
+        }
+
+        private TimeEventResponse AskTimeEvent(TimeEventRequest request, CallOptions options) {
             TimeEventDeadlines.Add(options.Deadline);
             if (request.StartWorldBoss != null) {
                 WorldBossStarts.Add(request.StartWorldBoss);
@@ -1186,10 +1221,18 @@ public sealed class TestGameSession {
 
         // The guild requests handed to the world.
         public readonly List<GuildRequest> GuildRequests = [];
+        // How many of them were waited for.
+        public int GuildWaits;
         // The world's answer to a guild request; an empty answer without it.
         public Func<GuildRequest, GuildResponse>? GuildWorld;
 
         public override GuildResponse Guild(GuildRequest request, CallOptions options) {
+            Refuse(request.TrophyNotice != null, request);
+            GuildWaits++;
+            return AskGuild(request);
+        }
+
+        private GuildResponse AskGuild(GuildRequest request) {
             GuildRequests.Add(request);
             return GuildWorld?.Invoke(request) ?? new GuildResponse();
         }
@@ -1246,6 +1289,11 @@ public sealed class TestGameSession {
         public readonly List<DateTime?> ChatDeadlines = [];
 
         public override ChatResponse Chat(ChatRequest request, CallOptions options) {
+            Refuse(request.SystemNotice != null || request.UgcEvent != null || request.Whisper?.Reject == true, request);
+            return AskChat(request, options);
+        }
+
+        private ChatResponse AskChat(ChatRequest request, CallOptions options) {
             Chats.Add(request);
             ChatDeadlines.Add(options.Deadline);
             ChatDelivery?.Invoke(request);
@@ -1306,6 +1354,11 @@ public sealed class TestGameSession {
         public Action<MentoringRequest>? MentoringWorld;
 
         public override MentoringResponse Mentoring(MentoringRequest request, CallOptions options) {
+            Refuse(request.Coins != null || request.Requested != null || request.Reload != null, request);
+            return AskMentoring(request);
+        }
+
+        private MentoringResponse AskMentoring(MentoringRequest request) {
             MentoringRequests.Add(request);
             MentoringWorld?.Invoke(request);
             return new MentoringResponse();
@@ -1315,6 +1368,11 @@ public sealed class TestGameSession {
         public readonly List<MarriageRequest> MarriageRequests = [];
 
         public override MarriageResponse Marriage(MarriageRequest request, CallOptions options) {
+            Refuse(request.RemoveMarriage != null || request.RemoveWeddingHall != null || request.Reload != null, request);
+            return AskMarriage(request);
+        }
+
+        private MarriageResponse AskMarriage(MarriageRequest request) {
             MarriageRequests.Add(request);
             return new MarriageResponse();
         }
