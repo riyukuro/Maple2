@@ -40,6 +40,7 @@ public class OfferedLookIngestDataTests {
     private FeatureTable enabled = null!;
     private ColorPaletteTable palettes = null!;
     private Dictionary<int, ItemMetadata> items = null!;
+    private ItemMetadata? skinItem;
 
     [OneTimeSetUp]
     public void Ingest() {
@@ -70,6 +71,34 @@ public class OfferedLookIngestDataTests {
         items = mapper.Results.Where(item => item.Customize.Look != null).ToDictionary(item => item.Id,
             item => item with { Customize = Stored(item.Customize) });
         palettes = (ColorPaletteTable) Stored<Table>(palettes);
+        skinItem = mapper.Results.FirstOrDefault(item => item.Id == LookRules.SkinItemId);
+        skinItem = skinItem == null ? null : skinItem with { Customize = Stored(skinItem.Customize) };
+    }
+
+    // The skin page shows the palette of the item 10100001: each of its rows passes, and no color between the rows does.
+    [Test]
+    public void EverySkinColorOfThePalettePasses_AndNoOther() {
+        if (locale == "NA") {
+            // The NA pack has no such item: the check knows no palette and refuses nothing.
+            Assert.That(skinItem, Is.Null);
+            Assert.That(LookRules.IsSkinOffered(new SkinColor(new Color(1, 2, 3, 255)), default, skinItem, palettes with { ClientRows = true }, out _), Is.True);
+            return;
+        }
+        Assert.That(skinItem, Is.Not.Null);
+        int paletteId = skinItem!.Customize.Look?.ColorPalette is > 0 and int own ? own : skinItem.Customize.ColorPalette;
+        Assert.That(palettes.Entries.TryGetValue(paletteId, out IReadOnlyDictionary<int, ColorPaletteTable.Entry>? rows), Is.True, $"palette {paletteId}");
+        TestContext.Out.WriteLine($"{locale}: palette {paletteId}, {rows!.Count} skin colors, {rows.Values.Count(row => row.AchieveId > 0)} with a trophy, client rows {palettes.ClientRows}");
+        Assert.That(rows, Is.Not.Empty);
+        var worn = new SkinColor(new Color(1, 255, 1, 255));
+        ColorPaletteTable client = palettes with { ClientRows = true };
+        Assert.Multiple(() => {
+            foreach ((int index, ColorPaletteTable.Entry entry) in rows) {
+                Assert.That(LookRules.IsSkinOffered(new SkinColor(entry.Primary, entry.Secondary), worn, skinItem, client, out EquipColor row), Is.True, $"row {index}");
+                Assert.That((row.PaletteId, rows[row.Index].AchieveId), Is.EqualTo((paletteId, entry.AchieveId)), $"row {index}");
+                Color past = entry.Primary with { Green = (byte) (entry.Primary.Green ^ 0x40) };
+                Assert.That(LookRules.IsSkinOffered(new SkinColor(past, entry.Secondary), worn, skinItem, client, out _), Is.False, $"past row {index}");
+            }
+        });
     }
 
     private static T Stored<T>(T value) =>

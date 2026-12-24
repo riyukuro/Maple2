@@ -408,6 +408,15 @@ public class BeautyHandler : FieldPacketHandler {
             return;
         }
 
+        // A color the skin page does not show, or shows locked by a trophy (as RefusedColor).
+        session.ItemMetadata.TryGet(LookRules.SkinItemId, out ItemMetadata? skinItem);
+        if (!LookRules.IsSkinOffered(skinColor, session.Player.Value.Character.SkinColor, skinItem, session.TableMetadata.ColorPaletteTable, out EquipColor row)
+                && LookCheckSetting.RefusesSkin(session.CharacterId)
+            || PaletteLocked(session, row)) {
+            Refuse(session);
+            return;
+        }
+
         // A skin color is a recolor: the shop's recolor fee (KR skin shop 501: 150 merets, no style fee). The fee and
         // the color are stored together: the fee was taken first and the color kept in memory for the next save.
         if (HoldFee(session, useVoucher, session.BeautyShop, session.BeautyShop.Metadata.ColorCostMetadata) is not { } fee) {

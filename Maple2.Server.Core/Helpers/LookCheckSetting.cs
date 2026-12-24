@@ -1,4 +1,5 @@
 using Maple2.Model.Game;
+using Maple2.Model.Validators;
 using Serilog;
 
 namespace Maple2.Server.Core.Helpers;
@@ -22,8 +23,12 @@ public static class LookCheckSetting {
 
     /// <summary>Logs a look that is not offered. True when it is to be refused.</summary>
     /// <param name="player">The character's id, or the account's while the character is being made.</param>
-    public static bool Refuses(ItemAppearance look, int itemId, long player) {
-        bool refuse = Refuse || !look.HasFiniteValues();
+    public static bool Refuses(ItemAppearance look, int itemId, long player) => Logged(Refuse || !look.HasFiniteValues(), itemId, player);
+
+    /// <summary>The same for a skin color, named by the item its palette is from.</summary>
+    public static bool RefusesSkin(long player) => Logged(Refuse, LookRules.SkinItemId, player);
+
+    private static bool Logged(bool refuse, int itemId, long player) {
         int count = CountForLog(Environment.TickCount64);
         if (count > 0) {
             Log.Warning("Look of item {ItemId} from {Player} is not one the client offers: {Answer}; {Count} since the last line",
