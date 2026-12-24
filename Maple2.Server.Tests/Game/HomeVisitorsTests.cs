@@ -43,8 +43,13 @@ public class HomeVisitorsTests {
         visitorTest.Start();
         secondTest.Start();
         owner.Player.Value.Home.Indoor.Name = "home";
-        typeof(GameSession).GetField("<FieldFactory>k__BackingField", Any)!.SetValue(owner, Factory());
+        SetHomes(owner);
         ownerTest.TakeSent();
+    }
+
+    // The homes that run on the session's server.
+    internal static void SetHomes(GameSession session, params HomeFieldManager[] homes) {
+        typeof(GameSession).GetField("<FieldFactory>k__BackingField", Any)!.SetValue(session, Factory(homes));
     }
 
     private static FieldManager.Factory Factory(params HomeFieldManager[] homes) {
@@ -142,7 +147,7 @@ public class HomeVisitorsTests {
     public void WithTheOwnerElsewhere_VisitorsLeaveOnTheHomesThread(bool block) {
         HomeFieldManager home = Visited();
         ownerTest.EnterMap(TestGameSession.Map(2000062));
-        typeof(GameSession).GetField("<FieldFactory>k__BackingField", Any)!.SetValue(owner, Factory(home));
+        SetHomes(owner, home);
 
         if (block) {
             Block(visitor.CharacterId);

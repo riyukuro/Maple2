@@ -34,6 +34,7 @@ public class HomeBlockHandlerTests {
         otherTest = new TestGameSession(options);
         ownerTest.Start();
         otherTest.Start();
+        HomeVisitorsTests.SetHomes(owner);
         handler = new HomeBlockHandler { BanWordStorage = TestGameSession.BanWords("badword") };
         ownerTest.TakeSent();
     }
