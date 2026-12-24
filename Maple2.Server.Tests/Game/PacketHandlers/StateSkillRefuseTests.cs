@@ -1,5 +1,8 @@
+using System;
 using System.Collections.Generic;
 using System.Reflection;
+using Maple2.Database.Context;
+using Maple2.Database.Storage;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Server.Core.Constants;
@@ -7,19 +10,28 @@ using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Microsoft.EntityFrameworkCore;
 
 namespace Maple2.Server.Tests.Game.PacketHandlers;
 
 // StateSkill 0 that the server does not take (here an item the player does not hold) is answered with
 // SkillUseFailed 6 naming the state, so the client leaves it (CSceneStateGame::OnSkillUseFailed).
 public class StateSkillRefuseTests {
+    // The refusal names the skill's cooldown, which is looked up on the skill it is counted on: no cooldown and no skill here.
+    private static void SetUpCooldowns(GameSession session) {
+        typeof(ConfigManager).GetField("session", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(session.Config, session);
+        typeof(ConfigManager).GetField("skillCooldowns", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(session.Config, new Dictionary<int, SkillCooldown>());
+        var skills = new SkillMetadataStorage(new MetadataContext(new DbContextOptionsBuilder().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options));
+        typeof(GameSession).GetField("<SkillMetadata>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(session, skills);
+    }
+
     [Test]
     public void UnknownItem_AnswersStateFail() {
         var test = new TestGameSession();
         GameSession session = test.Start();
         test.EnterMap(TestGameSession.Map(2000023));
-        typeof(ConfigManager).GetField("skillCooldowns", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .SetValue(session.Config, new Dictionary<int, SkillCooldown>());
+        SetUpCooldowns(session);
         test.TakeSent();
 
         new StateSkillHandler().Handle(session, TestGameSession.Packet(writer => {
@@ -61,8 +73,7 @@ public class StateSkillRefuseTests {
         Item held = test.Store(TestGameSession.Metadata(20000001, type: 2));
         GameSession session = test.Start();
         test.EnterMap(TestGameSession.Map(2000023));
-        typeof(ConfigManager).GetField("skillCooldowns", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .SetValue(session.Config, new Dictionary<int, SkillCooldown>());
+        SetUpCooldowns(session);
         test.TakeSent();
 
         new StateSkillHandler().Handle(session, TestGameSession.Packet(writer => {
