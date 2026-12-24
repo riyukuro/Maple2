@@ -14,7 +14,6 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$ProgressPreference = 'SilentlyContinue'   # the progress bar makes downloads many times slower in 5.1
 
 $Root = $PSScriptRoot
 $EnvFile = Join-Path $Root '.env'
@@ -140,6 +139,34 @@ function Test-SamePath([string] $A, [string] $B) {
     return [IO.Path]::GetFullPath($A).TrimEnd($trim) -eq [IO.Path]::GetFullPath($B).TrimEnd($trim)
 }
 
+# C:\Program Files and the like are closed to a program without administrator rights.
+function Assert-Writable([string] $Folder, [string] $Advice) {
+    $file = Join-Path $Folder "setup-$([Guid]::NewGuid().ToString('N')).tmp"
+    try {
+        [IO.File]::WriteAllText($file, '')
+        [IO.File]::Delete($file)
+    } catch {
+        Stop-Setup "This user may not write into $Folder ($($_.Exception.GetBaseException().Message)). $Advice"
+    }
+}
+
+function Test-InOneDrive([string] $Path) {
+    $slash = [string] [IO.Path]::DirectorySeparatorChar
+    $full = [IO.Path]::GetFullPath($Path) + $slash
+    foreach ($folder in $env:OneDrive, $env:OneDriveConsumer, $env:OneDriveCommercial) {
+        if ($folder -and $full.StartsWith($folder.TrimEnd('\', '/') + $slash, [StringComparison]::OrdinalIgnoreCase)) { return $true }
+    }
+    return $false
+}
+
+# Beside the server's folder; not in OneDrive, which would upload it, and not above a drive.
+function Get-DefaultDataFolder {
+    $parent = [IO.Path]::GetDirectoryName($Root)   # nothing for a drive itself
+    if ($parent -and -not (Test-InOneDrive $parent)) { return Join-Path $parent 'Maple2-data' }
+    if ($parent) { return "$env:SystemDrive\Maple2-data" }
+    return Join-Path $Root 'Maple2-data'
+}
+
 function Test-Sha256([string] $Path, [string] $Sha256) {
     return (Test-Path -LiteralPath $Path) -and ((Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -eq $Sha256)
 }
@@ -231,11 +258,20 @@ function Test-Dotnet([string[]] $Sdks, [string[]] $Runtimes) {
         @($Runtimes | Where-Object { $_ -match '^Microsoft\.AspNetCore\.App 8\.' }).Count -gt 0
 }
 
+function Test-Dotnet32([string] $Path) {
+    return $Path -match '[\\/]Program Files \(x86\)[\\/]'
+}
+
 function Step-Dotnet {
     Write-Step '1 of 7: .NET 8'
     $link = 'https://dotnet.microsoft.com/download/dotnet/8.0'
     if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) {
         Stop-Setup "The .NET 8 SDK is not installed (or this window was opened before it was). Get the SDK from $link, then open a new window and run setup again."
+    }
+    # Installed beside the 64-bit one, the 32-bit .NET is often the one a window finds first, and it does not see the other's SDK.
+    $path = (Get-Command dotnet -CommandType Application | Select-Object -First 1).Source
+    if (Test-Dotnet32 $path) {
+        Stop-Setup "The dotnet that is found first is the 32-bit one ($path); the server needs the 64-bit .NET 8 SDK (x64), from $link. Remove the 32-bit .NET in the Windows settings (Apps), open a new window and run setup again."
     }
     $sdks = @(& dotnet --list-sdks)
     if (-not (Test-Dotnet $sdks @(& dotnet --list-runtimes))) {
@@ -410,7 +446,7 @@ function Step-Data([string] $ClientData) {
     Write-Step '6 of 7: the server''s own copy of the client files'
     $target = $DataFolder
     if (-not $target) {
-        $target = Join-Path (Split-Path $Root -Parent) 'Maple2-data'
+        $target = Get-DefaultDataFolder
         $known = Get-EnvValue 'MS2_DATA_FOLDER'
         if ($known -and (Test-Path -LiteralPath $known) -and -not (Test-SamePath $known $ClientData)) {
             if ((Test-OwnFolder $known) -or (Test-CompleteFolder $known)) { $target = $known }
@@ -438,7 +474,12 @@ function Step-Data([string] $ClientData) {
         if ($need -gt 0) { Write-Host ("Needs up to {0:N1} GB in {1}." -f ($need / 1GB), $target) }
         if ($free -lt $need) { Stop-Setup ("Only {0:N1} GB are free there. Make room or choose a folder on another drive." -f ($free / 1GB)) }
 
-        $null = New-Item -ItemType Directory -Force -Path $target
+        try {
+            $null = New-Item -ItemType Directory -Force -Path $target
+        } catch {
+            Stop-Setup "The folder $target cannot be made ($($_.Exception.Message)). Choose another one."
+        }
+        Assert-Writable $target 'Choose another folder for the copy.'
         [IO.File]::WriteAllText((Join-Path $target $Marker), "The Maple2 server's copy of client files, made by setup.ps1. The client does not use it.`r`n")
         foreach ($file in $ClientFiles) { Copy-ClientFile (Join-Path $ClientData $file) (Join-Path $target $file) }
         Save-Pack $target
@@ -460,16 +501,18 @@ function Save-Pack([string] $Target) {
         $problem = ''
         for ($try = 1; $try -le 3; $try++) {
             try {
-                Invoke-WebRequest -Uri "$PackUrl/$($file.Name)" -OutFile "$path.partial" -UseBasicParsing
+                # Not Invoke-WebRequest: its -OutFile takes a [ in the folder's name as a pattern.
+                $web = New-Object Net.WebClient
+                try { $web.DownloadFile("$PackUrl/$($file.Name)", "$path.partial") } finally { $web.Dispose() }
                 $problem = ''
                 if (Test-Sha256 "$path.partial" $file.Sha256) { break }
                 $problem = 'the file that came is not the right one (sha256)'
             } catch {
-                $problem = $_.Exception.Message
+                $problem = $_.Exception.GetBaseException().Message
             }
         }
         if ($problem) {
-            Stop-Setup "$($file.Name) could not be downloaded from $PackUrl : $problem. Run setup again, or download the four files by hand into $Target."
+            Stop-Setup "$($file.Name) could not be downloaded from ${PackUrl}: $($problem.TrimEnd('.')). Run setup again, or download the four files by hand into $Target."
         }
         Move-Item -LiteralPath "$path.partial" -Destination $path -Force
     }
@@ -527,8 +570,12 @@ function Step-Ingest {
 function Invoke-Setup {
     $script:Failed = 1
     Write-Host '==== Maple2 server setup ====' -ForegroundColor Cyan
-    Push-Location $Root
+    Push-Location -LiteralPath $Root
     try {
+        Assert-Writable $Root "Move the server's folder to one of your own, for example $env:SystemDrive\Maple2, and run setup there."
+        if (Test-InOneDrive $Root) {
+            Write-Host 'This folder is in OneDrive, which uploads the build and can hold its files while they are written. A folder outside it is better.' -ForegroundColor Yellow
+        }
         $firstRun = -not (Test-Path -LiteralPath $EnvFile)
         Step-Dotnet
         Step-EnvFile

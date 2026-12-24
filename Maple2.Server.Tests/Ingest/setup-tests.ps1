@@ -99,6 +99,60 @@ Assert-Same 'running: none' "$(Get-RunningServers)" ''
 $open = [IO.File]::Open($dll, 'Open', 'Read', 'Read')
 Assert-Same 'running: Game' "$(Get-RunningServers)" 'Game'
 $open.Dispose()
+
+# The data pack: a folder's [ is no pattern, a wrong file never gets its name and is not tried for ever.
+$from = Join-Path $Scratch 'web'
+$to = Join-Path $Scratch 'data [1]'
+$null = New-Item -ItemType Directory -Force -Path $from, $to
+[IO.File]::WriteAllText((Join-Path $from 'Server.m2d'), 'abc')
+$PackUrl = 'file:///' + $from.Replace('\', '/').TrimStart('/')
+$PackFiles = @(@{ Name = 'Server.m2d'; Sha256 = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad' })
+Save-Pack $to
+Assert-Same 'pack: there' (Test-Path -LiteralPath (Join-Path $to 'Server.m2d')) $true
+$PackFiles = @(@{ Name = 'Server.m2d'; Sha256 = ('0' * 64) })
+Remove-Item -LiteralPath (Join-Path $to 'Server.m2d')
+Assert-Same 'pack: wrong' ((Get-Stop { Save-Pack $to }) -like '*not the right one*') $true
+Assert-Same 'pack: wrong, no name' (Test-Path -LiteralPath (Join-Path $to 'Server.m2d')) $false
+
+# Folders the server or its data should not be in.
+Assert-Same 'folder: may write' (Get-Stop { Assert-Writable $to 'no' }) ''
+Assert-Same 'folder: may not' ((Get-Stop { Assert-Writable (Join-Path $Scratch 'none') 'Go elsewhere.' }) -like '*Go elsewhere.') $true
+$before = $env:OneDrive
+$env:OneDrive = Join-Path $Scratch 'One'
+Assert-Same 'onedrive: in it' (Test-InOneDrive (Join-Path $env:OneDrive 'Maple2')) $true
+Assert-Same 'onedrive: itself' (Test-InOneDrive $env:OneDrive) $true
+Assert-Same 'onedrive: beside it' (Test-InOneDrive (Join-Path $Scratch 'OneMore')) $false
+$Root = Join-Path $Scratch 'Maple2'
+Assert-Same 'data folder: beside' (Get-DefaultDataFolder) (Join-Path $Scratch 'Maple2-data')
+$Root = Join-Path $env:OneDrive 'Maple2'
+Assert-Same 'data folder: not in OneDrive' (Test-InOneDrive (Get-DefaultDataFolder)) $false
+$env:OneDrive = $before
+$Root = [IO.Path]::GetPathRoot($Scratch)
+Assert-Same 'data folder: of a drive' (Get-DefaultDataFolder) (Join-Path $Root 'Maple2-data')
 $Root = $realRoot
+
+Assert-Same 'dotnet: 32-bit' (Test-Dotnet32 'C:\Program Files (x86)\dotnet\dotnet.exe') $true
+Assert-Same 'dotnet: 64-bit' (Test-Dotnet32 'C:\Program Files\dotnet\dotnet.exe') $false
+
+# wait-world.ps1 asks where World listens: at GRPC_BIND_IP alone when .env sets it.
+$tools = Join-Path $Scratch 'server/tools/windows'
+$null = New-Item -ItemType Directory -Force -Path $tools
+Copy-Item -LiteralPath (Join-Path (Split-Path $Script -Parent) 'tools/windows/wait-world.ps1') -Destination $tools
+function Get-WaitCode([string] $Setting) {
+    [IO.File]::WriteAllLines((Join-Path $Scratch 'server/.env'), [string[]] @("GRPC_WORLD_PORT=$worldPort", $Setting))
+    $null = & (Join-Path $tools 'wait-world.ps1') -Seconds 2
+    return $LASTEXITCODE
+}
+foreach ($case in @(
+        @{ At = '127.0.0.2'; Setting = 'GRPC_BIND_IP=127.0.0.2'; Code = 0 },
+        @{ At = '127.0.0.2'; Setting = '# GRPC_BIND_IP=127.0.0.2'; Code = 1 },
+        @{ At = '0.0.0.0'; Setting = 'GRPC_BIND_IP=0.0.0.0'; Code = 0 },
+        @{ At = '127.0.0.1'; Setting = 'GRPC_BIND_IP=bad'; Code = 0 })) {
+    $listener = New-Object Net.Sockets.TcpListener ([Net.IPAddress]::Parse($case.At)), 0
+    $listener.Start()
+    $worldPort = $listener.LocalEndpoint.Port
+    Assert-Same "wait-world: $($case.Setting) at $($case.At)" (Get-WaitCode $case.Setting) $case.Code
+    $listener.Stop()
+}
 
 exit $bad
