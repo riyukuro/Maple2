@@ -149,8 +149,10 @@ public class HomeCubesMySqlTests {
         ItemMetadata metadata = TestGameSession.Metadata(PackageId,
             function: new ItemMetadataFunction(ItemFunction.UGCMapPackage, "UGCMapPackage", $"{PackageId}", false), type: 10);
         test.Register(metadata);
-        var item = new Item(metadata, 1, 2);
-        Assume.That(session.Item.Inventory.Add(item, commit: true), Is.True);
+        Assert.That(session.Item.Inventory.Add(new Item(metadata, 1, 2), commit: true), Is.True);
+        // The stack in the bag, which has the row: not always the item that was added.
+        Item item = session.Item.Inventory.Find(PackageId).Single();
+        Assert.That((item.Amount, PackageRow(item)), Is.EqualTo((2, 2)));
         return item;
     }
 

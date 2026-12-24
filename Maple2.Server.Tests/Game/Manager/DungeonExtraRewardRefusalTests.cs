@@ -171,7 +171,7 @@ public class DungeonExtraRewardRefusalTests {
 
         Assert.Multiple(() => {
             Assert.That(test.Session.Item.Inventory.Get(tickets.Uid), Is.Null, "the tickets left at the commit");
-            Assert.That(test.Session.Dungeon.Records.GetValueOrDefault(Room)?.ExtraSubClears ?? 0, Is.Zero);
+            Assert.That(test.Session.Dungeon.Records.TryGetValue(Room, out Maple2.Model.Game.Dungeon.DungeonRecord? record) ? record.ExtraSubClears : 0, Is.Zero);
             Assert.That(StoredCount(), Is.Zero);
         });
     }
