@@ -1,0 +1,2 @@
+# cmd reads a batch file with bare line feeds wrongly in places.
+*.bat text eol=crlf

@@ -35,7 +35,21 @@ The restored and stock clients get retail packets only; outside Mushking Royale 
 
 ## Quick start
 
-You need the .NET 8 SDK, MySQL 8 and the `dotnet-ef` tool (`dotnet tool install --global dotnet-ef`). Then:
+### On Windows
+
+1. Install the [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0) and
+   [MySQL 8](https://dev.mysql.com/downloads/installer/). Remember the password you give MySQL's `root` user.
+2. Download this repository (the ZIP is fine) and double-click `setup.bat`. It asks for the MySQL login and for the
+   `MapleStory2.exe` of your client, and does the rest: settings, build, data pack, a copy of the client files the
+   server needs (5.6 GB, your client is not changed) and the databases. The last part, the navigation meshes of about
+   1,900 maps, takes some hours the first time and up to 12 GB of memory.
+3. If it stops, the last lines say why. Run `setup.bat` again: it goes on where it stopped and keeps your settings.
+4. Double-click `start.bat`. It starts World, then Login, Web and Game, each in its own window or tab.
+
+### By hand (Linux, or without the script)
+
+You need the .NET 8 SDK, MySQL 8 and the `dotnet-ef` tool of version 7
+(`dotnet tool install --global dotnet-ef --version 7.0.20`; the newest one does not run on .NET 8). Then:
 
 1. **Data.** Take the data pack [MapleStory2-XML v1.3.2](https://github.com/MS2Community/MapleStory2-XML/releases/tag/v1.3.2),
    not `releases/latest`. Copy a client's `Data` folder and put the pack's four files (`Server.m2d`, `Server.m2h`,
@@ -43,9 +57,12 @@ You need the .NET 8 SDK, MySQL 8 and the `dotnet-ef` tool (`dotnet tool install 
    [Data and ingest](FORK.md#data-and-ingest).
 2. **Settings.** Copy `.env.example` to `.env` and set `MS2_DATA_FOLDER` to that copy, the database settings
    (`DB_IP`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DATA_DB_NAME`, `GAME_DB_NAME`) and `LOCALE` to the region of the
-   client you play (KR when unset). The ingest and the servers must use the same `LOCALE`.
+   client you play (KR when unset). The ingest and the servers must use the same `LOCALE`. `DATA_DB_NAME` and
+   `GAME_DB_NAME` are two databases and need two names. For a Korean client also set `MS2_PLAYED_CLIENT_XML` to the
+   `Xml.m2d` of that client.
 3. **Ingest.** Run `Maple2.File.Ingest`. It fills the metadata database and runs `dotnet ef database update` in
-   `Maple2.Server.World` for the game database.
+   `Maple2.Server.World` for the game database. The fields need navmeshes: get the submodule
+   (`git submodule update --init`), or run the ingest once with `--run-navmesh` to build them (some hours).
 4. **Start** the World server first, then Login, Web and Game (`start.bat` on Windows starts all four).
 
 After you pull an update:

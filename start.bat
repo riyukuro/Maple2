@@ -1,16 +1,39 @@
 @echo off
+rem Builds and starts the four servers (Release, as an operator runs them).
+cd /d "%~dp0"
 
-dotnet build
+dotnet build -c Release
+if errorlevel 1 (
+    echo.
+    echo The build failed. If the server is still running, close its windows first.
+    pause
+    exit /b 1
+)
 
+rem The built server is started itself: Windows ends "dotnet run" and the server under it at once when the window is closed,
+rem and the server could not save its characters.
+rem Windows Terminal when it is there, else a window per server. cmd /k keeps the window open, so a reason to stop stays readable.
 where wt >nul 2>&1
-if %errorlevel%==0 (
-    wt -d "Maple2.Server.World" --title "World Server" dotnet run --no-build ; ^
-    nt -d "Maple2.Server.Login" --title "Login Server" dotnet run --no-build ; ^
-    nt -d "Maple2.Server.Web" --title "Web Server" dotnet run --no-build ; ^
-    nt -d "Maple2.Server.Game" --title "Game Server" dotnet run --no-build
+if errorlevel 1 (set "TERMINAL=") else (set "TERMINAL=wt")
+
+if defined TERMINAL (
+    wt -w maple2 -d "%~dp0Maple2.Server.World" --title "World Server" cmd /k dotnet bin\Release\net8.0\Maple2.Server.World.dll
 ) else (
-    start "World Server" /d "Maple2.Server.World" cmd /k dotnet run --no-build
-    start "Login Server" /d "Maple2.Server.Login" cmd /k dotnet run --no-build
-    start "Web Server" /d "Maple2.Server.Web" cmd /k dotnet run --no-build
-    start "Game Server" /d "Maple2.Server.Game" cmd /k dotnet run --no-build
+    start "World Server" /d "%~dp0Maple2.Server.World" cmd /k dotnet bin\Release\net8.0\Maple2.Server.World.dll
+)
+
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0tools\windows\wait-world.ps1"
+if errorlevel 1 (
+    pause
+    exit /b 1
+)
+
+if defined TERMINAL (
+    wt -w maple2 nt -d "%~dp0Maple2.Server.Login" --title "Login Server" cmd /k dotnet bin\Release\net8.0\Maple2.Server.Login.dll ; ^
+    nt -d "%~dp0Maple2.Server.Web" --title "Web Server" cmd /k dotnet bin\Release\net8.0\Maple2.Server.Web.dll ; ^
+    nt -d "%~dp0Maple2.Server.Game" --title "Game Server" cmd /k dotnet bin\Release\net8.0\Maple2.Server.Game.dll
+) else (
+    start "Login Server" /d "%~dp0Maple2.Server.Login" cmd /k dotnet bin\Release\net8.0\Maple2.Server.Login.dll
+    start "Web Server" /d "%~dp0Maple2.Server.Web" cmd /k dotnet bin\Release\net8.0\Maple2.Server.Web.dll
+    start "Game Server" /d "%~dp0Maple2.Server.Game" cmd /k dotnet bin\Release\net8.0\Maple2.Server.Game.dll
 )
