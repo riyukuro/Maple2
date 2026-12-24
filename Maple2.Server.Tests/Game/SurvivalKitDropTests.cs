@@ -34,8 +34,10 @@ public class SurvivalKitDropTests {
     private static ICollection<FieldItem> Ground(FieldManager field) =>
         ((ConcurrentDictionary<int, FieldItem>) typeof(FieldManager).GetField("fieldItems", Any)!.GetValue(field)!).Values;
 
-    [Test]
-    public void KitAtStart_DropAtDeathWithNoOwner() {
+    private static int[] Held(TestGameSession test) =>
+        test.Session.Item.Inventory.Filter(item => item.Id != NormalItem).Select(item => item.Id).Order().ToArray();
+
+    private static (TestGameSession A, TestGameSession B, FieldManager Field, SurvivalGameField Game) StartGame() {
         MapMetadata map = TestGameSession.Map(82000000);
         map = map with { Property = map.Property with { Survival = new MapMetadataSurvival(1, DeathBox, 1, KitBox, 1) } };
         var a = new TestGameSession();
@@ -56,7 +58,29 @@ public class SurvivalKitDropTests {
 
         var game = new SurvivalGameField(field, [a.Session.Player, b.Session.Player]);
 
-        int[] Held(TestGameSession test) => test.Session.Item.Inventory.Filter(item => item.Id != NormalItem).Select(item => item.Id).Order().ToArray();
+        return (a, b, field, game);
+    }
+
+    // The fallen player's items whose rows cannot be written stay theirs. Before, they were on the ground and, at the next
+    // login, in the bag too.
+    [Test]
+    public void ADeathDropThatIsNotStoredStaysInTheBag() {
+        (TestGameSession a, _, FieldManager field, SurvivalGameField game) = StartGame();
+        a.FailSave = context => context.ChangeTracker.Entries<Maple2.Database.Model.Item>()
+            .Any(entry => entry.State == Microsoft.EntityFrameworkCore.EntityState.Modified && entry.Entity.OwnerId == 0);
+
+        game.Death(a.Session.Player);
+        a.FailSave = null;
+
+        Assert.Multiple(() => {
+            Assert.That(Ground(field).Select(item => item.Value.Id), Is.EqualTo(new[] { DeathItem }));
+            Assert.That(Held(a), Is.EqualTo(KitItems));
+        });
+    }
+
+    [Test]
+    public void KitAtStart_DropAtDeathWithNoOwner() {
+        (TestGameSession a, TestGameSession b, FieldManager field, SurvivalGameField game) = StartGame();
         Assert.Multiple(() => {
             Assert.That(Held(a), Is.EqualTo(KitItems));
             Assert.That(Held(b), Is.EqualTo(KitItems));
