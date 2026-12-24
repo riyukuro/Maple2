@@ -24,7 +24,8 @@ public class BagMergeMySqlTests : MySqlSessionTests {
         from = session.Item.Inventory.Get(from.Uid)!;
     }
 
-    private void Merge(string how) {
+    // withThird: a row of 40 that is not in the bag yet.
+    private void Merge(string how, bool withThird = false) {
         switch (how) {
             case "move":
                 Assert.That(session.Item.Inventory.Move(from.Uid, into.Slot), Is.True);
@@ -36,6 +37,7 @@ public class BagMergeMySqlTests : MySqlSessionTests {
         Assert.That(BagCount(StackId), Is.EqualTo(90));
         Assert.That(session.Item.Inventory.Filter(item => item.Id == StackId), Has.Count.EqualTo(1), "one stack left");
         Assert.That((Row(into.Uid).Amount, Row(from.Uid).Amount), Is.EqualTo((60, 30)), "a merge alone writes nothing");
+        Assert.That(StoredCount(StackId), Is.EqualTo(withThird ? 130 : 90));
     }
 
     private Item Left => session.Item.Inventory.Filter(item => item.Id == StackId).Single();
@@ -152,6 +154,69 @@ public class BagMergeMySqlTests : MySqlSessionTests {
         Assert.That((Row(into.Uid).Amount, Row(from.Uid).Amount), Is.EqualTo((60, 30)));
         SaveAll();
         Assert.That(StoredCount(StackId), Is.EqualTo(90));
+    }
+
+    // A third stack of 40 that fills the merged one (100) and keeps the rest (30).
+    private Item Third() {
+        Item third;
+        using (GameStorage.Request db = test.Storage.Context()) {
+            third = db.CreateItem(test.CharacterId, new Item(Stack(StackId), 1, 40))!;
+        }
+        return third;
+    }
+
+    // Two writes with one request that has no transaction: the second takes a merge made between them along whole.
+    // Before, the stack written first was left as it was then, and the 10 it had taken in since were in no row.
+    [Test]
+    public void ASecondWriteOfARequestTakesALaterMergeAlong() {
+        Item third = Third();
+        Merge("move", withThird: true);
+        using (GameStorage.Request db = test.Storage.Context()) {
+            Assert.That(session.Item.Inventory.SaveHeld(db, into), Is.True);
+            Assert.That(session.Item.Inventory.Add(third), Is.True);
+            Assert.That((into.Amount, BagCount(StackId)), Is.EqualTo((100, 130)));
+            Assert.That(session.Item.Inventory.SaveHeld(db, Rest()), Is.True);
+        }
+        Assert.That(StoredCount(StackId), Is.EqualTo(130));
+    }
+
+    private Item Rest() => session.Item.Inventory.Filter(item => item.Id == StackId && item.Uid != into.Uid).Single();
+
+    // In a transaction the first write must stay as it is (a take, memory follows at the commit), so the second write is
+    // refused, and all of the store with it.
+    [Test]
+    public void AMergeInsideAStoreRefusesIt() {
+        Item third = Third();
+        Merge("move", withThird: true);
+        Assert.That(session.TrySavePurchase(db => {
+            bool taken = session.Item.Inventory.SaveConsumed(db, into.Uid, 10);
+            db.AfterCommit(() => session.Item.Inventory.ConsumeStored(into.Uid, 10));
+            // Another thread's add between the two writes.
+            session.Item.Inventory.Add(third);
+            return taken && session.Item.Inventory.SaveHeld(db, Rest());
+        }), Is.False);
+        Assert.That((BagCount(StackId), StoredCount(StackId)), Is.EqualTo((130, 130)));
+        SaveAll();
+        Assert.That((BagCount(StackId), StoredCount(StackId)), Is.EqualTo((130, 130)));
+    }
+
+    // A tab cleared while a merge cannot be stored: the merged stacks stay, with their rows. Before, their rows were
+    // given up all the same, so the next write of one of them took the other's row from the character until the bag's save.
+    [Test]
+    public void AClearedTabKeepsAStackWhoseMergeIsRefused() {
+        Item third = Third();
+        Merge("move", withThird: true);
+        test.FailSave = _ => true;
+        session.Item.Inventory.Add(third);
+        session.Item.Inventory.Clear(into.Inventory);
+        test.FailSave = null;
+        Assert.That((BagCount(StackId), BagCount(OtherId)), Is.EqualTo((130, 0)));
+        using (GameStorage.Request db = test.Storage.Context()) {
+            Assert.That(session.Item.Inventory.SaveHeld(db, Rest()), Is.True);
+        }
+        Assert.That(StoredCount(StackId), Is.EqualTo(130), "a stop before the bag's save");
+        SaveAll();
+        Assert.That((StoredCount(StackId), StoredCount(OtherId)), Is.EqualTo((130, 0)));
     }
 
     // A store that ended unknown gave the item to its buyer; with the bag full it is not mailed back from there.

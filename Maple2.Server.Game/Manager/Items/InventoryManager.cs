@@ -36,8 +36,9 @@ public class InventoryManager {
     // each with the number of its last merge. SaveRows keeps them together; empty after each bag save.
     private readonly Dictionary<Item, long> joined = new(ReferenceEqualityComparer.Instance);
     private long joins;
-    // The rows SaveRows wrote in a request that may still be open.
-    private readonly ConditionalWeakTable<GameStorage.Request, HashSet<long>> requestRows = new();
+    // The rows SaveRows wrote in a transaction that is still open, each with the number of its item's last merge then
+    // (0: none waited).
+    private readonly ConditionalWeakTable<GameStorage.Request, Dictionary<long, long>> requestRows = new();
 
     private readonly ILogger logger = Log.Logger.ForContext<InventoryManager>();
 
@@ -1306,9 +1307,11 @@ public class InventoryManager {
                 return;
             }
 
-            foreach (Item item in items) {
-                Remove(item.Uid, out _, item.Amount);
-                Discard(item);
+            foreach (Item item in items.ToArray()) {
+                // One whose merge could not be stored stays in the bag, so its row is not given up either.
+                if (Remove(item.Uid, out Item? removed, item.Amount)) {
+                    Discard(removed);
+                }
             }
         }
     }
@@ -1491,21 +1494,32 @@ public class InventoryManager {
     // The bag's writes of single rows go through here: held to the character, dropped to owner 0, in one save. When one of
     // them took part in a merge the database does not have yet, every item of such a merge is written with it: a stack's
     // new amount and the rows it took in are stored together or not at all. In a transaction, a row written before in it
-    // stays as it was written (a take of several stacks lowers one after the other, memory follows at the commit).
+    // stays as it was written (a take of several stacks lowers one after the other, memory follows at the commit). One
+    // that merged again since (another thread) can be neither left nor written anew without losing a part, so the
+    // write is refused and with it the transaction.
     // Under the bag lock, which comes after the account lock a purchase save holds.
     private bool SaveRows(GameStorage.Request db, Item[] held, Item[] dropped) {
-        HashSet<long> rows = requestRows.GetOrCreateValue(db);
-        KeyValuePair<Item, long>[] merges = joined.Count > 0 && held.Concat(dropped).Any(joined.ContainsKey)
-            ? joined.Where(entry => !rows.Contains(entry.Key.Uid)).ToArray()
-            : [];
+        Dictionary<long, long> rows = requestRows.GetOrCreateValue(db);
+        KeyValuePair<Item, long>[] merges = [];
+        if (joined.Count > 0 && held.Concat(dropped).Any(joined.ContainsKey)) {
+            if (joined.Any(entry => rows.TryGetValue(entry.Key.Uid, out long join) && join != entry.Value)) {
+                logger.Error("Items {Uids}: a stack written in this store merged again before its end, nothing stored", string.Join(",", held.Concat(dropped).Select(item => item.Uid)));
+                return false;
+            }
+            merges = joined.Where(entry => !rows.ContainsKey(entry.Key.Uid)).ToArray();
+        }
         Item[] others = merges.Select(entry => entry.Key).Where(item => !held.Contains(item) && !dropped.Contains(item)).ToArray();
         held = [..held, ..others.Where(Holds)];
         Item[] emptied = others.Where(delete.Contains).ToArray();
         if (!db.SaveItems(session.CharacterId, held, [..dropped, ..emptied])) {
             return false;
         }
-        rows.UnionWith(held.Concat(dropped).Concat(emptied).Select(item => item.Uid));
+        foreach (Item item in held.Concat(dropped).Concat(emptied)) {
+            rows[item.Uid] = joined.GetValueOrDefault(item);
+        }
         SettleJoined(db, merges, emptied);
+        // At once without a transaction: the next write of the same request takes a later merge along whole.
+        db.AfterEnd(() => requestRows.Remove(db), () => requestRows.Remove(db));
         return true;
     }
 
