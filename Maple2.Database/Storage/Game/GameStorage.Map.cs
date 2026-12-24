@@ -1157,8 +1157,9 @@ public partial class GameStorage {
                 .ToList();
         }
 
-        // Writes the mood, affinity, talk times, contract end and profile of a maid; false when its row is gone. The running craft
-        // is written only by SetMaidCraft, which tests the stored craft first.
+        // Writes the mood, affinity, talk times and profile of a maid; false when its row is gone. The running craft and
+        // the contract end are written only by SetMaidCraft and SetMaidExpiry, which test the stored value first: the
+        // copy of a maid another channel holds does not take back a contract that was paid for here.
         public bool SaveMaid(Maid maid) {
             Context.ChangeTracker.QueryTrackingBehavior = QueryTrackingBehavior.TrackAll;
             Model.Maid? model = Context.Maid.Find(maid.Uid);
@@ -1170,9 +1171,31 @@ public partial class GameStorage {
             model.Exp = maid.Exp;
             model.MoodTime = maid.MoodTime;
             model.AffinityTime = maid.AffinityTime;
-            model.ExpiryTime = maid.ExpiryTime.FromEpochSeconds();
             model.Profile = maid.Profile;
             return Context.TrySaveChanges();
+        }
+
+        // Writes the contract end (epoch seconds) of the maid keyed by uid only while the stored one is still expected,
+        // as SetMaidCraft does for the craft. False when no row changed.
+        public bool SetMaidExpiry(long uid, long expected, long until) {
+            try {
+                DateTime from = expected.FromEpochSeconds(), to = until.FromEpochSeconds();
+                if (Context.Database.IsRelational()) {
+                    return Context.Maid.Where(maid => maid.Id == uid && maid.ExpiryTime == from)
+                        .ExecuteUpdate(update => update.SetProperty(maid => maid.ExpiryTime, to)) == 1;
+                }
+                // The in-memory database of the tests has no bulk update.
+                Context.ChangeTracker.QueryTrackingBehavior = QueryTrackingBehavior.TrackAll;
+                Model.Maid? model = Context.Maid.Find(uid);
+                if (model == null || model.ExpiryTime != from) {
+                    return false;
+                }
+                model.ExpiryTime = to;
+                return Context.TrySaveChanges();
+            } catch (Exception ex) {
+                Logger.LogError(ex, "Failed to set the contract end of maid {MaidUid}", uid);
+                return false;
+            }
         }
 
         // Writes the running craft of the maid keyed by uid (recipe 0: none) only while the stored craft is still the

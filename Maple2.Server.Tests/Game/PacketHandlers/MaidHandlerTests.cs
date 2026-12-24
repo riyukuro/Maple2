@@ -336,8 +336,8 @@ public class MaidHandlerTests {
         Assert.That(Stored().ExpiryTime, Is.EqualTo(2000000000));
     }
 
-    // The function of a maid's talk page (maidMoodUp, maidAffinityUp), run on the talker's thread: what is sent before
-    // the field thread has run comes before the page.
+    // The function of a maid's talk page (maidMoodUp, maidAffinityUp), which is sent right after it: the maid as changed
+    // (FieldMaid) and the lines of the reward box. The owner's UserMaid update is left out.
     private List<byte[]> TalkFunction(int mood, int exp) {
         const int npcId = 1000;
         var function = new ScriptFunctionMetadata(npcId, 21, ScriptType.Npc, 1, false, 0, "", "", "", 0, 0, "", "", [], [], 0, "", "", "",
@@ -346,7 +346,14 @@ public class MaidHandlerTests {
         var script = new ScriptMetadata(npcId, ScriptType.Npc, new Dictionary<int, ScriptState> { [21] = state });
         var manager = new NpcScriptManager(session, null, script, state, NpcTalkType.Talk);
         typeof(NpcScriptManager).GetMethod("MaidFunction", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(manager, [function, maidUid]);
-        return test.TakeSent();
+        return test.TakeSent().Where(packet => TestGameSession.Op(packet) != SendOp.UserMaid).ToList();
+    }
+
+    // The maid's npc stands in the field: its changes are shown there.
+    private void SpawnedAs(int objectId) {
+        object maids = typeof(FieldManager).GetField("maids", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(session.Field!)!;
+        object slot = maids.GetType().GetProperty("Item")!.GetValue(maids, [maidUid])!;
+        slot.GetType().GetField("NpcObjectId")!.SetValue(slot, objectId);
     }
 
     private static string[] Hex(params ByteWriter[] packets) => packets.Select(packet => Convert.ToHexString(packet.ToArray())).ToArray();
@@ -359,8 +366,6 @@ public class MaidHandlerTests {
 
         Assert.Multiple(() => {
             Assert.That(sent, Is.EqualTo(Hex(NpcTalkPacket.MaidMood(-10), NpcTalkPacket.MaidAffinity(20, false))));
-            Assert.That(maid.Mood, Is.EqualTo(50), "the field thread changes the maid");
-            test.RunFieldQueue();
             Assert.That((Stored().Mood, Stored().Exp), Is.EqualTo((40, 20)));
         });
     }
@@ -368,10 +373,12 @@ public class MaidHandlerTests {
     [Test]
     public void Talk_ARankUpSendsTheMaidWithItsNewRankFirst() {
         Login();
+        SpawnedAs(77);
         Maid ranked = maid.Copy();
         (ranked.Level, ranked.Exp) = (2, 20);
 
         string[] sent = TalkFunction(0, 120).Select(Convert.ToHexString).ToArray();
+        ranked.AffinityTime = maid.AffinityTime; // the talk's own time
 
         Assert.That(sent, Is.EqualTo(Hex(FieldMaidPacket.Add(ranked), NpcTalkPacket.MaidAffinity(120, true))));
     }

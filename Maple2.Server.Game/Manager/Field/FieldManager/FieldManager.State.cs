@@ -2318,6 +2318,25 @@ public partial class FieldManager {
         return true;
     }
 
+    // Stores the contract end this field's copy of a placed maid was given, from the end it had. False when another
+    // channel's copy changed it first (or the row is gone): the copy then has the stored end.
+    public bool SaveMaidExpiry(Maid maid, long from) {
+        using (GameStorage.Request db = GameStorage.Context()) {
+            if (db.SetMaidExpiry(maid.Uid, from, maid.ExpiryTime)) {
+                return true;
+            }
+        }
+        maid.ExpiryTime = from;
+        ReloadMaidExpiry(maid);
+        return false;
+    }
+
+    // Reads the stored contract end into this field's copy of a placed maid, as ReloadMaidCraft does the craft.
+    public void ReloadMaidExpiry(Maid maid) {
+        using GameStorage.Request db = GameStorage.Context();
+        maid.ExpiryTime = db.GetMaid(maid.Uid)?.ExpiryTime ?? maid.ExpiryTime;
+    }
+
     // Sends a placed maid whose stored change the field and the owner do not know yet (SaveMaid).
     public void ShowMaid(Maid maid) {
         if (GetMaidNpcObjectId(maid.Uid) != 0) {

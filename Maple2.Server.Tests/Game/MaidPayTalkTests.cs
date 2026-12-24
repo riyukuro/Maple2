@@ -11,6 +11,7 @@ using Maple2.Model.Metadata;
 using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
+using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 
 namespace Maple2.Server.Tests.Game;
@@ -35,10 +36,17 @@ public class MaidPayTalkTests {
     private GameSession session => test.Session;
     private NpcScriptManager talk = null!;
     private Maid maid = null!;
+    private FieldNpc npc = null!;
     private long expiry;
 
     private static ScriptFunctionMetadata Function(int scriptId, int functionId, bool pay) =>
         new(NpcId, scriptId, ScriptType.Npc, functionId, false, 0, "", "", "", 0, 0, "", "", [], [], 0, "", "", "", 0, 0, MoodUp, ExpUp, pay);
+
+    // npcScriptCondition maid_auth="1" maid_ready_to_pay="1".
+    private static ScriptConditionMetadata ReadyToPay(int scriptId) =>
+        new(NpcId, scriptId, ScriptType.Npc, new ScriptConditionMetadata.MaidData(true, null, true, 0, default, default, default),
+            new ScriptConditionMetadata.WeddingData(null, default, null, 0, ""), [], new Dictionary<int, bool>(), new Dictionary<int, bool>(), [],
+            default, default, default, default, false, false);
 
     private static ScriptState State(int id, int functionId, params CinematicDistractor[] choices) =>
         new(id, ScriptStateType.Script, false, null, [new CinematicContent("", NpcTalkButton.None, functionId, choices, [])]);
@@ -47,8 +55,10 @@ public class MaidPayTalkTests {
     private void Talk(int salaryType, long meso, long meret) {
         test = new TestGameSession();
         test.Register(TestGameSession.Metadata(MaidCube));
-        test.SetServerTable(test.ServerTableMetadata.ConstantsTable with { MaidAffinityMax = 3, PeriodOfMaidEmployment = Days });
-        test.SetServerTable(new ScriptConditionTable(new Dictionary<int, Dictionary<int, ScriptConditionMetadata>>()));
+        test.SetServerTable(test.ServerTableMetadata.ConstantsTable with { MaidAffinityMax = 3, PeriodOfMaidEmployment = Days, MaidReadyToPay = 7 });
+        test.SetServerTable(new ScriptConditionTable(new Dictionary<int, Dictionary<int, ScriptConditionMetadata>> {
+            [NpcId] = new() { [Thanks] = ReadyToPay(Thanks) },
+        }));
         test.SetServerTable(new ScriptFunctionTable(new Dictionary<int, Dictionary<int, Dictionary<int, ScriptFunctionMetadata>>> {
             [NpcId] = new() {
                 [Thanks] = new() { [PayFunction] = Function(Thanks, PayFunction, true) },
@@ -81,13 +91,20 @@ public class MaidPayTalkTests {
         var npc = (FieldNpc) RuntimeHelpers.GetUninitializedObject(typeof(FieldNpc));
         typeof(Actor<Npc>).GetField("<Value>k__BackingField", Any)!.SetValue(npc, new Npc(metadata, null));
         typeof(FieldNpc).GetField("<MaidUid>k__BackingField", Any)!.SetValue(npc, maid.Uid);
+        this.npc = npc;
+        talk = NewTalk();
+        test.TakeSent();
+    }
+
+    // The owner opens the talk, on the page that asks for the salary.
+    private NpcScriptManager NewTalk() {
         ScriptState[] states = [
             State(Ask, 0, new CinematicDistractor([Thanks], [Short]), new CinematicDistractor([Chat], [Short])),
             State(Thanks, PayFunction), State(Short, 0), State(Chat, ChatFunction),
         ];
-        talk = new NpcScriptManager(session, npc, new ScriptMetadata(NpcId, ScriptType.Npc, states.ToDictionary(state => state.Id)), states[0], NpcTalkType.Talk);
-        session.NpcScript = talk;
-        test.TakeSent();
+        var opened = new NpcScriptManager(session, npc, new ScriptMetadata(NpcId, ScriptType.Npc, states.ToDictionary(state => state.Id)), states[0], NpcTalkType.Talk);
+        session.NpcScript = opened;
+        return opened;
     }
 
     private int Pick(int choice) {
@@ -151,18 +168,60 @@ public class MaidPayTalkTests {
         AssertNothingChanged(1, 1);
     }
 
-    // As above, gone before the field's thread takes it.
+    // The salary is not stored: nothing is paid, and nothing of the talk is given or shown.
     [TestCase(0)]
     [TestCase(1)]
-    public void MoneyGoneBeforeTheFieldTakesIt_GivesNothing(int salaryType) {
+    public void ASalaryThatIsNotStored_GivesNothing(int salaryType) {
         Talk(salaryType, Salary, Salary);
+        long moodTime = maid.MoodTime, affinityTime = maid.AffinityTime;
+        test.FailSave = _ => true;
 
-        typeof(NpcScriptManager).GetMethod("MaidFunction", Any)!.Invoke(talk, [Function(Thanks, PayFunction, true), maid.Uid]);
-        session.Currency.Meso = 1;
-        session.Currency.Meret = 1;
+        Pick(0);
+        test.FailSave = null;
+
+        AssertNothingChanged(Salary, Salary);
+        Assert.Multiple(() => {
+            Assert.That((maid.MoodTime, maid.AffinityTime), Is.EqualTo((moodTime, affinityTime)), "the talk's waits");
+            Assert.That(test.TakeSent().Select(Convert.ToHexString), Has.None.EqualTo(Convert.ToHexString(NpcTalkPacket.MaidMood(MoodUp).ToArray())));
+        });
+    }
+
+    // The choice picked again in a second talk of the same update: the salary is no longer due, so it is taken once.
+    // The thanking script asks for it (maid_ready_to_pay), as the data's do.
+    [Test]
+    public void ASecondPickInOneUpdate_PaysNothingMore() {
+        Talk(1, 0, 2 * Salary);
+        Assert.That(talk.Continue(0), Is.True);
+        NpcScriptManager second = NewTalk();
+        Assert.That(second.Continue(0), Is.True);
         test.RunFieldQueue();
 
-        AssertNothingChanged(1, 1);
+        Maid stored = Stored();
+        Assert.Multiple(() => {
+            Assert.That(second.State!.Id, Is.EqualTo(Short));
+            Assert.That(session.Currency.Meret, Is.EqualTo(Salary));
+            Assert.That((stored.ExpiryTime, stored.Mood), Is.EqualTo((expiry + Days * 86400, Mood + MoodUp)));
+        });
+    }
+
+    // The salary was paid in another channel that has the same home open, so this field's maid still shows the old
+    // end: nothing is taken for the time paid already, and this field's maid gets the stored end.
+    [Test]
+    public void ASalaryPaidInAnotherChannel_IsNotTakenAgain() {
+        Talk(1, 0, Salary);
+        long paid = expiry + Days * 86400;
+        using (var context = new Maple2.Database.Context.Ms2Context(test.Options)) {
+            context.Maid.Single(row => row.Id == maid.Uid).ExpiryTime = paid.FromEpochSeconds();
+            context.SaveChanges();
+        }
+
+        Pick(0);
+
+        Assert.Multiple(() => {
+            Assert.That(session.Currency.Meret, Is.EqualTo(Salary));
+            Assert.That((maid.ExpiryTime, maid.Mood), Is.EqualTo((paid, Mood)), "the maid in the field");
+            Assert.That((Stored().ExpiryTime, Stored().Mood), Is.EqualTo((paid, Mood)), "the stored maid");
+        });
     }
 
     // A script that takes no salary is as before for an owner without any money: its mood and closeness are given.
