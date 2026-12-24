@@ -743,7 +743,7 @@ public static class ItemValuesCommand {
         string? user = Environment.GetEnvironmentVariable("DB_USER");
         string? secret = Environment.GetEnvironmentVariable("DB_PASSWORD");
         if (server == null || port == null || database == null || user == null || secret == null) {
-            throw new ArgumentException($"Database connection information was not set (DB_IP, DB_PORT, {databaseVariable}, DB_USER, DB_PASSWORD)");
+            throw new ArgumentException(DatabaseSettings.Problem(databaseVariable) ?? $"Database connection information was not set (DB_IP, DB_PORT, {databaseVariable}, DB_USER, DB_PASSWORD)");
         }
         var builder = new MySqlConnectionStringBuilder {
             Server = server, Port = uint.Parse(port, CultureInfo.InvariantCulture), Database = database, UserID = user, OldGuids = true,

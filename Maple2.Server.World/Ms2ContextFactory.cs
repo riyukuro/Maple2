@@ -6,17 +6,9 @@ namespace Maple2.Server.World;
 
 public sealed class Ms2ContextFactory : IDesignTimeDbContextFactory<Ms2Context> {
     public Ms2Context CreateDbContext(string[] args) {
-        string? server = Environment.GetEnvironmentVariable("DB_IP");
-        string? port = Environment.GetEnvironmentVariable("DB_PORT");
-        string? database = Environment.GetEnvironmentVariable("GAME_DB_NAME");
-        string? user = Environment.GetEnvironmentVariable("DB_USER");
-        string? password = Environment.GetEnvironmentVariable("DB_PASSWORD");
-
-        if (server == null || port == null || database == null || user == null || password == null) {
-            throw new ArgumentException("Database connection information was not set");
-        }
-
-        string gameDbConnection = $"Server={server};Port={port};Database={database};User={user};Password={password};oldguids=true";
+        // The accounts and characters: GAME_DB_NAME. The game data (DATA_DB_NAME) is another database, made by Maple2.File.Ingest
+        // without migrations.
+        string gameDbConnection = DatabaseSettings.Connection(DatabaseSettings.GameVariable);
 
         DbContextOptions options = new DbContextOptionsBuilder()
             .UseMySql(gameDbConnection, ServerVersion.AutoDetect(gameDbConnection), options => {

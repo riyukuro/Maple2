@@ -7,6 +7,7 @@ using System.Net;
 using System.Security.Cryptography.X509Certificates;
 using Autofac;
 using Autofac.Extensions.DependencyInjection;
+using Maple2.Database.Context;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Modules;
 using Maple2.Server.Core.Network;
@@ -33,6 +34,11 @@ DotEnv.Load();
 // An unknown LOCALE stops the server with one line instead of Target's type-initializer stack trace.
 if (!Locale.TryRead(out _, out string localeError)) {
     Console.Error.WriteLine(localeError);
+    Environment.Exit(1);
+}
+// The same for a missing database setting, or one name for both databases.
+if (DatabaseSettings.Problem() is { } databaseProblem) {
+    Console.Error.WriteLine(databaseProblem);
     Environment.Exit(1);
 }
 

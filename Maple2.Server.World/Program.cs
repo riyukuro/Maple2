@@ -1,4 +1,5 @@
-﻿using System.Globalization;
+﻿using System;
+using System.Globalization;
 using System.Net;
 using Autofac;
 using Autofac.Extensions.DependencyInjection;
@@ -33,6 +34,11 @@ DotEnv.Load();
 // An unknown LOCALE stops the server with one line instead of Target's type-initializer stack trace.
 if (!Locale.TryRead(out _, out string localeError)) {
     Console.Error.WriteLine(localeError);
+    Environment.Exit(1);
+}
+// The same for a missing database setting, or one name for both databases.
+if (DatabaseSettings.Problem() is { } databaseProblem) {
+    Console.Error.WriteLine(databaseProblem);
     Environment.Exit(1);
 }
 

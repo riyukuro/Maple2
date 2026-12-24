@@ -27,9 +27,15 @@ public static class DotEnv {
             }
 
             string key = line[..index].Trim();
-            string value = line[(index + 1)..].Trim();
-
-            Environment.SetEnvironmentVariable(key, value);
+            Environment.SetEnvironmentVariable(key, Value(line[(index + 1)..]));
         }
+    }
+
+    // The value without the spaces around it and without one pair of quotes ('...' or "..."), as docker compose reads the
+    // same file. Between the quotes nothing is changed: a password that starts or ends with a space or a quote is written
+    // in quotes.
+    private static string Value(string text) {
+        string value = text.Trim();
+        return value.Length >= 2 && (value[0] is '\'' or '"') && value[^1] == value[0] ? value[1..^1] : value;
     }
 }

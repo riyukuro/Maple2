@@ -10,17 +10,7 @@ public class DataDbModule : Module {
     private readonly DbContextOptions options;
 
     public DataDbModule() {
-        string? server = Environment.GetEnvironmentVariable("DB_IP");
-        string? port = Environment.GetEnvironmentVariable("DB_PORT");
-        string? database = Environment.GetEnvironmentVariable("DATA_DB_NAME");
-        string? user = Environment.GetEnvironmentVariable("DB_USER");
-        string? password = Environment.GetEnvironmentVariable("DB_PASSWORD");
-
-        if (server == null || port == null || database == null || user == null || password == null) {
-            throw new ArgumentException("Database connection information was not set");
-        }
-
-        string dataDbConnection = $"Server={server};Port={port};Database={database};User={user};Password={password};oldguids=true";
+        string dataDbConnection = DatabaseSettings.Connection(DatabaseSettings.DataVariable);
 
         options = new DbContextOptionsBuilder()
             .UseMySql(dataDbConnection, ServerVersion.AutoDetect(dataDbConnection))
