@@ -244,13 +244,13 @@ public class GenderVoucherHandlerTests {
         AssertChanged(session);
     }
 
-    // The immediate save (SavePlayer, Equips.Save, Inventory.Save) against a MySQL database: set
-    // MAPLE2_TEST_MYSQL to the connection string of a scratch database (it is created if missing).
+    // The immediate save (SavePlayer, Equips.Save, Inventory.Save) against a MySQL database: runs only when
+    // MS2_TEST_GAME_DB holds the connection string of a scratch MySQL game database, as the other store tests.
     [Test]
     public void Use_SavesToMySql() {
-        string? connection = Environment.GetEnvironmentVariable("MAPLE2_TEST_MYSQL");
+        string? connection = Environment.GetEnvironmentVariable("MS2_TEST_GAME_DB");
         if (string.IsNullOrEmpty(connection)) {
-            Assert.Ignore("MAPLE2_TEST_MYSQL is not set");
+            Assert.Ignore("the save needs a real database: set MS2_TEST_GAME_DB");
         }
         DbContextOptions options = new DbContextOptionsBuilder().UseMySql(connection, ServerVersion.AutoDetect(connection)).Options;
         using (var context = new Maple2.Database.Context.Ms2Context(options)) {
