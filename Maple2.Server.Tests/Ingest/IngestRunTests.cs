@@ -43,4 +43,33 @@ public class IngestRunTests {
         folder.Remove();
         Assert.That((Directory.Exists(folder.Path), reader.Closed), Is.EqualTo((false, false)));
     }
+
+    // The real parser on a damaged map file, as the ingest calls it: over all cores. The types come from the data folder.
+    [Test]
+    public void ADamagedMap_StopsTheIngest_UnlessItIsNamed() {
+        string exported = Path.Combine(Environment.GetEnvironmentVariable("MS2_DATA_FOLDER") ?? string.Empty, "Resource", "Exported.m2d");
+        if (!System.IO.File.Exists(exported)) {
+            Assert.Ignore("the parser needs the flat types: set MS2_DATA_FOLDER");
+        }
+        string root = Directory.CreateTempSubdirectory("ms2-xblock-test-").FullName;
+        try {
+            string xblock = Path.Combine(root, "pack", "xblock", "02100005_bf.xblock");
+            Directory.CreateDirectory(Path.GetDirectoryName(xblock)!);
+            System.IO.File.WriteAllText(xblock, "<game><entitySet>");
+            string m2d = Path.Combine(root, "Exported.m2d");
+            PlayedClientOverlay.Create(PlayedClientOverlay.Files([Path.Combine(root, "pack")]), m2d);
+            using var types = new M2dReader(exported);
+            using var maps = new M2dReader(m2d);
+            var skipped = new HashSet<string>();
+            XBlockParser parser = new XBlockParser(maps, new FlatTypeIndex(types)).StopWhenUnreadable(skipped);
+            int Entities() => parser.Parallel().SelectMany(map => map.entities).Count();
+
+            Exception stop = Assert.Catch(() => Entities())!;
+            Assert.That(stop.ToString(), Does.Contain($"{XBlockErrors.Option}=02100005_bf "));
+            skipped.Add("02100005_bf");
+            Assert.That(Entities(), Is.Zero);
+        } finally {
+            Directory.Delete(root, true);
+        }
+    }
 }
