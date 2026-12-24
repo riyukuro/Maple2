@@ -34,4 +34,8 @@
         <ProjectReference Include="..\Maple2.Model\Maple2.Model.csproj" />
     </ItemGroup>
 
+    <ItemGroup>
+        <InternalsVisibleTo Include="Maple2.Server.Tests" />
+    </ItemGroup>
+
 </Project>

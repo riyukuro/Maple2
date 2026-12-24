@@ -16,7 +16,8 @@ public static class ConsoleWindow {
             : null;
     }
 
-    // Windows ends the process when the handler returns, so it waits; the process ends by itself once the host stopped.
+    // Windows ends the process when the handler returns (or about five seconds after the close), so it waits; the process
+    // ends by itself once the host stopped.
     internal static void Close(PosixSignalContext context, IHostApplicationLifetime lifetime, Action wait) {
         context.Cancel = true;
         lifetime.StopApplication();

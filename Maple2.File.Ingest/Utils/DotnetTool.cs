@@ -16,7 +16,7 @@ public static class DotnetTool {
 
     public static string WithToolsDir(string? path, string toolsDir) {
         string[] parts = (path ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries);
-        return parts.Contains(toolsDir) ? path! : string.Join(Path.PathSeparator, [..parts, toolsDir]);
+        return parts.Contains(toolsDir) ? path! : string.Join(Path.PathSeparator, [.. parts, toolsDir]);
     }
 
     // Makes "dotnet ef" work: installed when it is missing, replaced when the one there does not start (a release for a

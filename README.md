@@ -45,6 +45,7 @@ The restored and stock clients get retail packets only; outside Mushking Royale 
    1,900 maps, takes some hours the first time and up to 12 GB of memory.
 3. If it stops, the last lines say why. Run `setup.bat` again: it goes on where it stopped and keeps your settings.
 4. Double-click `start.bat`. It starts World, then Login, Web and Game, each in its own window or tab.
+   Ctrl+C in a window stops that server; stop Game before World.
 
 ### By hand (Linux, or without the script)
 
