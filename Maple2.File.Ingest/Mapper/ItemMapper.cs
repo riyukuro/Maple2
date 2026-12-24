@@ -190,8 +190,8 @@ public class ItemMapper : TypeMapper<ItemMetadata> {
         var playedByRange = new SortedDictionary<int, int>();
         if (playedReader != null && known != null) {
             playedNames ??= new ItemParser(playedReader, PackTables.PlayedStringFolder(PackTables.PlayedNames(playedReader), language, "itemname.xml")).ItemNames();
-            HashSet<int> playedSetItems = PlayedTableIds("table/setiteminfo.xml", "set", "itemIDs", available);
-            HashSet<int> playedExtractionItems = PlayedTableIds("table/itemextraction.xml", "key", "TargetItemID", available);
+            HashSet<int> playedSetItems = PlayedTableIds("setiteminfo.xml", "set", "itemIDs", available);
+            HashSet<int> playedExtractionItems = PlayedTableIds("itemextraction.xml", "key", "TargetItemID", available);
             foreach ((int id, XmlElement? environment) in PlayedEnvironments(id => !packIds.Contains(id), available)) {
                 if (environment == null) {
                     playedNoEnvironment++;
@@ -649,8 +649,7 @@ public class ItemMapper : TypeMapper<ItemMetadata> {
     // The item ids an attribute of a played client table's rows lists (comma separated), for the ingest's counts.
     private HashSet<int> PlayedTableIds(string fileName, string element, string attribute, Func<XmlElement, bool> available) {
         var ids = new HashSet<int>();
-        PackFileEntry? file = playedReader!.Files.FirstOrDefault(entry => entry.Name.Equals(fileName, StringComparison.OrdinalIgnoreCase));
-        XmlNodeList? rows = file == null ? null : playedReader.GetXmlDocument(file).DocumentElement?.SelectNodes(element);
+        XmlNodeList? rows = ClientListedRows.PlayedTable(playedReader, FeatureLocaleFilter.Locale, fileName)?.DocumentElement?.SelectNodes(element);
         if (rows == null) {
             return ids;
         }

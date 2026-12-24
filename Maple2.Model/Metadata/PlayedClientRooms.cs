@@ -9,8 +9,9 @@ namespace Maple2.Model.Metadata;
 // count left (UIDungeonRoomInfo::IsCooldown, uidungeonroomdialog.cpp:1798). The table keeps the available
 // rows only (FUN_14028faa0 with IsElementAvailable, commonutil.cpp:1748).
 public static class PlayedClientRooms {
-    public const string RoomTable = "table/dungeonroom.xml";
-    public const string CouponTable = "table/dungeonrewardcoupon.xml";
+    // The files' names; a client has them in table/ or in its region's folder there (the NA client: table/na/).
+    public const string RoomTable = "dungeonroom.xml";
+    public const string CouponTable = "dungeonrewardcoupon.xml";
 
     public static HashSet<int> LimitEnter(XmlDocument roomTable, Func<XmlElement, bool> available) {
         var ids = new HashSet<int>();

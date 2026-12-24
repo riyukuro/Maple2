@@ -265,6 +265,22 @@ public sealed class NpcScriptManager {
             metadata.States.TryGetValue(id, out ScriptState? state) && (metadata.Type != ScriptType.Npc || state.Type == ScriptStateType.Script))).ToArray();
     }
 
+    // Whether the talker can pay what a script's maidPay function takes; true for a script without one. The pay choice
+    // of the maid talks lists the thanking scripts (8000, 8001, 8010, 8011) and, as gotoFail, the ones for an owner short
+    // of money (8900, 8910). The thanking scripts' npcScriptCondition rows ask nothing about money and one of them always
+    // passes while a salary is due, so the price is checked here (worked out from the data; no client code shows it).
+    private bool CanPayMaidOf(ScriptState script) {
+        if (Npc is not { MaidUid: not 0 }
+            || !session.ServerTableMetadata.ScriptFunctionTable.Entries.TryGetValue(metadata!.Id, out Dictionary<int, Dictionary<int, ScriptFunctionMetadata>>? scripts)
+            || !scripts.TryGetValue(script.Id, out Dictionary<int, ScriptFunctionMetadata>? functions)
+            || !script.Contents.Any(content => functions.TryGetValue(content.FunctionId, out ScriptFunctionMetadata? function) && function.MaidPay)) {
+            return true;
+        }
+        return session.Field?.GetMaid(Npc.MaidUid) is not { } maid
+               || !session.TableMetadata.MaidTable.Entries.TryGetValue(maid.MaidId, out MaidTable.Entry? salary)
+               || HasSalary(salary);
+    }
+
     private ScriptState? NextState(int pick) {
         if (State == null) {
             return null;
@@ -284,7 +300,7 @@ public sealed class NpcScriptManager {
 
             IList<ScriptState> goToScripts = new List<ScriptState>();
             foreach (int goToScriptId in distractor.Goto) {
-                if (!metadata!.States.TryGetValue(goToScriptId, out ScriptState? goToScript)) {
+                if (!metadata!.States.TryGetValue(goToScriptId, out ScriptState? goToScript) || !CanPayMaidOf(goToScript)) {
                     continue;
                 }
 
@@ -771,6 +787,10 @@ public sealed class NpcScriptManager {
         if (scriptFunction.MaidPay && !table.Entries.TryGetValue(maid.MaidId, out salary)) {
             logger.Warning("No salary for maid {MaidId}", maid.MaidId);
         }
+        // The mood and closeness of a pay talk are for the salary: none without it (the wallet emptied since the choice).
+        if (salary != null && !HasSalary(salary)) {
+            return;
+        }
         int mood = scriptFunction.MaidMoodIncrease;
         int exp = scriptFunction.MaidClosenessIncrease;
         IReadOnlyDictionary<int, int> exps = table.Exps ?? new Dictionary<int, int>();
@@ -778,6 +798,9 @@ public sealed class NpcScriptManager {
         field.Scheduler.Schedule(() => {
             if (!MaidRules.StillPlaced(field.GetMaid(maidUid), maid) || maid.OwnerId != session.AccountId) {
                 return; // removed meanwhile: nothing was taken
+            }
+            if (salary != null && !HasSalary(salary)) {
+                return;
             }
             long now = DateTime.UtcNow.ToEpochSeconds();
             bool changed = mood != 0 && MaidRules.AddMood(maid, mood);
@@ -850,6 +873,11 @@ public sealed class NpcScriptManager {
         }
         field.ShowMaid(maid);
         return true;
+    }
+
+    // Whether the talker has the salary of a maid row now, in the money TakeSalary takes.
+    private bool HasSalary(MaidTable.Entry salary) {
+        return (salary.SalaryType == 0 ? session.Currency.Meso : session.Currency.Meret) >= salary.Salary;
     }
 
     // The salary of a maid row: mesos for salary type 0, else merets; false when the talker cannot pay it. Taken in
