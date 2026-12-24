@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Linq;
+using Maple2.Database.Storage;
 using Maple2.File.Ingest.Helpers;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
@@ -175,8 +176,11 @@ public class TreeWateringSessionTests {
     private TestGameSession test = null!;
     private GameSession session => test.Session;
 
-    private void Start(bool holdsPot = true, bool emotionDay = true, int fieldId = FieldId, params AchievementMetadata[] trophies) {
+    private void Start(bool holdsPot = true, bool emotionDay = true, int fieldId = FieldId, short? bagSlots = null, params AchievementMetadata[] trophies) {
         test = new TestGameSession();
+        if (bagSlots is { } slots) {
+            test.SetServerTable(test.ServerTableMetadata.ConstantsTable with { bagSlotTabMiscCount = [slots, 0] });
+        }
         test.AddAchievement(trophies);
         test.Register(TestGameSession.Metadata(WaterRewardId), TestGameSession.Metadata(EmotionRewardId));
         if (holdsPot) {
@@ -224,6 +228,28 @@ public class TreeWateringSessionTests {
         // Stored with the reward, before any logout.
         Assert.That(test.StoredEventValues(EventId).GetValueOrDefault(GameEventUserValueType.TreeWateringCount), Is.EqualTo("2"));
         Assert.That(test.Errors, Is.Empty);
+    }
+
+    // A full bag: the reward goes by mail (EventClaim). The World is told of the mail and not waited for: one that hangs
+    // held the claim, on the field's thread, until it answered or the call ran out.
+    [Test]
+    public void Water_RewardByMail_DoesNotWaitForAHungWorld() {
+        Start(bagSlots: 1);
+        (byte Mode, byte Result, int[] Values)? reply = null;
+
+        bool ended = test.World.EndsWhileMailNoticesHang(() => reply = Send(TreeWateringEvent.Action.Water));
+
+        using GameStorage.Request db = test.Storage.Context();
+        Mail mail = db.GetAllMail(test.CharacterId).Single();
+        Assert.Multiple(() => {
+            Assert.That(ended, Is.True, "the claim waited for the World's answer to the notice");
+            Assert.That(reply, Is.EqualTo(((byte) 2, (byte) 0, new[] { 1, 2 })));
+            Assert.That(mail.Items.Select(item => (item.Id, item.Amount)), Is.EqualTo(new[] { (WaterRewardId, 1) }));
+            Assert.That(Held(WaterRewardId), Is.Zero);
+            Assert.That(test.World.MailNotifications.Select(notice => (notice.CharacterId, notice.MailId)),
+                Is.EqualTo(new[] { (test.CharacterId, mail.Id) }));
+            Assert.That(test.Errors, Is.Empty);
+        });
     }
 
     // splash_plant counts each rewarded watering; its code is the event's water pot (92000149: 30001431).

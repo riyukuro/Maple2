@@ -1212,6 +1212,18 @@ public sealed class TestGameSession {
         // While set, a mail notice is answered only once it is set (a World that hangs).
         public System.Threading.ManualResetEventSlim? MailNoticeHang;
 
+        // Whether the action ends by itself (10 s, for a busy machine) while the World answers no mail notice; the World answers afterwards.
+        public bool EndsWhileMailNoticesHang(Action action) {
+            var hang = new System.Threading.ManualResetEventSlim(false);
+            MailNoticeHang = hang;
+            var run = System.Threading.Tasks.Task.Run(action);
+            bool ended = System.Threading.Tasks.Task.WhenAny(run, System.Threading.Tasks.Task.Delay(TimeSpan.FromSeconds(10))).Result == run;
+            MailNoticeHang = null;
+            hang.Set();
+            run.Wait(TimeSpan.FromSeconds(30)); // throws what the action threw
+            return ended;
+        }
+
         // The notice sent without waiting (WorldNotices.NotifyMail): recorded when it is sent.
         public override AsyncUnaryCall<MailNotificationResponse> MailNotificationAsync(MailNotificationRequest request, CallOptions options) {
             MailNotifications.Add(request);

@@ -3,6 +3,7 @@ using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Session;
+using Maple2.Server.Game.Util.Sync;
 using Serilog;
 
 namespace Maple2.Server.Game.Util;
@@ -86,12 +87,7 @@ public static class EventClaim {
         }
 
         foreach (Mail mail in mails) {
-            try {
-                session.World.MailNotification(new MailNotificationRequest {
-                    CharacterId = session.CharacterId,
-                    MailId = mail.Id,
-                });
-            } catch { /* ignored */ }
+            session.World.NotifyMail(session.CharacterId, mail.Id);
         }
         return toBag ? rows : mails.SelectMany(mail => mail.Items).ToList();
     }
