@@ -886,11 +886,10 @@ public class DungeonManager {
 
     /// <summary>
     /// CountDarkStreamRun, with a count taken stored in the database (the records, with the session's currency, as a
-    /// purchase) before the run's reward is given, so a crash after the reward's item rows cannot give the count
-    /// back. A count not stored pays nothing and goes back as it was (UndoClear), so the run did not use it up. The
+    /// purchase) in one transaction with the run's reward. A count not stored pays nothing and goes back as it was (UndoClear), so the run did not use it up. The
     /// store waits for a reset being stored, as a clear's does (CompleteDungeon). A run that took no count (outside
     /// the player's room) stores nothing.
-    /// pay: the reward's exp, mesos and tokens, stored with the count, so a crash after it does not leave the count
+    /// pay: the reward's exp, mesos, tokens and items, stored with the count, so a crash after it does not leave the count
     /// taken without them.
     /// </summary>
     /// <returns>Whether the run's reward is given.</returns>
@@ -905,10 +904,9 @@ public class DungeonManager {
             return true;
         }
         Dictionary<int, DungeonRecord> counted = CopyRecords();
-        if (session.TrySavePurchase(db => Save(db) && pay?.Write(db) != false, undo: () => {
+        if ((pay ?? new StoredPay(session)).Store(Save, undo: () => {
                 UndoClear(before, counted);
                 session.PutBackCondition(firstClear);
-                pay?.TakeBack();
             }, ClearResetWait)) {
             return true;
         }
@@ -957,20 +955,19 @@ public class DungeonManager {
         var pay = new StoredPay(session);
         CalculateRewards(clearTimestamp, withRookie, grants, pay);
         Dictionary<int, DungeonRecord> counted = CopyRecords();
-        // The counts this clear took (the room's, its reward room's, the helper room's) are in the database before
-        // any reward of it exists: the items are rows at once (Inventory.Add, a mail), and a crash before the next
-        // session save kept the counts unspent, so the clear could be paid again. A refused store gives nothing:
-        // the counts go back as they were, and the result names no reward. A first clear the counting reported goes back
-        // with them (the next clear is the first again); a trophy grade or a quest it completed stays. The clear's mesos and exp (its own, the rounds', the weekly step's) are stored with
-        // the counts: given after them, a crash in between kept the counts taken with nothing paid.
+        // The counts this clear took (the room's, its reward room's, the helper room's) and all it pays (the mesos, the
+        // exp and the items of the room, the rounds, the helper and the weekly step) are one store: the items had a store
+        // each after the counts', so a crash in between kept the counts taken without them. A refused store gives
+        // nothing: the counts go back as they were, and the result names no reward. A first clear the counting reported
+        // goes back with them (the next clear is the first again); a trophy grade or a quest it completed stays.
+        // The grants tell the pay and put the stored items into the bag.
         // The store waits for a reset being stored (ClearResetWait) rather than refuse the clear: the dungeon field's
         // thread holds only the room's party, and a reset is stored in 1 to 5 s (30 s at most, its command timeout).
-        if (!session.TrySavePurchase(
-                db => db.SaveDungeonRecords(session.AccountId, session.CharacterId, accountRooms, Records.Values.ToArray()) && pay.Write(db),
+        if (!pay.Store(
+                db => db.SaveDungeonRecords(session.AccountId, session.CharacterId, accountRooms, Records.Values.ToArray()),
                 undo: () => {
                     UndoClear(before, counted);
                     session.PutBackCondition(firstClear);
-                    pay.TakeBack();
                 }, ClearResetWait)) {
             logger.Error("Dungeon {DungeonId}: the clear's records of {CharacterId} not stored, no reward given", Metadata.Id, session.CharacterId);
             grants.Clear();
@@ -1154,8 +1151,8 @@ public class DungeonManager {
         session.Send(DungeonRoomPacket.RankReward(claimed));
     }
 
-    // grants: what gives the rewards the record names, run after the result is sent. pay: the mesos and exp among them,
-    // stored with the records; their grants only tell them.
+    // grants: what gives the rewards the record names, run after the result is sent. pay: the mesos, exp and items among them,
+    // stored with the records; their grants only tell them and put the items into the bag.
     private void CalculateRewards(long clearTimeStamp, bool withRookie, List<Action> grants, StoredPay pay) {
         if (Lobby == null || Metadata == null || UserRecord == null) {
             return;
@@ -1212,7 +1209,7 @@ public class DungeonManager {
 
         List<Action> helperGrants = [];
         if (helper) {
-            GiveHelperReward(clearTimeStamp, helperGrants);
+            GiveHelperReward(clearTimeStamp, helperGrants, pay);
         }
 
         if (UserRecord.Flag.HasFlag(DungeonBonusFlag.Clear)) {
@@ -1294,7 +1291,7 @@ public class DungeonManager {
 
             foreach (Item item in items) {
                 UserRecord.RewardItems.Add(item);
-                grants.Add(() => GiveItem(item));
+                grants.Add(pay.Item(item));
             }
 
             // The round rewards go into the clear's own reward lines, after the room's (chosen here: KMS2 has no
@@ -1371,20 +1368,10 @@ public class DungeonManager {
         return items;
     }
 
-    // A reward item goes to the bag first, and by system mail when the bag does not take it (a full bag, or a player who
-    // left the field after the clear was stored). When the mail is not stored either, the item is named in the log and
-    // mailed at a later save (MailOrKeep).
-    private void GiveItem(Item item) {
-        if (!session.Item.Inventory.Add(item, true) && !session.Item.MailOrKeep(item)) {
-            logger.Error("Dungeon {DungeonId}: reward item {ItemId} x{Amount} of {CharacterId} neither added nor mailed",
-                Metadata?.Id, item.Id, item.Amount, session.CharacterId);
-        }
-    }
-
     // The helper reward of a veteran who cleared with a rookie: one count of room 1003's record while it has one
     // left, the result dialog's helper line (DungeonBonusFlag.Helper, s_dungeon_reward_dungeon_helper), the items of
     // the room's helper boxes, and the reward notice (Modify GiveDungeonHelperReward, RewardNotice kind 2).
-    private void GiveHelperReward(long clearTimeStamp, List<Action> grants) {
+    private void GiveHelperReward(long clearTimeStamp, List<Action> grants, StoredPay pay) {
         if (Lobby == null || Metadata == null || UserRecord == null
             || !session.TableMetadata.DungeonRoomTable.Entries.TryGetValue(HelperRewardRoomId, out DungeonRoomMetadata? helperRoom)) {
             return;
@@ -1415,7 +1402,7 @@ public class DungeonManager {
         foreach (int boxId in Enumerable.Repeat(Metadata.HelperRewardDropBoxIds ?? [], times).SelectMany(ids => ids)) {
             foreach (Item item in Lobby.ItemDrop.GetIndividualDropItems(session, session.Player.Value.Character.Level, boxId).Concat(Lobby.ItemDrop.GetGlobalDropItems(boxId, Metadata.Level, session))) {
                 UserRecord.RewardItems.Add(item);
-                grants.Add(() => GiveItem(item));
+                grants.Add(pay.Item(item));
             }
         }
         // Told after the clear is stored, with the other grants.

@@ -128,7 +128,11 @@ public sealed class ExperienceManager {
         int level = Level;
         // KMS2 sends the exp (its total after the levels it takes) before the level up, then the prestige exp it brings.
         LevelUp(() => session.Send(ExperienceUpPacket.Add(gain.Exp, Exp, RestExp, gain.Message, npcObjectId)));
-        AddPrestigeExp(gain.PrestigeType ?? gain.Message.Type(), gain.PrestigeRate);
+        // A gain of type none is a fixed amount: it brings no prestige exp.
+        ExpType prestigeType = gain.PrestigeType ?? gain.Message.Type();
+        if (prestigeType != ExpType.none) {
+            AddPrestigeExp(prestigeType, gain.PrestigeRate);
+        }
         // The target is the level the exp is gained at, at least (22400002: exp gained from level 50 on, target 50).
         session.ConditionUpdate(ConditionType.exp, counter: gain.Exp, targetLong: level);
         return gain.Exp;

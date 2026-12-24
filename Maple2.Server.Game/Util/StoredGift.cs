@@ -54,10 +54,12 @@ public sealed class StoredGift {
             Func<GameStorage.Request, bool>? writeBack = null) =>
         Store(session, items, out _, take, alsoSave, afterCommit, undo, refused, writeBack);
 
-    // resetRunning: a reset being stored refused it (the caller may try again later).
+    // resetRunning: a reset being stored refused it (the caller may try again later). resetWait: how long the store waits
+    // for such a reset before it is refused.
     public static StoredGift? Store(GameSession session, IReadOnlyList<Item> items, out bool resetRunning,
             IReadOnlyList<(long Uid, int Amount)>? take = null, Func<GameStorage.Request, bool>? alsoSave = null,
-            Action? afterCommit = null, Action? undo = null, Func<bool>? refused = null, Func<GameStorage.Request, bool>? writeBack = null) {
+            Action? afterCommit = null, Action? undo = null, Func<bool>? refused = null, Func<GameStorage.Request, bool>? writeBack = null,
+            TimeSpan resetWait = default) {
         var gift = new StoredGift(session);
         List<(long Uid, int Amount)> plan = InventoryManager.MergeTake(take ?? []);
         HashSet<Item> toBag = gift.FitsBag(items, plan);
@@ -119,7 +121,7 @@ public sealed class StoredGift {
                 }
             });
             return true;
-        }, refused ?? (() => false), PutBack, out resetRunning);
+        }, refused ?? (() => false), PutBack, out resetRunning, resetWait);
         if (!stored || !taken) {
             return null;
         }
@@ -201,17 +203,35 @@ public sealed class StoredGift {
     // are the character's as Store wrote them, the stacks they joined have their old amounts, and the next session save
     // writes both.
     public void HandEach(Action<Item, Item, bool>? onGiven, bool together = false) {
+        Hand(toHand.ToArray(), mails.ToArray(), onGiven, together);
+        toHand.Clear();
+        bag.Clear();
+        mails.Clear();
+    }
+
+    // Hand for one of the items given to Store, for a caller whose items have their own places among its answers.
+    public void HandOne(Item item) {
+        bool IsRowOf(Item row) => ReferenceEquals(given.GetValueOrDefault(row, row), item);
+        Item[] rowsOf = toHand.Where(IsRowOf).ToArray();
+        Mail[] mailsOf = mails.Where(mail => mail.Items.Any(IsRowOf)).ToArray();
+        Hand(rowsOf, mailsOf, null, together: false);
+        toHand.RemoveAll(rowsOf.Contains);
+        bag.RemoveAll(rowsOf.Contains);
+        mails.RemoveAll(mailsOf.Contains);
+    }
+
+    private void Hand(Item[] toHand, Mail[] mails, Action<Item, Item, bool>? onGiven, bool together) {
         bool medals = toHand.Any(row => row.Type.IsMedal);
         List<Item> refused;
         if (together) {
             lock (session.Item) {
                 var holders = new HashSet<Item>(ReferenceEqualityComparer.Instance);
                 var merged = new List<Item>();
-                refused = AddRows(onGiven, holders, merged);
+                refused = AddRows(toHand, onGiven, holders, merged);
                 session.Item.Inventory.SaveAdded(holders, merged);
             }
         } else {
-            refused = AddRows(onGiven, null, null);
+            refused = AddRows(toHand, onGiven, null, null);
         }
         foreach (Item row in refused) {
             try {
@@ -235,9 +255,6 @@ public sealed class StoredGift {
                 Logger.Warning(ex, "Stored mail {MailId} of {CharacterId} not noticed; the mailbox shows it", mail.Id, session.CharacterId);
             }
         }
-        toHand.Clear();
-        bag.Clear();
-        mails.Clear();
         // A medal item used its row up and is in the survival inventory in memory only.
         if (medals) {
             session.SavePurchase(session.Survival.Save);
@@ -246,7 +263,7 @@ public sealed class StoredGift {
 
     // Puts the rows into the bag; the ones it no longer takes are returned. With holders and merged the adds are in memory
     // only: the items that hold them now, and the rows that joined a stack whole, for SaveAdded.
-    private List<Item> AddRows(Action<Item, Item, bool>? onGiven, HashSet<Item>? holders, List<Item>? merged) {
+    private List<Item> AddRows(Item[] toHand, Action<Item, Item, bool>? onGiven, HashSet<Item>? holders, List<Item>? merged) {
         var refused = new List<Item>();
         foreach (Item row in toHand) {
             Item source = given.GetValueOrDefault(row, row);

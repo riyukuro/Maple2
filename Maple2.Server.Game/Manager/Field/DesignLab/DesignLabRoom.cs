@@ -15,6 +15,7 @@ using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Trigger.Helpers;
+using Maple2.Server.Game.Util;
 
 namespace Maple2.Server.Game.Manager.Field.DesignLab;
 
@@ -1039,11 +1040,18 @@ public sealed class DesignLabRoom : IDisposable {
             if (mark != null && mark.Long() > 0) {
                 refusal = DesignLabRewardRules.Refusal.AlreadyToday;
             }
+            var pay = new StoredPay(session);
+            Action? tellMeso = null, tellExp = null;
             if (mark != null && refusal == DesignLabRewardRules.Refusal.None) {
-                // The mark is stored before anything is paid: a mark that is not saved pays nothing.
-                mark.SetValue(nowSeconds.ToString());
-                if (!session.GameEvent.Store(DesignLabRewardRules.DailyMarkEventId, DesignLabRewardRules.DailyMark)) {
-                    mark.SetValue(string.Empty);
+                // The mark and the pay are one store: a mark that is not saved pays nothing, and a saved one has paid.
+                tellMeso = pay.Mesos(DesignLabRewardRules.Meso);
+                // The fixed amount as it is: no rest exp spent, no prestige row, no level factor.
+                tellExp = pay.FixedExp(DesignLabRewardRules.Exp);
+                var marks = EventClaim.Marks(session, [new EventClaim.Mark(DesignLabRewardRules.DailyMarkEventId, DesignLabRewardRules.DailyMark, nowSeconds.ToString())]);
+                if (marks is not var (saveMark, setMark) || !session.TrySavePurchase(db => {
+                        db.AfterCommit(setMark);
+                        return saveMark(db) && pay.Write(db);
+                    }, undo: pay.TakeBack)) {
                     refusal = DesignLabRewardRules.Refusal.NotStored;
                 }
             }
@@ -1054,9 +1062,8 @@ public sealed class DesignLabRoom : IDisposable {
                 TotalSeconds = (int) Math.Min(run.TotalSeconds, int.MaxValue),
             };
             if (refusal == DesignLabRewardRules.Refusal.None) {
-                session.Currency.AddMeso(DesignLabRewardRules.Meso, ExpMessageCode.s_msg_take_exp);
-                // The fixed amount as it is: no rest exp spent, no prestige row, no level factor.
-                session.Exp.AddStaticExp(DesignLabRewardRules.Exp, paysInLab: true);
+                tellMeso?.Invoke();
+                tellExp?.Invoke();
                 record.Rewards[DungeonRewardType.Meso] = (int) DesignLabRewardRules.Meso;
                 record.Rewards[DungeonRewardType.Exp] = (int) DesignLabRewardRules.Exp;
             }

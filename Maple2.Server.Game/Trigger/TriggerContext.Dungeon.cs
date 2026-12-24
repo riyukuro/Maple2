@@ -234,7 +234,7 @@ public partial class TriggerContext {
         var none = new DarkStreamGame.Reward(0, 0, 0, []);
         foreach (FieldPlayer player in Field.Players.Values) {
             // The run takes one of the room's reward counts; with none left it gets the result and no reward. A count
-            // taken is stored with the exp, the mesos and the habi (TakeDarkStreamRun), before the items are given.
+            // taken is stored with the exp, the mesos, the habi and the items (TakeDarkStreamRun).
             var pay = new StoredPay(player.Session);
             Action give = PrepareDarkStreamReward(player, reward, pay);
             bool paid = player.Session.Dungeon.TakeDarkStreamRun(Field, now, pay);
@@ -255,23 +255,20 @@ public partial class TriggerContext {
 
     // The run's exp brings the server pack's Exp_DarkStream prestige (a run with no reward count left gets no exp, so
     // none); before, the exp named no type and the run added no prestige.
-    // The exp, the mesos and the habi go into the pay, which the caller stores; the answer tells them and gives the items.
+    // All of it goes into the pay, which the caller stores; the answer tells it and puts the items into the bag.
     private static Action PrepareDarkStreamReward(FieldPlayer player, DarkStreamGame.Reward reward, StoredPay pay) {
         Action tellExp = pay.Exp(reward.Exp, ExpMessageCode.s_msg_take_exp, ExpType.darkStream);
         Action tellMeso = pay.Mesos(reward.Meso);
         Action tellHabi = pay.Tokens(CurrencyType.HaviFruit, reward.Habi);
+        List<Action> handItems = reward.Items
+            .Select(item => player.Field.ItemDrop.CreateItem(item.ItemId, item.Rarity, item.Amount))
+            .OfType<Item>().Select(pay.Item).ToList();
         return () => {
             tellExp();
             tellMeso();
             tellHabi();
-            foreach (RewardItem rewardItem in reward.Items) {
-                Item? item = player.Field.ItemDrop.CreateItem(rewardItem.ItemId, rewardItem.Rarity, rewardItem.Amount);
-                if (item == null) {
-                    continue;
-                }
-                if (!player.Session.Item.Inventory.Add(item, true)) {
-                    player.Session.Item.MailOrKeep(item);
-                }
+            foreach (Action hand in handItems) {
+                hand();
             }
         };
     }

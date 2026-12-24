@@ -1872,7 +1872,8 @@ public sealed partial class GameSession : Core.Network.Session {
     /// The amounts and items of a reward content row, and the action that gives them (meso, exp, items, the order
     /// KMS2 sends a dungeon's weekly reward in), for a caller that reports the reward before it is given.
     /// </summary>
-    /// <param name="pay">The meso and the exp become part of this pay, which the caller stores before it runs Give.</param>
+    /// <param name="pay">The meso, the exp and the items become part of this pay, which the caller stores (StoredPay.Store)
+    /// before it runs Give.</param>
     /// <param name="message">The message code of the exp and the meso.</param>
     /// <param name="level">The level the row's tables are read at (RewardContentsTable::GetReward takes it,
     /// rewardcontentstable.cpp:213); 0 for the character's level.</param>
@@ -1924,9 +1925,11 @@ public sealed partial class GameSession : Core.Network.Session {
         // rewardcontentstable.cpp:222; the client's lookup gives 0).
         ExpType? prestigeType = prestigeExp > 0 ? ExpType.none : null;
         Action? tellMeso = null, tellExp = null;
+        List<Action> handItems = [];
         if (pay != null && Field?.NoRewards != true) {
             tellMeso = pay.Mesos(meso, message);
             tellExp = pay.Exp(exp, message, prestigeType);
+            handItems = items.Select(pay.Item).ToList();
         }
         return (new RewardRecord(items, exp, prestigeExp, meso), Give);
 
@@ -1939,6 +1942,7 @@ public sealed partial class GameSession : Core.Network.Session {
                 var unstored = new StoredPay(this);
                 tellMeso = unstored.Mesos(meso, message);
                 tellExp = unstored.Exp(exp, message, prestigeType);
+                handItems = items.Select(unstored.Item).ToList();
                 unstored.AddUnstored();
             }
             tellMeso?.Invoke();
@@ -1946,10 +1950,8 @@ public sealed partial class GameSession : Core.Network.Session {
             if (prestigeExp > 0) {
                 Exp.AddPrestigeExp(prestigeExp);
             }
-            foreach (Item item in items) {
-                if (!Item.Inventory.Add(item, true)) {
-                    Item.MailOrKeep(item);
-                }
+            foreach (Action hand in handItems) {
+                hand();
             }
         }
     }
@@ -3439,9 +3441,9 @@ public sealed partial class GameSession : Core.Network.Session {
     }
 
     // TrySavePurchase with both: a refusal that is no failure (refused), and the caller's memory put back (undo) before
-    // the account lock is given back.
-    public bool TrySavePurchase(Func<GameStorage.Request, bool> alsoSave, Func<bool> refused, Action undo, out bool resetRunning) {
-        SaveResult result = PurchaseSave(alsoSave, refused, undo);
+    // the account lock is given back. resetWait: how long the store waits for a reset being stored.
+    public bool TrySavePurchase(Func<GameStorage.Request, bool> alsoSave, Func<bool> refused, Action undo, out bool resetRunning, TimeSpan resetWait = default) {
+        SaveResult result = PurchaseSave(alsoSave, refused, undo, resetWait);
         resetRunning = ComesBack(result);
         return result == SaveResult.Stored;
     }

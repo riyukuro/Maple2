@@ -956,27 +956,23 @@ public class HousingManager {
 
         ICollection<Item> items = session.Field.ItemDrop.GetIndividualDropItems(session, session.Player.Value.Character.Level, reward.IndividualDropBoxId);
 
-        // The check-in (its time and the exp it adds) is stored before the box is given: the box went first and a
-        // mailed item's row is written at once, so a crash before the next session save left the home not checked in
-        // and the box could be taken again after a relog. A refused store gives nothing and leaves the check-in open.
+        // The check-in (its time and the exp it adds) and the box's items are one store. A refused one gives nothing and
+        // leaves the check-in open.
         long levelBefore = Home.DecorationLevel;
         long expBefore = Home.DecorationExp;
         Home.GainExp(decorationScore, tableMetadata.MasteryUgcHousingTable.Entries);
         Home.DecorationRewardTimestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        if (!session.TrySavePurchase(db => db.SaveHome(Home), () => {
-                Home.DecorationLevel = levelBefore;
-                Home.DecorationExp = expBefore;
-                Home.DecorationRewardTimestamp = 0;
-            })) {
+        StoredGift? gift = StoredGift.Store(session, items.ToArray(), alsoSave: db => db.SaveHome(Home), undo: () => {
+            Home.DecorationLevel = levelBefore;
+            Home.DecorationExp = expBefore;
+            Home.DecorationRewardTimestamp = 0;
+        }, writeBack: db => db.SaveHome(Home));
+        if (gift == null) {
             logger.Warning("Interior check-in not stored, nothing given AccountId={AccountId}", session.AccountId);
             session.Send(CubePacket.InteriorCheckInError(UgcMapError.s_ugcmap_take_interior_gift_fail_from_db));
             return;
         }
-        foreach (Item item in items) {
-            if (!session.Item.Inventory.Add(item, true)) {
-                session.Item.MailOrKeep(item);
-            }
-        }
+        gift.Hand();
         session.Send(CubePacket.DesignRankReward(Home));
 
         // interior_exp_offset (trophy 23500023) adds the decoration exp of the check-in; interior_level (trophies
@@ -1002,16 +998,16 @@ public class HousingManager {
             return;
         }
 
-        // The claimed grade is stored before the item is given, as the check-in (InteriorCheckIn).
+        // The claimed grade and its item are one store, as the check-in (InteriorCheckIn).
         Home.InteriorRewardsClaimed.Add(rewardId);
-        if (!session.TrySavePurchase(db => db.SaveHome(Home), () => Home.InteriorRewardsClaimed.Remove(rewardId))) {
+        StoredGift? gift = StoredGift.Store(session, [rewardItem], alsoSave: db => db.SaveHome(Home),
+            undo: () => Home.InteriorRewardsClaimed.Remove(rewardId), writeBack: db => db.SaveHome(Home));
+        if (gift == null) {
             logger.Warning("Interior grade {Grade} claim not stored, nothing given AccountId={AccountId}", rewardId, session.AccountId);
             session.Send(CubePacket.InteriorGradeRewardError(UgcMapError.s_ugcmap_take_interior_gift_fail_from_db));
             return;
         }
-        if (!session.Item.Inventory.Add(rewardItem, true)) {
-            session.Item.MailOrKeep(rewardItem);
-        }
+        gift.Hand();
         session.Send(CubePacket.DesignRankReward(Home));
     }
 
