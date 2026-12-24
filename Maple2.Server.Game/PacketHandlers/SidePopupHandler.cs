@@ -66,7 +66,7 @@ public class SidePopupHandler : FieldPacketHandler {
 
         // A save that did not store refuses the move (GameSession.MigrationSave).
         session.SaveForMove(undo: null, stored: () => MoveToFieldWar(session, war),
-            refused: () => Refuse(session, MigrationError.s_move_err_default));
+            refused: () => Refuse(session, session.MoveSaveError));
     }
 
     private void MoveToFieldWar(GameSession session, FieldWarInfo war) {

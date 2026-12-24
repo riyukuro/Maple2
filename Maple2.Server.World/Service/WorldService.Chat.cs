@@ -125,14 +125,13 @@ public partial class WorldService {
     // How long a broadcast line waits for one channel.
     internal static readonly TimeSpan ChannelChatDeadline = TimeSpan.FromSeconds(2);
 
-    // A line for every channel: one channel that is down or hangs misses it, the rest still get it, and the line
-    // counts as sent (its cost is not given back).
+    // A line for every channel, asked all at once: one channel that is down or hangs misses it, the rest get it without
+    // waiting for that one, and the line counts as sent (its cost is not given back). The sender's Game server waits
+    // for the end of the call, so two lines of one player come to each channel in their order.
     private void BroadcastChat(ChatRequest request) {
-        foreach ((int channel, ChannelClient client) in channelClients) {
-            try {
-                client.Chat(request, deadline: DateTime.UtcNow + ChannelChatDeadline);
-            } catch (RpcException ex) {
-                logger.Error(ex, "Chat {Type} not delivered to channel {Channel}", request.ChatCase, channel);
+        foreach ((int channel, _, Exception? error) in channelClients.AskAll((_, client) => client.Chat(request, deadline: DateTime.UtcNow + ChannelChatDeadline))) {
+            if (error != null) {
+                logger.Error(error, "Chat {Type} not delivered to channel {Channel}", request.ChatCase, channel);
             }
         }
     }

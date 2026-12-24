@@ -72,7 +72,7 @@ public class OxQuizUgcWidget : Widget {
             case "MoveAllUser":
                 // The way out of the stadium is the host's home (GameSession.ReturnField).
                 foreach (FieldPlayer player in Field.Players.Values) {
-                    player.Session.ReturnField();
+                    player.Session.SendBack();
                 }
                 break;
             case "CreateWall":

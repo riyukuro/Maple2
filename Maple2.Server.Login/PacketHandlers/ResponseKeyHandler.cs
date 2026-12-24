@@ -38,7 +38,8 @@ public class ResponseKeyHandler : PacketHandler<LoginSession> {
                 MachineId = machineId.ToString(),
             };
 
-            MigrateInResponse response = World.MigrateIn(request);
+            // The token lives 30 s: a World that hangs for less lets the player in once it goes on.
+            MigrateInResponse response = World.MigrateIn(request, deadline: DateTime.UtcNow.AddSeconds(30));
             session.Init(accountId, machineId);
             session.Send(MigrationPacket.MoveResult(ok));
             // The client answers MoveResult on the login server with ServerEnter (CNetworkService::OnMoveResult),

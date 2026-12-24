@@ -115,8 +115,9 @@ public partial class FieldManager {
     /// A room whose time ran out: nobody is let in from now on, its players are sent back once each, and the field is
     /// disposed. A player whose client still loads the map is waited for and sent back at its entry, so the caller
     /// (the field's update) calls again until this is true. A player who leaves instead of entering leaves the empty
-    /// field to the factory's dispose loop. So is one whose map to go back to is still being made: that move runs on
-    /// this field's thread.
+    /// field to the factory's dispose loop. So is one whose map to go back to is still being made, or whose move is
+    /// not decided or was refused (GameSession.SendOut makes it again): both run on this field's thread, and a player
+    /// left in a field that ended had no way out but to close the client.
     /// </summary>
     internal bool CloseRoom(Action<FieldPlayer> sendBack) {
         bool waiting;
@@ -128,10 +129,10 @@ public partial class FieldManager {
         sentBack ??= [];
         foreach (FieldPlayer player in Players.Values) {
             if (sentBack.Add(player.ObjectId)) {
-                sendBack(player);
+                player.Session.SendOut(() => sendBack(player));
             }
         }
-        if (waiting || Players.Values.Any(player => player.Session.Field == this && player.Session.WaitsForMap)) {
+        if (waiting || Players.Values.Any(player => player.Session.Field == this && (player.Session.WaitsForMap || player.Session.SentOut))) {
             return false;
         }
         Dispose();

@@ -676,7 +676,7 @@ public partial class TriggerContext {
     public void RoomExpire() {
         int count = RoomExpiry.ReturnAll(Field.Players.Values, player => {
             RoomExpiry.DropOwnReturn(player.Value.Character.ReturnMaps, Field.MapId, Constant.DefaultReturnMapId);
-            player.Session.ReturnField();
+            player.Session.SendBack();
         });
         DebugLog("[RoomExpire] returned:{Count}", count);
     }

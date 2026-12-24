@@ -383,7 +383,8 @@ public class FieldQueueLimitTests {
                 Playing(test.Start());
             }
             test.SavingConfig(session);
-            test.World.MoveError = new Grpc.Core.RpcException(new Grpc.Core.Status(Grpc.Core.StatusCode.Unavailable, "gone"));
+            // The save fails: that ends the session (a World that refuses the quit does not).
+            test.FailSave = _ => true;
             long start = Environment.TickCount64;
             new QuitHandler { World = test.World }.Handle(session, TestGameSession.Packet(writer => writer.WriteBool(false)));
             best = Math.Min(best, Environment.TickCount64 - start);

@@ -19,7 +19,7 @@ public static class HomeVisitors {
                 continue;
             }
             visitor.Send(HomeBlockPacket.Result(HomeBlockPacket.Error.Kicked));
-            visitor.ReturnField();
+            visitor.SendBack();
         }
     }
 

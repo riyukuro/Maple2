@@ -72,7 +72,7 @@ public class ChannelHandler : FieldPacketHandler {
         }
         // A save that did not store refuses the change (GameSession.MigrationSave).
         session.SaveForMove(undo: null, stored: () => Change(session, channel, keptMap),
-            refused: () => Refuse(session, MigrationError.s_move_err_default, listed));
+            refused: () => Refuse(session, session.MoveSaveError, listed));
     }
 
     private void Change(GameSession session, short channel, int keptMap) {

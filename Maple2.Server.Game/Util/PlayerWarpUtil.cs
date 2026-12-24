@@ -114,7 +114,7 @@ public static class PlayerWarpUtil {
 
         // A save that did not store refuses the move (GameSession.MigrationSave).
         if (!session.MigrationSave(Undo)) {
-            session.Send(MigrationPacket.GameToGameError(MigrationError.s_move_err_default));
+            session.Send(MigrationPacket.GameToGameError(session.MoveSaveError));
             return false;
         }
         bool moved = false;

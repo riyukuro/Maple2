@@ -93,7 +93,8 @@ public sealed partial class GameSession {
         if (cache != null) {
             SaveCacheConfig(() => cache);
         }
-        if (LockedSave(tries: 2, ResetWait) != SaveResult.Stored) {
+        // A World that does not answer keeps the hold: the close at its end saves (Dispose).
+        if (LockedSave(tries: 2, ResetWait) is not (SaveResult.Stored or SaveResult.NoAnswer)) {
             throw new InvalidOperationException("The save of the lost connection failed"); // ends as a loss without a hold
         }
         return;

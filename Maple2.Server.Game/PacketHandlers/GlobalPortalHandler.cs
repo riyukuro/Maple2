@@ -80,7 +80,7 @@ public class GlobalPortal : FieldPacketHandler {
 
         // A save that did not store refuses the move (GameSession.MigrationSave).
         session.SaveForMove(undo: null, stored: () => MoveToPortal(session, portal),
-            refused: () => session.Send(MigrationPacket.GameToGameError(MigrationError.s_move_err_default)));
+            refused: () => session.Send(MigrationPacket.GameToGameError(session.MoveSaveError)));
     }
 
     private void MoveToPortal(GameSession session, GlobalPortalInfo portal) {

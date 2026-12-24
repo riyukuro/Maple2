@@ -8,8 +8,8 @@ namespace Maple2.Server.Core.Modules;
 
 public class WorldClientModule : GrpcClientModule {
     public override void Configure(IServiceCollection services) {
-        ConfigureWorld(services.AddGrpcClient<World.Service.World.WorldClient>(Options).AddGrpcSecret());
-        services.AddGrpcClient<Global.Service.Global.GlobalClient>(Options).AddGrpcSecret().AddInterceptor(() => DefaultDeadline.World);
+        ConfigureWorld(services.AddGrpcClient<World.Service.World.WorldClient>(Options).AddGrpcSecret().AddGrpcReconnect());
+        services.AddGrpcClient<Global.Service.Global.GlobalClient>(Options).AddGrpcSecret().AddGrpcReconnect().AddInterceptor(() => DefaultDeadline.World);
     }
 
     // A server's own settings of its World client: the default call deadlines (the Game server has its own).

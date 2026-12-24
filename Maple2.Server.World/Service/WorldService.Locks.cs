@@ -7,7 +7,7 @@ public partial class WorldService {
     private static readonly AccountLocks Locks = new();
 
     public override Task<LockResponse> AcquireLock(LockRequest request, ServerCallContext context) {
-        long token = Locks.Take(request.AccountId);
+        long token = Locks.Take(request.AccountId, request.Token);
         if (token != 0) {
             return Task.FromResult(new LockResponse { Token = token });
         }

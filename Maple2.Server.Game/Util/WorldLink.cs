@@ -45,7 +45,8 @@ public class WorldLink {
             step = Step.Down;
         }
 
-        if (step == Step.Registered) {
+        // After a hang too: what the World was told of a session meanwhile (a map, a level, that it is online) may not have reached it.
+        if (step == Step.Registered || (step == Step.Known && Last == Step.Down)) {
             announceDue = true;
         }
         if (announceDue && step is Step.Registered or Step.Known) {

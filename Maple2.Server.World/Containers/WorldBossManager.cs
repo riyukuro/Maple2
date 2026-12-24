@@ -28,7 +28,7 @@ public class WorldBossManager {
     public void Announce() {
         // KMS2 sends every player one "boss appeared" row per channel (WorldShareInfo), not only its own channel's.
         int[] channels = ChannelClients.Keys.OrderBy(channel => channel).ToArray();
-        foreach ((int channelId, ChannelClient channelClient) in ChannelClients) {
+        TellChannels("announce", (channelId, client) => {
             // The instanced-content channel's players (in dungeons) get the rows too; the boss spawns on the player
             // channels only.
             bool instanced = ChannelClients.IsInstanced(channelId);
@@ -36,45 +36,26 @@ public class WorldBossManager {
             if (!instanced) {
                 AliveChannels.TryAdd(channelId, 0);
             }
-            try {
-                channelClient.TimeEvent(new TimeEventRequest {
-                    AnnounceWorldBoss = new TimeEventRequest.Types.AnnounceWorldBoss {
-                        MetadataId = Boss.MetadataId,
-                        EventId = Boss.Id,
-                        EndTick = Boss.EndTick,
-                        NextSpawnTimestamp = Boss.NextSpawnTimestamp,
-                        Channels = { channels },
-                        NoSpawn = instanced,
-                    },
-                });
-            } catch (RpcException rpcException) {
-                RemoveChannel(channelId);
-                if (rpcException.StatusCode == StatusCode.Unavailable) {
-                    Log.Warning("Channel {Channel} unavailable when announcing field boss {BossId}", channelId, Boss.MetadataId);
-                    continue;
-                }
-                Log.Error(rpcException, "Error announcing field boss {BossId} to channel {Channel}", Boss.MetadataId, channelId);
-            }
-        }
+            return OrRemove(channelId, () => client.TimeEvent(new TimeEventRequest {
+                AnnounceWorldBoss = new TimeEventRequest.Types.AnnounceWorldBoss {
+                    MetadataId = Boss.MetadataId,
+                    EventId = Boss.Id,
+                    EndTick = Boss.EndTick,
+                    NextSpawnTimestamp = Boss.NextSpawnTimestamp,
+                    Channels = { channels },
+                    NoSpawn = instanced,
+                },
+            }));
+        });
     }
 
     public void WarnChannels() {
-        foreach ((int channelId, ChannelClient channelClient) in ChannelClients) {
-            try {
-                channelClient.TimeEvent(new TimeEventRequest {
-                    WarnWorldBoss = new TimeEventRequest.Types.WarnWorldBoss {
-                        MetadataId = Boss.MetadataId,
-                        EventId = Boss.Id,
-                    },
-                });
-            } catch (RpcException rpcException) {
-                if (rpcException.StatusCode == StatusCode.Unavailable) {
-                    Log.Warning("Channel {Channel} unavailable when warning field boss {BossId}", channelId, Boss.MetadataId);
-                    continue;
-                }
-                Log.Error(rpcException, "Error warning field boss {BossId} on channel {Channel}", Boss.MetadataId, channelId);
-            }
-        }
+        TellChannels("warning", (_, client) => client.TimeEvent(new TimeEventRequest {
+            WarnWorldBoss = new TimeEventRequest.Types.WarnWorldBoss {
+                MetadataId = Boss.MetadataId,
+                EventId = Boss.Id,
+            },
+        }));
     }
 
     public void Close() {
@@ -83,21 +64,37 @@ public class WorldBossManager {
         foreach (int channelId in AliveChannels.Keys.Except(ChannelClients.Keys)) {
             RemoveChannel(channelId);
         }
-        foreach ((int channelId, ChannelClient channelClient) in ChannelClients) {
-            try {
-                channelClient.TimeEvent(new TimeEventRequest {
-                    CloseWorldBoss = new TimeEventRequest.Types.CloseWorldBoss {
-                        MetadataId = Boss.MetadataId,
-                        EventId = Boss.Id,
-                    },
-                });
-            } catch (RpcException rpcException) {
-                RemoveChannel(channelId); // it will not tell when its boss is gone
-                if (rpcException.StatusCode == StatusCode.Unavailable) {
-                    Log.Warning("Channel {Channel} unavailable when closing field boss {BossId}", channelId, Boss.MetadataId);
-                    continue;
-                }
-                Log.Error(rpcException, "Error closing field boss {BossId} on channel {Channel}", Boss.MetadataId, channelId);
+        // A channel that did not take the close will not tell when its boss is gone.
+        TellChannels("close", (channelId, client) => OrRemove(channelId, () => client.TimeEvent(new TimeEventRequest {
+            CloseWorldBoss = new TimeEventRequest.Types.CloseWorldBoss {
+                MetadataId = Boss.MetadataId,
+                EventId = Boss.Id,
+            },
+        })));
+    }
+
+    // A channel whose call fails leaves the run at once, not when the last channel has answered.
+    private TimeEventResponse OrRemove(int channelId, Func<TimeEventResponse> call) {
+        try {
+            return call();
+        } catch {
+            RemoveChannel(channelId);
+            throw;
+        }
+    }
+
+    // Every channel at once: one that is down or hangs keeps it from no other.
+    private void TellChannels(string what, Func<int, ChannelClient, TimeEventResponse> tell) {
+        foreach ((int channelId, _, Exception? error) in ChannelClients.AskAll(tell)) {
+            switch (error) {
+                case null:
+                    break;
+                case RpcException { StatusCode: StatusCode.Unavailable }:
+                    Log.Warning("Channel {Channel} unavailable for the {What} of field boss {BossId}", channelId, what, Boss.MetadataId);
+                    break;
+                default:
+                    Log.Error(error, "The {What} of field boss {BossId} not sent to channel {Channel}", what, Boss.MetadataId, channelId);
+                    break;
             }
         }
     }
