@@ -458,6 +458,19 @@ public class PartyLookupTests {
         Assert.That(party.Party.Search, Is.Null);
     }
 
+    // A player who recruits alone and logs out: the listing goes with the party of one, so it is not there at the relog.
+    [Test]
+    public void ALoneRecruitersLogoutRemovesTheListing() {
+        PartyManager party = Party(1);
+        partySearch.Create(party.Party, "a", false, 4, out long listingId);
+        Assert.That(partySearch.TryGet(listingId, out _), Is.True);
+
+        party.Disband(party.Party.LeaderCharacterId);
+
+        Assert.That(partySearch.TryGet(listingId, out _), Is.False);
+        Assert.That(lookup.TryGet(party.Party.Id, out _), Is.False);
+    }
+
     [Test]
     public void AMoveRemovesTheMovedPartysListingOnly() {
         PartyManager from = Party(2);
