@@ -318,9 +318,15 @@ public class MicrogameHandler : FieldPacketHandler {
         if (!RpsRules.ClaimSettled(rps.Rewards[index].Rewards.Length, items.Count)) {
             return;
         }
+        // The day's games that open the reward go into the same save, with the bag as their tickets left it: until then
+        // both are the session save's.
+        if (EventClaim.Marks(session, [EventClaim.Of(gameEvent.Id, GameEventUserValueType.RPSDailyMatches, playCount)]) is not var (saveMatches, _)) {
+            return;
+        }
         // The notice lists the items as made: a stored bag row that merged into a stack is left at amount 0.
         if (EventClaim.Give(session, items,
-                [EventClaim.Of(gameEvent.Id, GameEventUserValueType.RPSRewardsClaimed, RpsRules.AddClaimed(claimed.String(), index))]) == null) {
+                [EventClaim.Of(gameEvent.Id, GameEventUserValueType.RPSRewardsClaimed, RpsRules.AddClaimed(claimed.String(), index))],
+                alsoSave: db => session.Item.Inventory.SaveBeside(db, new HashSet<long>()) && saveMatches(db)) == null) {
             return;
         }
         session.Send(MicrogamePacket.Rewards(items.Select(item => (RewardItem) item).ToList()));

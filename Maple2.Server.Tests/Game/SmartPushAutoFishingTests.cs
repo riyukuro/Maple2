@@ -7,6 +7,7 @@ using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.PacketHandlers;
@@ -125,6 +126,28 @@ public class SmartPushAutoFishingTests {
             Assert.That(session.Player.Buffs.EnumerateBuffs(100000017), Is.Empty);
             Assert.That(test.TakeSent().Select(TestGameSession.Op), Has.None.EqualTo(SendOp.SmartPush).And.None.EqualTo(SendOp.Buff));
         });
+    }
+
+    // The price is stored as the buff begins: not stored, there is no buff and the merets are back.
+    [Test]
+    public void PriceNotStored_NoBuff_MeretsBack() {
+        session.Fishing = new FishingManager(session, test.TableMetadata, test.ServerTableMetadata);
+        Assume.That(session.SavePurchase(), Is.True);
+        test.FailSave = _ => true;
+
+        Buy(0);
+
+        test.FailSave = null;
+        Assert.Multiple(() => {
+            Assert.That((session.Currency.Meret, test.StoredMeret()), Is.EqualTo((217L, 217L)));
+            Assert.That(session.Player.Buffs.EnumerateBuffs(100000017), Is.Empty);
+            Assert.That(test.TakeSent().Select(TestGameSession.Op), Has.None.EqualTo(SendOp.SmartPush));
+        });
+
+        Buy(0);
+
+        Assert.That((session.Currency.Meret, test.StoredMeret()), Is.EqualTo((177L, 177L)));
+        Assert.That(session.Player.Buffs.EnumerateBuffs(100000017), Has.Count.EqualTo(1));
     }
 
     // A buff not given costs nothing and has no notice.

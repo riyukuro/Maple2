@@ -528,6 +528,21 @@ public class ItemFunctionUseTests {
         Assert.That(sent.Last(), Is.EqualTo(Hex(FieldEnterPacket.Error(MigrationError.s_move_err_default))));
     }
 
+    // Not stored as used up, the item stays and no portal opens.
+    [Test]
+    public void OpenMassive_NotStored_KeepsTheItemAndOpensNothing() {
+        Item item = Login(20301053, ItemFunction.OpenMassive, "<v fieldID=\"81000001\" portalDurationTick=\"180000\" maxCount=\"20\" />");
+        var portals = new ConcurrentDictionary<int, FieldPortal>();
+        typeof(FieldManager).GetField("fieldPortals", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(session.Field, portals);
+        test.FailSave = _ => true;
+
+        Use(item, "");
+
+        test.FailSave = null;
+        Assert.That(session.Item.Inventory.Get(item.Uid)?.Amount, Is.EqualTo(1));
+        Assert.That(portals, Is.Empty);
+    }
+
     // The client opens no massive portal outside a plain field (a dungeon or a room), for a dead player, standing in a
     // portal's box, or with 10 owner-named portals in the field (UIMessageBox::HandleOpenMassiveButton): the server
     // opens none either and keeps the item.
@@ -742,6 +757,21 @@ public class ItemFunctionUseTests {
 
         Assert.That(session.Item.Inventory.Get(item.Uid)?.Amount, Is.EqualTo(1));
         Assert.That(Sent().Last(), Is.EqualTo(Hex(ReactorPacket.StartReact(10000000))));
+    }
+
+    // Not stored as used up, the item stays and the reactor is taken away again.
+    [Test]
+    public void CreateReactor_NotStored_KeepsTheItemAndTheFieldAsItWas() {
+        Item item = LoginReactor(dailyCount: 3);
+        test.FailSave = _ => true;
+
+        Use(item);
+
+        test.FailSave = null;
+        Assert.That(session.Item.Inventory.Get(item.Uid)?.Amount, Is.EqualTo(2));
+        var reactors = (System.Collections.IDictionary) typeof(FieldManager).GetField("fieldReactors", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(session.Field)!;
+        Assert.That(reactors.Count, Is.Zero);
+        Assert.That(Sent(), Has.None.EqualTo(Hex(ReactorPacket.StartReact(10000000))));
     }
 
     // The client lets a character place a reactor while its own stands (CanCreateReactor counts the day's rewards,
