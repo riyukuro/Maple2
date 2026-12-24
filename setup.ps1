@@ -81,8 +81,8 @@ function Save-EnvLines([string[]] $Lines) {
     }
 }
 
-# .env holds the MySQL password: only this user, the administrators and the system may read it. A drive without such
-# rights (FAT, some network folders) leaves it as it is.
+# The MySQL password is in .env, so only this user, the administrators and the system may read the file. A drive without
+# such rights (FAT, some network folders) leaves it as it is.
 function Protect-EnvFile {
     $ErrorActionPreference = 'Continue'   # 5.1 would stop at a line icacls writes to its error output
     if ($env:OS -eq 'Windows_NT') {
@@ -291,6 +291,7 @@ function Step-EnvFile {
         Write-Host 'Made from .env.example.' -ForegroundColor Green
         return
     }
+    Protect-EnvFile   # one made by hand or by an older setup is open to every user
     # Settings that came with an update.
     foreach ($line in [IO.File]::ReadAllLines($example)) {
         if ($line -match '^([A-Z][A-Z0-9_]*)=(.*)$') {
@@ -384,18 +385,18 @@ function Step-Database([bool] $FirstRun) {
     }
     Write-Host 'The server needs MySQL 8 (https://dev.mysql.com/downloads/installer/). Enter takes the value in [ ].'
     # Until a password was typed in, .env has the one of .env.example, which is nobody's.
-    $password = Get-EnvValue 'DB_PASSWORD'
-    $hasPassword = $password -and $password -cne (Get-EnvValue 'DB_PASSWORD' (Join-Path $Root '.env.example'))
+    $typed = Get-EnvValue 'DB_PASSWORD'
+    $hasOwn = $typed -and $typed -cne (Get-EnvValue 'DB_PASSWORD' (Join-Path $Root '.env.example'))
     for ($try = 1; $try -le 5; $try++) {
         Set-EnvValue 'DB_IP' (Read-Answer 'MySQL host' (Get-EnvValue 'DB_IP'))
         Set-EnvValue 'DB_PORT' (Read-Answer 'MySQL port' (Get-EnvValue 'DB_PORT'))
         Set-EnvValue 'DB_USER' (Read-Answer 'MySQL user' (Get-EnvValue 'DB_USER'))
-        $password = Read-Password $hasPassword
-        if ($password) {
+        $typed = Read-Password $hasOwn
+        if ($typed) {
             Protect-EnvFile
-            Set-EnvValue 'DB_PASSWORD' $password
-            $hasPassword = $true
-        } elseif (-not $hasPassword) {
+            Set-EnvValue 'DB_PASSWORD' $typed
+            $hasOwn = $true
+        } elseif (-not $hasOwn) {
             Write-Host 'The server needs a MySQL user with a password.' -ForegroundColor Yellow
             continue
         }

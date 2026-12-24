@@ -53,13 +53,13 @@ Write-Env 'DB_IP=localhost', 'DB_PORT=3306', 'DB_USER=root', "DB_PASSWORD=$(Get-
 foreach ($answer in '', '', '', '', '', '', '', 'my own') { $answers.Enqueue($answer) }
 $asked.Clear()
 Step-Database $false
-Assert-Same 'password: example not offered' ($asked -like '*keeps the one*').Count 0
-Assert-Same 'password: asked until one came' (Get-EnvValue 'DB_PASSWORD') 'my own'
+Assert-Same 'login: example not offered' ($asked -like '*keeps the one*').Count 0
+Assert-Same 'login: asked until one came' (Get-EnvValue 'DB_PASSWORD') 'my own'
 $ingest['check-setup database'] = { 3 }
 foreach ($answer in 1..20) { $answers.Enqueue('') }
 $asked.Clear()
-Assert-Same 'password: no answer' ((Get-Stop { Step-Database $false }) -like 'No connection*') $true
-Assert-Same 'password: own offered' ($asked -like '*keeps the one*').Count 5
+Assert-Same 'login: no answer' ((Get-Stop { Step-Database $false }) -like 'No connection*') $true
+Assert-Same 'login: own offered' ($asked -like '*keeps the one*').Count 5
 $answers.Clear()
 
 # .env: nobody else reads it, and a change keeps it so.
@@ -78,6 +78,9 @@ Step-EnvFile
 Assert-Same 'rights: new file' (Get-Others) $nobody
 Set-EnvValue 'DB_PASSWORD' 'x'
 Assert-Same 'rights: kept' (Get-Others) $nobody
+if ($env:OS -eq 'Windows_NT') { $null = & icacls.exe $EnvFile /grant '*S-1-1-0:R' } else { & chmod 644 $EnvFile }
+Step-EnvFile
+Assert-Same 'rights: file of an older setup' (Get-Others) $nobody
 Assert-Same 'rights: no file left' (Test-Path -LiteralPath "$EnvFile.new") $false
 
 # A setting that came with an update is named without its value.

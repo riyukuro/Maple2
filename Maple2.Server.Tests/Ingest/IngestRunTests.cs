@@ -91,9 +91,7 @@ public class IngestRunTests {
         try {
             Run("SET GLOBAL max_allowed_packet=67108864");
             Run($"CREATE USER '{user}'@'%' IDENTIFIED BY '{user}-Pw1!'");
-            builder.UserID = user;
-            builder.Password = $"{user}-Pw1!";
-            using (var other = new MySqlConnection(builder.ConnectionString)) {
+            using (var other = new MySqlConnection($"{builder.ConnectionString};User ID={user};Pwd={user}-Pw1!")) {
                 other.Open();
                 Assert.That(PacketSize.Raise(other), Does.Contain("64 MB").And.Contain("max_allowed_packet=256M"));
                 Assert.That(PacketSize.Read(root), Is.EqualTo(67108864));
