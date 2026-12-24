@@ -72,4 +72,39 @@ public class IngestRunTests {
             Directory.Delete(root, true);
         }
     }
+
+    [Test]
+    public void ASmallPacketSize_IsRaisedByRoot_AndNamedToAnotherUser() {
+        string? setting = Environment.GetEnvironmentVariable("MS2_TEST_GAME_DB");
+        if (setting == null) {
+            Assert.Ignore("the check reads MySQL: set MS2_TEST_GAME_DB");
+        }
+        var builder = new MySqlConnectionStringBuilder(setting) { Database = "", Pooling = false };
+        using var root = new MySqlConnection(builder.ConnectionString);
+        root.Open();
+        void Run(string sql) {
+            using var command = new MySqlCommand(sql, root);
+            command.ExecuteNonQuery();
+        }
+        long before = PacketSize.Read(root);
+        string user = $"ms2_{Guid.NewGuid():N}"[..20];
+        try {
+            Run("SET GLOBAL max_allowed_packet=67108864");
+            Run($"CREATE USER '{user}'@'%' IDENTIFIED BY '{user}-Pw1!'");
+            builder.UserID = user;
+            builder.Password = $"{user}-Pw1!";
+            using (var other = new MySqlConnection(builder.ConnectionString)) {
+                other.Open();
+                Assert.That(PacketSize.Raise(other), Does.Contain("64 MB").And.Contain("max_allowed_packet=256M"));
+                Assert.That(PacketSize.Read(root), Is.EqualTo(67108864));
+
+                Assert.That(PacketSize.Raise(root), Is.Null);
+                Assert.That(PacketSize.Read(root), Is.EqualTo(PacketSize.Wanted));
+                Assert.That(PacketSize.Raise(other), Is.Null, "nothing to raise");
+            }
+        } finally {
+            Run($"SET GLOBAL max_allowed_packet={before}");
+            Run($"DROP USER IF EXISTS '{user}'@'%'");
+        }
+    }
 }

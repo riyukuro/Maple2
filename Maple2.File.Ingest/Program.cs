@@ -16,6 +16,7 @@ using Maple2.File.Parser.Tools;
 using Maple2.Tools;
 using Maple2.Tools.Extensions;
 using Microsoft.EntityFrameworkCore;
+using MySqlConnector;
 
 string language = "en";
 
@@ -214,7 +215,12 @@ if (dropData || schemaChanged) {
 }
 Console.WriteLine("Ensuring metadata database is created...");
 metadataContext.Database.EnsureCreated();
-metadataContext.Database.ExecuteSqlRaw(@"SET GLOBAL max_allowed_packet=268435456"); // 256MB
+using (var packetConnection = new MySqlConnection(dataDbConnection)) {
+    packetConnection.Open();
+    if (PacketSize.Raise(packetConnection) is { } packetWarning) {
+        Console.WriteLine(packetWarning.ColorYellow());
+    }
+}
 
 // Store schema version after creation
 SchemaVersionManager.StoreSchemaVersion(metadataContext);
