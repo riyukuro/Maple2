@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Reflection;
+using System.Threading;
 using System.Threading.Tasks;
 using Maple2.Database.Context;
 using Maple2.Database.Storage;
@@ -554,6 +555,130 @@ public class HomeCubesMySqlTests {
             Assert.That(plot.Cubes, Is.Empty);
             Assert.That(Rows(), Is.EqualTo((0, 0)));
             Assert.That(session.Currency.Meso, Is.EqualTo(1_000_000));
+        });
+    }
+
+    private const int Price = 10;
+
+    // The wallet in memory and in the database.
+    private (long Meso, long Row) Wallet() => (session.Currency.Meso, test.StoredMeso());
+
+    private bool Buy(Vector3B cell, out PlotCube? placed) =>
+        session.Housing.TryPlaceCube(new PlotCube(furniture[0], 0) { Type = PlotCube.CubeType.Construction }, plot, furniture[0], cell, 0, out placed, byPlayer: true);
+
+    // A bought cube, its storage stack and its price are one store: all of it, or nothing and the price is back.
+    [TestCase("stored")]
+    [TestCase("cube refused")]
+    [TestCase("stack refused")]
+    [TestCase("not landed")]
+    [TestCase("landed, answer lost")]
+    public void ABoughtCube_IsStoredWithItsPrice(string how) {
+        Assume.That(session.SavePurchase(), Is.True);
+        var cell = new Vector3B(-1, -1, 1);
+        int commits = 0;
+        switch (how) {
+            case "stored":
+                DatabaseRequest<Ms2Context>.CommitFault = after => commits += after ? 1 : 0;
+                break;
+            case "cube refused":
+                test.FailSave = context => context.ChangeTracker.Entries<Maple2.Database.Model.UgcMapCube>().Any(entry => entry.State == EntityState.Added);
+                break;
+            case "stack refused":
+                test.FailSave = TestGameSession.NewItem(furniture[0].Id);
+                break;
+            default:
+                ThrowOnCommit(how != "not landed");
+                break;
+        }
+        test.TakeSent();
+
+        bool bought = Buy(cell, out PlotCube? placed);
+        test.FailSave = null;
+        DatabaseRequest<Ms2Context>.CommitFault = null;
+
+        bool made = how is "stored" or "landed, answer lost";
+        long left = 1_000_000 - (made ? Price : 0);
+        int notices = PurchaseNotices();
+        Assert.Multiple(() => {
+            Assert.That(bought, Is.EqualTo(made));
+            Assert.That(placed != null, Is.EqualTo(made));
+            Assert.That(plot.Cubes.ContainsKey(cell), Is.EqualTo(made));
+            Assert.That(notices, Is.EqualTo(made ? 1 : 0));
+            Assert.That(Wallet(), Is.EqualTo((left, left)));
+            Assert.That(Rows(), Is.EqualTo((made ? 1 : 0, 0)));
+            Assert.That(session.Item.Furnishing.GetItem(furniture[0].Id)?.Amount ?? 0, Is.Zero);
+            Assert.That(session.StoreUnknown, Is.False);
+            if (how == "stored") {
+                Assert.That(commits, Is.EqualTo(1), "one store");
+            }
+        });
+
+        Assert.That(Task.Run(() => Free(plot.EditLock) && Free(session.Item)).Result, Is.True, "nothing is left locked");
+    }
+
+    private static bool Free(object gate) {
+        if (!Monitor.TryEnter(gate)) {
+            return false;
+        }
+        Monitor.Exit(gate);
+        return true;
+    }
+
+    // Does something once, when the next store writes its first rows: after the checks and the payment.
+    private void Meanwhile(Action action) => test.FailSave = _ => {
+        test.FailSave = null;
+        action();
+        return false;
+    };
+
+    // Another instance of the plot builds on the cell while the cube is paid: the place finds it taken as the database
+    // is now, and the price is back.
+    [Test]
+    public void ABoughtCube_FindsItsCellTakenMeanwhile() {
+        Assume.That(session.SavePurchase(), Is.True);
+        var cell = new Vector3B(-1, -1, 1);
+        Meanwhile(() => {
+            using GameStorage.Request other = test.Storage.Context();
+            other.BeginTransaction();
+            Assert.That(other.CellsFree(plot, [cell]), Is.True);
+            Assert.That(other.CreateCube(plot, new PlotCube(furniture[1], 0) { Position = cell, Type = PlotCube.CubeType.Construction }), Is.Not.Null);
+            Assert.That(other.Commit(), Is.True);
+        });
+
+        bool bought = Buy(cell, out _);
+
+        Assert.Multiple(() => {
+            Assert.That(bought, Is.False);
+            Assert.That(plot.Cubes, Is.Empty);
+            Assert.That(Rows(), Is.EqualTo((1, 0)), "the other's cube");
+            Assert.That(Wallet(), Is.EqualTo((1_000_000, 1_000_000)));
+        });
+    }
+
+    // A layout with bought cubes is stored together with their prices; when a build helper edits the plot while they
+    // are paid it goes one by one. Each cube is there and paid once, in the database as in memory.
+    [Test]
+    public void ALayoutWithBoughtCubes_IsPaidOnce([Values] bool edited) {
+        const int count = 5;
+        Assume.That(session.SavePurchase(), Is.True);
+        int commits = 0;
+        if (edited) {
+            Meanwhile(() => plot.MarkCubesChanged());
+        }
+        DatabaseRequest<Ms2Context>.CommitFault = after => commits += after ? 1 : 0;
+        test.TakeSent();
+
+        session.Housing.ApplyLayout(plot, new HomeLayout(1, "layout", Area, Layers, DateTimeOffset.UtcNow, FullHome().Cubes.Take(count).ToList()), isBlueprint: true);
+        DatabaseRequest<Ms2Context>.CommitFault = null;
+
+        const long left = 1_000_000 - count * Price;
+        int notices = PurchaseNotices();
+        TestContext.Out.WriteLine($"{count} bought cubes, edited {edited}: {commits} commits");
+        Assert.Multiple(() => {
+            Assert.That(plot.Cubes, Has.Count.EqualTo(count));
+            Assert.That(notices, Is.EqualTo(count));
+            Assert.That(Rows(), Is.EqualTo((count, 0)));
+            Assert.That(Wallet(), Is.EqualTo((left, left)));
         });
     }
 

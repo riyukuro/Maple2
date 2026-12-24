@@ -216,7 +216,8 @@ public class FurnishingManager {
     }
 
     // Gives back what PurchaseCube took for this row, when the cube paid for could not be added. The give-back is
-    // not a meret gain the counters see, and no counter was raised for the buy.
+    // not a meso or meret gain the counters and quests see (it may run inside a store), and no counter was raised for
+    // the buy.
     public void RefundCube(FurnishingShopTable.Entry furnishingShopMetadata) {
         if (!furnishingShopMetadata.Buyable || furnishingShopMetadata.Price <= 0) {
             return;
@@ -224,10 +225,10 @@ public class FurnishingManager {
         lock (session.Item) {
             switch (furnishingShopMetadata.FurnishingTokenType) {
                 case FurnishingCurrencyType.Meso:
-                    session.Currency.ChangeMeso(furnishingShopMetadata.Price);
+                    session.Currency.ReturnMeso(furnishingShopMetadata.Price);
                     break;
                 case FurnishingCurrencyType.Meret:
-                    session.Currency.ChangeMeret(furnishingShopMetadata.Price);
+                    session.Currency.ReturnMeret(furnishingShopMetadata.Price);
                     break;
             }
         }
