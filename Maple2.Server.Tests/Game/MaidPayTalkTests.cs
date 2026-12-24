@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
+using Maple2.Database.Context;
 using Maple2.Database.Extensions;
 using Maple2.Database.Storage;
 using Maple2.Model.Enum;
@@ -46,6 +47,8 @@ public class MaidPayTalkTests(bool mySql) {
     private FieldNpc npc = null!;
     private long expiry;
     private IDisposable? held;
+    private DbContextOptions? options;
+    private long homeRow;
 
     private DbContextOptions? Options() {
         if (!mySql) {
@@ -60,6 +63,11 @@ public class MaidPayTalkTests(bool mySql) {
 
     [TearDown]
     public void TearDown() {
+        if (options != null) {
+            using var context = new Ms2Context(options);
+            context.Maid.Where(row => row.OwnerId == test.AccountId).ExecuteDelete();
+            context.UgcMap.Where(row => row.Id == homeRow).ExecuteDelete(); // its cubes go with it
+        }
         held?.Dispose();
         held = null;
     }
@@ -78,7 +86,8 @@ public class MaidPayTalkTests(bool mySql) {
 
     // The owner of a maid whose contract ends in five days, in their home, talking to it on the page that asks for the salary.
     private void Talk(int salaryType, long meso, long meret) {
-        test = new TestGameSession(Options());
+        options = Options();
+        test = new TestGameSession(options);
         held = GameStorage.HoldOwners(test.AccountId, test.CharacterId);
         test.Register(TestGameSession.Metadata(MaidCube));
         test.SetServerTable(test.ServerTableMetadata.ConstantsTable with { MaidAffinityMax = 3, PeriodOfMaidEmployment = Days, MaidReadyToPay = 7 });
@@ -96,6 +105,14 @@ public class MaidPayTalkTests(bool mySql) {
             new Dictionary<int, MaidTable.Recipe>(), new Dictionary<int, IReadOnlyList<MaidTable.RecipeLevel>>()));
         test.Start();
         Plot plot = test.EnterHome();
+        if (options != null) {
+            // The home's row, which its cubes' rows name.
+            using var context = new Ms2Context(options);
+            var home = new Maple2.Database.Model.UgcMap { OwnerId = test.AccountId, MapId = plot.MapId, Indoor = true, Number = plot.Number };
+            context.UgcMap.Add(home);
+            context.SaveChanges();
+            plot.Id = homeRow = home.Id;
+        }
         expiry = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 5 * 86400;
         using (GameStorage.Request db = test.Storage.Context()) {
             session.ItemMetadata.TryGet(MaidCube, out ItemMetadata? cubeMetadata);
