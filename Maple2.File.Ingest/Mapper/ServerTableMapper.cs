@@ -1670,9 +1670,15 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
         if (partTimeStringArray.Length != 2) {
             return (TimeSpan.Zero, TimeSpan.Zero);
         }
-        TimeSpan startTime = TimeSpan.Parse(partTimeStringArray[0]);
-        TimeSpan endTime = TimeSpan.Parse(partTimeStringArray[1]);
-        return (startTime, endTime);
+        return (ParseClock(partTimeStringArray[0]), ParseClock(partTimeStringArray[1]));
+    }
+
+    // "24:00:00" is the end of the day; TimeSpan.Parse reads an hour past 23 as days.
+    private static TimeSpan ParseClock(string clock) {
+        clock = clock.Trim();
+        return clock.StartsWith("24:", StringComparison.Ordinal)
+            ? TimeSpan.FromDays(1) + TimeSpan.Parse("00:" + clock["24:".Length..], CultureInfo.InvariantCulture)
+            : TimeSpan.Parse(clock, CultureInfo.InvariantCulture);
     }
 
     // The special attributes whose value is a rate: valueType 2 in the client's
@@ -3008,6 +3014,29 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
         );
     }
 
+    // The buy period of a shop row, or null for a row that is always sold. The client keeps one when any of the dates, the
+    // part times or the days is given.
+    public static RestrictedBuyData? MapBuyPeriod(ShopGame.Item item, int shopId) {
+        if (string.IsNullOrEmpty(item.startDate) && string.IsNullOrEmpty(item.endDate) && item.partTime.Length == 0 && item.dayOfWeek.Length == 0) {
+            return null;
+        }
+        var timeRanges = new List<BuyTimeOfDay>();
+        foreach (string partTime in item.partTime) {
+            (TimeSpan start, TimeSpan end) = ParsePartTime(partTime);
+            timeRanges.Add(new BuyTimeOfDay((int) start.TotalSeconds, (int) end.TotalSeconds));
+        }
+        return new RestrictedBuyData {
+            Days = Array.ConvertAll(ParsedDays.Read(item.dayOfWeek, $"shop_game.xml shop {shopId} item {item.sn}"), day => (ShopBuyDay) day),
+            TimeRanges = timeRanges,
+            StartTime = Date(item.startDate),
+            EndTime = Date(item.endDate),
+        };
+
+        static long Date(string date) => string.IsNullOrEmpty(date)
+            ? 0
+            : DateTime.ParseExact(date, "yyyy-MM-dd-HH-mm-ss", CultureInfo.InvariantCulture).ToEpochSeconds();
+    }
+
     private ShopItemTable ParseShopItems() {
         var results = new Dictionary<int, Dictionary<int, ShopItemMetadata>>();
         HashSet<int>? known = PlayedItemIds();
@@ -3061,21 +3090,7 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
                     }
                 }
 
-                RestrictedBuyData? restrictedBuyData = null;
-                // The client keeps a buy period when any of the dates, the part times or the days is given.
-                if (!string.IsNullOrEmpty(item.startDate) || !string.IsNullOrEmpty(item.endDate) || item.partTime.Length > 0 || item.dayOfWeek.Length > 0) {
-                    var buyTimeOfDays = new List<BuyTimeOfDay>();
-                    foreach (string partTime in item.partTime) {
-                        (TimeSpan startPartTime, TimeSpan endPartTime) = ParsePartTime(partTime);
-                        buyTimeOfDays.Add(new BuyTimeOfDay((int) startPartTime.TotalSeconds, (int) endPartTime.TotalSeconds));
-                    }
-                    restrictedBuyData = new RestrictedBuyData {
-                        Days = Array.ConvertAll(ParsedDays.Read(item.dayOfWeek, $"shop_game.xml shop {shopId} item {item.sn}"), day => (ShopBuyDay) day),
-                        TimeRanges = buyTimeOfDays,
-                        StartTime = string.IsNullOrEmpty(item.startDate) ? 0 : DateTime.ParseExact(item.startDate, "yyyy-MM-dd-HH-mm-ss", CultureInfo.InvariantCulture).ToEpochSeconds(),
-                        EndTime = string.IsNullOrEmpty(item.endDate) ? 0 : DateTime.ParseExact(item.endDate, "yyyy-MM-dd-HH-mm-ss", CultureInfo.InvariantCulture).ToEpochSeconds()
-                    };
-                }
+                RestrictedBuyData? restrictedBuyData = MapBuyPeriod(item, shopId);
 
                 var entry = new ShopItemMetadata(
                     Id: item.sn,
