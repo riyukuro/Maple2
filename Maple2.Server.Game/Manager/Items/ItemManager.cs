@@ -268,6 +268,19 @@ public class ItemManager {
         }
     }
 
+    // An item taken out of the bag (InventoryManager.Remove, a part of a stack with the character as splitOwner) for a
+    // store that was refused goes back into it. Its row is still the character's, so nothing is written: a part joins
+    // its stack again in memory, and the two rows are stored together (InventoryManager.SaveRows). In a bag filled
+    // meanwhile it goes by mail; without that either, the next login loads it from its row.
+    public void TakeBackIn(Item item) {
+        lock (session.Item) {
+            item.Slot = -1;
+            if (!Inventory.Add(item, commit: false, returned: true) && !MailHeldItem(item, returned: true)) {
+                logger.Error("Item {ItemUid} ({ItemId} x{Amount}) of {CharacterId} not back in the bag, the next login loads it", item.Uid, item.Id, item.Amount, session.CharacterId);
+            }
+        }
+    }
+
     // AddOrMail for a new item its caller cannot take back or pay back: when the mail is not stored either, the item is
     // kept and mailed again (MailOrKeep). False when the player does not have it yet.
     public bool AddOrKeep(Item item, bool notifyNew = false, bool commit = false) {
