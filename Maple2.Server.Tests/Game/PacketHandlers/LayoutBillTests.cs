@@ -21,7 +21,7 @@ namespace Maple2.Server.Tests.Game.PacketHandlers;
 // once (uiugccubebilldialog.cpp:248, :297), so a layout whose cubes are all in storage must send no entries; it sent
 // a meso and a meret entry of 0, and the client showed a bill of nothing to pay. The item ids are made up.
 public class LayoutBillTests {
-    private const int MesoCube = 50200921, MeretCube = 50200922, NotSoldCube = 50200923;
+    private const int MesoCube = 50200921, MeretCube = 50200922, NotSoldCube = 50200923, FlatCube = 50200924, PortalCube = 50200925;
     private TestGameSession test = null!;
 
     private static ItemMetadata Furnishing(int id) => TestGameSession.Metadata(id) with {
@@ -39,16 +39,20 @@ public class LayoutBillTests {
         test.SetTable(new FurnishingShopTable(new Dictionary<int, FurnishingShopTable.Entry> {
             [MesoCube] = new(MesoCube, true, FurnishingCurrencyType.Meso, mesoPrice),
             [MeretCube] = new(MeretCube, true, FurnishingCurrencyType.Meret, 30),
+            [FlatCube] = new(FlatCube, true, FurnishingCurrencyType.Meso, mesoPrice),
+            [PortalCube] = new(PortalCube, true, FurnishingCurrencyType.Meso, mesoPrice),
             [NotSoldCube] = new(NotSoldCube, false, FurnishingCurrencyType.Meso, 500),
         }));
         test.SetServerTable(new IndividualDropItemTable(new Dictionary<int, IDictionary<int, IndividualDropItemTable.Entry>>()));
-        test.Register(Furnishing(MesoCube), Furnishing(MeretCube), Furnishing(NotSoldCube));
+        test.Register(Furnishing(MesoCube), Furnishing(MeretCube), Furnishing(NotSoldCube),
+            Furnishing(FlatCube) with { Install = new ItemMetadataInstall(false, 0, 0, false, MapAttribute.none) },
+            Furnishing(PortalCube) with { Install = new ItemMetadataInstall(true, 0, 0, true, MapAttribute.none) });
         GameSession session = test.Start();
         session.Housing.InitNewHome("home", null);
         test.EnterHome();
-        List<PlotCube> cubes = layoutCubes.Select(id => {
+        List<PlotCube> cubes = layoutCubes.Select((id, i) => {
             session.ItemMetadata.TryGet(id, out ItemMetadata? metadata);
-            return new PlotCube(metadata!) { Type = PlotCube.CubeType.Default };
+            return new PlotCube(metadata!) { Type = PlotCube.CubeType.Default, Position = new Vector3B(-i, 0, 0) };
         }).ToList();
         session.Player.Value.Home.Layouts.Add(new HomeLayout(1, "layout", 10, 4, DateTimeOffset.UnixEpoch, cubes));
         return session;
@@ -169,7 +173,7 @@ public class LayoutBillTests {
     }
 
     // The bill against what the apply takes. A plot of three cubes in a row on the first floor, 100,000 mesos and 1,000
-    // merets in the wallet.
+    // merets in the wallet. The home is smaller than the layout, so an apply also shows in its area.
     private GameSession StartWallet(params (int ItemId, UgcItemLook? Look)[] wanted) {
         GameSession session = StartPriced(1000, wanted.Select(cube => cube.ItemId).ToArray());
         session.Field!.Players.Clear();
@@ -179,9 +183,61 @@ public class LayoutBillTests {
             return new PlotCube(metadata!, template: cube.Look) { Type = PlotCube.CubeType.Default, Position = new Vector3B(-1 - i, -1, 1) };
         }).ToList();
         session.Player.Value.Home.Layouts[0] = new HomeLayout(1, layout.Name, 10, 4, DateTimeOffset.UnixEpoch, cubes);
+        Assert.That(session.Player.Value.Home.SetArea(8), Is.True);
         session.Currency.Meso = 100_000;
         session.Currency.Meret = 1000;
         return session;
+    }
+
+    // Cubes the apply refuses for their cell, each beside one it buys: they were billed although nothing was taken.
+    [TestCase(-1, -1, 1, MesoCube)] // the cell of the cube before it
+    [TestCase(-10, 0, 1, MesoCube)] // past the layout's area of 10
+    [TestCase(1, 0, 1, MesoCube)]
+    [TestCase(-3, 0, 5, MesoCube)] // over its height of 4
+    [TestCase(-3, 0, 0, FlatCube)] // not solid, on the floor
+    [TestCase(-3, 0, 1, PortalCube)] // a home portal, inside
+    public void ACubeThatCannotStandThere_IsNotOnTheBill(int x, int y, int z, int itemId) {
+        GameSession session = StartWallet((MesoCube, null), (itemId, null));
+        HomeLayout layout = session.Player.Value.Home.Layouts[0];
+        session.ItemMetadata.TryGet(itemId, out ItemMetadata? metadata);
+        session.Player.Value.Home.Layouts[0] = new HomeLayout(1, layout.Name, 10, 4, DateTimeOffset.UnixEpoch, [
+            layout.Cubes[0], new PlotCube(metadata!) { Type = PlotCube.CubeType.Default, Position = new Vector3B(x, y, z) },
+        ]);
+
+        (_, int cubes, Dictionary<byte, long> costs) = RequestBill(session);
+        (long meso, _, _) = Confirm(session);
+
+        Assert.Multiple(() => {
+            Assert.That(cubes, Is.EqualTo(1));
+            Assert.That(costs, Is.EqualTo(new Dictionary<byte, long> { [(byte) FurnishingCurrencyType.Meso] = 1000 }));
+            Assert.That(meso, Is.EqualTo(1000));
+            Assert.That(Placed(session), Has.Length.EqualTo(1));
+        });
+    }
+
+    // The money was spent elsewhere while the bill was open: one error, and nothing is placed, taken or changed. The
+    // cubes the wallet could still pay were placed, and each other cube sent its own error. A wallet of just the cost pays.
+    [TestCase(1999, 30, UgcMapError.s_err_ugcmap_not_enough_meso_balance)]
+    [TestCase(2000, 29, UgcMapError.s_err_ugcmap_not_enough_merat_balance)]
+    [TestCase(2000, 30, UgcMapError.s_ugcmap_ok)]
+    public void AWalletTooShort_TakesNothing(long mesos, long merets, UgcMapError error) {
+        GameSession session = StartWallet((MesoCube, null), (MesoCube, null), (MeretCube, null));
+        byte area = session.Player.Value.Home.Area;
+        RequestBill(session);
+        session.Currency.Meso = mesos;
+        session.Currency.Meret = merets;
+
+        (long meso, long meret, string[] sent) = Confirm(session);
+
+        bool pays = error == UgcMapError.s_ugcmap_ok;
+        Assert.Multiple(() => {
+            Assert.That((meso, meret), Is.EqualTo(pays ? (2000L, 30L) : (0L, 0L)));
+            Assert.That(Placed(session), Has.Length.EqualTo(pays ? 3 : 0));
+            Assert.That(session.Player.Value.Home.Area, Is.EqualTo(pays ? 10 : area));
+            if (!pays) {
+                Assert.That(sent, Is.EqualTo(new[] { Convert.ToHexString(CubePacket.Error(error).ToArray()) }));
+            }
+        });
     }
 
     private static UgcItemLook Look(string url) => new() { Id = 11, Url = url, Author = "maker", AccountId = 7, CharacterId = 8 };

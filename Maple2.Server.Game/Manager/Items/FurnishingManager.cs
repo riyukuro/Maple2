@@ -150,13 +150,16 @@ public class FurnishingManager {
 
     // The error a buy of this row answers when the player cannot pay its price (s_ugcmap_ok when they can, or when
     // it is free).
-    public UgcMapError CanPay(FurnishingShopTable.Entry furnishingShopMetadata) {
-        if (furnishingShopMetadata.Price <= 0) {
+    public UgcMapError CanPay(FurnishingShopTable.Entry furnishingShopMetadata) =>
+        CanPay(furnishingShopMetadata.FurnishingTokenType, furnishingShopMetadata.Price);
+
+    public UgcMapError CanPay(FurnishingCurrencyType type, long price) {
+        if (price <= 0) {
             return UgcMapError.s_ugcmap_ok;
         }
-        long negAmount = -furnishingShopMetadata.Price;
+        long negAmount = -price;
         lock (session.Item) {
-            return furnishingShopMetadata.FurnishingTokenType switch {
+            return type switch {
                 FurnishingCurrencyType.Meso when session.Currency.CanAddMeso(negAmount) != negAmount =>
                     UgcMapError.s_err_ugcmap_not_enough_meso_balance,
                 FurnishingCurrencyType.Meret when session.Currency.CanAddMeret(negAmount) != negAmount =>

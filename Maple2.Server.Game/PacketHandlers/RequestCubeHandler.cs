@@ -676,12 +676,15 @@ public class RequestCubeHandler : FieldPacketHandler {
 
     // An apply that would now take more than the bill the player confirmed is refused before anything changes; a
     // planner's apply takes nothing. The caller sends the new bill, which the client opens again with the new price
-    // (FUN_140ee8190 and FUN_140ee83f0, uiugccubebilldialog.cpp:229, :283).
-    private static bool BillHolds(GameSession session, Plot plot, HomeLayout layout) {
-        if (plot.IsPlanner || session.Housing.ConfirmBill(layout)) {
+    // (FUN_140ee8190 and FUN_140ee83f0, uiugccubebilldialog.cpp:229, :283): newBill. A wallet that is too short gets only
+    // its error: the bill has not changed.
+    private static bool BillHolds(GameSession session, Plot plot, HomeLayout layout, out bool newBill) {
+        UgcMapError refusal = plot.IsPlanner ? UgcMapError.s_ugcmap_ok : session.Housing.ConfirmBill(layout);
+        newBill = refusal == UgcMapError.s_ugcmap_not_for_sale;
+        if (refusal == UgcMapError.s_ugcmap_ok) {
             return true;
         }
-        session.Send(CubePacket.Error(UgcMapError.s_ugcmap_not_for_sale)); // "You cannot purchase at this time."
+        session.Send(CubePacket.Error(refusal));
         return false;
     }
 
@@ -1016,8 +1019,10 @@ public class RequestCubeHandler : FieldPacketHandler {
             return;
         }
 
-        if (!BillHolds(session, plot, layout)) {
-            SendLayoutBill(session, layout);
+        if (!BillHolds(session, plot, layout, out bool newBill)) {
+            if (newBill) {
+                SendLayoutBill(session, layout);
+            }
             return;
         }
 
@@ -1065,8 +1070,8 @@ public class RequestCubeHandler : FieldPacketHandler {
         }
 
         // The blueprint stays staged, so the new bill can be confirmed.
-        if (!BillHolds(session, plot, layout)) {
-            if (session.Housing.ShowBill(layout, out (Dictionary<FurnishingCurrencyType, long> cubeCosts, int cubeCount) result)) {
+        if (!BillHolds(session, plot, layout, out bool newBill)) {
+            if (newBill && session.Housing.ShowBill(layout, out (Dictionary<FurnishingCurrencyType, long> cubeCosts, int cubeCount) result)) {
                 session.Send(CubePacket.CalculateEstimate(result.cubeCosts, result.cubeCount, preview: false));
             }
             return;
@@ -1288,7 +1293,7 @@ public class RequestCubeHandler : FieldPacketHandler {
         }
 
         // The client loads a slot only in the blueprint planner (SendRequestCubeMode65) and has no bill for it.
-        if (!BillHolds(session, plot, layout)) {
+        if (!BillHolds(session, plot, layout, out _)) {
             return;
         }
 
