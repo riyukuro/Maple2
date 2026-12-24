@@ -374,12 +374,12 @@ public class TradeHandlerTests {
     }
 
     // A cancelled trade gives the offered mesos back in memory. A save made while they were offered (here a purchase
-    // save, as a timed save) stored the wallet without them, so the refund is stored too; before, it waited in memory.
+    // save, as a timed save) stores the wallet with them; before, it stored the wallet without them.
     [Test]
     public void Cancel_StoresTheRefund() {
         Offer();
         Assert.That(taker.SavePurchase(), Is.True);
-        Assert.That(StoredMeso(taker), Is.EqualTo(4000));
+        Assert.That((taker.Currency.Meso, StoredMeso(taker)), Is.EqualTo((4000L, 5000L)));
 
         Send(taker, 7);
 

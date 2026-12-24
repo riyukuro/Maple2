@@ -28,8 +28,8 @@ public class TradeMySqlTests {
     private TradeManager? trade;
 
     // The giver's item for the taker's 1000 mesos, both confirmed by the giver only. giverFirst: whose account id is
-    // the lower one (its lock is taken first), the giver's or the taker's.
-    private void StartTrade(bool giverFirst = true) {
+    // the lower one (its lock is taken first), the giver's or the taker's. offers: the taker's, one after the other.
+    private void StartTrade(bool giverFirst = true, params long[] offers) {
         if (Connection == null) {
             Assert.Ignore("a trade's rollback needs a real database: set MS2_TEST_GAME_DB");
         }
@@ -55,7 +55,9 @@ public class TradeMySqlTests {
         trade.Acknowledge(taker);
         trade.Accept(taker);
         trade.AddItem(giver, item.Uid, 3, 0);
-        trade.SetMesos(taker, 1000);
+        foreach (long offer in offers.DefaultIfEmpty(1000)) {
+            trade.SetMesos(taker, offer);
+        }
         trade.Finalize(giver);
         trade.Finalize(taker);
         trade.Complete(giver);
@@ -117,6 +119,26 @@ public class TradeMySqlTests {
         Assert.That((giver.Currency.Meso, taker.Currency.Meso), Is.EqualTo((1000L, 4000L)));
         Assert.That(giver.SavePurchase() && taker.SavePurchase(), Is.True, "both sessions store on");
         AssertTraded(true);
+    }
+
+    // A save while the trade is open: the offer is still the taker's in the database, so a server that stops then loses
+    // nothing. Before, the stored wallet was short of it.
+    [Test]
+    public void ASaveDuringTheTrade_StoresTheOfferedMesos([Values("finished", "cancelled")] string end, [Values] bool lowered) {
+        StartTrade(true, lowered ? [3000, 1000] : [1000]);
+        Assert.That(taker.TrySavePurchase(db => db.SavePlayer(taker.Player)), Is.True);
+        Assert.That((taker.Currency.Meso, StoredMeso(taker)), Is.EqualTo((4000L, 5000L)), "out of the hand, not out of the database");
+
+        if (end == "finished") {
+            trade!.Complete(taker);
+        } else {
+            trade!.Cancel(taker);
+        }
+
+        AssertTraded(end == "finished");
+        Assert.That(taker.Currency.Meso, Is.EqualTo(end == "finished" ? 4000 : 5000));
+        Assert.That(taker.TrySavePurchase(db => db.SavePlayer(taker.Player)) && giver.SavePurchase(), Is.True);
+        AssertTraded(end == "finished");
     }
 
     // The item rows are the transaction's last write: refused, the wallets written before them are not stored either.

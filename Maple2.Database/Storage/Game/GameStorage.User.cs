@@ -503,7 +503,7 @@ public partial class GameStorage {
 
         public bool SavePlayer(Player player) {
             // One copy of the wallets, so the account's and the character's currency come from the same moment.
-            Currency wallets = player.Currency.Snapshot();
+            Currency wallets = player.Currency.Stored(Constant.MaxMeso);
             Model.Account account = player.Account;
             account.Currency = ToAccountCurrency(wallets);
 
@@ -667,8 +667,9 @@ public partial class GameStorage {
         /// Writes only the account and character currency of the player, for example right after a purchase,
         /// so a paid price is stored without a full player save. Callers hold the account lock.
         /// mesoGain: mesos written on top of the player's (the caller adds them to the player once they are stored).
+        /// offerPaid: offered mesos (Currency.OfferedMeso) that this store pays, so they are not the player's any more.
         /// </summary>
-        public bool SaveCurrency(Player player, long mesoGain = 0) {
+        public bool SaveCurrency(Player player, long mesoGain = 0, long offerPaid = 0) {
             Context.ChangeTracker.QueryTrackingBehavior = QueryTrackingBehavior.TrackAll;
 
             Model.Account? account = Context.Account.Find(player.Account.Id);
@@ -677,9 +678,7 @@ public partial class GameStorage {
                 return false;
             }
 
-            Currency wallets = player.Currency.Snapshot();
-            // Held at MaxMeso as every gain is; the room is counted first, since the sum itself could overflow.
-            wallets.Meso += Math.Min(mesoGain, Constant.MaxMeso - wallets.Meso);
+            Currency wallets = player.Currency.Stored(Constant.MaxMeso, mesoGain, offerPaid);
             account.Currency = ToAccountCurrency(wallets);
             character.Currency = ToCharacterCurrency(wallets);
             if (!Context.TrySaveChanges()) {

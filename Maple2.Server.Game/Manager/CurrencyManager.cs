@@ -302,6 +302,30 @@ public class CurrencyManager {
         return true;
     }
 
+    // Moves mesos between the balance and an offer that is not final (an open trade), in one step with the packet: the
+    // client's balance is without them, a stored wallet still has them (Currency.OfferedMeso), so a server that stops
+    // while they are offered leaves the player the whole wallet. A negative amount brings a part of the offer back.
+    // False, and nothing moved, when less than amount is held or offered.
+    public bool TryOfferMeso(long amount) {
+        lock (walletLock) {
+            if (amount > Currency.Meso || -amount > Currency.OfferedMeso) {
+                return false;
+            }
+            Currency.OfferedMeso += amount;
+            Currency.Meso = Math.Min(Sum(Currency.Meso, -amount), Constant.MaxMeso);
+            SendMeso();
+        }
+        session.Quest?.UpdateMeso();
+        return true;
+    }
+
+    // An offer whose payment is stored (GameSession.TryStoreExchange): it is the player's no more.
+    internal void OfferPaid(long amount) {
+        lock (walletLock) {
+            Currency.OfferedMeso = Math.Max(0, Currency.OfferedMeso - amount);
+        }
+    }
+
     // Gives back a take made with TryTakeMeso(notify: false) and sends the balance: a meso packet sent meanwhile
     // (a gain on the field's thread) showed the balance without the take. Chosen here: the give-back stops at
     // MaxMeso as every gain does, and a part over it (a gain reached the cap meanwhile) is logged.
