@@ -66,6 +66,7 @@ public static class PlayedItemData {
         if (root["customize"] is { } customize && customize.GetAttribute("defaultColorIndex").Split(',') is { Length: > 1 } colors) {
             customize.SetAttribute("defaultColorIndex", colors[0].Trim());
         }
+        ReadLookFlags(root["customize"]);
         foreach (XmlElement scale in root.SelectNodes("slots/slot/scale")!.OfType<XmlElement>()) {
             if (!scale.HasAttribute("min")) scale.SetAttribute("min", "0");
             if (!scale.HasAttribute("max")) scale.SetAttribute("max", "1");
@@ -112,6 +113,32 @@ public static class PlayedItemData {
 
         using var reader = new XmlNodeReader(root);
         return (ItemData) Serializer.Deserialize(reader)!;
+    }
+
+    // The played client's <customize> holds the flags of what a player may move, turn and size as attributes of its own
+    // (ItemModelHead::Load, itemdatastruct.cpp:941-946); the data folder's item has them on a child per slot kind. Only the
+    // child of the item's slot is read (ItemLooks).
+    private static void ReadLookFlags(XmlElement? customize) {
+        if (customize == null) {
+            return;
+        }
+        string scale = Flag("scale"), rotation = Flag("rotation"), translation = Flag("translation");
+        Add("HR", ("scale", scale), ("pony", translation));
+        Add("FD", ("scale", scale), ("rotation", rotation), ("translation", translation));
+        Add("CP", ("scale", scale), ("xrotation", rotation), ("yrotation", rotation), ("zrotation", rotation), ("attach", Flag("capAttach")));
+
+        string Flag(string name) => int.TryParse(customize.GetAttribute(name), out int value) && value != 0 ? "1" : "0";
+
+        void Add(string name, params (string Name, string Value)[] flags) {
+            if (customize[name] != null) {
+                return;
+            }
+            XmlElement child = customize.OwnerDocument.CreateElement(name);
+            foreach ((string flag, string value) in flags) {
+                child.SetAttribute(flag, value);
+            }
+            customize.AppendChild(child);
+        }
     }
 
     /// <summary>Whether the environment names client option rows (left out by <see cref="Read"/>).</summary>

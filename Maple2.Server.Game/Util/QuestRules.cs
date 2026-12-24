@@ -130,6 +130,48 @@ public static class QuestRules {
         };
     }
 
+    // A quest completed by a level potion or a GM's chapter command, which counts nothing for trophies or quests, is
+    // stamped as ended one second after its start: the rows need no column of their own, and those stored before are
+    // told apart as well (a quest the character did not hold was always stamped so).
+    public static long EndTimeOutsidePlay(long startTime) => startTime + 1;
+
+    public static bool CompletedOutsidePlay(Quest quest) =>
+        quest.CompletionCount <= 1 && quest.EndTime == EndTimeOutsidePlay(quest.StartTime);
+
+    // The quests done once that ended together with at least this many: each within a second of the one before it.
+    private const int BulkCompletions = 5;
+
+    // The completed quests that say nothing about what play counted: those stamped so (CompletedOutsidePlay), and those
+    // of a bulk completion. Before that stamp was given to quests the character held, a level potion or a GM's chapter
+    // command ended them all at its own time, 7 to 127 in the same second or two in the rows seen; play completed three
+    // together at most (field missions that share a condition). Quests that play did complete in such a number together
+    // are left out too: nothing is made up for them, as before.
+    public static HashSet<int> NotFromPlay(IEnumerable<Quest> quests) {
+        var found = new HashSet<int>();
+        var together = new List<Quest>();
+        foreach (Quest quest in quests.Where(quest => quest.State == QuestState.Completed).OrderBy(quest => quest.EndTime)) {
+            if (CompletedOutsidePlay(quest)) {
+                found.Add(quest.Id);
+            }
+            if (quest.Metadata.Basic.Repeat != 0) {
+                continue;
+            }
+            if (together.Count > 0 && quest.EndTime - together[^1].EndTime > 1) {
+                EndRun();
+            }
+            together.Add(quest);
+        }
+        EndRun();
+        return found;
+
+        void EndRun() {
+            if (together.Count >= BulkCompletions) {
+                found.UnionWith(together.Select(quest => quest.Id));
+            }
+            together.Clear();
+        }
+    }
+
     // A completed quest counts for quest_daily when it is a daily quest (repeat 2): every quest the quest_daily rows
     // list is one, and the row's codes pick which.
     public static bool CountsAsDaily(QuestMetadataBasic basic) => basic.Repeat == 2;
@@ -278,11 +320,23 @@ public static class QuestRules {
         quests.Where(quest => quest.State != QuestState.Completed && PlayedClientQuests.Known(quest.Metadata.Basic)
                               && quest.Conditions.Values.Any(condition => condition.Metadata.Type == type)).ToList();
 
-    // item_exist (and item_inven, which KR does not use): the client's progress is the count of the item the player
-    // holds (CQuestManager::UpdateQuestProgress counts the item's inventory tab, the first code only), not a count
+    // item_exist (and item_inven, which only 90000794 uses, in KR): the client's progress is the count of the item the
+    // player holds (CQuestManager::UpdateQuestProgress counts the item's inventory tab, the first code only), not a count
     // of pickups; it keeps no progress the server sends for them. The item counted, or 0 for other conditions.
     public static int HeldItem(ConditionMetadata metadata) =>
         metadata is { Type: ConditionType.item_exist or ConditionType.item_inven, Codes.Integers: [var item, ..] } ? item : 0;
+
+    // The items a completion takes: those of the item_exist conditions, each by its condition's value, in the order of
+    // the conditions. An item two conditions name (none does) is taken once, by the larger value, as one held count
+    // meets both. A pet is never taken: 90000794 (the only quest that asks for one, 61000002) has item_exist in NA and
+    // item_inven, which takes nothing, in KR, and no completion of it is known. Chosen here: the player's pet, which may
+    // be a raised one, stays in both.
+    public static List<(int ItemId, int Amount)> ItemsTaken(IEnumerable<ConditionMetadata> conditions) =>
+        conditions.Where(condition => condition.Type == ConditionType.item_exist && HeldItem(condition) != 0 && condition.Value > 0
+                                         && !new ItemType(HeldItem(condition)).IsPet)
+            .GroupBy(HeldItem)
+            .Select(group => (group.Key, (int) Math.Min(int.MaxValue, group.Max(condition => condition.Value))))
+            .ToList();
 
     // meso_donation (the funding quests 93000073, 93000139-93000142): the client's progress is the meso the player
     // has (CQuestManager::UpdateQuestProgress case 0x49 reads the character's meso), up or down.
@@ -368,6 +422,7 @@ public static class QuestRules {
         NotListed,
         NotInClient,
         Unmet,
+        ItemsMissing,
         InventoryFull,
     }
 
@@ -426,9 +481,10 @@ public static class QuestRules {
     // The answer of a refused claim: Quest mode 0 with error 2, "failed to complete the quest" (string 0x5ef,
     // CQuestManager::ShowQuestErrorMessage, questmanager_2.cpp:1187). A full inventory has its own answer already
     // (ItemInventory s_err_inventory from QuestManager.Complete), and a claim of a quest just completed is a second
-    // click before the Complete packet came, which needs no box.
+    // click before the Complete packet came, which needs no box. Complete answers missing items itself too, with the same
+    // text.
     public static bool AnswersRefusal(RemoteClaim claim) =>
-        claim is not (RemoteClaim.Done or RemoteClaim.InventoryFull or RemoteClaim.Completed);
+        claim is not (RemoteClaim.Done or RemoteClaim.InventoryFull or RemoteClaim.ItemsMissing or RemoteClaim.Completed);
 
     // The quests the client asks to start by itself (Quest, sub-type 8) when it enters a field: a quest that is
     // not an exploration quest, starts by itself and is not locked, or an exploration quest whose first

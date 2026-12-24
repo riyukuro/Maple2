@@ -34,17 +34,17 @@ internal record ItemStats(Dictionary<BasicAttribute, BasicOption>[] BasicOption,
 }
 
 internal record ItemEnchant(int Enchants, int EnchantExp, byte EnchantCharges, bool Tradeable, int Charges,
-        Dictionary<BasicAttribute, BasicOption> BasicOptions) {
+        Dictionary<BasicAttribute, BasicOption> BasicOptions, PeachySpent Spent = default) {
     [return: NotNullIfNotNull(nameof(other))]
     public static implicit operator ItemEnchant?(Maple2.Model.Game.ItemEnchant? other) {
         return other == null ? null : new ItemEnchant(other.Enchants, other.EnchantExp, other.EnchantCharges,
-            true, other.Charges, other.BasicOptions); // Tradeable: an old column of the stored record, no longer used
+            true, other.Charges, other.BasicOptions, other.Spent); // Tradeable: an old column of the stored record, no longer used
     }
 
     [return: NotNullIfNotNull(nameof(other))]
     public static implicit operator Maple2.Model.Game.ItemEnchant?(ItemEnchant? other) {
         return other == null ? null : new Maple2.Model.Game.ItemEnchant(other.Enchants, other.EnchantExp,
-            other.EnchantCharges, other.Charges, other.BasicOptions);
+            other.EnchantCharges, other.Charges, other.BasicOptions, other.Spent);
     }
 }
 

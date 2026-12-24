@@ -12,6 +12,7 @@ using Maple2.Model.Metadata;
 using Maple2.Model.Validators;
 using Maple2.Server.Game.LuaFunctions;
 using Maple2.Server.Game.Manager.Field;
+using Maple2.Server.Game.Manager.Items;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
@@ -27,8 +28,6 @@ public sealed class QuestManager {
 
     private readonly IDictionary<int, Quest> accountValues;
     private readonly IDictionary<int, Quest> characterValues;
-
-    private ChangeJobMetadata? changeJobMetadata;
 
     private readonly HashSet<ConditionType> throttleStates = [
         ConditionType.fall, ConditionType.swim, ConditionType.swimtime, ConditionType.run, ConditionType.stay_cube, ConditionType.survive_cube,
@@ -136,6 +135,8 @@ public sealed class QuestManager {
     private static readonly TimeSpan CompleteRetryDelay = TimeSpan.FromSeconds(2);
     private HashSet<int>? completeRetries;
     private bool completeResetRefused;
+    // The last Complete was refused because the bag does not hold the quest's items (it sent the answer).
+    private bool completeItemsMissing;
 
     // CQuestManager m_field180: a dungeon or mini game result was shown on this field. The client sets it when the
     // result window (UIDungeonRewardDialog) closes (MarkField180, questmanager_2.cpp:1664, called from its vfunc_67,
@@ -335,6 +336,47 @@ public sealed class QuestManager {
     /// </summary>
     /// <param name="take">The bag stacks the start uses up (the scroll that gives the quest), stored taken with the started quest.</param>
     public QuestError Start(int questId, bool bypassRequirements = false, IReadOnlyList<(long Uid, int Amount)>? take = null) {
+        QuestError error = PrepareStart(questId, bypassRequirements, out QuestStart? start);
+        if (start == null) {
+            return error;
+        }
+        if (!bypassRequirements && start.AcceptItems.Count > 0 && !session.Item.Inventory.CanAdd(start.AcceptItems)) {
+            return QuestError.s_quest_error_inventory_full;
+        }
+        return StoreStarts([start], take);
+    }
+
+    /// <summary>
+    /// Starts all of the quests, or none of them when one is refused or their items do not fit the bag together.
+    /// </summary>
+    /// <param name="take">The bag stacks the starts use up (the scroll that gives the quests), stored taken with all of them.</param>
+    public QuestError StartAll(IEnumerable<int> questIds, IReadOnlyList<(long Uid, int Amount)> take) {
+        var starts = new List<QuestStart>();
+        foreach (int questId in questIds.Distinct()) {
+            QuestError error = PrepareStart(questId, false, out QuestStart? start);
+            if (start == null) {
+                return error;
+            }
+            starts.Add(start);
+        }
+        List<Item> acceptItems = starts.SelectMany(start => start.AcceptItems).ToList();
+        if (acceptItems.Count > 0 && !session.Item.Inventory.CanAdd(acceptItems)) {
+            return QuestError.s_quest_error_inventory_full;
+        }
+        return StoreStarts(starts, take);
+    }
+
+    // A start that was checked and is not stored yet. Held: the quest started again, null for a new one.
+    private sealed record QuestStart(QuestMetadata Metadata, Quest? Held, List<Item> AcceptItems, long OwnerId, int CompletionCount, long AcceptTime) {
+        // The started quest, once written.
+        public Quest? Quest { get; set; }
+        public bool MapCounted { get; set; }
+        // Puts the held quest back as it was.
+        public Action? Restore { get; set; }
+    }
+
+    private QuestError PrepareStart(int questId, bool bypassRequirements, out QuestStart? start) {
+        start = null;
         // A quest already held is started again only when it is completed and its repeat allows it (CanStartAgain),
         // or when it is an event quest held from another run of its term (HeldFromAnotherTerm).
         TryGetQuest(questId, out Quest? held);
@@ -382,92 +424,84 @@ public sealed class QuestManager {
             }
             acceptItems.RemoveAll(item => item.Amount <= 0);
         }
-        long acceptTime = DateTime.Now.ToEpochSeconds();
-        if (!bypassRequirements && acceptItems.Count > 0 && !session.Item.Inventory.CanAdd(acceptItems)) {
-            return QuestError.s_quest_error_inventory_full;
-        }
+        start = new QuestStart(metadata, held, acceptItems, ownerId, completionCount, DateTime.Now.ToEpochSeconds());
+        return QuestError.none;
+    }
 
-        Quest? quest;
-        bool mapCounted = false;
+    // Stores the starts with their accept items and what they use up, all of it or nothing, and tells the client.
+    private QuestError StoreStarts(List<QuestStart> starts, IReadOnlyList<(long Uid, int Amount)>? take) {
+        List<Item> acceptItems = starts.SelectMany(start => start.AcceptItems).ToList();
         StoredGift? acceptGift = null;
-        if (held != null) {
-            // The stored row is reused: started again with fresh conditions, its completion count kept. The client
-            // takes the Start packet as a new quest in place of the completed one. The times of the last completion
-            // are kept beside the new ones for an abandon.
-            quest = held;
-            // The started row, the grant of the accept items and their rows are stored together: none is there without
-            // the others after a crash, so the items are given once. Not stored: the quest stays completed, nothing given.
-            // The quest is changed, and changed back when it is not stored, under the account lock: a session save
-            // of another thread writes it completed, or started with its items, never started without them.
-            Quest started = quest;
-            Action? restore = null;
-            bool grant = acceptItems.Count > 0;
-            acceptGift = StoredGift.Store(session, acceptItems, take, alsoSave: db => {
-                (long lastStartTime, long lastEndTime, bool track, QuestState state, long startTime, long endTime,
-                    SortedDictionary<int, Quest.Condition> conditions) = (started.LastStartTime, started.LastEndTime, started.Track,
-                    started.State, started.StartTime, started.EndTime, started.Conditions);
-                restore = () => (started.LastStartTime, started.LastEndTime, started.Track, started.State, started.StartTime,
-                    started.EndTime, started.Conditions) = (lastStartTime, lastEndTime, track, state, startTime, endTime, conditions);
-                started.LastStartTime = startTime;
-                started.LastEndTime = endTime;
-                started.Track = true;
-                started.State = QuestState.Started;
-                started.StartTime = acceptTime;
-                started.EndTime = 0;
-                started.Conditions = new SortedDictionary<int, Quest.Condition>();
-                for (int i = 0; i < metadata.Conditions.Length; i++) {
-                    started.Conditions.Add(i, new Quest.Condition(metadata.Conditions[i]));
-                }
-                QuestRules.CountLevelAtStart(started.Conditions.Values, session.Player.Value.Character.Level);
-                mapCounted = CountMapAtStart(started);
-                if (grant) {
-                    db.StageQuestAcceptReward(ownerId, metadata.Id, completionCount, acceptTime);
-                }
-                return db.SaveQuests(ownerId, [started]);
-            }, undo: () => restore?.Invoke());
-            if (acceptGift == null) {
-                logger.Error("Failed to store the started quest {questId}", metadata.Id);
-                return QuestError.s_quest_error_accept_fail;
-            }
+        bool stored;
+        if (acceptItems.Count == 0 && take == null && starts.All(start => start.Held == null)) {
+            // Without the account lock: a login may start many of these.
+            using GameStorage.Request db = session.GameStorage.Context();
+            stored = starts.All(start => WriteStart(db, start));
         } else {
-            quest = new Quest(metadata) {
-                Track = true,
-                State = QuestState.Started,
-                StartTime = acceptTime,
-            };
-
-            for (int i = 0; i < metadata.Conditions.Length; i++) {
-                quest.Conditions.Add(i, new Quest.Condition(metadata.Conditions[i]));
-            }
-            QuestRules.CountLevelAtStart(quest.Conditions.Values, session.Player.Value.Character.Level);
-            mapCounted = CountMapAtStart(quest);
-
-            Quest made = quest;
-            quest = null;
-            if (acceptItems.Count == 0 && take == null) {
-                // Without the account lock: a login may start many of these.
-                using GameStorage.Request db = session.GameStorage.Context();
-                quest = db.CreateQuest(ownerId, made);
-            } else {
-                // The quest's row with the grant and the rows of its accept items, as above.
-                Quest? created = null;
-                bool grant = acceptItems.Count > 0;
-                acceptGift = StoredGift.Store(session, acceptItems, take, alsoSave: db => {
-                    if (grant) {
-                        db.StageQuestAcceptReward(ownerId, metadata.Id, completionCount, acceptTime);
-                    }
-                    return (created = db.CreateQuest(ownerId, made)) != null;
-                });
-                quest = acceptGift == null ? null : created;
-            }
-            if (quest == null) {
-                logger.Error("Failed to create quest entry {questId}", metadata.Id);
-                return QuestError.s_quest_error_accept_fail;
-            }
-            Add(quest);
+            // The started rows, the grants of the accept items and the items' rows are stored together: none is there
+            // without the others after a crash, so the items are given once. Not stored: a held quest stays completed,
+            // nothing given. A held quest is changed, and changed back when it is not stored, under the account lock: a
+            // session save of another thread writes it completed, or started with its items, never started without them.
+            acceptGift = StoredGift.Store(session, acceptItems, take, alsoSave: db => starts.All(start => WriteStart(db, start)), undo: () => {
+                foreach (QuestStart start in starts) {
+                    start.Restore?.Invoke();
+                }
+            });
+            stored = acceptGift != null;
+        }
+        if (!stored) {
+            logger.Error("Failed to store the started quests {QuestIds}", string.Join(",", starts.Select(start => start.Metadata.Id)));
+            return QuestError.s_quest_error_accept_fail;
+        }
+        foreach (QuestStart start in starts.Where(start => start.Held == null)) {
+            Add(start.Quest!);
         }
         acceptGift?.Hand();
+        foreach (QuestStart start in starts) {
+            Started(start);
+        }
+        return QuestError.none;
+    }
 
+    // Writes the started quest's row (and the grant of its accept items) in db's transaction.
+    private bool WriteStart(GameStorage.Request db, QuestStart start) {
+        // The stored row of a held quest is reused: started again with fresh conditions, its completion count kept. The
+        // client takes the Start packet as a new quest in place of the completed one. The times of the last completion
+        // are kept beside the new ones for an abandon.
+        Quest quest = start.Held ?? new Quest(start.Metadata);
+        if (start.Held != null) {
+            (long lastStartTime, long lastEndTime, bool track, QuestState state, long startTime, long endTime,
+                SortedDictionary<int, Quest.Condition> conditions) = (quest.LastStartTime, quest.LastEndTime, quest.Track,
+                quest.State, quest.StartTime, quest.EndTime, quest.Conditions);
+            start.Restore = () => (quest.LastStartTime, quest.LastEndTime, quest.Track, quest.State, quest.StartTime,
+                quest.EndTime, quest.Conditions) = (lastStartTime, lastEndTime, track, state, startTime, endTime, conditions);
+            quest.LastStartTime = startTime;
+            quest.LastEndTime = endTime;
+            quest.EndTime = 0;
+            quest.Conditions = new SortedDictionary<int, Quest.Condition>();
+        }
+        quest.Track = true;
+        quest.State = QuestState.Started;
+        quest.StartTime = start.AcceptTime;
+        for (int i = 0; i < start.Metadata.Conditions.Length; i++) {
+            quest.Conditions.Add(i, new Quest.Condition(start.Metadata.Conditions[i]));
+        }
+        QuestRules.CountLevelAtStart(quest.Conditions.Values, session.Player.Value.Character.Level);
+        start.MapCounted = CountMapAtStart(quest);
+        if (start.AcceptItems.Count > 0) {
+            db.StageQuestAcceptReward(start.OwnerId, start.Metadata.Id, start.CompletionCount, start.AcceptTime);
+        }
+        if (start.Held != null) {
+            start.Quest = quest;
+            return db.SaveQuests(start.OwnerId, [quest]);
+        }
+        start.Quest = db.CreateQuest(start.OwnerId, quest);
+        return start.Quest != null;
+    }
+
+    // What a stored start counts, sends and brings with it.
+    private void Started(QuestStart start) {
+        Quest quest = start.Quest!;
         session.ConditionUpdate(ConditionType.quest_accept, codeLong: quest.Id);
         // Items, meso and worn items held before the quest count from its start, as the client shows them.
         CountHeld(quest, AnyHeld);
@@ -482,10 +516,9 @@ public sealed class QuestManager {
         DirectDispatch(quest, QuestDispatchType.DirectAccept);
         // A field mission (or stamp quest) the start's map count filled completes as the update filling it would:
         // no later update of that condition comes.
-        if (mapCounted && (quest.Metadata.Basic.Type == QuestType.FieldMission || StampQuests().Contains(quest.Id)) && CanComplete(quest)) {
+        if (start.MapCounted && (quest.Metadata.Basic.Type == QuestType.FieldMission || StampQuests().Contains(quest.Id)) && CanComplete(quest)) {
             CompleteAutomatic(quest);
         }
-        return QuestError.none;
     }
 
     /// <summary>
@@ -1052,8 +1085,11 @@ public sealed class QuestManager {
             return claim;
         }
 
-        // The checks above leave Complete only the full inventory to refuse (it answers that itself).
-        return Complete(quest!) ? QuestRules.RemoteClaim.Done : QuestRules.RemoteClaim.InventoryFull;
+        // The checks above leave Complete only the quest's items and the full inventory to refuse (it answers both itself).
+        if (Complete(quest!)) {
+            return QuestRules.RemoteClaim.Done;
+        }
+        return completeItemsMissing ? QuestRules.RemoteClaim.ItemsMissing : QuestRules.RemoteClaim.InventoryFull;
     }
 
     // The essentialJobItem rows of a reward that go to the character's job (QuestRules.IsRewardForJob); an unknown item
@@ -1082,17 +1118,32 @@ public sealed class QuestManager {
     /// <summary>
     /// Gives the player the rewards for completing the quest.
     /// </summary>
-    // consume: bag stacks (uid, amount) the completion takes (completion tickets). Their rows are stored in the
-    // completion's own purchase save, so the quest is stored completed only with them taken, and they leave the bag
-    // once it commits; the save takes the account lock before the bag lock, as the session save does.
+    // The items of the quest's item_exist conditions are taken, each by its amount (QuestRules.ItemsTaken): in KMS2 the
+    // stacks' ItemInventory packets come right before the quest's complete packet, for every item_exist quest completed.
+    // They are taken in the completion's own store (StoredGift), so the quest is stored completed only with them taken,
+    // and the slot they free counts for the reward. Not held in full by stacks that may be taken (locked and expired
+    // ones are not): refused with the client's text, nothing taken or given, and the quest stays
+    // started with its count as held. bypassConditions (a GM command, a trigger): what the bag holds of them is taken.
+    // consume: bag stacks (uid, amount) the completion takes in place of the conditions (completion tickets); the
+    // quest's items stay then.
     public bool Complete(Quest quest, bool bypassConditions = false, IReadOnlyList<(long Uid, int Amount)>? consume = null) {
         completeResetRefused = false;
+        completeItemsMissing = false;
         // A quest the played client lacks is not completed (no reward, no packet), also not with bypassConditions.
         if (quest.State == QuestState.Completed || !PlayedClientQuests.Known(quest.Metadata.Basic)) {
             return false;
         }
 
         if (!bypassConditions && !quest.Conditions.All(condition => condition.Value.Counter >= condition.Value.Metadata.Value)) {
+            return false;
+        }
+
+        List<(int ItemId, int Amount)> questItems = consume == null ? QuestRules.ItemsTaken(quest.Conditions.Values.Select(condition => condition.Metadata)) : [];
+        IReadOnlyList<(long Uid, int Amount)>? take = consume ?? session.Item.Inventory.PlanQuestItems(questItems, partial: bypassConditions);
+        if (take == null) {
+            session.Item.Inventory.UpdateHeld(questItems.Select(item => item.ItemId));
+            completeItemsMissing = true;
+            session.Send(QuestPacket.Error(QuestError.s_quest_error_consume_fail));
             return false;
         }
 
@@ -1130,7 +1181,10 @@ public sealed class QuestManager {
             }
         }
 
-        if (!session.Item.Inventory.CanAdd(rewards) && !Constant.MailQuestItems) {
+        // The room the taken items leave counts, as the store below counts it. Chosen here: the KMS2 order (the items gone
+        // first, the reward added after) fits it, but no completion with a full bag is known.
+        Dictionary<long, int> takenAmounts = InventoryManager.MergeTake(take).ToDictionary(part => part.Uid, part => part.Amount);
+        if (!session.Item.Inventory.TakesAll(rewards, takenAmounts) && !Constant.MailQuestItems) {
             session.Send(ItemInventoryPacket.Error(ItemInventoryError.s_err_inventory));
             return false;
         }
@@ -1186,12 +1240,20 @@ public sealed class QuestManager {
         // mentoring season runs it also counts against the mentee's daily coin cap, whose count is stored here too.
         long menteeCoin = QuestRewardEventRules.Raise(reward.MenteeCoin, rewardEvent, QuestRewardEventRules.MenteeCoin);
         MentoringManager.MenteeCoinGrant menteeGrant = session.Mentoring.PrepareMenteeCoin(menteeCoin);
+        // The exp, the fame and the job the quest gives (the awakening's end quest) are stored with it as well: a quest
+        // done once never gives them again. They go on top of the stored character (SaveProgress); the exp and the fame
+        // come into memory at the commit, the levels, packets and conditions they bring follow below. The job in memory
+        // changes only there (AdvanceJob), with its skill tree: a save in between by a session that ends would store the
+        // old job, which the next login puts right (CatchUpProgress).
+        ExperienceManager.Gain expGain = session.Exp.Prepare(exp + extraExp + eventExp, QuestExpRules.Reason(basic.Type, basic.StandardLevel).Message(),
+            QuestExpRules.PrestigeType(basic.Type, basic.Repeat, basic.GuideType), paysInLab: true);
+        int fame = AllianceMissions.FameReward(quest.Metadata);
+        Job? newJob = JobAdvancedBy(quest.Id);
+        bool progressAdded = false;
         long ownerId = quest.Metadata.Basic.Account > 0 ? session.AccountId : session.CharacterId;
         (long Meso, long Meret, long GameMeret) addedMeso = default;
         CurrencyManager.Added addedTreva = default, addedRue = default, addedMentee = default;
         long menteeMentorId = 0;
-        bool consumeTaken = true;
-        var consumeHeld = new List<int>();
         // The items and points of a chapter this quest ends are part of the same store.
         List<ChapterBookTable.Entry> chapters = ChaptersEnded(quest.Id);
         rewards.AddRange(ChapterItems(chapters));
@@ -1199,7 +1261,7 @@ public sealed class QuestManager {
         bool pointsAdded = false;
         Action? reopen = null;
         bool completedMeanwhile = false;
-        StoredGift? gift = StoredGift.Store(session, rewards, out completeResetRefused, alsoSave: db => {
+        StoredGift? gift = StoredGift.Store(session, rewards, out completeResetRefused, take: take, alsoSave: db => {
                 // Another thread (a field's completion beside the client's request) completed it before this store had
                 // the lock.
                 if (quest.State == QuestState.Completed) {
@@ -1219,7 +1281,8 @@ public sealed class QuestManager {
                 addedTreva = session.Currency.AddUnsent(CurrencyType.Treva, treva);
                 addedRue = session.Currency.AddUnsent(CurrencyType.Rue, rue + extraRue);
                 if (!(session.Mentoring.WriteMenteeCoin(db, menteeGrant, true, out addedMentee, out menteeMentorId)
-                      && db.SaveQuests(ownerId, [quest]) && db.SaveCurrency(session.Player))) {
+                      && db.SaveQuests(ownerId, [quest]) && db.SaveCurrency(session.Player)
+                      && db.SaveProgress(session.Player, new ProgressGain(expGain.Exp, expGain.RestExp, basic.Alliance, fame, newJob)))) {
                     return false;
                 }
                 if (chapterPoints) {
@@ -1227,21 +1290,19 @@ public sealed class QuestManager {
                     pointsAdded = true;
                     session.Config.Save(db);
                 }
-                if (consume != null) {
-                    foreach ((long uid, int amount) in consume) {
-                        if (!session.Item.Inventory.SaveConsumed(db, uid, amount)) {
-                            return false;
-                        }
-                    }
-                    db.AfterCommit(() => {
-                        foreach ((long uid, int amount) in consume) {
-                            consumeTaken &= session.Item.Inventory.ConsumeStored(uid, amount, consumeHeld);
-                        }
-                    });
-                }
+                db.AfterCommit(() => {
+                    progressAdded = true;
+                    session.Exp.AddUnsent(expGain);
+                    AddFame(basic.Alliance, fame);
+                });
                 return true;
             }, undo: () => {
                 reopen?.Invoke();
+                if (progressAdded) {
+                    progressAdded = false;
+                    session.Exp.TakeBack(expGain);
+                    AddFame(basic.Alliance, -fame);
+                }
                 session.Currency.TakeBackAdded(addedMeso);
                 session.Currency.TakeBackAdded(addedTreva);
                 session.Currency.TakeBackAdded(addedRue);
@@ -1250,15 +1311,18 @@ public sealed class QuestManager {
                     AddChapterPoints(chapters, -1);
                     pointsAdded = false;
                 }
-            }, refused: () => completedMeanwhile);
+            // The items are written before the quest: completed by another thread, they may be gone already (reopen is not
+            // set then).
+            }, refused: () => completedMeanwhile || reopen == null && quest.State == QuestState.Completed);
         if (gift == null) {
-            return false;
-        }
-        if (consume != null) {
-            session.Item.Inventory.UpdateHeld(consumeHeld);
-            if (!consumeTaken) {
-                logger.Error("Quest {QuestId} stored with its items taken, but one left the bag before the commit", quest.Id);
+            // A stack that left the bag while the quest was marked did not move its count, and the player gets the answer
+            // of missing items.
+            session.Item.Inventory.UpdateHeld(questItems.Select(item => item.ItemId));
+            if (quest.State != QuestState.Completed && session.Item.Inventory.PlanQuestItems(questItems, partial: bypassConditions) == null) {
+                completeItemsMissing = true;
+                session.Send(QuestPacket.Error(QuestError.s_quest_error_consume_fail));
             }
+            return false;
         }
         session.Send(QuestPacket.Complete(quest));
         OfferDispatch(quest, QuestDispatchType.MonologueComplete);
@@ -1266,9 +1330,7 @@ public sealed class QuestManager {
         session.Buffs.NotifySpecialEffects(specialEffects);
 
         session.Currency.NotifyAdded(addedMeso);
-        if (exp + extraExp + eventExp > 0) {
-            session.Exp.AddQuestExp(exp + extraExp + eventExp, QuestExpRules.Reason(basic.Type, basic.StandardLevel).Message(), QuestExpRules.PrestigeType(basic.Type, basic.Repeat, basic.GuideType));
-        }
+        session.Exp.NotifyAdded(expGain);
         session.Currency.NotifyAdded(addedTreva);
         session.Currency.NotifyAdded(addedRue);
 
@@ -1277,9 +1339,8 @@ public sealed class QuestManager {
         // weddingExp: the wedding mission's intimacy, once for each partner who completes it.
         session.Marriage.AddWeddingMissionExp(reward.WeddingExp);
 
-        int fame = AllianceMissions.FameReward(quest.Metadata);
         if (fame > 0) {
-            AddFamePoints(quest.Metadata.Basic.Alliance, fame);
+            NotifyFame(basic.Alliance, fame);
         }
 
         gift.Hand();
@@ -1330,7 +1391,9 @@ public sealed class QuestManager {
             session.ConditionUpdate(ConditionType.quest_field, codeLong: (long) quest.Metadata.Basic.Alliance);
         }
 
-        TryJobAdvance(quest.Id);
+        if (newJob != null) {
+            AdvanceJob(newJob.Value);
+        }
         SendChapterPoints(chapters);
         // The quest that opens the alliance missions (the methods' reloadOnComplete) makes the lists again.
         if (session.TableMetadata.FameTable.PickMethods.Any(method => method.ReloadOnComplete == quest.Id)) {
@@ -1340,6 +1403,11 @@ public sealed class QuestManager {
         // quest is granted now, not at the next login.
         GrantFieldQuest(DateTime.Now);
         DirectDispatch(quest, QuestDispatchType.DirectComplete);
+        // What the quest counted (trophies, quests, prestige) is stored by the next save, and a quest done once is not
+        // done again: that save comes soon.
+        if (basic.Repeat == 0) {
+            session.SaveSoon();
+        }
         return true;
     }
 
@@ -1981,39 +2049,171 @@ public sealed class QuestManager {
         return characterValues.TryGetValue(questId, out quest) || accountValues.TryGetValue(questId, out quest);
     }
 
-    private void TryJobAdvance(int questId) {
-        if (changeJobMetadata == null) {
-            if (!session.TableMetadata.ChangeJobTable.Entries.TryGetValue(session.Player.Value.Character.Job, out ChangeJobMetadata? metadata)) {
-                return;
-            }
-            changeJobMetadata = metadata;
-        }
-
-        if (changeJobMetadata.EndQuestId != questId) {
-            return;
-        }
-
-        session.Config.Skill.AdvanceJob(changeJobMetadata.ChangeJob);
-        // As the job script's confirm does: the job trophies count the new job and the other players' copy of the
-        // character follows it. The row was the old job's.
-        session.ConditionUpdate(ConditionType.job, codeLong: (int) changeJobMetadata.ChangeJob.Code());
-        // subjob_change (90100000-11, "Change jobs to Saint Knight"): the code is the advanced job, changeJob.xml's
-        // changeSubJobCode (101 for Knight II).
-        session.ConditionUpdate(ConditionType.subjob_change, codeLong: (int) changeJobMetadata.ChangeJob);
-        session.Player.RaiseFlag(PlayerObjectFlag.Job);
-        changeJobMetadata = null;
+    // The job the character takes when it completes this quest: its job's end quest in changeJob.xml (the awakening).
+    private Job? JobAdvancedBy(int questId) {
+        return session.TableMetadata.ChangeJobTable.Entries.TryGetValue(session.Player.Value.Character.Job, out ChangeJobMetadata? metadata)
+               && metadata.EndQuestId == questId
+            ? metadata.ChangeJob
+            : null;
     }
 
-    // The alliance's fame points, sent to the client (the alliance mission window's reputation).
+    // The condition types that count completed quests, with the quest's id or its chapter as the code. quest_accept is
+    // one: a quest completed was accepted.
+    private static readonly ConditionType[] CompletionTypes = [
+        ConditionType.quest, ConditionType.quest_clear, ConditionType.quest_revise_achieve, ConditionType.quest_accept,
+        ConditionType.field_mission, ConditionType.quest_clear_by_chapter,
+    ];
+    private bool caughtUp;
+    // The completed quests the catch-up does not count (QuestRules.NotFromPlay), as they were at its start.
+    private HashSet<int> notFromPlay = [];
+
+    // Once per session, in the first field that counts progress: what completed quests brought and a crash (or a failed
+    // save) lost with the character's memory is made up from the stored quests. All of it is a comparison with what
+    // should be there at least, so a second run changes nothing; the entry's save stores it.
+    //  - the levels of exp stored with a quest;
+    //  - the awakening of a character whose end quest is completed;
+    //  - the trophies and the started quests that count quests done once.
+    // A step that fails is logged and left out: it must not keep the player out of the field.
+    public void CatchUpProgress() {
+        if (caughtUp || session.Field == null || session.Field.NoRewards) {
+            return;
+        }
+        caughtUp = true;
+        CatchUpStep("levels", session.Exp.TakeStoredLevels);
+        notFromPlay = QuestRules.NotFromPlay(characterValues.Values.Concat(accountValues.Values));
+        CatchUpStep("awakening", CatchUpAwakening);
+        foreach (ConditionType type in CompletionTypes) {
+            CatchUpStep(type.ToString(), () => session.Achievement.CatchUp(type, (condition, accountWide) => CompletedOnce(condition, accountWide)));
+        }
+        CatchUpStep("quests", CatchUpQuests);
+    }
+
+    private void CatchUpStep(string name, Action step) {
+        try {
+            step();
+        } catch (Exception ex) {
+            logger.Error(ex, "Login catch-up of {CharacterId}: {Step} not made up", session.CharacterId, name);
+        }
+    }
+
+    private void CatchUpQuests() {
+        foreach (Quest quest in characterValues.Values.Concat(accountValues.Values).ToList()) {
+            // A field mission counts only in its field and a mentoring mission from its day on.
+            if (quest.State != QuestState.Started || quest.Metadata.Basic.Type is QuestType.FieldMission or QuestType.MentoringMission) {
+                continue;
+            }
+            bool changed = false;
+            foreach (Quest.Condition condition in quest.Conditions.Values) {
+                if (condition.Counter >= condition.Metadata.Value || !CompletionTypes.Contains(condition.Metadata.Type)) {
+                    continue;
+                }
+                // Only quests completed after this one was started. The times are whole seconds: one completed in the
+                // second of the start may have come before it and is left out.
+                int counted = (int) Math.Min(condition.Metadata.Value, CompletedOnce(condition.Metadata, quest.Metadata.Basic.Account > 0, quest.StartTime));
+                if (counted > condition.Counter) {
+                    condition.Counter = counted;
+                    changed = true;
+                }
+            }
+            if (changed) {
+                session.Send(QuestPacket.Update(quest));
+            }
+        }
+    }
+
+    // The end quest's completion and the job were stored apart before, so a crash between them left a character that had
+    // done the quest and could never awaken. The awakening's trophy (subjob_change) tells it from one that was set back
+    // to its first job on purpose: it is counted with every awakening and stored by the same save as the job, so once
+    // it is counted the job is left as it is. An end quest completed by a level potion or a GM command says nothing
+    // about the job either. An awakened character whose trophy was lost only gets the count.
+    private void CatchUpAwakening() {
+        Job job = session.Player.Value.Character.Job;
+        foreach ((Job from, ChangeJobMetadata change) in session.TableMetadata.ChangeJobTable.Entries) {
+            if (job != from && job != change.ChangeJob) {
+                continue;
+            }
+            if (!TryGetQuest(change.EndQuestId, out Quest? quest) || quest.State != QuestState.Completed || notFromPlay.Contains(quest.Id)
+                || !session.Achievement.NeverCounted(ConditionType.subjob_change, (long) change.ChangeJob)) {
+                return;
+            }
+            if (job == from) {
+                logger.Information("Character {CharacterId} completed quest {QuestId} without its job change: {Job} now", session.CharacterId, quest.Id, change.ChangeJob);
+                AdvanceJob(change.ChangeJob);
+            } else {
+                CountAwakening(change.ChangeJob);
+            }
+            return;
+        }
+    }
+
+    // The quests done once that a condition counts, completed after a time: its counter is at least this. Repeatable
+    // quests are left out (only the last completion is known), and so are quests completed by a level potion or a GM
+    // command, which counted nothing. An account quest may have been completed by another character of the account, so it
+    // is counted only for the account's own trophies and quests.
+    private int CompletedOnce(ConditionMetadata condition, bool accountWide, long after = 0) {
+        if (condition.Target != null || condition.PartyCount > 0 || condition.GuildPartyCount > 0) {
+            return 0;
+        }
+        bool byChapter = condition.Type == ConditionType.quest_clear_by_chapter;
+        // Most conditions name one quest: it is looked up instead of reading every quest.
+        IEnumerable<Quest> quests = !byChapter && condition.Codes is { Integers: not null, Range: null, Ranges: null }
+            ? condition.Codes.Integers.Distinct().Select(id => TryGetQuest(id, out Quest? quest) ? quest : null).OfType<Quest>()
+            : characterValues.Values.Concat(accountValues.Values);
+        return quests.Count(quest => quest.State == QuestState.Completed
+            // A quest counts as accepted from its start on, not from its end.
+            && (condition.Type == ConditionType.quest_accept ? quest.StartTime : quest.EndTime) > after
+            && quest.Metadata.Basic.Repeat == 0
+            && (accountWide || quest.Metadata.Basic.Account == 0)
+            && (condition.Type != ConditionType.field_mission || quest.Metadata.Basic.Type == QuestType.FieldMission)
+            && !notFromPlay.Contains(quest.Id)
+            && condition.Check(session, codeLong: byChapter ? quest.Metadata.Basic.ChapterId : quest.Id));
+    }
+
+    private void TryJobAdvance(int questId) {
+        if (JobAdvancedBy(questId) is { } job) {
+            AdvanceJob(job);
+        }
+    }
+
+    private void AdvanceJob(Job job) {
+        session.Config.Skill.AdvanceJob(job);
+        CountAwakening(job);
+        session.Player.RaiseFlag(PlayerObjectFlag.Job);
+    }
+
+    private void CountAwakening(Job job) {
+        // As the job script's confirm does: the job trophies count the new job and the other players' copy of the
+        // character follows it. The row was the old job's.
+        session.ConditionUpdate(ConditionType.job, codeLong: (int) job.Code());
+        // subjob_change (90100000-11, "Change jobs to Saint Knight"): the code is the advanced job, changeJob.xml's
+        // changeSubJobCode (101 for Knight II).
+        session.ConditionUpdate(ConditionType.subjob_change, codeLong: (int) job);
+    }
+
     public void AddFamePoints(AllianceType alliance, int amount) {
+        AddFame(alliance, amount);
+        NotifyFame(alliance, amount);
+    }
+
+    // The points in memory only. A fame gain comes with a quest's completion, made on the packet thread or on the thread
+    // of a condition update (the field's): each gain reads and writes the points under the points' own lock (a leaf:
+    // only the points and their packet), so one cannot undo another.
+    private void AddFame(AllianceType alliance, int amount) {
+        if (amount == 0) {
+            return;
+        }
         IDictionary<AllianceType, int> famePoints = session.Player.Value.Unlock.FamePoints;
-        // A fame gain comes with a quest's completion, made on the packet thread or on the thread of a condition update
-        // (the field's): each gain reads and writes the points under the points' own lock (a leaf: only the points and
-        // their packet), so one cannot undo another.
+        lock (famePoints) {
+            famePoints[alliance] = AllianceMissions.AddFame(famePoints.GetValueOrDefault(alliance), amount);
+        }
+    }
+
+    // The alliance's fame points, sent to the client (the alliance mission window's reputation), and what a gain counts.
+    private void NotifyFame(AllianceType alliance, int amount) {
+        IDictionary<AllianceType, int> famePoints = session.Player.Value.Unlock.FamePoints;
         int points;
         lock (famePoints) {
-            points = AllianceMissions.AddFame(famePoints.GetValueOrDefault(alliance), amount);
-            famePoints[alliance] = points;
+            points = famePoints.GetValueOrDefault(alliance);
             session.Send(UserEnvPacket.FamePoint(alliance, points));
         }
         // The fame grade trophies (22500001 and on): code the alliance, target the grade. Every grade reached is
@@ -2187,12 +2387,17 @@ public sealed class QuestManager {
                         }
                         quest.State = QuestState.Completed;
                         quest.CompletionCount++;
-                        quest.EndTime = DateTime.Now.ToEpochSeconds();
+                        quest.EndTime = QuestRules.EndTimeOutsidePlay(quest.StartTime);
                         long existingOwnerId = metadata.Basic.Account > 0 ? session.AccountId : session.CharacterId;
                         db.SaveQuests(existingOwnerId, [quest]);
                         completed.Add(quest.Id);
                         TryJobAdvance(quest.Id);
                         CompleteChapter(quest.Id);
+                    } else if (JobAdvancedBy(quest.Id) is { } job && session.Achievement.NeverCounted(ConditionType.subjob_change, (long) job)) {
+                        // The quests are rows at once, the job comes with the potion's save: a stop in between gave the
+                        // potion back with the job's quest completed, and the next potion passed it by. The awakening's
+                        // trophy tells it from a character set back to its first job (CatchUpAwakening).
+                        AdvanceJob(job);
                     }
                     if (quest.Id == lastQuest) {
                         lastQuestFound = true;
@@ -2205,10 +2410,11 @@ public sealed class QuestManager {
                     continue;
                 }
 
+                long now = DateTime.Now.ToEpochSeconds();
                 var epicQuest = new Quest(metadata) {
                     State = QuestState.Completed,
-                    StartTime = DateTime.Now.ToEpochSeconds(),
-                    EndTime = DateTime.Now.ToEpochSeconds() + 1,
+                    StartTime = now,
+                    EndTime = QuestRules.EndTimeOutsidePlay(now),
                     CompletionCount = 1,
                     Track = true,
                 };
@@ -2287,15 +2493,16 @@ public sealed class QuestManager {
 
                 quest.State = QuestState.Completed;
                 quest.CompletionCount++;
-                quest.EndTime = DateTime.Now.ToEpochSeconds();
+                quest.EndTime = QuestRules.EndTimeOutsidePlay(quest.StartTime);
             } else {
                 if (!session.QuestMetadata.TryGet(questId, out QuestMetadata? metadata)) {
                     continue;
                 }
+                long now = DateTime.Now.ToEpochSeconds();
                 var newQuest = new Quest(metadata) {
                     State = QuestState.Completed,
-                    StartTime = DateTime.Now.ToEpochSeconds(),
-                    EndTime = DateTime.Now.ToEpochSeconds() + 1,
+                    StartTime = now,
+                    EndTime = QuestRules.EndTimeOutsidePlay(now),
                     CompletionCount = 1,
                     Track = true,
                 };

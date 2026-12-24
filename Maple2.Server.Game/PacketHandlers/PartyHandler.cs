@@ -10,6 +10,7 @@ using Maple2.Model.Validators;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Manager;
+using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
@@ -112,8 +113,29 @@ public class PartyHandler : FieldPacketHandler {
             return;
         }
 
+        if (session.Party.Party != null && session.Party.Party.LeaderCharacterId != session.CharacterId) {
+            session.Send(PartyPacket.Error(PartyError.s_party_err_not_chief));
+            return;
+        }
+        // The client leaves this to the server and has only the text ("...at a dungeon boss").
+        if (FightsDungeonBoss(session)) {
+            session.Send(PartyPacket.Error(PartyError.s_party_invite_boss_room));
+            return;
+        }
+
+        long characterId;
+        using (GameStorage.Request db = session.GameStorage.Context()) {
+            characterId = db.GetCharacterId(playerName);
+        }
+        if (characterId == 0) {
+            session.Send(PartyPacket.Error(PartyError.s_party_err_cannot_invite));
+            return;
+        }
+
+        // A player with no party gets one with the invite, and is told of it (Load) once the invite is out: an invite
+        // that was refused at once, or that became a request to the leader of a party, leaves no party behind.
+        PartyInfo? made = null;
         if (session.Party.Party == null) {
-            // Create new party
             PartyResponse? response = TryParty(session, new PartyRequest {
                 RequestorId = session.CharacterId,
                 Create = new PartyRequest.Types.Create { },
@@ -127,49 +149,76 @@ public class PartyHandler : FieldPacketHandler {
                 session.Send(PartyPacket.Error(error));
                 return;
             }
+            made = response.Party;
+        }
 
-            if (!session.Party.SetParty(response.Party, joinNotify: true)) {
-                return; // SetParty told the player why; there is no party to invite to
+        PartyResponse? invited = TryParty(session, new PartyRequest {
+            RequestorId = session.CharacterId,
+            Invite = new PartyRequest.Types.Invite {
+                PartyId = made?.Id ?? session.Party.Id,
+                ReceiverId = characterId,
+            },
+        });
+        if (invited is { Error: (int) PartyError.none }) {
+            if (made != null) {
+                session.Party.SetParty(invited.Party ?? made, joinNotify: true);
             }
-        } else if (session.Party.Party.LeaderCharacterId != session.CharacterId) {
-            session.Send(PartyPacket.Error(PartyError.s_party_err_not_chief));
             return;
         }
 
-        using GameStorage.Request db = session.GameStorage.Context();
-        long characterId = db.GetCharacterId(playerName);
-        if (characterId == 0) {
-            session.Send(PartyPacket.Error(PartyError.s_party_err_cannot_invite));
-            return;
+        if (made != null && !LeaveMadeParty(session, made.Id)) {
+            // The World still holds the party: the player is told of it, so it can be used or left.
+            session.Party.SetParty(made, joinNotify: true);
         }
+        if (invited != null) {
+            session.Send(PartyPacket.Error((PartyError) invited.Error, playerName));
+        }
+    }
 
+    // Ends on the World a party made for an invite that did not go out; the player was not told of it.
+    private bool LeaveMadeParty(GameSession session, int partyId) {
         try {
-            var request = new PartyRequest {
+            World.Party(new PartyRequest {
                 RequestorId = session.CharacterId,
-                Invite = new PartyRequest.Types.Invite {
-                    PartyId = session.Party.Id,
-                    ReceiverId = characterId,
+                Leave = new PartyRequest.Types.Leave {
+                    PartyId = partyId,
                 },
-            };
-            PartyResponse response = World.Party(request);
-            var error = (PartyError) response.Error;
-            if (error != PartyError.none) {
-                session.Send(PartyPacket.Error(error, playerName));
-            }
+            });
+            return true;
         } catch (RpcException ex) {
-            Logger.Error(ex, "Party invite to {Name} from {CharacterId}: the World server did not answer", playerName, session.CharacterId);
-            session.Send(PartyManager.WorldDown());
+            Logger.Error(ex, "Leaving the party made for a refused invite failed for {CharacterId}", session.CharacterId);
+            return false;
         }
+    }
+
+    // A design lab room is its owner's test room: its owner invites and kicks there at any time.
+    private static bool FightsDungeonBoss(GameSession session) =>
+        session.Field is DungeonFieldManager { DesignLabOwner: 0 } room && room.FightsBoss();
+
+    // The party of one that a join replaced on the World goes without a packet: the client's Load of the joined party
+    // replaces it (OnPartyInfo).
+    private static void SetJoinedParty(GameSession session, PartyInfo joined) {
+        if (session.Party.Party != null && session.Party.Party.Id != joined.Id) {
+            session.Party.RemoveParty();
+        }
+        session.Party.SetParty(joined, joinNotify: true);
     }
 
     private void HandleInviteResponse(GameSession session, IByteReader packet) {
         string name = packet.ReadUnicodeString();
         PartyInviteResponse response = (PartyInviteResponse) packet.ReadByte();
         int partyId = packet.ReadInt();
+        // The number is shown to the inviter's whole party as a party error, so only the client's own answers go on.
+        if (!Enum.IsDefined(response)) {
+            Logger.Debug("Party invite answer {Response} of {CharacterId} is none the client sends", (byte) response, session.CharacterId);
+            return;
+        }
+        session.Party.InviteAnswered(partyId);
 
         // A party of one (a search or recruit party, or a party whose others left) may answer: the client shows the
-        // invite in any party (CPartyManager::OnPartyInvite) and World replaces that party on an accept.
-        if (session.Party.Party != null && session.Party.Party.Members.Count > 1) {
+        // invite in any party (CPartyManager::OnPartyInvite) and World replaces that party on an accept. Any party may
+        // decline: a player who took another invite meanwhile still answers this one, and the inviter hears it.
+        if (response == PartyInviteResponse.Accept && session.Party.Party is { Members.Count: > 1 }) {
             session.Send(PartyPacket.Error(PartyError.s_party_err_already));
             return;
         }
@@ -191,16 +240,12 @@ public class PartyHandler : FieldPacketHandler {
         }
 
         if (response == PartyInviteResponse.Accept) {
-            // The party of one World replaced goes without a packet: the client's Load replaces it (OnPartyInfo).
-            if (session.Party.Party != null && session.Party.Party.Id != partyResponse.Party.Id) {
-                session.Party.RemoveParty();
-            }
-            session.Party.SetParty(partyResponse.Party, joinNotify: true);
+            SetJoinedParty(session, partyResponse.Party);
         }
     }
 
     private void HandleLeave(GameSession session, IByteReader packet) {
-        if (session.Party.Party == null) {
+        if (session.Party.Party is not { } party) {
             session.Send(PartyPacket.Error(PartyError.s_party_err_not_found));
             return;
         }
@@ -208,10 +253,16 @@ public class PartyHandler : FieldPacketHandler {
         PartyResponse? response = TryParty(session, new PartyRequest {
             RequestorId = session.CharacterId,
             Leave = new PartyRequest.Types.Leave {
-                PartyId = session.Party.Id,
+                PartyId = party.Id,
             },
         });
         if (response == null) {
+            return;
+        }
+        if (response.Error == (int) PartyError.s_party_err_not_found && session.Party.Id == party.Id) {
+            // The World has no such party, or not with this player in it (a restarted World holds none): what is left
+            // of it here goes too, or the player could neither leave it nor join another.
+            session.Party.Disband(notify: true);
             return;
         }
         SendError(session, response);
@@ -221,6 +272,12 @@ public class PartyHandler : FieldPacketHandler {
         long targetCharacterId = packet.ReadLong();
         if (session.Party.Party == null) {
             session.Send(PartyPacket.Error(PartyError.s_party_err_not_found));
+            return;
+        }
+
+        // Refused as the invite is. A kick vote that passes is not: its other refusals speak of votes in a boss fight.
+        if (session.Party.Party.LeaderCharacterId == session.CharacterId && FightsDungeonBoss(session)) {
+            session.Send(PartyPacket.Error(PartyError.s_party_expel_boss_room));
             return;
         }
 
@@ -303,8 +360,16 @@ public class PartyHandler : FieldPacketHandler {
         string leaderName = packet.ReadUnicodeString();
         long partySearchId = packet.ReadLong();
 
-        if (session.Party.Party != null) {
+        // Alone in an own party (a listing of one, or an invite no one took) the client offers the join, and World
+        // replaces that party once it is made.
+        if (session.Party.Party is { Members.Count: > 1 }) {
             session.Send(PartyPacket.Error(PartyError.s_party_err_already));
+            return;
+        }
+        // To a listing with approval each join puts a line in the leader's messenger, as an invite does. Type 1: 0 would
+        // end the wait of a register that is under way.
+        if (CharacterLimits.RefuseInvite(session, Environment.TickCount64)) {
+            session.Send(PartySearchPacket.Error(PartySearchError.s_partysearch_err_server_lastaction, 1));
             return;
         }
 
@@ -325,7 +390,7 @@ public class PartyHandler : FieldPacketHandler {
             return;
         }
 
-        session.Party.SetParty(response.Party, joinNotify: true);
+        SetJoinedParty(session, response.Party);
     }
 
     // UIMessenger::FUN_141a17bc0 (uimessenger.cpp:2502, join as a dungeon helper) and
@@ -342,7 +407,7 @@ public class PartyHandler : FieldPacketHandler {
         int partyId = packet.ReadInt();
         int roomId = packet.ReadInt();
 
-        if (session.Party.Party != null) {
+        if (session.Party.Party is { Members.Count: > 1 }) {
             session.Send(PartyPacket.Error(PartyError.s_party_err_already));
             return;
         }
@@ -375,7 +440,7 @@ public class PartyHandler : FieldPacketHandler {
             return;
         }
 
-        session.Party.SetParty(response.Party, joinNotify: true);
+        SetJoinedParty(session, response.Party);
     }
 
     // StateRecall with no scroll: the player agreed to pay PartyRecallMerat merets instead.

@@ -49,7 +49,8 @@ public class QuestDailyResetTests {
         quest.State = state;
         quest.StartTime = Epoch(start);
         using GameStorage.Request db = test.Storage.Context();
-        Assume.That(db.CreateQuest(account > 0 ? test.Session.AccountId : test.Session.CharacterId, quest), Is.Not.Null);
+        // StartQuest stored the row; it gets the state and the start time.
+        Assert.That(db.SaveQuests(account > 0 ? test.Session.AccountId : test.Session.CharacterId, [quest]), Is.True);
         return quest;
     }
 

@@ -382,6 +382,11 @@ public class CharacterManagementHandler : PacketHandler<LoginSession> {
                 return;
             }
             outfit.Appearance.ReadFrom(packet);
+            // The creation window picks from the item's own palette and its model's sizes and places, as the beauty shop.
+            if (!LookRules.IsOffered(outfit.Appearance, null, metadata, TableMetadata.ColorPaletteTable, ServerTableMetadata.FeatureTable)) {
+                session.Send(CharacterListPacket.CreateError(s_char_err_invalid_def_item));
+                return;
+            }
             outfits.Add(outfit);
         }
 

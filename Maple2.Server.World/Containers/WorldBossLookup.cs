@@ -11,6 +11,16 @@ public class WorldBossLookup {
 
     public WorldBossLookup(ChannelClientLookup channelClients) {
         this.channelClients = channelClients;
+        channelClients.ChannelInactive += EndChannel;
+    }
+
+    // A channel that stopped took its bosses along, and starts again without them: before, it stayed on the world map
+    // until the close, and one that stopped after the close until the next run.
+    private void EndChannel(int channel) {
+        foreach (WorldBossManager manager in activeManagers.Values) {
+            manager.RemoveChannel(channel);
+            DropIfOver(manager);
+        }
     }
 
     public bool TryGet(int metadataId, [NotNullWhen(true)] out WorldBossManager? manager) {
@@ -25,9 +35,17 @@ public class WorldBossLookup {
             ChannelClients = channelClients,
         };
 
-        if (!activeManagers.TryAdd(metadata.Id, manager)) {
-            eventId = 0;
-            return false;
+        // A closed run that is still listed (its boss is fought past its time somewhere) does not hold the next one up.
+        // The announce lists every channel again: that boss is still there, and a unique one is not spawned beside it.
+        while (!activeManagers.TryAdd(metadata.Id, manager)) {
+            if (!activeManagers.TryGetValue(metadata.Id, out WorldBossManager? last)) {
+                continue;
+            }
+            if (!last.Closed) {
+                eventId = 0;
+                return false;
+            }
+            activeManagers.TryRemove(new KeyValuePair<int, WorldBossManager>(metadata.Id, last));
         }
 
         eventId = id;
@@ -45,16 +63,27 @@ public class WorldBossLookup {
         return true;
     }
 
-    public void RemoveChannel(int metadataId, short channel) {
-        if (activeManagers.TryGetValue(metadataId, out WorldBossManager? manager)) {
+    // The boss of this run is gone from this channel (killed, left, or not there at the close). Word of a run before does
+    // not take the channel off the run after it.
+    public void RemoveChannel(int metadataId, int eventId, int channel) {
+        if (activeManagers.TryGetValue(metadataId, out WorldBossManager? manager) && manager.Boss.Id == eventId) {
             manager.RemoveChannel(channel);
+            DropIfOver(manager);
         }
     }
 
-    public void Dispose(int metadataId) {
-        if (!activeManagers.TryRemove(metadataId, out WorldBossManager? manager)) {
-            return;
+    // The end of the run's LifeTime: every channel is told. A boss that was hit just before stays on its channel, so the
+    // run stays listed for the world map until the last channel said that its boss is gone.
+    public void Close(int metadataId) {
+        if (activeManagers.TryGetValue(metadataId, out WorldBossManager? manager)) {
+            manager.Close();
+            DropIfOver(manager);
         }
-        manager.Dispose();
+    }
+
+    private void DropIfOver(WorldBossManager manager) {
+        if (manager is { Closed: true, AliveChannels.IsEmpty: true }) {
+            activeManagers.TryRemove(new KeyValuePair<int, WorldBossManager>(manager.Boss.MetadataId, manager));
+        }
     }
 }

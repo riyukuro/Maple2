@@ -88,6 +88,7 @@ public class QuestRemoteClaimTests {
 
     [TestCase(QuestRules.RemoteClaim.Done, false)]
     [TestCase(QuestRules.RemoteClaim.InventoryFull, false)] // the inventory error is the answer
+    [TestCase(QuestRules.RemoteClaim.ItemsMissing, false)] // Complete sent the same text
     [TestCase(QuestRules.RemoteClaim.Completed, false)] // a second click before the Complete packet
     [TestCase(QuestRules.RemoteClaim.NoMetadata, true)]
     [TestCase(QuestRules.RemoteClaim.NotHeld, true)]

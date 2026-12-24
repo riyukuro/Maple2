@@ -136,13 +136,18 @@ public class AnnounceAllAtOnceTests {
         Assert.That(boss.AliveChannels.Keys, Is.EquivalentTo(new[] { 1, 2 }.Where(id => id != hanging)));
     }
 
-    // The boss counts as alive on a channel from that channel's answer on, not from the last one's.
+    // A channel whose call failed leaves the run at once, also while another still hangs.
     [Test]
-    public void AFieldBoss_IsAliveOnTheChannelsThatAnswered() {
+    public void AFieldBoss_LeavesAChannelThatFailedAtOnce([Values] bool close) {
         WorldBossManager boss = Boss();
+        if (close) {
+            boss.Announce();
+        }
+        using var failed = new ManualResetEventSlim(true);
         using var end = new ManualResetEventSlim();
-        all[1].Hang = end;
-        Task call = Task.Run(boss.Announce);
+        all[1].Hang = failed;
+        all[2].Hang = end;
+        Task call = Task.Run(close ? boss.Close : boss.Announce);
         try {
             Assert.That(() => boss.AliveChannels.Keys.ToArray(), Is.EqualTo(new[] { 2 }).After(10000, 20));
             Assert.That(call.IsCompleted, Is.False);
@@ -150,13 +155,14 @@ public class AnnounceAllAtOnceTests {
             end.Set();
         }
         call.GetAwaiter().GetResult();
+        Assert.That(boss.AliveChannels, Is.Empty);
     }
 
     [Test]
     public void AFieldBossWarning([Values(0, 1)] int hanging) => HoldsUpNoOther(hanging, "WarnWorldBoss", () => Boss().WarnChannels());
 
     [Test]
-    public void AFieldBossClose([Values(0, 1)] int hanging) => HoldsUpNoOther(hanging, "CloseWorldBoss", () => Boss().Dispose());
+    public void AFieldBossClose([Values(0, 1)] int hanging) => HoldsUpNoOther(hanging, "CloseWorldBoss", () => Boss().Close());
 
     [Test]
     public void AFieldWarAnnounce([Values(0, 1)] int hanging) =>

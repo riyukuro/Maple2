@@ -24,35 +24,6 @@ public class ItemEnchantManager {
     private static readonly int[] FodderRate = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10, 7, 5, 4, 2];
     private static readonly int[] FailCharge = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 3, 4, 4, 5];
 
-    private static readonly IngredientInfo[][] PeachyCost = new IngredientInfo[15][];
-
-    // TODO: Dynamic catalysts
-    static ItemEnchantManager() {
-        PeachyCost[0] = Build(802, 4, 20); // 1x
-        PeachyCost[1] = Build(802, 4, 20); // 1x
-        PeachyCost[2] = Build(802, 4, 20); // 1x
-        PeachyCost[3] = Build(579, 2, 15); // 2x
-        PeachyCost[4] = Build(611, 2, 16); // 2x
-        PeachyCost[5] = Build(872, 4, 21); // 2x
-        PeachyCost[6] = Build(604, 2, 15); // 4x
-        PeachyCost[7] = Build(826, 3, 21); // 4x
-        PeachyCost[8] = Build(1133, 3, 29); // 4x
-        PeachyCost[9] = Build(2238, 6, 31); // 5x
-        PeachyCost[10] = Build(4828, 13, 78); // 3x
-        PeachyCost[11] = Build(6148, 16, 66); // 5x
-        PeachyCost[12] = Build(7347, 19, 79); // 5x
-        PeachyCost[13] = Build(6374, 17, 69); // 8x
-        PeachyCost[14] = Build(7784, 20, 84); // 8x
-
-        IngredientInfo[] Build(int onyx, int chaosOnyx, int crystalFragment) {
-            return [
-                new IngredientInfo(ItemTag.Onix, onyx),
-                new IngredientInfo(ItemTag.ChaosOnix, chaosOnyx),
-                new IngredientInfo(ItemTag.CrystalPiece, crystalFragment),
-            ];
-        }
-    }
-
     private readonly GameSession session;
     private readonly ILogger logger = Log.Logger.ForContext<ItemEnchantManager>();
 
@@ -383,7 +354,8 @@ public class ItemEnchantManager {
 
         long sends = session.Currency.MesoSends;
         long fee = 0;
-        IReadOnlyList<(long Uid, int Amount)>? take = force ? [] : PlanMaterial(out fee);
+        List<IngredientInfo> materials = [];
+        IReadOnlyList<(long Uid, int Amount)>? take = force ? [] : PlanMaterial(out fee, out materials);
         // The fee is taken in one step, so a spend elsewhere cannot leave it unpaid; given back when nothing is stored.
         if (take == null || fee > 0 && (!LimitBreakRules.CanPay(session.Currency.Meso, fee) || !session.Currency.TryTakeMeso(fee, notify: false))) {
             session.Send(ItemEnchantPacket.Error(ItemEnchantError.s_itemenchant_lack_ingredient));
@@ -423,7 +395,7 @@ public class ItemEnchantManager {
                 if (enchant.EnchantExp > 0) {
                     if (force) {
                         enchant.EnchantExp = 0;
-                    } else if (ExpRefund(enchants, enchant.EnchantExp) is { } made) {
+                    } else if (ExpRefund(enchants, enchant) is { } made) {
                         refund = made;
                         enchant.EnchantExp = 0;
                     } else {
@@ -444,7 +416,7 @@ public class ItemEnchantManager {
                 }
                 break;
             case EnchantType.Peachy:
-                enchant.EnchantExp += force ? MaxExp : GainExp[enchants];
+                enchant.AddPeachyExp(force ? MaxExp : GainExp[enchants], materials);
                 if (enchant.EnchantExp >= MaxExp) {
                     enchant.EnchantExp = 0;
                     ApplyEnchantStats();
@@ -526,10 +498,11 @@ public class ItemEnchantManager {
 
     // The stacks an exp pays back, as new items without rows (the try stores them with the cleared exp); null when one
     // cannot be made.
-    private List<Item>? ExpRefund(int enchants, int exp) {
+    private List<Item>? ExpRefund(int enchants, ItemEnchant enchant) {
         var refund = new List<Item>();
-        foreach (IngredientInfo ingredient in PeachyCost[enchants]) {
-            int amount = ItemEnchantRules.ExpPayback(exp, GainExp[enchants], ingredient.Amount);
+        // A tenth of what the tries took, never of the item's price now: the exp may have come from a cheaper item.
+        foreach (IngredientInfo ingredient in Core.Formulas.Enchant.GetPeachyFixedCost(enchants)) {
+            int amount = ItemEnchantRules.ExpPayback(enchant.Spent.Of(ingredient.Tag), enchant.OlderExp, GainExp[enchants], ingredient.Amount);
             if (amount <= 0 || !TagItemIds.TryGetValue(ingredient.Tag, out int id) ||
                 !session.ItemMetadata.TryGet(id, out ItemMetadata? metadata)) {
                 continue;
@@ -545,9 +518,11 @@ public class ItemEnchantManager {
         return refund;
     }
 
-    // The bag stacks this try uses up and the meso fee, or null when the charges, a copy or a catalyst is missing.
-    private IReadOnlyList<(long Uid, int Amount)>? PlanMaterial(out long fee) {
+    // The bag stacks this try uses up, the meso fee and the materials among the stacks (without those the fee pays), or
+    // null when the charges, a copy or a catalyst is missing.
+    private IReadOnlyList<(long Uid, int Amount)>? PlanMaterial(out long fee, out List<IngredientInfo> consume) {
         fee = 0;
+        consume = new List<IngredientInfo>(catalysts.Count);
         if (upgradeItem?.Enchant == null) {
             return null;
         }
@@ -568,7 +543,6 @@ public class ItemEnchantManager {
             }
 
             // Missing Crystal Fragments are paid in mesos, as the client's ingredient list shows (s_itemenchant_fee).
-            List<IngredientInfo> consume = new(catalysts.Count);
             foreach (IngredientInfo catalyst in catalysts) {
                 int amount = catalyst.Amount;
                 if (catalyst.Tag == ItemTag.CrystalPiece) {
@@ -592,7 +566,7 @@ public class ItemEnchantManager {
         }
 
         int enchants = upgradeItem.Enchant?.Enchants ?? 0;
-        IEnumerable<IngredientInfo> costs = Type == EnchantType.Peachy ? PeachyCost[enchants] : Core.Formulas.Enchant.GetEnchantCost(upgradeItem);
+        IEnumerable<IngredientInfo> costs = Type == EnchantType.Peachy ? Core.Formulas.Enchant.GetPeachyCost(upgradeItem, enchants) : Core.Formulas.Enchant.GetEnchantCost(upgradeItem);
         foreach (IngredientInfo cost in costs) {
             yield return cost;
         }

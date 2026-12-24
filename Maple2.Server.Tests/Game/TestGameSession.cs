@@ -1059,6 +1059,8 @@ public sealed class TestGameSession {
         public readonly List<DateTime?> TimeEventDeadlines = [];
         // The world boss starts the World was asked for.
         public readonly List<TimeEventRequest.Types.StartWorldBoss> WorldBossStarts = [];
+        // The world bosses the channel said are gone.
+        public readonly List<TimeEventRequest.Types.WorldBossGone> WorldBossesGone = [];
         // The field war starts the World was asked for.
         public readonly List<TimeEventRequest.Types.StartFieldWar> FieldWarStarts = [];
 
@@ -1066,6 +1068,9 @@ public sealed class TestGameSession {
             TimeEventDeadlines.Add(options.Deadline);
             if (request.StartWorldBoss != null) {
                 WorldBossStarts.Add(request.StartWorldBoss);
+            }
+            if (request.WorldBossGone != null) {
+                WorldBossesGone.Add(request.WorldBossGone);
             }
             if (request.StartFieldWar != null) {
                 FieldWarStarts.Add(request.StartFieldWar);

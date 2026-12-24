@@ -35,10 +35,15 @@ public class RegionFireCountTests {
         FieldManager field = test.Session.Field!;
         void SetTick(long tick) => typeof(FieldManager).GetField("<FieldTick>k__BackingField", Any)!.SetValue(field, tick);
         SetTick(Placed);
+        // The caster stays in the skill state: a row with dependOnCasterState ends when it leaves.
+        test.Session.Player.CastTaken();
         var region = new FieldSkill(field, 905, test.Session.Player, Skill(), fireCount, splash, Vector3.Zero) { Position = Vector3.Zero };
         var fires = new List<long>();
         long after = 0;
+        // An update either fires or goes to the next fire: a region that does neither would run for ever.
+        int updates = 0;
         while (region.FireCount > 0) {
+            Assert.That(++updates, Is.LessThanOrEqualTo(2 * fireCount + 10), $"the region stopped firing with {region.FireCount} fires left");
             SetTick(Placed + after);
             int left = region.FireCount;
             region.Update(Placed + after);

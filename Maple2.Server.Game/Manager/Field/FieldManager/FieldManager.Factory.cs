@@ -609,6 +609,7 @@ public partial class FieldManager {
                 field.fieldEmptySince = null;
                 return;
             }
+            field.ForgetWorldBoss(); // a boss nobody fights any more goes with its field
             DisposeLogged(field);
             RemoveField(mapId, roomId, field);
         }
@@ -638,9 +639,8 @@ public partial class FieldManager {
                             continue;
                         }
 
-                        if (field.fieldAdBalloons.Values
-                            .Any(fieldInteract => fieldInteract.Object is InteractBillBoardObject billboard && DateTime.Now.ToEpochSeconds() < billboard.ExpirationTime)) {
-                            logger.Verbose("Field {MapId} {RoomId} has ad balloons", field.MapId, field.RoomId);
+                        if (field.StaysOpen) {
+                            logger.Verbose("Field {MapId} {RoomId} has ad balloons or a field boss", field.MapId, field.RoomId);
                             field.fieldEmptySince = null;
                             continue;
                         }

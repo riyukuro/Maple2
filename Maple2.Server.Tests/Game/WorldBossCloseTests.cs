@@ -1,10 +1,12 @@
 using System;
 using System.Collections.Concurrent;
+using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Game;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Service;
@@ -20,6 +22,8 @@ public class WorldBossCloseTests {
     private const int MapId = 2000001;
     private const int NpcId = 23000001;
     private const int BossObjectId = 9001;
+    private const int RowId = 1000;
+    private const int RunId = 5;
     private const long Now = 100_000_000;
 
     private TestGameSession test = null!;
@@ -45,6 +49,57 @@ public class WorldBossCloseTests {
         monitored = new ConcurrentDictionary<int, byte>();
         typeof(ChannelService).GetField("monitoringBossFields", Any)!.SetValue(service, monitored);
         test.TakeSent();
+        typeof(FieldManager).GetField("worldBossRun", Any)!.SetValue(field, (RowId, RunId));
+        var factory = (FieldManager.Factory) RuntimeHelpers.GetUninitializedObject(typeof(FieldManager.Factory));
+        GC.SuppressFinalize(factory);
+        typeof(FieldManager.Factory).GetField("<World>k__BackingField", Any)!.SetValue(factory, test.World);
+        typeof(FieldManager).GetField("<FieldFactory>k__BackingField", Any)!.SetValue(field, factory);
+    }
+
+    private (int, int)[] Gone() => test.World.WorldBossesGone.Select(gone => (gone.MetadataId, gone.EventId)).ToArray();
+
+    // The World hears of a boss that leaves, once; it lists the run on the world map until then.
+    [Test]
+    public void ABossThatLeaves_TheWorldIsTold() {
+        service.CloseWorldBoss(field, NpcId, MapId, Now);
+        field.DespawnWorldBoss();
+
+        Assert.That(Gone(), Is.EqualTo(new[] { (RowId, RunId) }));
+        Assert.That(test.World.WorldBossesGone[0].Channel, Is.EqualTo(GameServer.GetChannel()));
+    }
+
+    // A boss that stays because it is fought is still there: the World is not told before it goes.
+    [Test]
+    public void ABossThatStays_TheWorldIsToldWhenItGoes() {
+        LastHit(TimeSpan.FromSeconds(1));
+        monitored[MapId] = 0;
+        service.CloseWorldBoss(field, NpcId, MapId, Now);
+        Assert.That(Gone(), Is.Empty);
+
+        ChannelService.MonitorBossTick(field, NpcId, new ChannelService.BossWatch(), Now + (long) Constant.WorldBossDespawnThreshold.TotalMilliseconds);
+        Assert.That(Gone(), Is.EqualTo(new[] { (RowId, RunId) }));
+    }
+
+    // A field without the boss at the close (killed before, or it never spawned) says so.
+    [Test]
+    public void NoBossAtTheClose_TheWorldIsTold() {
+        typeof(FieldManager).GetField("worldBossObjectId", Any)!.SetValue(field, 0);
+
+        service.QueueCloseWorldBoss(field, NpcId, MapId, RowId, RunId);
+        field.RunFieldActions();
+
+        Assert.That(Gone(), Is.EqualTo(new[] { (RowId, RunId) }));
+        Assert.That(test.TakeSentOps(), Is.Empty);
+    }
+
+    // The debug command's boss is on this field alone: the World does not list it.
+    [Test]
+    public void TheCommandsBoss_TheWorldIsNotTold() {
+        typeof(FieldManager).GetField("worldBossRun", Any)!.SetValue(field, (RowId, 0));
+
+        field.DespawnWorldBoss();
+
+        Assert.That(Gone(), Is.Empty);
     }
 
     private void LastHit(TimeSpan beforeNow) {
@@ -112,7 +167,7 @@ public class WorldBossCloseTests {
             typeof(FieldManager).GetField("worldBossObjectId", Any)!.SetValue(field, BossObjectId);
         });
 
-        service.QueueCloseWorldBoss(field, NpcId, MapId);
+        service.QueueCloseWorldBoss(field, NpcId, MapId, RowId, RunId);
 
         Assert.That(test.TakeSentOps(), Is.Empty, "nothing runs on the calling thread");
         field.RunFieldActions();

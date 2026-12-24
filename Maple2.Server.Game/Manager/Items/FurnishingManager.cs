@@ -68,6 +68,25 @@ public class FurnishingManager {
         }
     }
 
+    // The cube the build tool shows in the player's hand, from the record the client sends: a furnishing the server knows,
+    // with the design of the player's own piece of that uid (in storage, or placed). The sent design is not used: the
+    // client's palette takes it from that same piece, and everyone near is shown it. Null for an item that is no
+    // furnishing.
+    public PlotCube? Held(PlotCube sent) {
+        if (!session.ItemMetadata.TryGet(sent.ItemId, out ItemMetadata? metadata) || metadata.Install is null) {
+            return null;
+        }
+        UgcItemLook? look = null;
+        if (sent.Id != 0) {
+            if (GetCube(sent.Id) is { } item && item.Id == sent.ItemId) {
+                look = item.Template;
+            } else if (GetPlacedCube(sent.Id) is { } placed && placed.ItemId == sent.ItemId) {
+                look = placed.Template;
+            }
+        }
+        return new PlotCube(metadata, sent.Id, look?.Clone()) { Type = PlotCube.CubeType.Construction };
+    }
+
     // A cube of this account placed on one of its plots (the furnishing inventory, the client's cube stock).
     public PlotCube? GetPlacedCube(long cubeUid) => inventory.GetValueOrDefault(cubeUid);
 

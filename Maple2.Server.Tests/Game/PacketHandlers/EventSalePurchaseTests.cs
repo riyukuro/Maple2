@@ -257,7 +257,8 @@ public class EventSalePurchaseTests {
     }
 
     // A fee the wallet does not cover gets the client's lack text (ShowLackCurrencyMessage, uicommon.cpp:1083-1105):
-    // the red merets only (cost 10, the client's 9) its red notice, the plain and red-else-plain ones the meret ask.
+    // the red merets only (cost 10, the client's 9) the lack error, for which the window shows the text of its fee's currency,
+    // the plain and red-else-plain ones the meret ask.
     [TestCase(ShopCurrencyType.GameMeret, true)]
     [TestCase(ShopCurrencyType.EventMeret, false)]
     [TestCase(ShopCurrencyType.Meret, false)]
@@ -270,9 +271,9 @@ public class EventSalePurchaseTests {
         ChangeSkin(session);
 
         List<byte[]> sent = test.TakeSent();
-        byte[] redNotice = NoticePacket.Notice(NoticePacket.Flags.Alert | NoticePacket.Flags.Message, StringCode.s_err_lack_merat_red).ToArray();
+        byte[] lack = BeautyPacket.Error(BeautyError.lack_currency).ToArray();
         byte[] ask = BeautyPacket.Error(BeautyError.s_err_lack_merat_ask).ToArray();
-        Assert.That(sent.Any(packet => packet.SequenceEqual(redNotice)), Is.EqualTo(redText));
+        Assert.That(sent.Any(packet => packet.SequenceEqual(lack)), Is.EqualTo(redText));
         Assert.That(sent.Any(packet => packet.SequenceEqual(ask)), Is.EqualTo(!redText));
         Assert.That(session.Currency.Meret, Is.EqualTo(900));
         Assert.That(session.Currency.GameMeret, Is.EqualTo(900));

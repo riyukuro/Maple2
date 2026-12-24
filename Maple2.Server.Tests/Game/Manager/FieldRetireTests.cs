@@ -164,6 +164,39 @@ public class FieldRetireTests {
         Assert.That(Fields[90000400], Is.Empty, "a field that failed to close is not entered again");
     }
 
+    // The field boss of a run holds its empty field open until it is gone; the debug command's boss (run 0) does not, and
+    // neither does a boss whose close is overdue (the World stopped during the run): it goes with the field, and the World
+    // is told.
+    [TestCase(5, 60_000, false)]
+    [TestCase(0, 60_000, true)]
+    [TestCase(5, -1, true)]
+    public void AnEmptyFieldWithAFieldBoss_StaysWhileTheBossLives(int run, int holdMs, bool closes) {
+        FieldManager field = Plain(90000400);
+        var boss = (FieldNpc) RuntimeHelpers.GetUninitializedObject(typeof(FieldNpc));
+        GC.SuppressFinalize(boss);
+        var mobs = new ConcurrentDictionary<int, FieldNpc> { [9001] = boss };
+        typeof(FieldManager).GetField("<Mobs>k__BackingField", Any)!.SetValue(field, mobs);
+        typeof(FieldManager).GetField("worldBossObjectId", Any)!.SetValue(field, 9001);
+        typeof(FieldManager).GetField("worldBossRun", Any)!.SetValue(field, (1000, run));
+        typeof(FieldManager).GetField("worldBossHoldEnd", Any)!.SetValue(field, Environment.TickCount64 + holdMs);
+        SetFactory("<World>k__BackingField", test.World);
+        typeof(FieldManager).GetField("<FieldFactory>k__BackingField", Any)!.SetValue(field, factory);
+
+        Assert.That(Pass(), Is.Null);
+        Assert.That(field.Disposed, Is.EqualTo(closes));
+        Assert.That(test.World.WorldBossesGone.Select(gone => (gone.MetadataId, gone.EventId)), Is.EqualTo(closes && run != 0 ? new[] { (1000, run) } : []));
+        if (closes) {
+            return;
+        }
+
+        mobs.Clear();
+        Pass();
+        Assert.That(field.Disposed, Is.False, "its empty time starts when the boss is gone");
+        EmptyFor(field, 11);
+        Pass();
+        Assert.That(field.Disposed, Is.True);
+    }
+
     // The server's stop closes the fields after the one that failed too.
     [Test]
     public void AtTheStop_AFieldWhoseDisposeThrows_DoesNotKeepTheOthersOpen() {

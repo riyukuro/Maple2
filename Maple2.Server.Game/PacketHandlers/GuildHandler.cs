@@ -622,23 +622,48 @@ public class GuildHandler : FieldPacketHandler {
             Logger.Warning(ex, "Guild check-in of {CharacterId}: the World took it, its answer was lost", session.CharacterId);
         }
 
+        // The day's check-in is the World's, stored there; the exp and the coin are stored at once, together, so only a
+        // crash between the World's store and this one loses them, and none gives them again. Refused (a reset being
+        // stored), they are given in memory as before; a store whose end is unknown may hold them, and ends the session.
+        var pay = new StoredPay(session);
+        Action tellExp = pay.Exp(ExpType.guildUserExp, session.Guild.Properties.CheckInPlayerExpRate);
+        Item? coin = GuildCoin(session, session.Guild.Properties.CheckInCoin, "check-in");
+        StoredGift? gift = StoredGift.Store(session, coin == null ? [] : [coin], alsoSave: pay.Write, undo: pay.TakeBack);
+        if (gift == null) {
+            if (session.StoreEndUnknown) {
+                return;
+            }
+            pay.AddUnstored();
+        }
         session.Send(GuildPacket.CheckedIn());
         session.ConditionUpdate(ConditionType.guild_attendance);
-        session.Exp.AddExp(ExpType.guildUserExp, session.Guild.Properties.CheckInPlayerExpRate);
-        GiveGuildCoin(session, session.Guild.Properties.CheckInCoin, "check-in");
+        tellExp();
+        if (gift != null) {
+            gift.Hand();
+        } else if (coin != null && !session.Item.AddOrKeep(coin, true)) {
+            Logger.Error("Guild check-in coin of {CharacterId} not given", session.CharacterId);
+        }
     }
 
     // The guild coin of a check-in or a donation, raised by the player's guild coin rate (SpecialAttribute.GuildCoin).
     // The World has taken the request by now: a full bag sends the coin by mail (before, it was dropped).
     private void GiveGuildCoin(GameSession session, long amount, string source) {
-        int coin = KillRate.Apply((int) Math.Min(amount, int.MaxValue), session.Player.Stats.Values[SpecialAttribute.GuildCoin].Multiplier());
-        if (coin <= 0) {
-            return;
-        }
-        Item? guildCoin = session.Field?.ItemDrop.CreateItem(Constant.GuildCoinId, Constant.GuildCoinRarity, coin);
-        if (guildCoin == null || !session.Item.AddOrKeep(guildCoin, true)) {
+        Item? guildCoin = GuildCoin(session, amount, source);
+        if (guildCoin != null && !session.Item.AddOrKeep(guildCoin, true)) {
             Logger.Error("Guild {Source} coin of {CharacterId} not given", source, session.CharacterId);
         }
+    }
+
+    private Item? GuildCoin(GameSession session, long amount, string source) {
+        int coin = KillRate.Apply((int) Math.Min(amount, int.MaxValue), session.Player.Stats.Values[SpecialAttribute.GuildCoin].Multiplier());
+        if (coin <= 0) {
+            return null;
+        }
+        Item? guildCoin = session.Field?.ItemDrop.CreateItem(Constant.GuildCoinId, Constant.GuildCoinRarity, coin);
+        if (guildCoin == null) {
+            Logger.Error("Guild {Source} coin of {CharacterId} not made", source, session.CharacterId);
+        }
+        return guildCoin;
     }
 
     private void HandleUpdateLeader(GameSession session, IByteReader packet) {

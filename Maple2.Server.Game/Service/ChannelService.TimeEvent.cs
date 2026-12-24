@@ -133,7 +133,7 @@ public partial class ChannelService {
             FieldManager? field = server.GetField(targetMapId);
             if (field == null) continue;
 
-            QueueCloseWorldBoss(field, npcId, targetMapId);
+            QueueCloseWorldBoss(field, npcId, targetMapId, boss.MetadataId, boss.EventId);
         }
 
         return new TimeEventResponse();
@@ -141,8 +141,16 @@ public partial class ChannelService {
 
     // On the field's thread, after a spawn the announce queued there: a close run at once could come before that
     // spawn, find no boss, and the boss would then stay with no idle monitor.
-    internal void QueueCloseWorldBoss(FieldManager field, int npcId, int targetMapId) {
-        field.RunOnField(() => CloseWorldBoss(field, npcId, targetMapId, Environment.TickCount64));
+    // A field without the boss (killed, or never spawned) says so to the World, which keeps the closed run until every
+    // channel's boss is gone.
+    internal void QueueCloseWorldBoss(FieldManager field, int npcId, int targetMapId, int metadataId, int eventId) {
+        field.RunOnField(() => {
+            if (field.GetWorldBossNpc() == null) {
+                field.ReportWorldBossGone(metadataId, eventId);
+                return;
+            }
+            CloseWorldBoss(field, npcId, targetMapId, Environment.TickCount64);
+        });
     }
 
     // The close of one target field: a boss idle at the warning time leaves with the "disappeared" notice,

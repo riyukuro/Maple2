@@ -118,6 +118,19 @@ public class SurvivalConditionTests {
         Assert.That(condition.Check(null!, targetLong: kills), Is.EqualTo(expected));
     }
 
+    // NA quest 60110105: the targets are maps, so a kill in a match on one of them counts, whatever the number of kills.
+    [TestCase(82000001, 1, true)]
+    [TestCase(82000001, 4, true)]
+    [TestCase(82000001, 0, false)]
+    [TestCase(82000002, 4, false)]
+    public void Kill_TargetIsAMap(int mapId, long kills, bool expected) {
+        var test = new TestGameSession();
+        test.Start().Player.Value.Character.MapId = mapId;
+        var condition = new ConditionMetadata(ConditionType.survival_kill, 1, null,
+            new ConditionMetadata.Parameters(Integers: [82000012, 82000001, 82000003]));
+        Assert.That(condition.Check(test.Session, targetLong: kills), Is.EqualTo(expected));
+    }
+
     // 21300058 "Place 5th in Mushking Royale without defeating anyone": code 5 (the rank, at most), target 0 (the
     // kills, at most).
     [TestCase(5, 0, true)]

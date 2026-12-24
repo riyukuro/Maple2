@@ -7,6 +7,7 @@ using Maple2.Model.Validators;
 using Maple2.Server.Game.Util;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Packets;
+using Maple2.Server.Game.Session;
 using Serilog;
 
 namespace Maple2.Server.Game.Manager.Field;
@@ -344,9 +345,11 @@ public sealed class RankDuelField {
     }
 
     // Both duelists' records take the result (RankDuelRules.Apply) and are saved; the duelists in the field get
-    // their valor tokens and the exp of rankDuelWin or rankDuelLose. One who left or never came gets neither.
+    // their valor tokens and the exp of rankDuelWin or rankDuelLose, stored with the records (StoreResult). One who
+    // left or never came gets neither.
     private Dictionary<long, RankDuelChange> ApplyResult(long winner, long loser) {
         var changes = new Dictionary<long, RankDuelChange>();
+        var pays = new List<(long CharacterId, GameSession Session, StoredPay Pay, Action Tell)>();
         try {
             int season = RankDuelStanding.CurrentSeason(field.TableMetadata);
             RankDuelGradeTable grades = field.TableMetadata.RankDuelGradeTable;
@@ -359,39 +362,79 @@ public sealed class RankDuelField {
                 int eventRate = present == null ? 0 : EventSaleRules.RankDuelRewardRate(present.Session.FindEvent(GameEventType.RankDuelReward));
                 changes[characterId] = RankDuelRules.Apply(record, grades, won, JobOf(db, won ? loser : winner), here, eventRate);
                 records[characterId] = record;
+                if (present != null) {
+                    var pay = new StoredPay(present.Session);
+                    pays.Add((characterId, present.Session, pay, PrepareReward(present, pay, changes[characterId].Reward, won)));
+                }
             }
             // Both records in one save: when it fails neither changes, and nobody is rewarded.
-            if (!db.SaveRankDuelRecords(records)) {
+            if (!StoreResult(records, pays.Select(pay => (pay.Session, pay.Pay)).ToList())) {
                 logger.Warning("Rank duel match {MatchId}: the records were not saved", MatchId);
                 changes.Clear();
+                pays.Clear();
             }
         } catch (Exception ex) {
             logger.Error(ex, "Rank duel match {MatchId}: the result was not applied", MatchId);
+            changes.Clear();
+            pays.Clear();
         }
 
-        foreach ((long characterId, RankDuelChange change) in changes) {
-            if (!field.TryGetPlayerById(characterId, out FieldPlayer? player)) {
-                continue;
-            }
+        foreach ((long characterId, _, _, Action tell) in pays) {
             try {
-                if (change.Reward > 0) {
-                    player.Session.Currency.Change(CurrencyType.ValorToken, change.Reward);
-                    // The valor token special effects held (type 11) give a winner more, apart from the result's reward.
-                    int extra = characterId == winner
-                        ? SpecialEffectRules.ValorExtra(player.Buffs.TakeSpecialEffects(SpecialEffectRules.ValorToken), change.Reward)
-                        : 0;
-                    // The honor token special attribute (107) adds its rate of the reward, winner or loser.
-                    extra += RankDuelRules.HonorTokenExtra(change.Reward, player.Stats.Values[SpecialAttribute.HonorToken].Total);
-                    if (extra > 0) {
-                        player.Session.Currency.Change(CurrencyType.ValorToken, extra);
-                    }
-                }
-                player.Session.Exp.AddExp(characterId == winner ? ExpType.rankDuelWin : ExpType.rankDuelLose);
+                tell();
             } catch (Exception ex) {
-                logger.Error(ex, "Rank duel match {MatchId}: the reward of {CharacterId} was not given", MatchId, characterId);
+                logger.Error(ex, "Rank duel match {MatchId}: the reward of {CharacterId} was not told", MatchId, characterId);
             }
         }
         return changes;
+    }
+
+    // A duelist's valor tokens and exp, put into its pay; the answer tells them.
+    private static Action PrepareReward(FieldPlayer player, StoredPay pay, int reward, bool won) {
+        // The valor token special effects held (type 11) give a winner more, apart from the result's reward.
+        int extra = won && reward > 0
+            ? SpecialEffectRules.ValorExtra(player.Buffs.TakeSpecialEffects(SpecialEffectRules.ValorToken), reward)
+            : 0;
+        // The honor token special attribute (107) adds its rate of the reward, winner or loser.
+        extra += reward > 0 ? RankDuelRules.HonorTokenExtra(reward, player.Stats.Values[SpecialAttribute.HonorToken].Total) : 0;
+        Action tellReward = pay.Tokens(CurrencyType.ValorToken, reward);
+        Action tellExtra = pay.Tokens(CurrencyType.ValorToken, extra);
+        Action tellExp = pay.Exp(won ? ExpType.rankDuelWin : ExpType.rankDuelLose);
+        return () => {
+            tellReward();
+            tellExtra();
+            tellExp();
+        };
+    }
+
+    // The records and the pay of the duelists here in one store, under both account locks (GameSession.TryStoreExchange):
+    // paid after the records' save, a crash in between lost the tokens and the exp. A store that is refused (a reset
+    // being stored, the World gone) wrote nothing: the result still counts then, the records are saved on their own and
+    // the pay is given in memory, as for a duel whose duelists have both left. One whose end is unknown ends both
+    // sessions and is not tried again, so nothing is paid twice.
+    private bool StoreResult(IReadOnlyDictionary<long, RankDuelRecord> records, List<(GameSession Session, StoredPay Pay)> pays) {
+        bool Write(GameStorage.Request db) => db.SaveRankDuelRecords(records) && pays.All(pay => pay.Pay.Write(db));
+        void TakeBack() => pays.ForEach(pay => pay.Pay.TakeBack());
+
+        // A session that already ended unknown stores nothing: the records do not wait for it.
+        bool ended = pays.Any(pay => pay.Session.StoreEndUnknown);
+        bool stored = !ended && pays.Count switch {
+            1 => pays[0].Session.TrySavePurchase(Write, undo: TakeBack),
+            2 => GameSession.TryStoreExchange((pays[0].Session, 0), (pays[1].Session, 0), Write, out _, TakeBack) == GameSession.ExchangeResult.Stored,
+            _ => false,
+        };
+        if (stored) {
+            return true;
+        }
+        if (!ended && pays.Any(pay => pay.Session.StoreEndUnknown)) {
+            return false;
+        }
+        using GameStorage.Request db = field.GameStorage.Context();
+        if (!db.SaveRankDuelRecords(records)) {
+            return false;
+        }
+        pays.ForEach(pay => pay.Pay.AddUnstored());
+        return true;
     }
 
     // The job code of a duelist: as it came in, else from its character.

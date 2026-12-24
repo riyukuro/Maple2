@@ -398,7 +398,7 @@ public class FishingManager {
             return FishingError.s_fishing_error_invalid_item;
         }
 
-        if (!int.TryParse(rod.Metadata.Function.Parameters, out int rodCode) || !tableMetadata.FishingRodTable.Entries.TryGetValue(rodCode, out FishingRodTable.Entry? rodMetadata)) {
+        if (!int.TryParse(rod.Metadata.Function.Parameters, out int rodCode) || !tableMetadata.FishingRodTable.Entries.ContainsKey(rodCode)) {
             return FishingError.s_fishing_error_invalid_item;
         }
 
@@ -410,7 +410,7 @@ public class FishingManager {
         // No new cast before the open one's bite tick. The client casts only while no bite is out
         // (CFishingManager::FUN_140cdb250 returns 0 while m_nBiteEnd is set; Update clears it once the tick has
         // passed). A recast at once rolled a new fish each time, so a forged client skipped every cast that does not
-        // bite, which a real client waits out (bore to 2x bore). A cast past its tick that the server still holds
+        // bite, which a real client waits out (the whole bar). A cast past its tick that the server still holds
         // (a result 0 ignored) is replaced, as before.
         if (Casting && session.Field.FieldTick < biteTick) {
             return FishingError.s_fishing_error_system_error;
@@ -428,21 +428,15 @@ public class FishingManager {
 
         FishTable.Fish fish = fishes.Get();
 
-        int fishingTick = Constants.fisherBoreDuration;
         bool hasAutoFish = session.Player.Buffs.HasBuff(BuffEventType.AutoFish);
 
         // Fishing Success
         bool fishBites = Random.Shared.Next(0, 10000) < BiteChance(fish, lures);
         // The reel game belongs to this cast alone: a game won on an earlier cast must not carry over.
         bool fightGame = FishingRules.IsFightGame(fishBites, hasAutoFish, Random.Shared.Next(0, 10000), Constants.fishFightingProp);
-        if (fishBites) {
-            fishingTick -= rodMetadata.ReduceTime;
-            fishingTick = Random.Shared.Next(fishingTick - fishingTick / 3, fishingTick); // Chance for early catch
-        } else {
-            fishingTick = Random.Shared.Next(fishingTick + 1, fishingTick * 2); // If tick is over bore duration, it will fail
-        }
 
-        long fishBiteTick = session.Field.FieldTick + fishingTick;
+        // The bar the client shows is the tile's, so the wait is measured on it.
+        long fishBiteTick = session.Field.FieldTick + FishingRules.CastTicks(block.BarTicks, fishBites, Random.Shared);
         Cast(block, fish, fishBites, fishBiteTick, fightGame, lures);
         session.Send(FishingPacket.Start(fishBiteTick.Truncate32(), fightGame));
 

@@ -71,6 +71,36 @@ public class DungeonFieldManager : FieldManager {
         };
     }
 
+    /// <summary>
+    /// Whether this room fights a boss now, on any of its fields: a living boss with a target, or one that was hurt
+    /// and has not left its battle. A boss that is in battle from its spawn on and that no one has reached yet does
+    /// not count. Nor does one nobody fights any more: with no living player on its field (they left or died; a field
+    /// with no player does not run, so its boss would keep its target for the rest of the run), or with no target taken
+    /// and no damage between it and anyone for BossFightMs (a boss that cannot be reached, or one that by its tag stays
+    /// in battle until it dies). The time is chosen here: above the pauses of a fight, and the party is not held longer
+    /// than that by a boss that hangs.
+    /// </summary>
+    public bool FightsBoss() {
+        DungeonFieldManager lobby = Lobby ?? this;
+        return HasFoughtBoss(this) || HasFoughtBoss(lobby) || lobby.RoomFields.Values.Any(HasFoughtBoss);
+    }
+
+    internal const int BossFightMs = 60_000;
+
+    private static bool HasFoughtBoss(FieldManager field) {
+        if (field.Players.Values.All(player => player.IsDead)) {
+            return false;
+        }
+        long now = Environment.TickCount64; // the field's own tick stands still with no player on it
+        return field.Mobs.Values.Any(npc => {
+            if (!npc.Value.IsBoss || npc.IsDead || now - npc.BattleState.EngagedTick >= BossFightMs) {
+                return false;
+            }
+            Stat health = npc.Stats.Values[BasicAttribute.Health];
+            return npc.BattleState.TargetId != 0 || (npc.BattleState.InBattle && health.Current < health.Total);
+        });
+    }
+
     // The room's one clock, kept by the lobby for every field of the room (RoomClock).
     private RoomTimerClock? roomClock;
 

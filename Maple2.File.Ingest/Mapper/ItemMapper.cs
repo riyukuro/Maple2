@@ -144,6 +144,8 @@ public class ItemMapper : TypeMapper<ItemMetadata> {
         Dictionary<int, string> packTermTags = ItemTermTags.Pack(xmlReader, available);
         // The terms' ends, from the server pack's TermTag table (the one the servers load).
         TermTagTable terms = serverReader != null ? ServerTableMapper.ReadTermTag(serverReader) : new TermTagTable(new Dictionary<int, TermTagTable.Entry>());
+        Dictionary<int, XmlElement> models = playedReader != null && known != null ? PlayedModels() : [];
+        int looks = 0;
         foreach ((int id, string name, ItemData data) in parser.Parse()) {
             packIds.Add(id);
             if (SetOrigin(id, data) != data.basic.originID) originsDiffer++;
@@ -164,6 +166,12 @@ public class ItemMapper : TypeMapper<ItemMetadata> {
                 ItemMetadata client = Build(id, name, PlayedItemData.Read(valueEnvironment, null), true, ItemTermTags.Read(valueEnvironment));
                 (playedUnknown, lockTagsChanged, typesChanged, clientRanks, clientRanksDiffer, gemIds, gemIdsDiffer) = counts;
                 itemMetadata = PlayedItemValues.Take(itemMetadata, client, playedValues);
+                // What a player may set on it: the played client's own model of the item.
+                if (PlayedModel(valueEnvironment) is { } lookModel) {
+                    itemMetadata = WithLook(itemMetadata, PlayedItemData.Read(valueEnvironment, lookModel));
+                }
+            } else if (PlayedTables.PackIsClients) {
+                itemMetadata = WithLook(itemMetadata, data);
             }
             ItemMetadataById[id] = itemMetadata;
             if (known != null) {
@@ -182,7 +190,6 @@ public class ItemMapper : TypeMapper<ItemMetadata> {
         var playedByRange = new SortedDictionary<int, int>();
         if (playedReader != null && known != null) {
             playedNames ??= new ItemParser(playedReader, PackTables.PlayedStringFolder(PackTables.PlayedNames(playedReader), language, "itemname.xml")).ItemNames();
-            Dictionary<int, XmlElement> models = PlayedModels();
             HashSet<int> playedSetItems = PlayedTableIds("table/setiteminfo.xml", "set", "itemIDs", available);
             HashSet<int> playedExtractionItems = PlayedTableIds("table/itemextraction.xml", "key", "TargetItemID", available);
             foreach ((int id, XmlElement? environment) in PlayedEnvironments(id => !packIds.Contains(id), available)) {
@@ -198,6 +205,7 @@ public class ItemMapper : TypeMapper<ItemMetadata> {
                 if (PlayedItemData.HasClientOption(environment)) playedOptions++;
                 ItemData data = PlayedItemData.Read(environment, model);
                 ItemMetadata itemMetadata = Build(id, playedNames.GetValueOrDefault(id, string.Empty), data, true, ItemTermTags.Read(environment));
+                if (model != null || environment["slots"] != null) itemMetadata = WithLook(itemMetadata, data);
                 if (itemMetadata.Housing != null) playedHousing++;
                 if (playedSetItems.Contains(id) && itemMetadata.Property.SetOptionIds.Length == 0) playedSetRows++;
                 if (playedExtractionItems.Contains(id) && !itemExtractionTryCount.ContainsKey(id)) playedExtractionRows++;
@@ -237,6 +245,19 @@ public class ItemMapper : TypeMapper<ItemMetadata> {
                 + $"{playedHousing} are furniture with no housing row (defaults), {playedSetRows} are in the played client's set table "
                 + $"but in no server set, {playedExtractionRows} are in its extraction table but not the server's");
         }
+
+        Console.WriteLine($"items: {looks} with the colors, sizes and places the client lets a player set");
+
+        ItemMetadata WithLook(ItemMetadata item, ItemData data) {
+            if (ItemLooks.Of(data) is not { } look) {
+                return item;
+            }
+            looks++;
+            return item with { Customize = item.Customize with { Look = look } };
+        }
+
+        XmlElement? PlayedModel(XmlElement environment) =>
+            int.TryParse(environment["tool"]?.GetAttribute("itemPreset"), out int preset) ? models.GetValueOrDefault(preset) : null;
 
         // The played client's origin of an item it keeps a row of, else the read row's (the pack's, or the played
         // row's for an item only the played client has).

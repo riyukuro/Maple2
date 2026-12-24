@@ -8,11 +8,13 @@ using ChannelClient = Maple2.Server.Channel.Service.Channel.ChannelClient;
 
 namespace Maple2.Server.World.Containers;
 
-public class WorldBossManager : IDisposable {
+public class WorldBossManager {
     public required ChannelClientLookup ChannelClients { get; init; }
 
     public readonly WorldBoss Boss;
     public readonly ConcurrentDictionary<int, byte> AliveChannels = new();
+    // The run's time is over; the channels still in AliveChannels have a boss that is being fought.
+    public bool Closed { get; private set; }
 
     public WorldBossManager(WorldBossMetadata metadata, int id, long endTick, long nextSpawnTimestamp) {
         Boss = new WorldBoss(metadata, id) {
@@ -30,7 +32,11 @@ public class WorldBossManager : IDisposable {
             // The instanced-content channel's players (in dungeons) get the rows too; the boss spawns on the player
             // channels only.
             bool instanced = ChannelClients.IsInstanced(channelId);
-            TimeEventResponse response = client.TimeEvent(new TimeEventRequest {
+            // Listed before the call: a boss killed, or a channel stopped, before the call returns takes it off again.
+            if (!instanced) {
+                AliveChannels.TryAdd(channelId, 0);
+            }
+            return OrRemove(channelId, () => client.TimeEvent(new TimeEventRequest {
                 AnnounceWorldBoss = new TimeEventRequest.Types.AnnounceWorldBoss {
                     MetadataId = Boss.MetadataId,
                     EventId = Boss.Id,
@@ -39,12 +45,7 @@ public class WorldBossManager : IDisposable {
                     Channels = { channels },
                     NoSpawn = instanced,
                 },
-            });
-            // Here, not after the others' answers: the boss is alive on this channel from now on.
-            if (!instanced) {
-                AliveChannels.TryAdd(channelId, 0);
-            }
-            return response;
+            }));
         });
     }
 
@@ -57,13 +58,29 @@ public class WorldBossManager : IDisposable {
         }));
     }
 
-    public void Dispose() {
-        TellChannels("close", (_, client) => client.TimeEvent(new TimeEventRequest {
+    public void Close() {
+        Closed = true;
+        // A channel that went down since the announce takes its boss along.
+        foreach (int channelId in AliveChannels.Keys.Except(ChannelClients.Keys)) {
+            RemoveChannel(channelId);
+        }
+        // A channel that did not take the close will not tell when its boss is gone.
+        TellChannels("close", (channelId, client) => OrRemove(channelId, () => client.TimeEvent(new TimeEventRequest {
             CloseWorldBoss = new TimeEventRequest.Types.CloseWorldBoss {
                 MetadataId = Boss.MetadataId,
                 EventId = Boss.Id,
             },
-        }));
+        })));
+    }
+
+    // A channel whose call fails leaves the run at once, not when the last channel has answered.
+    private TimeEventResponse OrRemove(int channelId, Func<TimeEventResponse> call) {
+        try {
+            return call();
+        } catch {
+            RemoveChannel(channelId);
+            throw;
+        }
     }
 
     // Every channel at once: one that is down or hangs keeps it from no other.

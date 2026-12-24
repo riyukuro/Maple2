@@ -282,8 +282,12 @@ message PartySearchRequest {
     int32 sort_by = 1;
     string search_string = 2;
     int32 page = 3;
+    // The listings of the pages this search was given already.
+    repeated int64 shown_ids = 4;
   }
-  message Remove {}
+  message Remove {
+    int64 requestor_id = 1;
+  }
 
   int64 id = 1;
   int32 party_id = 2;

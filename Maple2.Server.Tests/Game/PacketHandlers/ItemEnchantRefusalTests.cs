@@ -278,7 +278,7 @@ public class ItemEnchantRefusalTests {
         }
 
         Assert.That(session.ItemEnchant.Enchant(gear.Uid), Is.True);
-        // Peachy's own table (ItemEnchantManager.PeachyCost): 2238 onyx at +9, 802 at +0.
-        Assert.That(onyx - Held(session, ItemTag.Onix), Is.EqualTo(type == EnchantType.Ophelia ? gradeCost[ItemTag.Onix] : 2238), "the +9 cost");
+        int peachy = Maple2.Server.Core.Formulas.Enchant.GetPeachyCost(item, 9).Single(cost => cost.Tag == ItemTag.Onix).Amount;
+        Assert.That(onyx - Held(session, ItemTag.Onix), Is.EqualTo(type == EnchantType.Ophelia ? gradeCost[ItemTag.Onix] : peachy), "the +9 cost");
     }
 }

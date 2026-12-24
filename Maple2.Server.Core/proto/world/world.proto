@@ -875,7 +875,8 @@ message TimeEventRequest {
     int64 character_id = 1;
   }
 
-  message WorldBossKilled {
+  // A boss of a run is not on the channel any more: killed, left when idle, or not there at the run's close.
+  message WorldBossGone {
     int32 metadata_id = 1;
     int32 event_id = 2;
     int32 channel = 3;
@@ -915,7 +916,7 @@ message TimeEventRequest {
     JoinGlobalPortal join_global_portal = 1;
     GetGlobalPortal get_global_portal = 2;
     GetActiveWorldBosses get_active_world_bosses = 3;
-    WorldBossKilled world_boss_killed = 4;
+    WorldBossGone world_boss_gone = 4;
     JoinFieldWar join_field_war = 5;
     GetFieldWar get_field_war = 6;
     WorldChampion world_champion = 7;

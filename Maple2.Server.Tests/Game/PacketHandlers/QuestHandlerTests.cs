@@ -1057,6 +1057,82 @@ public class QuestHandlerTests {
         Assert.That(State(), Is.EqualTo((true, (int?) 1, 1, true)));
     }
 
+    // A scroll gives up to 35 quests: all of them are stored in one transaction with the scroll taken. With the last
+    // one's row not written, or its item without room, none starts and the scroll stays; the next use starts them all.
+    // The in-memory store ignores transactions, so the rows of a refused store are looked at on MySQL only (MS2_TEST_GAME_DB
+    // holds the connection string of a scratch game database).
+    [TestCase(true)]
+    [TestCase(false)]
+    public void ScrollOfSeveralQuests_StartsAllOrNone(bool noRoom) {
+        const int scrollId = 40000004;
+        int[] questIds = [QuestId, QuestId + 1, QuestId + 2];
+        ItemMetadata scroll = TestGameSession.Metadata(scrollId, type: 2, slotMax: 10,
+            function: new ItemMetadataFunction(ItemFunction.QuestScroll, "QuestScroll", $"<v questID=\"{string.Join(",", questIds)}\" />", false));
+        string? mySql = noRoom ? null : Environment.GetEnvironmentVariable("MS2_TEST_GAME_DB");
+        test = new TestGameSession(mySql == null ? null : new DbContextOptionsBuilder().UseMySql(mySql, ServerVersion.AutoDetect(mySql)).Options);
+        test.Register(scroll);
+        Item held = test.Store(scroll, amount: 2);
+        GameSession session = Login(noRoom, test);
+        foreach (int questId in questIds) {
+            test.Register(Data(acceptItem: noRoom && questId == questIds[^1]) with { Id = questId });
+        }
+        var handler = new ItemUseHandler { GameStorage = test.Storage, TableMetadata = test.TableMetadata, BanWordStorage = null! };
+        void Use() => handler.Handle(session, TestGameSession.Packet(writer => writer.WriteLong(held.Uid)));
+        (int, int?, int, int) State() {
+            using var context = new Maple2.Database.Context.Ms2Context(test.Options);
+            return (questIds.Count(id => session.Quest.TryGetQuest(id, out _)), session.Item.Inventory.Get(held.Uid)?.Amount,
+                context.Item.Where(row => row.Id == held.Uid).Select(row => row.Amount).Single(),
+                context.Quest.Where(row => row.OwnerId == test.CharacterId).AsEnumerable().Count(row => questIds.Contains(row.Id)));
+        }
+
+        if (!noRoom) {
+            test.FailSave = context => context.ChangeTracker.Entries<Maple2.Database.Model.Quest>()
+                .Any(entry => entry.State == Microsoft.EntityFrameworkCore.EntityState.Added && entry.Entity.Id == questIds[^1]);
+        }
+        Use();
+        test.FailSave = null;
+        Assert.Multiple(() => {
+            Assert.That((questIds.Count(id => session.Quest.TryGetQuest(id, out _)), session.Item.Inventory.Get(held.Uid)?.Amount), Is.EqualTo((0, (int?) 2)));
+            Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(new[] {
+                Error(noRoom ? QuestError.s_quest_error_inventory_full : QuestError.s_quest_error_accept_fail),
+            }));
+        });
+        if (noRoom || mySql != null) {
+            Assert.That(State(), Is.EqualTo((0, (int?) 2, 2, 0)));
+        }
+        if (mySql != null) {
+            Use();
+            Assert.That(State(), Is.EqualTo((3, (int?) 1, 1, 3)));
+        }
+    }
+
+    [Test]
+    public void ScrollOfSeveralQuests_StartsThemAll() {
+        const int scrollId = 40000005;
+        int[] questIds = [QuestId, QuestId + 1, QuestId + 2];
+        ItemMetadata scroll = TestGameSession.Metadata(scrollId, type: 2, slotMax: 10,
+            function: new ItemMetadataFunction(ItemFunction.QuestScroll, "QuestScroll", $"<v questID=\"{string.Join(",", questIds)}\" />", false));
+        test = new TestGameSession();
+        test.Register(scroll);
+        Item held = test.Store(scroll, amount: 2);
+        GameSession session = Login(false, test);
+        foreach (int questId in questIds) {
+            test.Register(Data(acceptItem: true) with { Id = questId });
+        }
+
+        new ItemUseHandler { GameStorage = test.Storage, TableMetadata = test.TableMetadata, BanWordStorage = null! }
+            .Handle(session, TestGameSession.Packet(writer => writer.WriteLong(held.Uid)));
+
+        using var context = new Maple2.Database.Context.Ms2Context(test.Options);
+        Assert.Multiple(() => {
+            Assert.That(questIds.Count(id => session.Quest.TryGetQuest(id, out _)), Is.EqualTo(3));
+            Assert.That(context.Quest.Count(row => row.OwnerId == test.CharacterId), Is.EqualTo(3));
+            Assert.That(context.Item.Where(row => row.Id == held.Uid).Select(row => row.Amount).Single(), Is.EqualTo(1));
+            Assert.That(session.Item.Inventory.Get(held.Uid)?.Amount, Is.EqualTo(1));
+            Assert.That(Held(session), Is.EqualTo(3));
+        });
+    }
+
     // A QuestStart item (quest id, level 1) is used once its quest starts, and its row is stored taken with no
     // session save, as the started quest is: a crash keeps neither the item nor a quest without it.
     [TestCase(true)]
@@ -1269,6 +1345,27 @@ public class QuestHandlerTests {
         var bare = new ScriptMetadata(QuestId, ScriptType.Quest, new Dictionary<int, ScriptState> { [100] = State(100) });
         quest.State = QuestState.Started;
         Assert.That(NpcTalkUtil.GetQuestScriptState(session, bare, Npc), Is.Null);
+    }
+
+    // The talk for the player's job (jobCondition) opens instead of the tier's first, in its own tier only; a job
+    // without one hears the first.
+    [Test]
+    public void Talk_OpensWithTheTalkOfThePlayersJob() {
+        GameSession session = Login();
+        var script = new ScriptMetadata(QuestId, ScriptType.Quest, new Dictionary<int, ScriptState> {
+            [100] = State(100),
+            [101] = State(101) with { JobCondition = JobCode.Knight },
+            [102] = State(102) with { JobCondition = JobCode.SoulBinder },
+            [200] = State(200),
+        });
+        session.Player.Value.Character.Job = Job.SoulBinderII;
+        Assert.That(NpcTalkUtil.GetQuestScriptState(session, script, Npc)?.Id, Is.EqualTo(102));
+        session.Player.Value.Character.Job = Job.Berserker;
+        Assert.That(NpcTalkUtil.GetQuestScriptState(session, script, Npc)?.Id, Is.EqualTo(100));
+
+        session.Player.Value.Character.Job = Job.SoulBinderII;
+        Started(met: false);
+        Assert.That(NpcTalkUtil.GetQuestScriptState(session, script, Npc)?.Id, Is.EqualTo(200));
     }
 
     // A timed quest whose end time has come (a duration that ran out, an event tag whose term is over) gets

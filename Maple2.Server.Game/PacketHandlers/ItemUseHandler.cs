@@ -1146,18 +1146,11 @@ public class ItemUseHandler : FieldPacketHandler {
             }
         }
 
-        // A refused quest (its items do not fit the bag) is answered with the quest's own text, and the scroll stays
-        // unless one of its quests did start: the first one that starts is stored with the scroll taken.
-        bool started = false;
-        foreach (int questId in questIds) {
-            QuestError error = session.Quest.Start(questId, take: started ? null : [(item.Uid, 1)]);
-            if (error != QuestError.none) {
-                session.Send(QuestPacket.Error(error));
-                continue;
-            }
-            started = true;
-        }
-        if (!started) {
+        // All of its quests start, stored with the scroll taken, or none: a scroll gives up to 35. A refusal (their items do
+        // not fit the bag) is answered with the quest's own text, and the scroll stays.
+        QuestError error = session.Quest.StartAll(questIds, [(item.Uid, 1)]);
+        if (error != QuestError.none) {
+            session.Send(QuestPacket.Error(error));
             return;
         }
 

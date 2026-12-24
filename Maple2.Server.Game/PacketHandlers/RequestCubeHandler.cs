@@ -276,8 +276,11 @@ public class RequestCubeHandler : FieldPacketHandler {
             return;
         }
 
-        session.HeldCube = cubeItem;
-        session.Field?.Broadcast(CubePacket.HoldCube(session.Player.ObjectId, session.HeldCube));
+        if (session.Item.Furnishing.Held(cubeItem) is not { } held) {
+            return;
+        }
+        session.HeldCube = held;
+        session.Field?.Broadcast(CubePacket.HoldCube(session.Player.ObjectId, held));
     }
 
     private void HandleBuyPlot(GameSession session, IByteReader packet) {

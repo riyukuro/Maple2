@@ -696,6 +696,55 @@ public partial class GameStorage {
         }
 
         /// <summary>
+        /// Adds what a completion gives to the stored character, in the transaction that stores the completion: the exp
+        /// (with the rest exp it used), the fame of an alliance and the job. The gain goes on top of the stored values,
+        /// not of the player's: the stored character stays its last save plus what is stored with completions, and a kill
+        /// or a level since that save is not written ahead of what it brought. The level is not touched: stored exp past
+        /// the next level is taken when the character enters (ExperienceManager.TakeStoredLevels), with all a level
+        /// brings. The caller adds the gain to the player when it is committed. Callers hold the account lock.
+        /// </summary>
+        public bool SaveProgress(Player player, ProgressGain gain) {
+            if (gain.IsEmpty) {
+                return true;
+            }
+            Context.ChangeTracker.QueryTrackingBehavior = QueryTrackingBehavior.TrackAll;
+
+            if (gain.Exp > 0 || gain.RestExp > 0 || gain.Job != null) {
+                Model.Character? character = Context.Character.Find(player.Character.Id);
+                if (character == null) {
+                    return false;
+                }
+                character.Experience = new Model.Experience {
+                    Exp = character.Experience.Exp + Math.Max(0, gain.Exp),
+                    RestExp = Math.Max(0, character.Experience.RestExp - gain.RestExp),
+                    Abilities = character.Experience.Abilities,
+                };
+                character.Job = gain.Job ?? character.Job;
+            }
+            if (gain.Fame != 0) {
+                CharacterUnlock? unlock = Context.CharacterUnlock.Find(player.Character.Id);
+                if (unlock == null) {
+                    return false;
+                }
+                // Null in rows from before the column.
+                var famePoints = new Dictionary<AllianceType, int>(unlock.FamePoints ?? new Dictionary<AllianceType, int>());
+                famePoints[gain.Alliance] = (int) Math.Clamp((long) famePoints.GetValueOrDefault(gain.Alliance) + gain.Fame, 0, int.MaxValue);
+                unlock.FamePoints = famePoints;
+            }
+            if (!Context.TrySaveChanges()) {
+                return false;
+            }
+
+            (DateTime CharacterLastModified, DateTime AccountLastModified, DateTime UnlockLastModified)? updated = GetLastModifiedTimestamps(player.Character.Id);
+            if (updated != null) {
+                player.Account.LastModified = updated.Value.AccountLastModified;
+                player.Character.LastModified = updated.Value.CharacterLastModified;
+                player.Unlock.LastModified = updated.Value.UnlockLastModified;
+            }
+            return true;
+        }
+
+        /// <summary>
         /// Writes only the character's cooldowns and daily counts (a daily capped reward's count), so the count is
         /// stored before the reward it allows is given. Callers hold the account lock.
         /// </summary>
