@@ -41,6 +41,8 @@ public class LookRulesTests {
         Assert.Multiple(() => {
             Assert.That(Color(new EquipColor(A, B, C, Own, 0)), Is.True);
             Assert.That(Color(EquipColor.None), Is.True, "no color");
+            Assert.That(Color(default), Is.True, "no color, sent as a zeroed record");
+            Assert.That(Color(new EquipColor(A, default, default, 0, 0)), Is.False, "a color of no palette with a row");
             Assert.That(Color(new EquipColor(A, B, C, Own, 1)), Is.False, "another row's values");
             Assert.That(Color(new EquipColor(Mixed, B, C, Own, 0)), Is.False, "not the row's first value");
             Assert.That(Color(new EquipColor(A, Mixed, C, Own, 0)), Is.False, "not the row's second value");
