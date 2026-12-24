@@ -1854,20 +1854,29 @@ public class HousingManager {
         return furnishing.SaveStacks(db, stacks) ? placed : null;
     }
 
-    // Stores cubes with their price (TrySavePurchase). The plot's edit lock and then the bag lock are taken inside the
-    // store's account lock, and held until the plot follows the commit (placed) or everything is put back (undo, the
-    // last step first): an edit of a build helper waits, and no other save writes the stacks in between. write may store
-    // nothing of its own, nor may placed and undo. The caller holds neither lock.
+    // Stores cubes with their price, holding the plot's edit lock and the bag lock (StoreHolding): an edit of a build
+    // helper waits until the plot follows the commit (placed), and no other save writes the stacks in between.
     private bool StoreBought(Plot plot, Func<GameStorage.Request, bool> write, Func<bool> refused, Action placed, Stack<Action> undo) {
-        bool plotLocked = false, bagLocked = false;
+        // Unknown: the cubes may be stored, so an outdoor plot, which its map keeps, is read again before it is saved.
+        return StoreHolding(plot.EditLock, session.Item, write, refused, placed, undo,
+            unknown: () => plot.Unsettled = plot.MapId is not Constant.DefaultHomeMapId);
+    }
+
+    // A purchase save (TrySavePurchase) whose write changes what two locks guard. They are taken inside the store's
+    // account lock, outer first, and held until memory follows the commit (committed) or everything is put back (undo,
+    // the last step first), so nobody else reads or stores a change that is not kept. write, committed and undo may
+    // store nothing of their own. The caller holds neither lock.
+    private bool StoreHolding(object outer, object inner, Func<GameStorage.Request, bool> write, Func<bool> refused, Action committed,
+                              Stack<Action> undo, Action? unknown = null) {
+        bool outerLocked = false, innerLocked = false;
         void Release() {
-            if (bagLocked) {
-                bagLocked = false;
-                Monitor.Exit(session.Item);
+            if (innerLocked) {
+                innerLocked = false;
+                Monitor.Exit(inner);
             }
-            if (plotLocked) {
-                plotLocked = false;
-                Monitor.Exit(plot.EditLock);
+            if (outerLocked) {
+                outerLocked = false;
+                Monitor.Exit(outer);
             }
         }
 
@@ -1875,9 +1884,8 @@ public class HousingManager {
         void Undo() {
             undone = true;
             try {
-                if (plotLocked && session.StoreUnknown) {
-                    // The cubes may be stored: an outdoor plot, which its map keeps, is read again before it is saved.
-                    plot.Unsettled = plot.MapId is not Constant.DefaultHomeMapId;
+                if (outerLocked && session.StoreUnknown) {
+                    unknown?.Invoke();
                 }
                 while (undo.TryPop(out Action? step)) {
                     step();
@@ -1889,14 +1897,14 @@ public class HousingManager {
 
         try {
             bool stored = session.TrySavePurchase(db => {
-                Monitor.Enter(plot.EditLock, ref plotLocked);
-                Monitor.Enter(session.Item, ref bagLocked);
+                Monitor.Enter(outer, ref outerLocked);
+                Monitor.Enter(inner, ref innerLocked);
                 if (!write(db)) {
                     return false;
                 }
                 db.AfterCommit(() => {
                     try {
-                        placed();
+                        committed();
                     } finally {
                         Release();
                     }
@@ -2340,10 +2348,9 @@ public class HousingManager {
             return;
         }
 
-        // A raise is held from the wallet and a fall is given to it inside the store: the wallet and the home's row
-        // with its budget are stored in one purchase save. Before, the home's row was stored at once and the wallet
-        // left to the next session save, so a stop before it gave back the mesos (and merets) of a raise with the
-        // budget kept, or took back those of a fall with the budget lowered.
+        // A raise is held from the wallet first. The budget changes, and the wallet gets a fall, inside the purchase
+        // save which stores the wallet and the home's row together: a helper cannot spend a raise before it is stored,
+        // and no other save of the home writes a budget whose store failed.
         long mesoCost, meratCost, sends;
         lock (session.Item) {
             lock (Home) {
@@ -2374,51 +2381,41 @@ public class HousingManager {
                     return;
                 }
 
-                Home.BuildMeso = meso;
-                Home.BuildMerat = merat;
             }
         }
 
         (long Meso, long Meret, long GameMeret) added = default;
-        bool stored = session.TrySavePurchase(db => {
+        bool spent = false;
+        var undo = new Stack<Action>();
+        undo.Push(() => {
+            if (mesoCost > 0) {
+                session.Currency.ReturnHeldMeso(mesoCost, sends);
+            }
+            if (meratCost > 0) {
+                session.Currency.ReturnMeret(meratCost);
+            }
+        });
+        // By the difference: a helper's buy may have charged the budget since the check above. A fall that is no longer
+        // in it is refused.
+        bool stored = StoreHolding(session.Item, Home, db => {
+            spent = Home.BuildMeso + mesoCost < 0 || Home.BuildMerat + meratCost < 0;
+            if (spent) {
+                return false;
+            }
+            Home.BuildMeso += mesoCost;
+            Home.BuildMerat += meratCost;
+            undo.Push(() => {
+                Home.BuildMeso -= mesoCost;
+                Home.BuildMerat -= meratCost;
+            });
             added = session.Currency.AddUnsent(Math.Max(0, -mesoCost), Math.Max(0, -meratCost), 0);
-            bool saved;
-            lock (Home) {
-                saved = db.SaveHome(Home);
-            }
-            return saved && (added == default || db.SaveCurrency(session.Player));
-        }, () => session.Currency.TakeBackAdded(added));
+            undo.Push(() => session.Currency.TakeBackAdded(added));
+            return db.SaveHome(Home) && (added == default || db.SaveCurrency(session.Player));
+        }, () => spent, () => { }, undo);
         if (!stored) {
-            // Put back by the difference, not to the old values: a helper's buy may have charged the budget since.
-            // A rise gives back what is still in the budget, and the wallet gets that much; what a helper spent of it
-            // meanwhile stays paid by the wallet. A fall gives its amount back to the budget (the wallet's gain was
-            // taken back by the store's undo).
-            long mesoBack, meratBack;
-            lock (Home) {
-                mesoBack = Math.Min(Math.Max(0, mesoCost), Home.BuildMeso);
-                meratBack = Math.Min(Math.Max(0, meratCost), Home.BuildMerat);
-                Home.BuildMeso += mesoCost > 0 ? -mesoBack : -mesoCost;
-                Home.BuildMerat += meratCost > 0 ? -meratBack : -meratCost;
+            if (!spent) {
+                logger.Error("Failed to save the build budget of home {AccountId}.", session.AccountId);
             }
-            if (mesoBack < mesoCost || meratBack < meratCost) {
-                logger.Warning("Build budget of home {AccountId} spent meanwhile: {Meso} mesos and {Merat} merets of the failed rise kept",
-                    session.AccountId, mesoCost - mesoBack, Math.Max(0, meratCost) - meratBack);
-            }
-            if (mesoBack > 0) {
-                session.Currency.ReturnHeldMeso(mesoBack, sends);
-            }
-            if (meratBack > 0) {
-                session.Currency.ReturnMeret(meratBack);
-            }
-            // The part a helper spent stays taken, but the take was silent (notify false): the balance goes out, as the
-            // client still shows the wallet before the rise. The merets spent are reported as the stored rise's are.
-            if (mesoBack < mesoCost) {
-                session.Currency.NotifyMeso();
-            }
-            if (meratBack < meratCost) {
-                session.Currency.NotifyMeretTaken(meratCost - meratBack);
-            }
-            logger.Error("Failed to save the build budget of home {AccountId}.", session.AccountId);
             session.Send(CubePacket.UpdateBuildBudget((byte) HomeBuildRules.Refused));
             return;
         }

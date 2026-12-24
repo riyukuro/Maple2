@@ -616,6 +616,34 @@ public class HomeCubesMySqlTests {
         Assert.That(Task.Run(() => Free(plot.EditLock) && Free(session.Item)).Result, Is.True, "nothing is left locked");
     }
 
+    private (long Meso, long Row) Budget() {
+        using var context = new Ms2Context(options);
+        return (session.Player.Value.Home.BuildMeso, context.Home.Find(test.AccountId)!.BuildMeso);
+    }
+
+    // The mesos put into the build budget, or taken out of it, and the wallet are one store.
+    [Test]
+    public void TheBuildBudget_IsStoredWithTheWallet([Values(1500L, 200L)] long budget, [Values("stored", "refused", "not landed", "landed, answer lost")] string how) {
+        session.Housing.SetBuildBudget(1000, 0);
+        Assume.That((Budget(), Wallet()), Is.EqualTo(((1000L, 1000L), (999_000L, 999_000L))));
+        switch (how) {
+            case "refused":
+                test.FailSave = context => context.ChangeTracker.Entries<Maple2.Database.Model.Home>().Any(entry => entry.State == EntityState.Modified);
+                break;
+            case "not landed" or "landed, answer lost":
+                ThrowOnCommit(how != "not landed");
+                break;
+        }
+        session.Housing.SetBuildBudget(budget, 0);
+        test.FailSave = null;
+        DatabaseRequest<Ms2Context>.CommitFault = null;
+
+        long now = how is "stored" or "landed, answer lost" ? budget : 1000;
+        Assert.That((Budget(), Wallet()), Is.EqualTo(((now, now), (1_000_000 - now, 1_000_000 - now))));
+        Assert.That(session.SavePurchase(), Is.True);
+        Assert.That((Budget(), Wallet()), Is.EqualTo(((now, now), (1_000_000 - now, 1_000_000 - now))), "the next save changes nothing");
+    }
+
     private static bool Free(object gate) {
         if (!Monitor.TryEnter(gate)) {
             return false;
