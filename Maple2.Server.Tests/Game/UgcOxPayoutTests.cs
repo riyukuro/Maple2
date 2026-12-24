@@ -80,6 +80,40 @@ public class UgcOxPayoutTests {
         });
     }
 
+    // Two winners: their stores run beside each other, as the field waits for all of them. Before, one after the other.
+    [Test]
+    public void Prizes_AreStoredBesideEachOther() {
+        var second = new TestGameSession(test.Options);
+        second.Start();
+        FieldManager stadium = test.Session.Field!;
+        typeof(Maple2.Server.Game.Model.Actor<Player>).GetField("<ObjectId>k__BackingField", Any)!.SetValue(second.Session.Player, 2);
+        stadium.Players[2] = second.Session.Player;
+        second.Session.Field = stadium;
+        var ox = new UgcOxEvent(HostAccount, Host, "Host", 62000001, new UgcOxRules.Settings(Fee, 10, 50));
+        ox.Enter(test.CharacterId, _ => true);
+        ox.Enter(second.CharacterId, _ => true);
+        Assert.That(ox.Start(), Is.True);
+        using var both = new System.Threading.CountdownEvent(2);
+        int met = 0;
+        foreach (TestGameSession winner in new[] { test, second }) {
+            int asked = 0;
+            winner.World.OnAcquire = () => {
+                if (System.Threading.Interlocked.Increment(ref asked) == 1) {
+                    both.Signal();
+                    if (both.Wait(TimeSpan.FromSeconds(5))) {
+                        System.Threading.Interlocked.Increment(ref met);
+                    }
+                }
+            };
+        }
+        long before = test.Session.Currency.Meso + second.Session.Currency.Meso;
+
+        factory.CloseUgcOx(ox, [test.CharacterId, second.CharacterId], refundAll: false, stadium);
+
+        Assert.That(met, Is.EqualTo(2), "each store saw the other one under way");
+        Assert.That(test.Session.Currency.Meso + second.Session.Currency.Meso - before, Is.EqualTo(Fee));
+    }
+
     // A canceled event refunds every entrant by mail, even one in the stadium.
     [Test]
     public void Refund_OfACanceledEvent_IsMailed() {

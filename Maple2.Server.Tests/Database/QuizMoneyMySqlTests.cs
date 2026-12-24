@@ -102,6 +102,42 @@ public class QuizMoneyMySqlTests : MySqlSessionTests {
         Assert.That(ox.Enter(session.CharacterId, _ => true), Is.EqualTo(UgcOxEnter.New), "and the entrant may try again");
     }
 
+    // The largest game: 50 winners in the stadium, each paid once. The times are for the log (the field's thread waits).
+    [Test]
+    public void FiftyWinnersArePaidOnceEach() {
+        const int count = 50;
+        var ox = new UgcOxEvent(5, OtherHost, "host", 62000001, new UgcOxRules.Settings(1000, count, 50));
+        var held = new System.Collections.Generic.List<System.IDisposable>();
+        TestGameSession[] winners = Enumerable.Range(0, count).Select(i => {
+            var winner = new TestGameSession(test.Options);
+            held.Add(Maple2.Database.Storage.GameStorage.HoldOwners(winner.AccountId, winner.CharacterId));
+            winner.Start().State = SessionState.Connected;
+            typeof(Actor<Player>).GetField("<ObjectId>k__BackingField", Any)!.SetValue(winner.Session.Player, 1000 + i);
+            session.Field!.Players[1000 + i] = winner.Session.Player;
+            winner.Session.Field = session.Field;
+            winner.Session.Currency.Meso = 100;
+            Assume.That(winner.Session.SavePurchase(), Is.True);
+            Assume.That(ox.Enter(winner.CharacterId, _ => true), Is.EqualTo(UgcOxEnter.New));
+            return winner;
+        }).ToArray();
+        Assume.That(ox.Start(), Is.True);
+        events[ox.HostAccountId] = ox;
+        long prize = UgcOxRules.Payout(count * 1000, 50, count).EachWinner;
+        Assume.That(prize, Is.Positive);
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        foreach (TestGameSession winner in winners) {
+            winner.Session.SavePurchase();
+        }
+        long oneByOne = watch.ElapsedMilliseconds;
+        watch.Restart();
+
+        factory.CloseUgcOx(ox, winners.Select(winner => winner.CharacterId).ToArray(), refundAll: false, stadium: session.Field);
+
+        TestContext.Out.WriteLine($"{count} winners: stores one after the other {oneByOne} ms, the close {watch.ElapsedMilliseconds} ms");
+        held.ForEach(hold => hold.Dispose());
+        Assert.That(winners.Select(winner => (winner.Session.Currency.Meso, winner.StoredMeso())), Is.All.EqualTo((100 + prize, 100 + prize)));
+    }
+
     [Test]
     public void APrize_IsStoredWhenPaid_OrMailed([Values("stored", "refused", "answer lost")] string how) {
         const long absent = 888000;
