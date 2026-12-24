@@ -204,13 +204,12 @@ public class GemstoneUpgradeHandlerTests {
         Assert.That(session.Item.Inventory.Get(dust.Uid)!.Amount, Is.EqualTo(100));
     }
 
-    // A bag gem upgraded off a stack of 3: with no session save after it (a crash), the rows still hold the 3 gems and
-    // the 100 dust, as before the upgrade; the bag save then writes the gems left, the upgraded one and 90 dust. With a
-    // copy of the gem in the price, the copy comes off the same stack. Before, the gem taken off was split off to
-    // owner 0, which wrote the stack at once (with the copy taken), and a crash lost them while the dust came back.
+    // A bag gem upgraded off a stack of 3: with no session save after it (a crash), the rows hold the gems left, the
+    // upgraded one and 90 dust, all from one store; the next bag save changes nothing. With a copy of the gem in the
+    // price, the copy comes off the same stack.
     [TestCase(false, 2)]
     [TestCase(true, 1)]
-    public void InTheInventory_OffAStack_ACrashKeepsTheOldGemsAndTheSaveTheNew(bool copyInThePrice, int left) {
+    public void InTheInventory_OffAStack_IsStoredAtOnceWithItsPrice(bool copyInThePrice, int left) {
         GameSession session = copyInThePrice
             ? Start(SureRates, gemAmount: 3, more: new GemstoneUpgradeTable.Ingredient(ItemTag.None, 1, 40200001))
             : Start(SureRates, gemAmount: 3);
@@ -224,14 +223,14 @@ public class GemstoneUpgradeHandlerTests {
             writer.WriteLong(bagGem.Uid);
         }));
         Assert.That(session.Item.Inventory.Filter(item => item.Id == 40200002).Sum(item => item.Amount), Is.EqualTo(1));
-        var crashed = (Held(40200001), Held(40200002), Held(40300001));
+        var stored = (Held(40200001), Held(40200002), Held(40300001));
         using (Maple2.Database.Storage.GameStorage.Request db = test.Storage.Context()) {
             session.Item.Inventory.Save(db);
         }
 
         Assert.Multiple(() => {
-            Assert.That(crashed, Is.EqualTo((3, 0, 100)), "no save: as before the upgrade");
-            Assert.That((Held(40200001), Held(40200002), Held(40300001)), Is.EqualTo((left, 1, 90)), "saved: the upgrade");
+            Assert.That(stored, Is.EqualTo((left, 1, 90)), "no save: the upgrade");
+            Assert.That((Held(40200001), Held(40200002), Held(40300001)), Is.EqualTo((left, 1, 90)), "saved: as before the save");
         });
     }
 

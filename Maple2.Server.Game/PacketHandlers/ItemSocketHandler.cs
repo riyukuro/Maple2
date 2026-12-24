@@ -13,6 +13,7 @@ using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
 using Maple2.Tools.Extensions;
+using Maple2.Model.Error;
 using static Maple2.Model.Error.ItemSocketError;
 
 namespace Maple2.Server.Game.PacketHandlers;
@@ -83,8 +84,10 @@ public class ItemSocketHandler : FieldPacketHandler {
             materialUids[i] = packet.ReadLong();
         }
 
+        Item? item;
+        SocketPrice? price;
         lock (session.Item) {
-            Item? item = session.Item.GetSocketItem(itemUid);
+            item = session.Item.GetSocketItem(itemUid);
             if (item == null) {
                 session.Send(ItemSocketPacket.Error(error: s_itemsocketsystem_error_invalid_target));
                 return;
@@ -128,34 +131,31 @@ public class ItemSocketHandler : FieldPacketHandler {
                 }
             }
 
-            SocketPrice? price = SocketPrice.Check(session, [SocketUnlockIngredient(session, item)]);
-            if (price == null || !price.Take(session)) {
+            price = SocketPrice.Check(session, [SocketUnlockIngredient(session, item)]);
+            if (price == null) {
                 session.Send(ItemSocketPacket.Error(error: s_itemsocketsystem_error_lack_price));
                 return;
             }
-
-            foreach (long materialUid in materialUids) {
-                if (!session.Item.Inventory.Consume(materialUid, amount: 1)) {
-                    Logger.Fatal("Failed to consume material: {ItemUid}", materialUid);
-                    session.Send(ItemSocketPacket.Error(code: 1, error: s_itemsocketsystem_error_server_default));
-                    return;
-                }
-            }
-
-            // A skin socket unlock binds the item to the character: the client asks first for an unbound item with no
-            // open socket (s_itemsocketsystem_socketunlock_msg_ask_unlock_skin_first, "change it to a character-bound
-            // state"). The answer carries the item's transfer, so the client takes the binding from it.
-            if (skinType != 0) {
-                item.Transfer?.BindAnyway(session.Player.Value.Character);
-            }
-
-            item.Socket.UnlockSlots++;
-            session.Send(ItemSocketPacket.UnlockSocket(true, item));
-            session.ConditionUpdate(ConditionType.socket_unlock, targetLong: item.Socket.UnlockSlots);
-            session.ConditionUpdate(ConditionType.socket_unlock_success);
-            session.ConditionUpdate(ConditionType.socket_unlock_try);
         }
 
+        Item unlocked = item.Clone();
+        // A skin socket unlock binds the item to the character: the client asks first for an unbound item with no
+        // open socket (s_itemsocketsystem_socketunlock_msg_ask_unlock_skin_first, "change it to a character-bound
+        // state"). The answer carries the item's transfer, so the client takes the binding from it.
+        if (item.Metadata.Property.SkinType != 0) {
+            unlocked.Transfer?.BindAnyway(session.Player.Value.Character);
+        }
+        unlocked.Socket!.UnlockSlots++;
+        // The opened socket, the price and the materials are one store (ItemChange). Before, all three were in memory
+        // until the next session save, and a save that wrote the item alone kept the socket with nothing taken.
+        if (price.Store(session, [(item, unlocked)], take: materialUids.Select(uid => (uid, 1))) is { } refused) {
+            session.Send(ItemSocketPacket.Error(code: 1, error: refused));
+            return;
+        }
+        session.Send(ItemSocketPacket.UnlockSocket(true, item));
+        session.ConditionUpdate(ConditionType.socket_unlock, targetLong: item.Socket!.UnlockSlots);
+        session.ConditionUpdate(ConditionType.socket_unlock_success);
+        session.ConditionUpdate(ConditionType.socket_unlock_try);
     }
 
     // The unlock's catalyst (GetSocketUnlockCost, the same rule as the Lua), lowered by the ReduceGameItemSocketUnlockFee
@@ -205,104 +205,113 @@ public class ItemSocketHandler : FieldPacketHandler {
         sbyte slot = packet.Read<sbyte>(); // -1 if not equipped
         long gemUid = packet.ReadLong();   // this has a client-generated uid when if equipped
 
+        if (itemUid != 0) {
+            UpgradeSocketedGemstone(session, itemUid, slot, gemUid);
+        } else {
+            UpgradeHeldGemstone(session, gemUid);
+        }
+    }
+
+    private void UpgradeSocketedGemstone(GameSession session, long itemUid, sbyte slot, long gemUid) {
+        Item item;
+        GemstoneUpgradeTable.Entry entry;
+        SocketPrice? price;
         lock (session.Item) {
-            if (itemUid != 0) {
-                (ItemGemstone gem, GemstoneUpgradeTable.Entry entry)? result = CheckUpgradeGemstoneOnItem(session, itemUid, slot);
-                if (result == null) {
-                    return;
-                }
-
-                if (!TakeGemstoneUpgradePrice(result.Value.entry, null)) {
-                    return;
-                }
-
-                if (!RollGemstoneUpgrade(result.Value.entry)) {
-                    // The gem stays as it was; the client stores the gem the answer carries in the slot.
-                    session.Send(ItemSocketPacket.UpgradeGemstone(itemUid, (byte) slot, false, gemUid, result.Value.gem));
-                    session.ConditionUpdate(ConditionType.gemstone_upgrade_try);
-                    session.ConditionUpdate(ConditionType.gemstone_upgrade_fail);
-                    return;
-                }
-
-                result.Value.gem.ItemId = result.Value.entry.NextItemId;
-                result.Value.gem.Stats = GemStats(session, result.Value.gem.ItemId, Constant.GemstoneGrade) ?? result.Value.gem.Stats;
-                session.Send(ItemSocketPacket.UpgradeGemstone(itemUid, (byte) slot, true, gemUid, result.Value.gem));
-                RefreshWorn(session, itemUid);
-                session.ConditionUpdate(ConditionType.gemstone_upgrade, targetLong: result.Value.entry.Level + 1);
-                session.ConditionUpdate(ConditionType.gemstone_upgrade_try);
-                session.ConditionUpdate(ConditionType.gemstone_upgrade_success);
-            } else {
-                (GemstoneUpgradeTable.Entry entry, ItemMetadata upgrade)? result = CheckUpgradeGemstoneInInventory(session, gemUid);
-                if (result == null) {
-                    return;
-                }
-
-                // The client asks no room (FUN_140f76970). One gem is taken off its stack and the upgraded one added:
-                // a gem alone in its slot leaves that slot to it, and an upgraded gem that stacks needs none.
-                Item? held = session.Item.Inventory.Get(gemUid, InventoryType.Gemstone);
-                if (held != null && held.Amount > 1) {
-                    Item upgraded = held.Mutate(result.Value.upgrade);
-                    upgraded.Amount = 1;
-                    if (!ItemSocketRules.GemUpgradeHasRoom(held.Amount, session.Item.Inventory.CanAdd(upgraded))) {
-                        session.Send(ItemSocketPacket.Error(code: 5, error: s_itemsocketsystem_error_server_default));
-                        return;
-                    }
-                }
-
-                if (!TakeGemstoneUpgradePrice(result.Value.entry, session.Item.Inventory.Get(gemUid, InventoryType.Gemstone))) {
-                    return;
-                }
-
-                if (!RollGemstoneUpgrade(result.Value.entry)) {
-                    // The gem stays in the inventory as it was.
-                    Item? kept = session.Item.Inventory.Get(gemUid, InventoryType.Gemstone);
-                    if (kept != null) {
-                        session.Send(ItemSocketPacket.UpgradeGemstone(itemUid, false, kept));
-                    }
-                    session.ConditionUpdate(ConditionType.gemstone_upgrade_try);
-                    session.ConditionUpdate(ConditionType.gemstone_upgrade_fail);
-                    return;
-                }
-
-                // Taken off without a split (TakeOff): a crash before the session save, which writes the upgraded gem
-                // with the price, keeps the stack whole and the price. The split wrote the stack at once and lost the gem.
-                if (!session.Item.Inventory.TakeOff(gemUid, 1, out Item? gem)) {
-                    session.Send(ItemSocketPacket.Error(error: s_itemsocketsystem_error_invalid_target_gemstone));
-                    return;
-                }
-
-                Item upgradeGem = gem.Mutate(result.Value.upgrade);
-                upgradeGem.Stats = GemStats(session, upgradeGem.Id, upgradeGem.Rarity) ?? upgradeGem.Stats;
-                if (!session.Item.Inventory.Add(upgradeGem, true)) {
-                    Logger.Fatal("Failed to add upgraded gem {ItemUid} to inventory", upgradeGem.Uid);
-                    session.Send(ItemSocketPacket.Error(code: 6, error: s_itemsocketsystem_error_server_default));
-                    return;
-                }
-
-                session.Send(ItemSocketPacket.UpgradeGemstone(itemUid, true, upgradeGem));
-                session.ConditionUpdate(ConditionType.gemstone_upgrade, targetLong: result.Value.entry.Level + 1);
-                session.ConditionUpdate(ConditionType.gemstone_upgrade_try);
-                session.ConditionUpdate(ConditionType.gemstone_upgrade_success);
+            if (CheckUpgradeGemstoneOnItem(session, itemUid, slot) is not { } checkedGem) {
+                return;
+            }
+            entry = checkedGem.Item2;
+            item = session.Item.GetSocketItem(itemUid)!;
+            price = CheckGemstoneUpgradePrice(session, entry, null);
+            if (price == null) {
+                return;
             }
         }
 
-        #region Local Function
-        bool RollGemstoneUpgrade(GemstoneUpgradeTable.Entry entry) {
-            return ItemSocketRules.GemstoneUpgradeSucceeds(GemstoneUpgradeRate(session, entry), Random.Shared.Next(100));
+        // The gem in its socket and the price are one store, and so is the price of an upgrade that fails: a player who
+        // sees it fail cannot have the price back by a server stop.
+        bool success = RollGemstoneUpgrade(session, entry);
+        Item upgraded = item.Clone();
+        if (success) {
+            ItemGemstone gem = upgraded.Socket!.Sockets[slot]!;
+            gem.ItemId = entry.NextItemId;
+            gem.Stats = GemStats(session, gem.ItemId, Constant.GemstoneGrade) ?? gem.Stats;
+        }
+        if (price.Store(session, success ? [(item, upgraded)] : []) is { } refused) {
+            session.Send(ItemSocketPacket.Error(code: 2, error: refused));
+            return;
         }
 
-        // The client's request (FUN_140f76970): each ingredient's count lowered by the sale, the owned count leaving
-        // out the gem itself, crystal fragments short paid in mesos, else s_itemsocketsystem_error_lack_price.
-        bool TakeGemstoneUpgradePrice(GemstoneUpgradeTable.Entry entry, Item? gem) {
-            SocketPrice? price = SocketPrice.Check(session, GemstoneUpgradeCosts(session, entry), gem);
-            if (price == null || !price.Take(session)) {
-                session.Send(ItemSocketPacket.Error(error: s_itemsocketsystem_error_lack_price));
-                return false;
+        // After a failure the gem is as it was; the client stores the gem the answer carries in the slot.
+        session.Send(ItemSocketPacket.UpgradeGemstone(itemUid, (byte) slot, success, gemUid, item.Socket!.Sockets[slot]!));
+        if (success) {
+            RefreshWorn(session, itemUid);
+        }
+        CountGemstoneUpgrade(session, entry, success);
+    }
+
+    private void UpgradeHeldGemstone(GameSession session, long gemUid) {
+        GemstoneUpgradeTable.Entry entry;
+        Item upgraded;
+        SocketPrice? price;
+        lock (session.Item) {
+            if (CheckUpgradeGemstoneInInventory(session, gemUid) is not { } checkedGem) {
+                return;
+            }
+            entry = checkedGem.Item1;
+
+            // The client asks no room (FUN_140f76970). One gem is taken off its stack and the upgraded one added:
+            // a gem alone in its slot leaves that slot to it, and an upgraded gem that stacks needs none.
+            Item held = session.Item.Inventory.Get(gemUid, InventoryType.Gemstone)!;
+            upgraded = held.Clone(newRow: true).Mutate(checkedGem.Item2);
+            upgraded.Amount = 1;
+            upgraded.Stats = GemStats(session, upgraded.Id, upgraded.Rarity) ?? upgraded.Stats;
+            if (held.Amount > 1 && !ItemSocketRules.GemUpgradeHasRoom(held.Amount, session.Item.Inventory.CanAdd(upgraded))) {
+                session.Send(ItemSocketPacket.Error(code: 5, error: s_itemsocketsystem_error_server_default));
+                return;
             }
 
-            return true;
+            price = CheckGemstoneUpgradePrice(session, entry, held);
+            if (price == null) {
+                return;
+            }
         }
-        #endregion
+
+        // The gem taken off its stack, the upgraded one and the price are one store; an upgrade that fails stores its
+        // price and the gem stays as it was.
+        bool success = RollGemstoneUpgrade(session, entry);
+        Item? holder = null;
+        if (price.Store(session, [], take: success ? [(gemUid, 1)] : [], give: success ? [upgraded] : [], given: added => holder = added) is { } refused) {
+            session.Send(ItemSocketPacket.Error(code: 6, error: refused));
+            return;
+        }
+
+        holder ??= session.Item.Inventory.Get(gemUid, InventoryType.Gemstone);
+        session.Send(holder != null
+            ? ItemSocketPacket.UpgradeGemstone(0, success, holder)
+            : ItemSocketPacket.Error(code: 6, error: s_itemsocketsystem_error_server_default));
+        CountGemstoneUpgrade(session, entry, success);
+    }
+
+    private static bool RollGemstoneUpgrade(GameSession session, GemstoneUpgradeTable.Entry entry) =>
+        ItemSocketRules.GemstoneUpgradeSucceeds(GemstoneUpgradeRate(session, entry), Random.Shared.Next(100));
+
+    private static void CountGemstoneUpgrade(GameSession session, GemstoneUpgradeTable.Entry entry, bool success) {
+        if (success) {
+            session.ConditionUpdate(ConditionType.gemstone_upgrade, targetLong: entry.Level + 1);
+        }
+        session.ConditionUpdate(ConditionType.gemstone_upgrade_try);
+        session.ConditionUpdate(success ? ConditionType.gemstone_upgrade_success : ConditionType.gemstone_upgrade_fail);
+    }
+
+    // The client's request (FUN_140f76970): each ingredient's count lowered by the sale, the owned count leaving
+    // out the gem itself, crystal fragments short paid in mesos, else s_itemsocketsystem_error_lack_price.
+    private static SocketPrice? CheckGemstoneUpgradePrice(GameSession session, GemstoneUpgradeTable.Entry entry, Item? gem) {
+        SocketPrice? price = SocketPrice.Check(session, GemstoneUpgradeCosts(session, entry), gem);
+        if (price == null) {
+            session.Send(ItemSocketPacket.Error(error: s_itemsocketsystem_error_lack_price));
+        }
+        return price;
     }
 
     private void HandleStageUpgradeGemstone(GameSession session, IByteReader packet) {
@@ -352,8 +361,10 @@ public class ItemSocketHandler : FieldPacketHandler {
         long gemUid = packet.ReadLong();
         byte socketSlot = packet.ReadByte();
 
+        Item? item;
+        Item filled;
         lock (session.Item) {
-            Item? item = session.Item.GetSocketItem(itemUid);
+            item = session.Item.GetSocketItem(itemUid);
             if (item == null) {
                 session.Send(ItemSocketPacket.Error(error: s_itemsocketsystem_error_invalid_target));
                 return;
@@ -389,31 +400,35 @@ public class ItemSocketHandler : FieldPacketHandler {
                     return;
             }
 
-            if (!session.Item.Inventory.Consume(gemUid, amount: 1)) {
-                session.Send(ItemSocketPacket.Error(error: s_itemsocketsystem_error_invalid_target_gemstone));
-                return;
-            }
-
             // item.Socket cannot be null after CheckSocketSlot()
             // The socketed gem's binding is the gem's trade binding (the bag gem's writer sends Transfer.Binding in the
             // same place), and its whole transfer is kept for the take-off. A gem without stats (no option rows) is
             // written to the client with the default stats, so it is socketed with them.
             ItemTransfer? transfer = gem.Transfer?.Clone();
-            var itemGemstone = new ItemGemstone(gem.Id, transfer?.Binding?.Clone(), (gem.Stats ?? ItemStats.Default).Clone(), gem.IsLocked, gem.UnlockTime, transfer);
-            item.Socket!.Sockets[socketSlot] = itemGemstone;
-            session.Send(ItemSocketPacket.EquipGemstone(item.Uid, socketSlot, itemGemstone));
-            RefreshWorn(session, item.Uid);
-            session.ConditionUpdate(ConditionType.gemstone_puton);
-            session.ConditionUpdate(ItemSocketRules.GemstonePutOnCondition(item.Metadata.Property.SkinType));
+            filled = item.Clone();
+            filled.Socket!.Sockets[socketSlot] = new ItemGemstone(gem.Id, transfer?.Binding?.Clone(), (gem.Stats ?? ItemStats.Default).Clone(), gem.IsLocked, gem.UnlockTime, transfer);
         }
+
+        // The gem leaves the bag and is in the socket in one store: a stop has it in one of the two places.
+        if (!ItemChange.Store(session, item, filled, [(gemUid, 1)])) {
+            session.Send(ItemSocketPacket.Error(code: 8, error: s_itemsocketsystem_error_server_default));
+            return;
+        }
+        session.Send(ItemSocketPacket.EquipGemstone(item.Uid, socketSlot, item.Socket!.Sockets[socketSlot]!));
+        RefreshWorn(session, item.Uid);
+        session.ConditionUpdate(ConditionType.gemstone_puton);
+        session.ConditionUpdate(ItemSocketRules.GemstonePutOnCondition(item.Metadata.Property.SkinType));
     }
 
     private void HandleUnequipGemstone(GameSession session, IByteReader packet) {
         long itemUid = packet.ReadLong();
         byte socketSlot = packet.ReadByte();
 
+        Item? item;
+        Item? gem;
+        SocketPrice? price = null;
         lock (session.Item) {
-            Item? item = session.Item.GetSocketItem(itemUid);
+            item = session.Item.GetSocketItem(itemUid);
             if (item == null) {
                 session.Send(ItemSocketPacket.Error(error: s_itemsocketsystem_error_invalid_target));
                 return;
@@ -441,13 +456,12 @@ public class ItemSocketHandler : FieldPacketHandler {
             // itemGemstone cannot be null if SocketState.Used
             ItemGemstone itemGemstone = item.Socket!.Sockets[socketSlot]!;
             // The price is taken only for a gemstone that exists and has a slot to go to.
-            Item? gem = session.Field?.ItemDrop.CreateItem(itemGemstone.ItemId, rarity: Constant.GemstoneGrade);
+            gem = session.Field?.ItemDrop.CreateItem(itemGemstone.ItemId, rarity: Constant.GemstoneGrade);
             if (gem != null) {
                 RestoreGemstone(gem, itemGemstone, session.Player.Value.Character);
             }
-            SocketPrice? price = null;
             switch (GemstoneUnequipRules.TakeOut(gem != null, gem != null && session.Item.Inventory.CanAdd(gem),
-                        () => TakeGemstoneUnequipMesos(itemGemstone, item.Metadata.Property.SkinType, out price))) {
+                        () => CheckGemstoneUnequipPrice(itemGemstone, item.Metadata.Property.SkinType, out price))) {
                 case GemstoneUnequipRules.Result.NoGemstone:
                     session.Send(ItemSocketPacket.Error(11, error: s_itemsocketsystem_error_server_default));
                     return;
@@ -458,36 +472,21 @@ public class ItemSocketHandler : FieldPacketHandler {
                     return; // the price check sent its own error
             }
 
-            // The gem's row is made at owner 0 and goes to the bag in memory, so the session save writes it with the
-            // emptied socket and the price: made as the character's at once (an add of a new item), a crash before
-            // that save kept the gem in the socket and in the bag, the price not taken.
-            Item? made;
-            using (GameStorage.Request db = session.GameStorage.Context()) {
-                made = db.CreateItem(0, gem!);
-            }
-            if (made == null) {
-                price!.ReturnMesos(session);
-                session.Send(ItemSocketPacket.Error(code: 6, error: s_itemsocketsystem_error_server_default));
-                return;
-            }
-            gem = made;
-
-            // The mesos are taken, then the gem goes to the bag, then the fragments (checked under this lock).
-            if (!session.Item.Inventory.Add(gem, true)) {
-                price!.ReturnMesos(session);
-                session.Send(ItemInventoryPacket.Error(Maple2.Model.Error.ItemInventoryError.s_err_inventory));
-                return;
-            }
-            if (!price!.TakeItems(session)) {
-                Logger.Fatal("Failed to take the take-off price of gem {ItemUid} after its check", gem!.Uid);
-            }
-
-            item.Socket!.Sockets[socketSlot] = null;
-            session.Send(ItemSocketPacket.UnequipGemstone(item.Uid, socketSlot, gem.Uid));
-            RefreshWorn(session, item.Uid);
-            session.ConditionUpdate(ConditionType.gemstone_putoff);
-            session.ConditionUpdate(ItemSocketRules.GemstonePutOffCondition(item.Metadata.Property.SkinType));
         }
+
+        // The emptied socket, the gem in the bag and the price are one store. Before, the gem's row was made with no
+        // owner and all three waited for the next session save.
+        Item emptied = item.Clone();
+        emptied.Socket!.Sockets[socketSlot] = null;
+        Item holder = gem!;
+        if (price!.Store(session, [(item, emptied)], give: [gem!], given: added => holder = added) is { } refused) {
+            session.Send(ItemSocketPacket.Error(code: 9, error: refused));
+            return;
+        }
+        session.Send(ItemSocketPacket.UnequipGemstone(item.Uid, socketSlot, holder.Uid));
+        RefreshWorn(session, item.Uid);
+        session.ConditionUpdate(ConditionType.gemstone_putoff);
+        session.ConditionUpdate(ItemSocketRules.GemstonePutOffCondition(item.Metadata.Property.SkinType));
 
         #region Local Function
         // The gem taken out is the gem that went in: its trade count, binding and lock, not a fresh item's (a fresh
@@ -506,7 +505,7 @@ public class ItemSocketHandler : FieldPacketHandler {
         }
 
         // The client's price (FUN_1406284f0 with the gem's level and the item's skin type: free for an outfit).
-        bool TakeGemstoneUnequipMesos(ItemGemstone gemstone, int skinType, out SocketPrice? price) {
+        bool CheckGemstoneUnequipPrice(ItemGemstone gemstone, int skinType, out SocketPrice? price) {
             price = null;
             if (!TableMetadata.GemstoneUpgradeTable.Entries.TryGetValue(gemstone.ItemId, out GemstoneUpgradeTable.Entry? entry)) {
                 session.Send(ItemSocketPacket.Error(code: 12, error: s_itemsocketsystem_error_server_default));
@@ -515,7 +514,7 @@ public class ItemSocketHandler : FieldPacketHandler {
 
             (string tag, int amount) = Lua.CalcGetGemStonePutOffPrice(Constant.GemstoneGrade, (ushort) entry.Level, skinType);
             price = SocketPrice.Check(session, [new IngredientInfo(Enum.Parse<ItemTag>(tag), amount)]);
-            if (price == null || !price.TakeMesos(session)) {
+            if (price == null) {
                 session.Send(ItemSocketPacket.Error(error: s_itemsocketsystem_error_lack_price));
                 return false;
             }
@@ -614,9 +613,12 @@ public class ItemSocketHandler : FieldPacketHandler {
             return; // no transfer tab: only a forged request gets here
         }
 
+        Item? source;
+        Item? target;
+        IReadOnlyList<(long Uid, int Amount)>? price;
         lock (session.Item) {
-            Item? source = session.Item.GetOutfit(sourceItemUid);
-            Item? target = session.Item.Inventory.Get(targetItemUid, InventoryType.Outfit);
+            source = session.Item.GetOutfit(sourceItemUid);
+            target = session.Item.Inventory.Get(targetItemUid, InventoryType.Outfit);
             if (source == null || target == null || source.Uid == target.Uid
                 || !CanTransferSockets(source, target, TableMetadata.ItemSocketTable)) {
                 session.Send(ItemSocketPacket.Error(error: s_itemsocketsystem_error_invalid_target));
@@ -624,19 +626,26 @@ public class ItemSocketHandler : FieldPacketHandler {
             }
 
             int cost = ItemSocketRules.TransferCost(source.Socket!.UnlockSlots, source.Metadata.Property.SkinType);
-            if (cost > 0 && !session.Item.Inventory.Consume([new IngredientInfo(ItemSocketRules.TransferCostTag, cost)])) {
+            price = session.Item.Inventory.PlanConsume([new IngredientInfo(ItemSocketRules.TransferCostTag, cost)]);
+            if (price == null) {
                 session.Send(ItemSocketPacket.Error(error: s_itemsocketsystem_error_lack_price));
                 return;
             }
-
-            byte open = source.Socket.UnlockSlots;
-            source.Socket.UnlockSlots = 0;
-            target.Socket!.UnlockSlots = open;
-            if (target.Transfer != null) {
-                target.Transfer.SocketTransfer = false;
-            }
-            session.Send(ItemSocketPacket.TransferSocket(source, target));
         }
+
+        // Both outfits and the price are one store: the sockets are on one of the two, never on both or none.
+        Item given = source.Clone();
+        Item taken = target.Clone();
+        taken.Socket!.UnlockSlots = source.Socket!.UnlockSlots;
+        given.Socket!.UnlockSlots = 0;
+        if (taken.Transfer != null) {
+            taken.Transfer.SocketTransfer = false;
+        }
+        if (!ItemChange.Store(session, [(source, given), (target, taken)], price)) {
+            session.Send(ItemSocketPacket.Error(code: 13, error: s_itemsocketsystem_error_server_default));
+            return;
+        }
+        session.Send(ItemSocketPacket.TransferSocket(source, target));
     }
 
     // 17 is the client's debug transfer (OnDebugTransfer, shown only at GM level 0x32 and up); it is not run.
@@ -701,8 +710,8 @@ public class ItemSocketHandler : FieldPacketHandler {
     // A socket page's price (the unlock, the gem upgrade and the take-off). The client lets mesos make up crystal
     // fragments (ItemTagKey 96, CrystalPiece) the player is short of, 1000 for each, and sends the request when the
     // mesos cover them (FUN_140526320; RequestUnlock, FUN_140f76970, FUN_140f71530); any other tag must be held in
-    // full. Checked first under lock(session.Item), so the items it takes stay held; the mesos are taken first (the
-    // one step another thread can change) and given back once if a later step fails.
+    // full. Checked under lock(session.Item), then stored with the change it pays for (ItemChange): nothing is taken when
+    // that store is refused.
     // One cost item: by its tag when it has one, else by its item id (GetOwnedItemCount).
     // Rarity (0: any) holds a cost by id to copies of that rarity.
     private readonly record struct SocketCost(ItemTag Tag, int ItemId, int Amount, int Rarity = 0) {
@@ -768,35 +777,28 @@ public class ItemSocketHandler : FieldPacketHandler {
             return new SocketPrice(picks.ToArray(), mesos);
         }
 
-        public bool TakeMesos(GameSession session) {
-            return Mesos == 0 || session.Currency.TryTakeMeso(Mesos);
-        }
-
-        public void ReturnMesos(GameSession session) {
-            session.Currency.ReturnMeso(Mesos);
-        }
-
-        // The stacks checked, still held under the same lock.
-        public bool TakeItems(GameSession session) {
-            foreach ((long uid, int amount) in picks) {
-                if (!session.Item.Inventory.Consume(uid, amount)) {
-                    Serilog.Log.Fatal("Failed to consume socket price item {ItemUid} x{Amount}", uid, amount);
-                    return false;
+        // Takes the price with the changed items, the stacks of take and the gems given, in one store (ItemChange). The
+        // error to answer when nothing was stored; the mesos are the player's again then. Not under the bag lock.
+        public ItemSocketError? Store(GameSession session, IReadOnlyList<(Item Item, Item Changed)> changes,
+                IEnumerable<(long Uid, int Amount)>? take = null, IReadOnlyList<Item>? give = null, Action<Item>? given = null) {
+            long sends = session.Currency.MesoSends;
+            if (!session.Currency.TryTakeMeso(Mesos, notify: false)) {
+                return s_itemsocketsystem_error_lack_price;
+            }
+            // The mesos' packet first, then the stacks', as before.
+            void NotifyMesos() {
+                if (Mesos > 0) {
+                    session.Currency.NotifyMeso(quests: false);
                 }
             }
-            return true;
-        }
-
-        // Mesos, then items; the mesos come back when the items cannot be taken.
-        public bool Take(GameSession session) {
-            if (!TakeMesos(session)) {
-                return false;
+            if (!ItemChange.Store(session, changes, [.. picks, .. take ?? []], give: give, committed: NotifyMesos,
+                    undo: () => session.Currency.ReturnHeldMeso(Mesos, sends), given: given)) {
+                return s_itemsocketsystem_error_server_default;
             }
-            if (!TakeItems(session)) {
-                ReturnMesos(session);
-                return false;
+            if (Mesos > 0) {
+                session.Quest?.UpdateMeso();
             }
-            return true;
+            return null;
         }
     }
 }

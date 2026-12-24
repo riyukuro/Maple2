@@ -3,6 +3,8 @@ using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Xml;
+using Maple2.Database.Context;
+using Maple2.Database.Storage;
 using Maple2.File.Ingest.Helpers;
 using Maple2.File.Ingest.Mapper;
 using Maple2.File.Parser.Xml.AdditionalEffect;
@@ -14,6 +16,7 @@ using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
+using Microsoft.EntityFrameworkCore;
 
 namespace Maple2.Server.Tests.Game;
 
@@ -131,6 +134,9 @@ public class RechargeGiveBackTests {
         typeof(ConfigManager).GetField("session", Any)!.SetValue(session.Config, session);
         var cooldowns = new Dictionary<int, SkillCooldown>();
         typeof(ConfigManager).GetField("skillCooldowns", Any)!.SetValue(session.Config, cooldowns);
+        // No skill in it: each skill is then counted on itself.
+        var skills = new SkillMetadataStorage(new MetadataContext(new DbContextOptionsBuilder().UseInMemoryDatabase(System.Guid.NewGuid().ToString()).Options));
+        typeof(GameSession).GetField("<SkillMetadata>k__BackingField", Any)!.SetValue(session, skills);
         return cooldowns;
     }
 

@@ -666,13 +666,20 @@ public class EventRewardHandler : FieldPacketHandler {
         }
 
         Item? item = session.Item.Inventory.Find(itemId).FirstOrDefault();
-        if (item == null || !session.Item.Inventory.Consume(item.Uid, 1)) {
+        if (item == null) {
             return;
         }
 
+        // The pencil and the crossed off number are one store; a refused one leaves both, and the board is sent as it is.
         checkedNumbersList.Add(bingoNumber);
-        session.GameEvent.Set(gameEvent.Id, GameEventUserValueType.BingoNumbersChecked, string.Join(',', checkedNumbersList));
+        EventClaim.Mark mark = EventClaim.Of(gameEvent.Id, GameEventUserValueType.BingoNumbersChecked, string.Join(',', checkedNumbersList));
+        EventClaim.Mark before = mark with { Value = checkedNumbers.Value };
+        if (EventClaim.Marks(session, [mark]) is not var (save, set) || EventClaim.Marks(session, [before]) is not var (writeBack, _)
+            || !StoredGift.Give(session, [], [(item.Uid, 1)], alsoSave: save, afterCommit: set, writeBack: writeBack)) {
+            StoredGift.SendNotStored(session, item);
+        }
 
+        checkedNumbers = session.GameEvent.Get(GameEventUserValueType.BingoNumbersChecked, gameEvent.Id, gameEvent.EndTime);
         GameEventUserValue rewardsClaimed = session.GameEvent.Get(GameEventUserValueType.BingoRewardsClaimed, gameEvent.Id, gameEvent.EndTime);
 
         session.Send(EventRewardPacket.UpdateBingo(checkedNumbers.Value, rewardsClaimed.Value));

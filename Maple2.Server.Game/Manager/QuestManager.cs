@@ -371,6 +371,8 @@ public sealed class QuestManager {
         // The started quest, once written.
         public Quest? Quest { get; set; }
         public bool MapCounted { get; set; }
+        // The accept item grant stored before the start's own (read only for a start that gives items).
+        public (int CompletionCount, long GrantTime)? Granted { get; set; }
         // Puts the held quest back as it was.
         public Action? Restore { get; set; }
     }
@@ -446,7 +448,7 @@ public sealed class QuestManager {
                 foreach (QuestStart start in starts) {
                     start.Restore?.Invoke();
                 }
-            });
+            }, writeBack: db => starts.All(start => WriteStartBack(db, start)));
             stored = acceptGift != null;
         }
         if (!stored) {
@@ -489,6 +491,7 @@ public sealed class QuestManager {
         QuestRules.CountLevelAtStart(quest.Conditions.Values, session.Player.Value.Character.Level);
         start.MapCounted = CountMapAtStart(quest);
         if (start.AcceptItems.Count > 0) {
+            start.Granted = db.GetQuestAcceptReward(start.OwnerId, start.Metadata.Id);
             db.StageQuestAcceptReward(start.OwnerId, start.Metadata.Id, start.CompletionCount, start.AcceptTime);
         }
         if (start.Held != null) {
@@ -497,6 +500,21 @@ public sealed class QuestManager {
         }
         start.Quest = db.CreateQuest(start.OwnerId, quest);
         return start.Quest != null;
+    }
+
+    // For starts given up after their commit (a stack they use up left the bag before its take), Restore run: the held
+    // quest's row as it was, a new quest's row deleted, and the grant of the accept items as before the start. Before,
+    // the started row stayed, and the next login held the quest with its accept items never given.
+    private static bool WriteStartBack(GameStorage.Request db, QuestStart start) {
+        int questId = start.Metadata.Id;
+        bool ownGrant = start.AcceptItems.Count > 0 && start.Granted == null;
+        if (start.Granted is var (completionCount, grantTime)) {
+            db.StageQuestAcceptReward(start.OwnerId, questId, completionCount, grantTime);
+        }
+        if (start.Held == null) {
+            return db.DeleteQuest(start.OwnerId, questId, keepAcceptReward: !ownGrant);
+        }
+        return (!ownGrant || db.DeleteQuestAcceptRewards(start.OwnerId, id => id == questId)) && db.SaveQuests(start.OwnerId, [start.Held]);
     }
 
     // What a stored start counts, sends and brings with it.
@@ -1313,7 +1331,11 @@ public sealed class QuestManager {
                 }
             // The items are written before the quest: completed by another thread, they may be gone already (reopen is not
             // set then).
-            }, refused: () => completedMeanwhile || reopen == null && quest.State == QuestState.Completed);
+            }, refused: () => completedMeanwhile || reopen == null && quest.State == QuestState.Completed,
+            // A quest item that left the bag between the commit and its take: the open quest, the exp, fame, job, day's
+            // mentee coins and chapter points go back into the rows with the wallet.
+            writeBack: db => session.Mentoring.TakeBackMenteeCoin(db, menteeGrant) && db.SaveQuests(ownerId, [quest])
+                && db.SavePlayer(session.Player) && (!chapterPoints || session.Config.Save(db)));
         if (gift == null) {
             // A stack that left the bag while the quest was marked did not move its count, and the player gets the answer
             // of missing items.

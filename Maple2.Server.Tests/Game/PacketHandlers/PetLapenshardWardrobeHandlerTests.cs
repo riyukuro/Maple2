@@ -33,10 +33,11 @@ public class PetLapenshardWardrobeHandlerTests {
     private const int ShardId = 41000001;
     private const int NextShardId = 41000002;
 
-    // A bag lapenshard upgraded with pieces of its own stack: the fodder leaves first, then the meso, the
-    // ingredients and the lapenshard itself; the new item enters the bag and the answer carries uid 0.
+    // A bag lapenshard upgraded with pieces of its own stack: the fodder and the lapenshard itself leave the stack in
+    // one update, with the ingredients and the meso; the new item enters the bag and the answer, the last packet,
+    // carries uid 0.
     [Test]
-    public void LapenshardUpgrade_TakesFodderMesoIngredientsThenTheShard() {
+    public void LapenshardUpgrade_TakesFodderMesoIngredientsAndTheShard() {
         var test = new TestGameSession();
         ItemMetadata crystalData = TestGameSession.Metadata(40100001, type: 2);
         crystalData = crystalData with { Property = crystalData.Property with { Tag = ItemTag.RedCrystal } };
@@ -62,23 +63,20 @@ public class PetLapenshardWardrobeHandlerTests {
         }));
 
         List<byte[]> sent = test.TakeSent();
-        Assert.That(sent.Take(4).Select(Convert.ToHexString), Is.EqualTo(new[] {
-            Hex(ItemInventoryPacket.UpdateAmount(shards.Uid, 5)),
-            Convert.ToHexString(sent[1]),
-            Hex(ItemInventoryPacket.UpdateAmount(crystals.Uid, 30)),
-            Hex(ItemInventoryPacket.UpdateAmount(shards.Uid, 4)),
-        }));
-        Assert.That(TestGameSession.Op(sent[1]), Is.EqualTo(SendOp.Meso));
+        string[] packets = sent.Select(Convert.ToHexString).ToArray();
+        Assert.That(packets.Count(packet => packet == Hex(ItemInventoryPacket.UpdateAmount(shards.Uid, 4))), Is.EqualTo(1));
+        Assert.That(packets, Does.Not.Contain(Hex(ItemInventoryPacket.UpdateAmount(shards.Uid, 5))));
+        Assert.That(packets.Count(packet => packet == Hex(ItemInventoryPacket.UpdateAmount(crystals.Uid, 30))), Is.EqualTo(1));
+        Assert.That(sent.Count(packet => TestGameSession.Op(packet) == SendOp.Meso), Is.EqualTo(1));
         Assert.That(Convert.ToHexString(sent[^1]), Is.EqualTo(Hex(LapenshardPacket.Upgrade(0, ShardId, (LapenshardSlot) 0))));
         Assert.That(session.Currency.Meso, Is.EqualTo(4000));
         Assert.That(session.Item.Inventory.Find(NextShardId).Sum(item => item.Amount), Is.EqualTo(1));
     }
 
-    // The same upgrade with no session save after it (a crash): the rows still hold the 9 lapenshards and the 50
-    // crystals, as before it; the bag save then writes 4, the upgraded one and 30 crystals. Before, the lapenshard
-    // taken off was split off to owner 0, and a crash lost it while the fodder and crystals came back.
+    // The same upgrade with no session save after it (a crash): the rows hold 4 lapenshards, the upgraded one and 30
+    // crystals, all from one store; the next bag save changes nothing.
     [Test]
-    public void LapenshardUpgrade_ACrashKeepsTheOldStackAndTheSaveTheNew() {
+    public void LapenshardUpgrade_IsStoredAtOnceWithItsPrice() {
         var test = new TestGameSession();
         ItemMetadata crystalData = TestGameSession.Metadata(40100001, type: 2);
         crystalData = crystalData with { Property = crystalData.Property with { Tag = ItemTag.RedCrystal } };
@@ -108,14 +106,14 @@ public class PetLapenshardWardrobeHandlerTests {
             return Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.AsNoTracking(context.Item)
                 .Where(row => row.ItemId == itemId && row.OwnerId == test.CharacterId).AsEnumerable().Sum(row => row.Amount);
         }
-        var crashed = (Held(ShardId), Held(NextShardId), Held(40100001));
+        var stored = (Held(ShardId), Held(NextShardId), Held(40100001));
         using (Maple2.Database.Storage.GameStorage.Request db = test.Storage.Context()) {
             session.Item.Inventory.Save(db);
         }
 
         Assert.Multiple(() => {
-            Assert.That(crashed, Is.EqualTo((9, 0, 50)), "no save: as before the upgrade");
-            Assert.That((Held(ShardId), Held(NextShardId), Held(40100001)), Is.EqualTo((4, 1, 30)), "saved: the upgrade");
+            Assert.That(stored, Is.EqualTo((4, 1, 30)), "no save: the upgrade");
+            Assert.That((Held(ShardId), Held(NextShardId), Held(40100001)), Is.EqualTo((4, 1, 30)), "saved: as before the save");
         });
     }
 

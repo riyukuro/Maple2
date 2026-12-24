@@ -27,7 +27,10 @@ public class EnchantScrollHandlerTests {
     private Item gear = null!;
 
     [TearDown]
-    public void TearDown() => session?.Dispose();
+    public void TearDown() {
+        TestGameSession.KeepAtCommit();
+        session?.Dispose();
+    }
 
     private void Start(EnchantScrollMetadata row, int rarity = 1) {
         test = new TestGameSession();
@@ -299,5 +302,24 @@ public class EnchantScrollHandlerTests {
 
         Assert.That(session.Currency.Meso, Is.EqualTo(meso));
         Assert.That(session.Item.Inventory.Find(first).Sum(item => item.Amount), Is.EqualTo(given));
+    }
+
+    // The scroll leaves the bag between its save and the commit: nothing is given, and the rows say so at once. Before,
+    // the stored item kept the new grade and its mark until the next session save, so a stop before it kept that for good.
+    [Test]
+    public void Enchant_AScrollGoneAtTheCommit_IsWrittenBack() {
+        Start(Row() with { DisableBreak = true });
+        test.LoseAtCommit(scroll.Uid);
+
+        Send(2, scroll.Uid, gear.Uid);
+
+        using Maple2.Database.Storage.GameStorage.Request db = test.Storage.Context();
+        Assert.Multiple(() => {
+            Assert.That(session.Item.Inventory.Get(scroll.Uid), Is.Null, "the scroll left at the commit");
+            Assert.That(Held().Enchant?.Enchants ?? 0, Is.Zero);
+            Assert.That(db.GetItem(gear.Uid)!.Enchant?.Enchants ?? 0, Is.Zero);
+            Assert.That(Held().Transfer!.DisableBreak, Is.False);
+            Assert.That(db.GetItem(gear.Uid)!.Transfer?.DisableBreak ?? false, Is.False);
+        });
     }
 }

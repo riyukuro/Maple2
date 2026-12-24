@@ -6,10 +6,13 @@ using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Core.Packets;
 using Maple2.Server.Game.Manager.Items;
 using Maple2.Server.Game.PacketHandlers;
+using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
+using Microsoft.EntityFrameworkCore;
 
 namespace Maple2.Server.Tests.Game.PacketHandlers;
 
@@ -87,6 +90,63 @@ public class UgcMapPackageTests {
             // Stored taken with no session save (a crash keeps the take with what it gave).
             Assert.That(context.Item.Where(row => row.Id == package.Uid && row.OwnerId == test.CharacterId).AsEnumerable().Sum(row => row.Amount), Is.EqualTo(1));
         }
+    }
+
+    // The store is refused at the used package or at the set's cubes: the package, the home, its size and the storage
+    // are as before, nothing says it was built, and the bracket is closed.
+    [TestCase("package")]
+    [TestCase("cubes")]
+    public void Install_ARefusedStore_LeavesPackageAndHome(string at) {
+        (GameSession session, Plot plot) = Start(area: 4, height: 3);
+        Place(session, plot, -1, -1, 1);
+        PlotCube placed = plot.Cubes[new Vector3B(-1, -1, 1)];
+        int stored = session.Item.Furnishing.GetItem(Cube)?.Amount ?? 0;
+        test.TakeSent();
+        int refused = 0;
+        test.FailSave = context => {
+            bool refuse = at == "package"
+                ? context.ChangeTracker.Entries<Maple2.Database.Model.Item>().Any(entry => entry.State != EntityState.Unchanged && entry.Entity.ItemId == PackageId)
+                : context.ChangeTracker.Entries<Maple2.Database.Model.UgcMapCube>().Any(entry => entry.State == EntityState.Added);
+            refused += refuse ? 1 : 0;
+            return refuse;
+        };
+
+        Use(session, "true");
+        test.FailSave = null;
+
+        List<byte[]> sent = test.TakeSent().ToList();
+        byte[] completed = NoticePacket.Message(StringCode.s_ugcmap_package_automatic_creation_completed,
+            NoticePacket.Flags.Message | NoticePacket.Flags.Alert).ToArray();
+        Home home = session.Player.Value.Home;
+        Assert.Multiple(() => {
+            Assert.That(refused, Is.EqualTo(1));
+            Assert.That(Packages(session), Is.EqualTo(2));
+            Assert.That(plot.Cubes.Values, Is.EqualTo(new[] { placed }));
+            Assert.That((home.Area, home.Height), Is.EqualTo(((byte) 4, (byte) 3)));
+            Assert.That(session.Item.Furnishing.GetItem(Cube)?.Amount ?? 0, Is.EqualTo(stored));
+            Assert.That(sent.Any(packet => packet.SequenceEqual(completed)), Is.False);
+            Assert.That(sent.Where(packet => TestGameSession.Op(packet) == SendOp.ResponseCube).Select(packet => packet[2]).Where(mode => mode is 32 or 33),
+                Is.EqualTo(new byte[] { 32, 33 }));
+        });
+    }
+
+    // Another instance of the home has a row on one cell of the set: only that cube stays in storage.
+    [Test]
+    public void Install_ACellTakenElsewhere_KeepsThatCubeInStorage() {
+        (GameSession session, Plot plot) = Start();
+        using (var context = new Maple2.Database.Context.Ms2Context(test.Options)) {
+            context.UgcMapCube.Add(new Maple2.Database.Model.UgcMapCube { UgcMapId = plot.Id, X = 0, Y = 0, Z = 0, ItemId = Cube });
+            context.SaveChanges();
+        }
+
+        Use(session, "false");
+
+        Assert.Multiple(() => {
+            Assert.That(plot.Cubes, Has.Count.EqualTo(2));
+            Assert.That(plot.Cubes.ContainsKey(new Vector3B(0, 0, 0)), Is.False);
+            Assert.That(session.Item.Furnishing.GetItem(Cube)?.Amount, Is.EqualTo(1));
+            Assert.That(Packages(session), Is.EqualTo(1));
+        });
     }
 
     // The cubes go into storage and out again one by one: ResponseCube 32 goes out before the first storage update and

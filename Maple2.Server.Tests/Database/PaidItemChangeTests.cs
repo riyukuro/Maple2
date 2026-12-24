@@ -148,6 +148,17 @@ public class PaidItemChangeTests {
         storage?.Dispose();
         held?.Dispose();
         held = null;
+        RemoveUnowned();
+    }
+
+    // A stack that was used up stays as a row of nobody (owner 0). In a database that is used again the next run would
+    // count it as its own, so each test takes away what it left.
+    private void RemoveUnowned() {
+        if (Connection == null || test == null) {
+            return;
+        }
+        using var context = new Ms2Context(test.Options);
+        context.Item.Where(row => row.ItemId == StackId && row.OwnerId == 0).ExecuteDelete();
     }
 
     private Maid CreateMaid() {

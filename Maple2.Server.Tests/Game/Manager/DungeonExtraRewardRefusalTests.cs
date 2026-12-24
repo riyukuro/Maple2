@@ -159,4 +159,23 @@ public class DungeonExtraRewardRefusalTests {
             Assert.That(test.Row(tickets.Uid)?.Amount, Is.EqualTo(1));
         });
     }
+
+    // The ticket stack leaves the bag between its save and the commit: nothing is given, and the rows say so at once. Before,
+    // the stored count kept the buy until the next session save, so a stop before it kept that for good.
+    [Test]
+    public void TicketsGoneAtTheCommit_AreWrittenBack() {
+        Maple2.Model.Game.Item tickets = StartWithTickets(2);
+        test.LoseAtCommit(tickets.Uid);
+
+        Buy(Room);
+
+        Assert.Multiple(() => {
+            Assert.That(test.Session.Item.Inventory.Get(tickets.Uid), Is.Null, "the tickets left at the commit");
+            Assert.That(test.Session.Dungeon.Records.TryGetValue(Room, out Maple2.Model.Game.Dungeon.DungeonRecord? record) ? record.ExtraSubClears : 0, Is.Zero);
+            Assert.That(StoredCount(), Is.Zero);
+        });
+    }
+
+    [TearDown]
+    public void TearDown() => TestGameSession.KeepAtCommit();
 }

@@ -39,7 +39,11 @@ public static class SkillUseFailedPacket {
         return pWriter;
     }
 
+    // A skill that shares its recharge uses may have no cooldown of its own: the shared timer's length is sent then.
     public static void WriteCooldown(this IByteWriter pWriter, float cooldownSeconds, SkillCooldown? cooldown, long currentTick) {
+        if (cooldownSeconds <= 0 && cooldown?.RechargeMs > 0) {
+            cooldownSeconds = cooldown.RechargeMs / 1000f;
+        }
         if (cooldown != null && cooldown.EndTick > currentTick && cooldownSeconds > 0) {
             int tenths = (int) Math.Clamp(cooldownSeconds * 10f, 1f, short.MaxValue);
             pWriter.WriteInt(unchecked((int) (cooldown.EndTick - tenths * 100L)));

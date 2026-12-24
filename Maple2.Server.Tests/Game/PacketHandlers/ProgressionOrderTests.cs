@@ -42,6 +42,18 @@ public class ProgressionOrderTests {
         typeof(ConfigManager).GetField("statLimits", any)!.SetValue(session.Config, limits);
         typeof(ConfigManager).GetField("statAttributes", any)!.SetValue(session.Config, new StatAttributes(limits));
         typeof(ConfigManager).GetField("hotBars", any)!.SetValue(session.Config, new List<HotBar>());
+        // What a store of the config reads (ConfigManager.Save).
+        foreach ((string name, object value) in new (string, object)[] {
+                     ("keyBinds", new Dictionary<int, KeyBind>()), ("skillMacros", new List<SkillMacro>()), ("wardrobes", new List<Wardrobe>()),
+                     ("favoriteStickers", new List<int>()), ("favoriteDesigners", new List<long>()), ("lapenshards", new Dictionary<LapenshardSlot, int>()),
+                     ("skillPoints", new SkillPoint()), (nameof(ConfigManager.GatheringCounts), new Dictionary<int, int>()),
+                     (nameof(ConfigManager.GuideRecords), new Dictionary<int, int>()),
+                 }) {
+            FieldInfo field = typeof(ConfigManager).GetField(name, any) ?? typeof(ConfigManager).GetField($"<{name}>k__BackingField", any)!;
+            if (field.GetValue(session.Config) == null) {
+                field.SetValue(session.Config, value);
+            }
+        }
         typeof(ConfigManager).GetField(nameof(ConfigManager.Skill), any)!.SetValue(session.Config, new SkillManager(session, new SkillBook()));
     }
 

@@ -93,6 +93,11 @@ public class MapleopolyHandler : FieldPacketHandler {
             return;
         }
         (int totalSlotValue, int freeRollValue) = Position(session, gameEvent);
+        // The position before the roll, with no open result: written again when the ticket left the bag before its take.
+        if (EventClaim.Marks(session, Marks(gameEvent, totalSlotValue, freeRollValue, 0)) is not var (writeBack, _)) {
+            session.Send(MapleopolyPacket.Error(MapleopolyError.s_bluemarble_result_consume_fail));
+            return;
+        }
 
         IReadOnlyList<(long Uid, int Amount)>? tickets = [];
         if (freeRollValue > 0) {
@@ -115,17 +120,20 @@ public class MapleopolyHandler : FieldPacketHandler {
 
         // The ticket (or the free roll), the new position and the open result are stored in one transaction. Before, only
         // the ticket was stored, and the roll was kept in memory: a crash or a logout before its result lost it.
-        if (EventClaim.Marks(session, [
-                EventClaim.Of(gameEvent.Id, GameEventUserValueType.MapleopolyFreeRollAmount, freeRollValue),
-                EventClaim.Of(gameEvent.Id, GameEventUserValueType.MapleopolyTotalSlotCount, totalSlotValue),
-                EventClaim.Of(gameEvent.Id, GameEventUserValueType.MapleopolyResultPending, 1),
-            ]) is not var (save, set) || !StoredGift.Give(session, [], tickets, save, set)) {
+        if (EventClaim.Marks(session, Marks(gameEvent, totalSlotValue, freeRollValue, 1)) is not var (save, set)
+            || !StoredGift.Give(session, [], tickets, save, set, writeBack: writeBack)) {
             session.Send(MapleopolyPacket.Error(MapleopolyError.s_bluemarble_result_consume_fail));
             return;
         }
         session.GameEvent.Mapleopoly.Rolled();
         session.Send(MapleopolyPacket.Roll(totalSlotValue, dice1, dice2, freeRollValue));
     }
+
+    private static List<EventClaim.Mark> Marks(GameEvent gameEvent, int totalSlotValue, int freeRollValue, int resultPending) => [
+        EventClaim.Of(gameEvent.Id, GameEventUserValueType.MapleopolyFreeRollAmount, freeRollValue),
+        EventClaim.Of(gameEvent.Id, GameEventUserValueType.MapleopolyTotalSlotCount, totalSlotValue),
+        EventClaim.Of(gameEvent.Id, GameEventUserValueType.MapleopolyResultPending, resultPending),
+    ];
 
     private void HandleResult(GameSession session) {
         if (LiveBoard(session) is not (GameEvent gameEvent, BlueMarble blueMarble)) {

@@ -631,74 +631,42 @@ public class HousingManager {
     // the owner's home: the cubes there go back to storage, a home smaller than the package grows to its size, and
     // each cube of the package is put into storage and placed from there at the home's base cell plus its offset
     // (UgcMapPackageRules.Origin). A cube that cannot be placed stays in storage. A package without a size keeps the
-    // home's size. The whole install holds the plot's edit lock, so a build helper's edit waits for it.
-    // Refused (nothing used, nothing changed) when furnishing storage cannot take the home's cubes and the package's
-    // (s_err_ugcmap_package_cant_use) or consume fails; otherwise null with the number placed.
-    public StringCode? InstallPackage(Plot plot, ExportedUgcMapMetadata package, Func<bool> consume, out int placed) {
+    // home's size.
+    // The used package, the old cubes' return, the size, the storage stacks and the new cubes are one store: a crash or
+    // a refused store leaves the package and the home as they were. Only a maid's cube and a mannequin, which take their
+    // maid or items along, go back to storage before it, each in a store of its own as a pickup is.
+    // Refused (package kept) when furnishing storage cannot take the home's cubes and the package's
+    // (s_err_ugcmap_package_cant_use), or when the package cannot be taken or the store fails
+    // (s_err_ugcmap_package_failed_to_consume_package_item); otherwise null with the number placed. Not to be called
+    // under the plot's edit lock: the store takes it inside the account lock.
+    public StringCode? InstallPackage(Plot plot, ExportedUgcMapMetadata package, long packageUid, out int placed) {
         placed = 0;
-        if (session.Field is null) {
+        if (session.Field is not { } field) {
             return StringCode.s_err_ugcmap_package_cant_use;
         }
         lock (plot.EditLock) {
-            List<PlotCube> old = plot.Cubes.Values.ToList();
-            var incoming = new List<UgcMapPackageRules.Stack>();
-            incoming.AddRange(old.Select(cube => new UgcMapPackageRules.Stack(cube.ItemId, cube.Template?.Url,
-                cube.Metadata.Housing?.MaidId > 0, 1, cube.Metadata.Property.SlotMax, FurnishingManager.KeptExpiry(cube.Metadata, cube.ExpiryTime))));
-            foreach (ExportedUgcMapMetadata.Cube cube in package.Cubes) {
-                if (session.ItemMetadata.TryGet(cube.ItemId, out ItemMetadata? metadata) && metadata.Install != null && metadata.Housing != null) {
-                    incoming.Add(new UgcMapPackageRules.Stack(cube.ItemId, null, metadata.Housing.MaidId > 0, 1, metadata.Property.SlotMax));
-                }
-            }
-            if (!session.Item.Furnishing.StorageTakes(incoming)) {
+            if (!StorageTakesPackage(plot, package)) {
                 return StringCode.s_err_ugcmap_package_cant_use;
             }
-            if (!consume()) {
+            if (session.Item.Inventory.Get(packageUid) is not { } item || item.IsExpired()) {
                 return StringCode.s_err_ugcmap_package_failed_to_consume_package_item;
             }
-            placed = BuildPackage(plot, package, old);
         }
-        return null;
-    }
 
-    private int BuildPackage(Plot plot, ExportedUgcMapMetadata package, List<PlotCube> old) {
-        FieldManager field = session.Field!;
-        // The old cubes go back to storage and the set's cubes come in one by one, each with its storage update: the
-        // bulk build bracket keeps the client from printing a line per cube (see CubePacket.BulkBuild).
+        // Each cube that goes to storage or comes in sends its storage update: the bulk build bracket keeps the client
+        // from printing a line per cube (see CubePacket.BulkBuild).
         session.Send(CubePacket.BulkBuild(true));
-        int placed = 0;
         try {
-            foreach (PlotCube cube in old) {
-                if (RemoveCube(plot, cube.Position, out _, null)) {
+            lock (plot.EditLock) {
+                foreach (PlotCube cube in plot.Cubes.Values.Where(ReturnsAlone).ToList()) {
+                    if (!RemoveCube(plot, cube.Position, out _, null)) {
+                        return StringCode.s_err_ugcmap_package_cant_use;
+                    }
                     field.Broadcast(CubePacket.RemoveCube(session.Player.ObjectId, cube.Position));
                 }
             }
-
-            if (UgcMapPackageRules.Size(package) is var (area, height) && (Home.Area < area || Home.Height < height)) {
-                Home.SetArea(Math.Max(Home.Area, area));
-                Home.SetHeight(Math.Max(Home.Height, height));
-                field.Broadcast(CubePacket.UpdateHomeAreaAndHeight(Home.Area, Home.Height));
-            }
-
-            Vector3B origin = UgcMapPackageRules.Origin(Home.Area);
-            foreach (ExportedUgcMapMetadata.Cube cube in package.Cubes) {
-                if (!session.ItemMetadata.TryGet(cube.ItemId, out ItemMetadata? itemMetadata) || itemMetadata.Install is null || itemMetadata.Housing is null) {
-                    logger.Error("Package {PackageId}: no install data for cube {CubeId}.", package.Id, cube.ItemId);
-                    continue;
-                }
-                long itemUid = session.Item.Furnishing.AddCube(cube.ItemId);
-                if (itemUid == 0) {
-                    logger.Error("Package {PackageId}: cube {CubeId} not added to storage.", package.Id, cube.ItemId);
-                    continue;
-                }
-                Vector3B position = origin + cube.OffsetPosition;
-                if (!PlaceCube(new PlotCube(itemMetadata, itemUid) { Type = PlotCube.CubeType.Default }, plot, itemMetadata, position, cube.Rotation, out PlotCube? plotCube, false, null)) {
-                    continue;
-                }
-                field.Broadcast(plotCube.Position.Z == 0
-                    ? CubePacket.ReplaceCube(session.Player.ObjectId, plotCube)
-                    : CubePacket.PlaceCube(session.Player.ObjectId, plot, plotCube));
-                field.AnnounceFunctionCube(plotCube);
-                placed++;
+            if (StorePackage(field, plot, package, packageUid, out placed) is { } refusal) {
+                return refusal;
             }
         } finally {
             session.Send(CubePacket.BulkBuild(false));
@@ -709,9 +677,254 @@ public class HousingManager {
             fieldPlayer.Session.Send(PortalPacket.MoveByPortal(fieldPlayer, safe, default));
         }
         session.Item.Furnishing.SendStorageCount();
-        SaveHome();
         session.Send(NoticePacket.Message(StringCode.s_ugcmap_package_automatic_creation_completed, NoticePacket.Flags.Message | NoticePacket.Flags.Alert));
-        return placed;
+        return null;
+    }
+
+    // A maid's cube and a mannequin: their maid or items go back with them (ReturnToStorage), one cube at a time.
+    private static bool ReturnsAlone(PlotCube cube) => cube.Metadata.Housing?.MaidId > 0 || cube.Interact?.Metadata.FittingDoll != null;
+
+    // Whether furnishing storage takes the plot's cubes and the package's, all of them.
+    private bool StorageTakesPackage(Plot plot, ExportedUgcMapMetadata package) {
+        List<UgcMapPackageRules.Stack> incoming = plot.Cubes.Values.Select(FurnishingManager.RetrievedStack).ToList();
+        foreach (ExportedUgcMapMetadata.Cube cube in package.Cubes) {
+            if (session.ItemMetadata.TryGet(cube.ItemId, out ItemMetadata? metadata) && metadata.Install != null && metadata.Housing != null) {
+                incoming.Add(new UgcMapPackageRules.Stack(cube.ItemId, null, metadata.Housing.MaidId > 0, 1, metadata.Property.SlotMax));
+            }
+        }
+        return session.Item.Furnishing.StorageTakes(incoming);
+    }
+
+    // InstallPackage's store; null when it is kept. The plot's edit lock and the bag lock are taken inside the store's
+    // account lock and held until the plot follows the commit, or until everything is put back: an edit of a build
+    // helper waits, and no other save writes the stacks in between.
+    private StringCode? StorePackage(FieldManager field, Plot plot, ExportedUgcMapMetadata package, long packageUid, out int placed) {
+        (long Uid, int Amount)[] take = [(packageUid, 1)];
+        StringCode? refusal = null;
+        List<PlotCube> old = [];
+        List<PlotCube> created = [];
+        List<long> sources = []; // the storage stack of each created cube
+        List<int> held = [];
+        bool grown = false, plotLocked = false, bagLocked = false;
+        var undo = new Stack<Action>();
+
+        void Release() {
+            if (bagLocked) {
+                bagLocked = false;
+                Monitor.Exit(session.Item);
+            }
+            if (plotLocked) {
+                plotLocked = false;
+                Monitor.Exit(plot.EditLock);
+            }
+        }
+
+        bool stored;
+        try {
+            stored = session.TrySavePurchase(db => {
+                Monitor.Enter(plot.EditLock, ref plotLocked);
+                Monitor.Enter(session.Item, ref bagLocked);
+                old = plot.Cubes.Values.ToList();
+                // Asked again: a build helper may have edited the plot since.
+                if (old.Any(ReturnsAlone) || !StorageTakesPackage(plot, package)) {
+                    refusal = StringCode.s_err_ugcmap_package_cant_use;
+                    return false;
+                }
+                if (!session.Item.Inventory.SaveTaken(db, take)) {
+                    refusal = StringCode.s_err_ugcmap_package_failed_to_consume_package_item;
+                    return false;
+                }
+                long[] leaving = old.Select(cube => cube.Id).ToArray();
+                if (db.TakenCells(plot, leaving) is not { } taken || leaving.Length > 0 && !db.DeleteCubes(leaving)) {
+                    return false;
+                }
+
+                FurnishingManager furnishing = session.Item.Furnishing;
+                var stacks = new HashSet<long>();
+                foreach (PlotCube cube in old) {
+                    long uid = furnishing.RetrieveCube(cube.Id, db, out bool newStack);
+                    if (uid == 0) {
+                        return false;
+                    }
+                    undo.Push(() => furnishing.UndoRetrieve(uid, cube, newStack));
+                    stacks.Add(uid);
+                }
+
+                if (UgcMapPackageRules.Size(package) is var (area, height) && (Home.Area < area || Home.Height < height)) {
+                    (byte oldArea, byte oldHeight, long oldModified) = (Home.Area, Home.Height, Home.LastModified);
+                    undo.Push(() => {
+                        lock (Home) {
+                            Home.SetArea(oldArea);
+                            Home.SetHeight(oldHeight);
+                            Home.LastModified = oldModified;
+                        }
+                    });
+                    lock (Home) {
+                        Home.SetArea(Math.Max(oldArea, area));
+                        Home.SetHeight(Math.Max(oldHeight, height));
+                        if (!db.SaveHome(Home)) {
+                            return false;
+                        }
+                    }
+                    grown = true;
+                }
+
+                LayoutPlan plan = PlanPackage(plot, package, taken, db, stacks, undo);
+                if (plan.Entries.Count > 0) {
+                    var cubes = new List<PlotCube>(plan.Entries.Count);
+                    foreach (LayoutPlan.Entry entry in plan.Entries) {
+                        if (!TryCreateInteract(db, entry.Cube.Position, entry.Function, entry.Cube.ItemId, out InteractCube? interact)) {
+                            return false;
+                        }
+                        cubes.Add(new PlotCube(entry.Metadata, 0, entry.Cube.Template) {
+                            Type = PlotCube.CubeType.Construction,
+                            Position = entry.Cube.Position,
+                            Rotation = entry.Cube.Rotation,
+                            ExpiryTime = entry.Check.ExpiryTime,
+                            Interact = interact,
+                        });
+                    }
+                    if (db.CreateCubes(plot, cubes) is not { } rows) {
+                        return false;
+                    }
+                    created = rows;
+                }
+                for (int i = 0; i < created.Count; i++) {
+                    PlotCube cube = created[i];
+                    long uid = plan.Entries[i].Cube.Id;
+                    if (cube.Interact?.Metadata.Nurturing is { } nurturing) {
+                        cube.Interact.Nurturing = db.GetNurturing(plot.OwnerId, cube.Interact.Metadata.Id, nurturing);
+                    }
+                    if (!furnishing.TryAddCube(uid, cube)) {
+                        return false;
+                    }
+                    undo.Push(() => furnishing.UndoPlace(uid, cube.Id, created: false));
+                    sources.Add(uid);
+                }
+                if (!furnishing.SaveStacks(db, stacks)) {
+                    return false;
+                }
+                db.AfterCommit(() => {
+                    try {
+                        // The bag lock was held since SaveTaken, so the package is still there.
+                        session.Item.Inventory.TakeStored(take, held);
+                        ShowPackage(field, plot, old, created, grown);
+                    } finally {
+                        Release();
+                    }
+                });
+                return true;
+            }, refused: () => refusal != null, undo: () => {
+                try {
+                    while (undo.TryPop(out Action? step)) {
+                        step();
+                    }
+                } finally {
+                    Release();
+                }
+            }, out _);
+        } finally {
+            Release();
+        }
+
+        placed = stored ? created.Count : 0;
+        if (!stored) {
+            return refusal ?? StringCode.s_err_ugcmap_package_failed_to_consume_package_item;
+        }
+        ShowPackageDollsAndMaids(field, plot, created, sources);
+        session.Item.Inventory.UpdateHeld(held);
+        return null;
+    }
+
+    // Puts the package's cubes into storage in db's transaction and plans the place of each from there. The home is
+    // checked as an empty one: its cubes leave in the same transaction. A cube the place rules refuse, or one whose
+    // cell another instance of the home has a row on (taken), stays in storage.
+    private LayoutPlan PlanPackage(Plot plot, ExportedUgcMapMetadata package, IReadOnlySet<Vector3B> taken, GameStorage.Request db,
+                                   HashSet<long> stacks, Stack<Action> undo) {
+        FurnishingManager furnishing = session.Item.Furnishing;
+        var plan = new LayoutPlan();
+        var empty = new Plot(plot.Metadata) {
+            Id = plot.Id,
+            OwnerId = plot.OwnerId,
+            MapId = plot.MapId,
+            Number = plot.Number,
+            PlotMode = plot.PlotMode,
+        };
+        Vector3B origin = UgcMapPackageRules.Origin(Home.Area);
+        foreach (ExportedUgcMapMetadata.Cube cube in package.Cubes) {
+            if (!session.ItemMetadata.TryGet(cube.ItemId, out ItemMetadata? metadata) || metadata.Install is null || metadata.Housing is null) {
+                logger.Error("Package {PackageId}: no install data for cube {CubeId}.", package.Id, cube.ItemId);
+                continue;
+            }
+            long uid = furnishing.AddCube(cube.ItemId, db, out bool newStack);
+            if (uid == 0) {
+                logger.Error("Package {PackageId}: cube {CubeId} not added to storage.", package.Id, cube.ItemId);
+                continue;
+            }
+            undo.Push(() => furnishing.UndoBuy(uid, newStack));
+            stacks.Add(uid);
+
+            Vector3B position = origin + cube.OffsetPosition;
+            var piece = new PlotCube(metadata, uid) { Type = PlotCube.CubeType.Default, Position = position, Rotation = cube.Rotation };
+            if (!CheckPlace(piece, empty, metadata, position, cube.Rotation, false, null, false, plan, out PlaceCheck check) || !check.FromStorage) {
+                continue;
+            }
+            if (taken.Contains(position)) {
+                session.Send(CubePacket.EditError(CubePacket.Edit.Place, UgcMapError.s_ugcmap_create_on_non_empty_area, session.Player.ObjectId));
+                continue;
+            }
+            session.FunctionCubeMetadata.TryGet(metadata.Install.ObjectCubeId, out FunctionCubeMetadata? function);
+            plan.Add(new LayoutPlan.Entry(piece, metadata, check, function));
+        }
+        return plan;
+    }
+
+    // The plot and the field after a package's store was kept, under the plot's edit lock.
+    private void ShowPackage(FieldManager field, Plot plot, List<PlotCube> old, List<PlotCube> created, bool grown) {
+        foreach (PlotCube cube in old) {
+            TakeOffPlot(plot, cube);
+        }
+        foreach (PlotCube cube in created) {
+            // A mannequin's function reads its items from the database: after the store (ShowPackageDollsAndMaids).
+            if (cube.Interact is { Metadata.FittingDoll: null }) {
+                field.AddFieldFunctionInteract(cube, plot, announce: false);
+            }
+            plot.Cubes.Add(cube.Position, cube);
+        }
+        plot.MarkCubesChanged();
+
+        foreach (PlotCube cube in old) {
+            field.Broadcast(CubePacket.RemoveCube(session.Player.ObjectId, cube.Position));
+        }
+        if (grown) {
+            field.Broadcast(CubePacket.UpdateHomeAreaAndHeight(Home.Area, Home.Height));
+        }
+        foreach (PlotCube cube in created) {
+            field.Broadcast(cube.Position.Z == 0
+                ? CubePacket.ReplaceCube(session.Player.ObjectId, cube)
+                : CubePacket.PlaceCube(session.Player.ObjectId, plot, cube));
+            if (cube.Interact is { Metadata.FittingDoll: null }) {
+                field.AnnounceFunctionCube(cube);
+            }
+        }
+    }
+
+    // The mannequins and maids of a stored package: both read or write rows in a request of their own, so they come
+    // once the store is done. A cube a build helper took off in between is left out.
+    private void ShowPackageDollsAndMaids(FieldManager field, Plot plot, List<PlotCube> created, List<long> sources) {
+        lock (plot.EditLock) {
+            for (int i = 0; i < created.Count; i++) {
+                PlotCube cube = created[i];
+                if (!plot.Cubes.TryGetValue(cube.Position, out PlotCube? there) || there != cube) {
+                    continue;
+                }
+                if (cube.Interact is { Metadata.FittingDoll: not null }) {
+                    field.AddFieldFunctionInteract(cube, plot, announce: false);
+                    field.AnnounceFunctionCube(cube);
+                }
+                field.AddMaid(cube, plot, announce: MoveMaidToCube(sources[i], cube, plot));
+            }
+        }
     }
 
     // The decoration score of a plot as it stands: the points of the decoration goals its cubes meet.

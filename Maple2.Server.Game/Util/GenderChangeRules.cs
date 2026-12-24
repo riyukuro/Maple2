@@ -40,47 +40,35 @@ public static class GenderChangeRules {
     // Hair and face are always replaced; a face decoration or an ear only when one is worn.
     public static bool Replaces(EquipSlot slot, bool worn) => slot is EquipSlot.HR or EquipSlot.FA || (worn && IsLookSlot(slot));
 
-    // The whole change. Every step that can fail comes first and leaves nothing behind: the new look items are
-    // stored (unstore takes back the stored ones when a later one or the voucher fails), then the voucher is
-    // consumed. Only then the worn look items are replaced in the outfit tab (takeOff gets each old one) and the
-    // gender flips. A new item keeps the colour of the item it replaces. False when nothing was changed.
-    public static bool Apply(Character character, IDictionary<EquipSlot, Item> outfit, IEnumerable<(EquipSlot Slot, ItemMetadata Metadata)> picks,
-                             Func<Item, Item?> store, Action<Item> unstore, Func<bool> consume, Action<Item> takeOff) {
-        var looks = new List<(EquipSlot Slot, Item Look)>();
-        bool stored = true;
+    // The new look: one item for each worn hair, face, face decoration and ear, and always a hair and a face, in the
+    // outfit slot it goes to. A new item keeps the colour of the item it replaces. Null without a hair or a face.
+    public static List<Item>? NewLooks(IDictionary<EquipSlot, Item> outfit, IEnumerable<(EquipSlot Slot, ItemMetadata Metadata)> picks) {
+        var looks = new List<Item>();
         foreach ((EquipSlot slot, ItemMetadata metadata) in picks) {
             outfit.TryGetValue(slot, out Item? old);
             if (!Replaces(slot, old != null)) {
                 continue;
             }
-            var look = new Item(metadata);
+            var look = new Item(metadata) {
+                Group = ItemGroup.Outfit,
+                Slot = (short) slot,
+            };
             if (old?.Appearance != null && look.Appearance != null) {
                 look.Appearance.Color = old.Appearance.Color;
             }
-            Item? created = store(look);
-            if (created == null) {
-                stored = false;
-                break;
-            }
-            looks.Add((slot, created));
+            looks.Add(look);
         }
+        return looks.Exists(look => look.Slot == (short) EquipSlot.HR) && looks.Exists(look => look.Slot == (short) EquipSlot.FA) ? looks : null;
+    }
 
-        if (!stored || !looks.Exists(look => look.Slot == EquipSlot.HR) || !looks.Exists(look => look.Slot == EquipSlot.FA) || !consume()) {
-            foreach ((EquipSlot _, Item look) in looks) {
-                unstore(look);
-            }
-            return false;
-        }
-
-        foreach ((EquipSlot slot, Item look) in looks) {
+    // Puts the stored new look on. takeOff gets each item it replaces.
+    public static void Wear(IDictionary<EquipSlot, Item> outfit, IEnumerable<Item> looks, Action<Item> takeOff) {
+        foreach (Item look in looks) {
+            var slot = (EquipSlot) look.Slot;
             if (outfit.Remove(slot, out Item? old)) {
                 takeOff(old);
             }
-            look.Group = ItemGroup.Outfit;
-            look.Slot = (short) slot;
             outfit[slot] = look;
         }
-        character.Gender = Other(character.Gender);
-        return true;
     }
 }

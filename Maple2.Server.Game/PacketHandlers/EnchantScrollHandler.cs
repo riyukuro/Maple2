@@ -141,7 +141,7 @@ public class EnchantScrollHandler : FieldPacketHandler {
                     if (disableBreak && item.Transfer != null) {
                         item.Transfer.DisableBreak = true;
                     }
-                })) {
+                }, writeBack: db => StoredGift.WriteItemBack(session, db, item))) {
             session.Send(EnchantScrollPacket.Error(s_enchantscroll_invalid_scroll));
             return;
         }

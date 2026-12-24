@@ -9,6 +9,7 @@ using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Maple2.Server.Game.Util;
 using static Maple2.Model.Error.ItemSocketScrollError;
 
 namespace Maple2.Server.Game.PacketHandlers;
@@ -39,8 +40,10 @@ public class ItemSocketScrollHandler : FieldPacketHandler {
         long itemUid = packet.ReadLong();
         long scrollUid = packet.ReadLong();
 
+        Item? item;
+        ItemSocketScrollMetadata? metadata;
         lock (session.Item) {
-            Item? item = session.Item.Inventory.Get(itemUid);
+            item = session.Item.Inventory.Get(itemUid);
             if (item == null) {
                 session.Send(ItemSocketScrollPacket.Error(s_itemsocket_scroll_error_invalid_target));
                 return;
@@ -51,7 +54,7 @@ public class ItemSocketScrollHandler : FieldPacketHandler {
                 session.Send(ItemSocketScrollPacket.Error(s_itemsocket_scroll_error_invalid_scroll));
                 return;
             }
-            if (!TableMetadata.ItemSocketScrollTable.Entries.TryGetValue(scrollId, out ItemSocketScrollMetadata? metadata)) {
+            if (!TableMetadata.ItemSocketScrollTable.Entries.TryGetValue(scrollId, out metadata)) {
                 session.Send(ItemSocketScrollPacket.Error(s_itemsocket_scroll_error_invalid_scroll));
                 return;
             }
@@ -67,22 +70,26 @@ public class ItemSocketScrollHandler : FieldPacketHandler {
                 session.Send(ItemSocketScrollPacket.Error(s_itemsocket_scroll_error_server_fail_unlock_socket));
                 return;
             }
-            if (!session.Item.Inventory.Consume(scroll.Uid, 1)) {
-                session.Send(ItemSocketScrollPacket.Error(s_itemsocket_scroll_error_server_fail_consume_scroll));
-                return;
-            }
-            // The scroll's chance out of 10000 (the server pack's successProb; the dialog shows it, from UseScroll).
-            // A fail has taken the scroll and opens nothing (chosen here: the trade deduction is not applied either).
-            if (!Succeeds(metadata, Random.Shared.Next(10000))) {
-                session.Send(ItemSocketScrollPacket.Unlock(item, false));
-                // The scroll's is the only unlock that can fail (the socket page's has no rate): 23200034 "Fail at
-                // socket expansion {0} time(s)" counts it, where 23200032-33 name the gear and skin page's unlocks.
-                session.ConditionUpdate(ConditionType.socket_unlock_fail);
-                return;
-            }
+        }
 
-            Unlock(item, metadata);
-            session.Send(ItemSocketScrollPacket.Unlock(item, true));
+        // The scroll's chance out of 10000 (the server pack's successProb; the dialog shows it, from UseScroll).
+        // A fail has taken the scroll and opens nothing (chosen here: the trade deduction is not applied either).
+        // The scroll and the sockets it opens are one store (ItemChange), and so is the scroll of a fail: the roll
+        // cannot be had again by a server stop.
+        bool success = Succeeds(metadata, Random.Shared.Next(10000));
+        Item? unlocked = success ? item.Clone() : null;
+        if (unlocked != null) {
+            Unlock(unlocked, metadata);
+        }
+        if (!ItemChange.Store(session, item, unlocked, [(scrollUid, 1)])) {
+            session.Send(ItemSocketScrollPacket.Error(s_itemsocket_scroll_error_server_fail_consume_scroll));
+            return;
+        }
+        session.Send(ItemSocketScrollPacket.Unlock(item, success));
+        if (!success) {
+            // The scroll's is the only unlock that can fail (the socket page's has no rate): 23200034 "Fail at
+            // socket expansion {0} time(s)" counts it, where 23200032-33 name the gear and skin page's unlocks.
+            session.ConditionUpdate(ConditionType.socket_unlock_fail);
         }
     }
 

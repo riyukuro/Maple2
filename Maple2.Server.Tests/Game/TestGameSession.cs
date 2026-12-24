@@ -77,6 +77,18 @@ public sealed class TestGameSession {
     }
     private readonly SaveFault faults = new();
 
+    // The next commit of this thread finds the stack gone from the bag, as when another thread moves it between its save
+    // and the commit (the bag lock is not held across the transaction). Set back by the commit; a test whose store
+    // never commits calls KeepAtCommit.
+    public void LoseAtCommit(long uid) => GameStorage.Request.CommitFault = after => {
+        if (!after) {
+            KeepAtCommit();
+            Session.Item.Inventory.Remove(uid, out _);
+        }
+    };
+
+    public static void KeepAtCommit() => GameStorage.Request.CommitFault = null;
+
     // For FailSave: refuses the write of a new row of the item (a gift that cannot be stored), nothing else.
     public static Func<DbContext, bool> NewItem(int itemId) => context =>
         context.ChangeTracker.Entries<Maple2.Database.Model.Item>().Any(entry => entry.State == EntityState.Added && entry.Entity.ItemId == itemId);

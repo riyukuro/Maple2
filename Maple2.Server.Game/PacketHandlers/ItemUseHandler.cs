@@ -362,7 +362,8 @@ public class ItemUseHandler : FieldPacketHandler {
 
     // An interior package (UgcMapPackageRules): the text is "false" or "true". The client's checks are made again, with
     // its messages: the owner's indoor home, a package the server has, and for "false" a home of the package's size
-    // with no cubes. Storage room is checked, then the package is used up and built (HousingManager.InstallPackage).
+    // with no cubes. Storage room is checked, then the used package and the built home are one store
+    // (HousingManager.InstallPackage).
     private static void HandleUgcMapPackage(GameSession session, Item item, IByteReader packet) {
         if (UgcMapPackageRules.Confirmed(packet.ReadUnicodeString()) is not { } confirmed) {
             return;
@@ -392,14 +393,9 @@ public class ItemUseHandler : FieldPacketHandler {
             Refuse(refusal);
             return;
         }
-        if (session.Housing.InstallPackage(plot, package, () => session.Item.Inventory.Consume(item.Uid, 1), out _) is { } failed) {
+        if (session.Housing.InstallPackage(plot, package, item.Uid, out _) is { } failed) {
             Refuse(failed);
-            return;
         }
-        // The package's cubes are stored as they are placed, so the used package is stored too (outside the plot's
-        // edit lock, which a store must not be taken under): left to the session save, a crash gave it back next to
-        // the built home.
-        StoreBag(session, "home package", item);
     }
 
     private static void HandleStoryBook(GameSession session, Item item) {
@@ -431,13 +427,19 @@ public class ItemUseHandler : FieldPacketHandler {
             return;
         }
 
-        if (!session.Item.Inventory.Consume(item.Uid, 1)) {
+        IDictionary<int, long> sets = session.Player.Value.Unlock.StickerSets;
+        if (!StoredGift.UseForCharacter(session, item, set: () => sets[stickerSetId] = newTime.Value, unset: () => {
+                if (held != null) {
+                    sets[stickerSetId] = held.Value;
+                } else {
+                    sets.Remove(stickerSetId);
+                }
+            })) {
+            session.Send(ChatStickerPacket.Error(ChatStickerError.s_msg_chat_emoticon_add_failed));
             return;
         }
 
-        session.Player.Value.Unlock.StickerSets[stickerSetId] = newTime.Value;
-
-        session.Send(ChatStickerPacket.Add(item, new ChatSticker(stickerSetId, session.Player.Value.Unlock.StickerSets[stickerSetId])));
+        session.Send(ChatStickerPacket.Add(item, new ChatSticker(stickerSetId, newTime.Value)));
     }
 
     private void HandleEnchantScroll(GameSession session, Item item) {
@@ -482,10 +484,12 @@ public class ItemUseHandler : FieldPacketHandler {
             return;
         }
 
-        if (session.Item.Inventory.Consume(item.Uid, 1)) {
-            session.Send(UserEnvPacket.AddTitle(titleId));
-            session.Player.Value.Unlock.AddTitle(titleId);
+        Unlock unlock = session.Player.Value.Unlock;
+        if (!StoredGift.UseForCharacter(session, item, set: () => unlock.AddTitle(titleId), unset: () => unlock.RemoveTitle(titleId))) {
+            StoredGift.SendNotStored(session, item);
+            return;
         }
+        session.Send(UserEnvPacket.AddTitle(titleId));
     }
 
     private void HandleBuddyBadgeBox(GameSession session, IByteReader packet, Item item) {
@@ -583,10 +587,12 @@ public class ItemUseHandler : FieldPacketHandler {
             return;
         }
 
-        if (session.Item.Inventory.Consume(item.Uid, 1)) {
-            session.Player.Value.Account.MaxCharacters++;
-            session.Send(ItemUsePacket.CharacterSlotAdded());
+        Account account = session.Player.Value.Account;
+        if (!StoredGift.UseForCharacter(session, item, set: () => account.MaxCharacters++, unset: () => account.MaxCharacters--)) {
+            StoredGift.SendNotStored(session, item);
+            return;
         }
+        session.Send(ItemUsePacket.CharacterSlotAdded());
     }
 
     // The gender voucher. KMS2: the voucher leaves the bag, hair, face, face decoration and ear
@@ -616,7 +622,7 @@ public class ItemUseHandler : FieldPacketHandler {
             }
         }
 
-        // One lock over the checks and the change.
+        List<Item>? looks;
         lock (session.Item) {
             // The client refuses both by itself: the wedding state with its own text, the worn items with this one.
             // It asks the wedding state only while the Wedding feature is on (ChangeGender @0x140d22dd0, id 0x104).
@@ -626,21 +632,40 @@ public class ItemUseHandler : FieldPacketHandler {
                 return;
             }
             foreach (ConcurrentDictionary<EquipSlot, Item> tab in new[] { session.Item.Equips.Gear, session.Item.Equips.Outfit, session.Item.Equips.Outfit2 }) {
-                foreach ((EquipSlot slot, Item worn) in tab) {
-                    if (GenderChangeRules.BlocksChange(slot, worn.Metadata.Limit.Gender)) {
+                foreach ((EquipSlot slot, Item gear) in tab) {
+                    if (GenderChangeRules.BlocksChange(slot, gear.Metadata.Limit.Gender)) {
                         session.Send(NoticePacket.MessageBox(StringCode.s_change_gender_err_equip_items));
                         return;
                     }
                 }
             }
 
-            bool changed;
-            using (GameStorage.Request db = session.GameStorage.Context()) {
-                changed = GenderChangeRules.Apply(character, session.Item.Equips.Outfit, picks,
-                    store: look => db.CreateItem(session.CharacterId, look),
-                    unstore: look => db.SaveItems(0, look),
-                    consume: () => session.Item.Inventory.Consume(item.Uid, 1),
-                    takeOff: old => {
+            looks = GenderChangeRules.NewLooks(session.Item.Equips.Outfit, picks);
+        }
+
+        // The voucher, the gender, the new look's rows and the old look's leaving are one store (StoredGift). Before,
+        // the new rows were written first, on their own: a stop then left them worn next to the old look.
+        bool flipped = false;
+        var worn = new List<Item>();
+        var replaced = new List<Item>();
+        if (looks == null || !StoredGift.Give(session, [], [(item.Uid, 1)], alsoSave: db => {
+                foreach (Item look in looks) {
+                    Item? created = db.CreateItem(session.CharacterId, look);
+                    if (created == null) {
+                        return false;
+                    }
+                    worn.Add(created);
+                }
+                replaced.AddRange(looks.Select(look => session.Item.Equips.Outfit.GetValueOrDefault((EquipSlot) look.Slot)).OfType<Item>());
+                if (replaced.Count > 0 && !db.SaveItems(0, replaced.ToArray())) {
+                    return false;
+                }
+                flipped = true;
+                character.Gender = gender;
+                return db.SavePlayer(session.Player);
+            }, afterCommit: () => {
+                lock (session.Item) {
+                    GenderChangeRules.Wear(session.Item.Equips.Outfit, worn, takeOff: old => {
                         // As an unequip of a look item: discarded, never back to the bag.
                         old.Group = ItemGroup.Default;
                         old.Slot = -1;
@@ -648,20 +673,16 @@ public class ItemUseHandler : FieldPacketHandler {
                         session.Field?.Broadcast(EquipPacket.UnequipItem(session.Player, old));
                         session.Buffs.RemoveItemBuffs(old);
                     });
-            }
-            if (!changed) {
-                session.Send(NoticePacket.MessageBox(StringCode.s_change_gender_result_failed));
-                return;
-            }
+                }
+            }, undo: () => {
+                if (flipped) {
+                    character.Gender = GenderChangeRules.Other(gender);
+                }
+            }, writeBack: db => (worn.Count == 0 || db.SaveItems(0, worn.ToArray()))
+                && (replaced.Count == 0 || db.SaveItems(session.CharacterId, replaced.ToArray())) && db.SavePlayer(session.Player))) {
+            session.Send(NoticePacket.MessageBox(StringCode.s_change_gender_result_failed));
+            return;
         }
-
-        // Stored at once, so a crash before the logout save cannot give back the voucher and the old look
-        // next to the new look's rows.
-        session.SavePurchase(db => {
-            db.SavePlayer(session.Player);
-            session.Item.Equips.Save(db);
-            session.Item.Inventory.Save(db);
-        });
 
         session.Send(NoticePacket.Disconnect(StringCode.s_change_gender_result_success));
     }
@@ -685,25 +706,28 @@ public class ItemUseHandler : FieldPacketHandler {
 
         // The name is written at once: the name's unique index decides between this rename and a create or another
         // rename with the same name, and the voucher is used up only for a name that was written.
-        string oldName = session.Player.Value.Character.Name;
-        refusal = db.RenameCharacter(session.AccountId, session.CharacterId, newName, session.Player.Value.Character);
-        if (refusal == NameChangeRules.Refusal.None && !session.Item.Inventory.Consume(item.Uid, 1)) {
-            db.RenameCharacter(session.AccountId, session.CharacterId, oldName, session.Player.Value.Character);
-            refusal = NameChangeRules.Refusal.Invalid;
-        }
-        if (refusal != NameChangeRules.Refusal.None) {
-            (StringCode code, string[] args) = NameChangeRules.Text(refusal, newName);
+        // The voucher is used in the same transaction, so neither is stored without the other. Memory takes the name
+        // under the account lock, before a session save could write the old one back.
+        // The row's time in memory is put back by the purchase save when nothing was stored. Not here: a rename given up
+        // after its commit would get the old time with the new row, and every later save of the character would fail.
+        Character character = session.Player.Value.Character;
+        string oldName = character.Name;
+        refusal = NameChangeRules.Refusal.Invalid;
+        bool renamed = StoredGift.Give(session, [], [(item.Uid, 1)], alsoSave: save => {
+            refusal = save.RenameCharacter(session.AccountId, session.CharacterId, newName, character);
+            return refusal == NameChangeRules.Refusal.None;
+        }, afterCommit: () => character.Name = newName, refused: () => refusal == NameChangeRules.Refusal.Taken,
+            writeBack: save => save.RenameCharacter(session.AccountId, session.CharacterId, oldName, character) == NameChangeRules.Refusal.None);
+        if (!renamed) {
+            // The name was free, but the use was not stored: the text of a change that did not go through.
+            (StringCode code, string[] args) = NameChangeRules.Text(refusal == NameChangeRules.Refusal.None ? NameChangeRules.Refusal.Invalid : refusal, newName);
             session.Send(NoticePacket.MessageBox(new InterfaceText(code, args)));
             return;
         }
-        // The used item is stored with the name, so a crash before the logout save cannot give the item back
-        // next to the new name.
-        session.SavePurchase(save => session.Item.Inventory.Save(save));
 
         // KMS2's order: the item, the answer, then the guild's and each club's member name (Guild 12, Club 27, sent
         // by the world's player update to every member online). It sends nothing for the names kept in mails, market
         // listings and the like; those keep the name they were written with.
-        session.Player.Value.Character.Name = newName;
         session.Send(CharacterListPacket.NameChanged(session.CharacterId, newName));
         session.PlayerInfo.SendUpdate(new PlayerUpdateRequest {
             AccountId = session.AccountId,
@@ -719,11 +743,15 @@ public class ItemUseHandler : FieldPacketHandler {
             return;
         }
 
-        if (!session.Item.Inventory.Consume(item.Uid, 1)) {
+        Account account = session.Player.Value.Account;
+        bool started = !session.Config.IsPremiumClubActive();
+        long before = account.PremiumTime;
+        long after = ConfigManager.PremiumTimeAfter(before, hours, DateTime.Now);
+        if (!StoredGift.UseForCharacter(session, item, set: () => account.PremiumTime = after, unset: () => account.PremiumTime = before)) {
+            StoredGift.SendNotStored(session, item);
             return;
         }
-
-        session.Config.UpdatePremiumTime(hours);
+        session.Config.PremiumTimeChanged(started);
     }
 
     // KMS2 answers a box used through RequestItemUse with the inventory packets only (and the gacha script for a
@@ -1097,13 +1125,15 @@ public class ItemUseHandler : FieldPacketHandler {
             return;
         }
 
-        if (!session.Item.Inventory.Expand(inventoryType.Value, amount, charge: false)) {
-            session.Send(ItemUsePacket.MaxInventory());
+        if (!session.Item.Inventory.Expand(inventoryType.Value, amount, coupon: item)) {
+            // Else the coupon's use was not stored, which Expand has answered.
+            if (!session.Item.Inventory.CanExpand(inventoryType.Value, amount)) {
+                session.Send(ItemUsePacket.MaxInventory());
+            }
             return;
         }
 
         session.Send(ItemUsePacket.ExpandInventory());
-        session.Item.Inventory.Consume(item.Uid, 1);
     }
 
     internal static InventoryType? ExpandInventoryTab(string name) {
@@ -1244,7 +1274,13 @@ public class ItemUseHandler : FieldPacketHandler {
     // The Rizeta Stone (ResetAbilityCoolTime, 40100028): the client's confirm box (0xc62, tag use_function_item)
     // sends the plain item use. One stone clears the character ability reset cool time.
     private static void HandleResetAbilityCoolTime(GameSession session, Item item) {
-        session.Config.ResetCharacterAbilityCoolTime(() => session.Item.Inventory.Consume(item.Uid, 1));
+        session.Config.ResetCharacterAbilityCoolTime((set, unset) => {
+            if (StoredGift.UseForCharacter(session, item, set, unset)) {
+                return true;
+            }
+            StoredGift.SendNotStored(session, item);
+            return false;
+        });
     }
 
     // The guild rename ticket (ChangeGuildName): the client's dispatch (@0x140d233d0) opens a name box only for the
@@ -1386,8 +1422,12 @@ public class ItemUseHandler : FieldPacketHandler {
             return;
         }
 
+        Item? pet;
+        Item trained;
+        int oldLevel;
+        bool bound;
         lock (session.Item) {
-            Item? pet = session.Pet?.Pet.Uid == petUid ? session.Pet.Pet : session.Item.Inventory.Get(petUid, InventoryType.Pets);
+            pet = session.Pet?.Pet.Uid == petUid ? session.Pet.Pet : session.Item.Inventory.Get(petUid, InventoryType.Pets);
             if (pet?.Pet == null || !session.ItemMetadata.TryGetPet(pet.Metadata.Property.PetId, out PetMetadata? petMetadata)) {
                 return;
             }
@@ -1395,27 +1435,37 @@ public class ItemUseHandler : FieldPacketHandler {
             if (!PetFusionRules.IsTrainingTarget(petMetadata.Type, pet.Pet.Level, maxLevel)) {
                 return;
             }
-            if (!session.Item.Inventory.Consume(item.Uid, 1)) {
-                return;
-            }
-            session.Item.Bind(pet);
-
-            int oldLevel = pet.Pet.Level;
+            oldLevel = pet.Pet.Level;
             (int level, long exp) = PetFusionRules.Apply(session.TableMetadata.PetExpTable, pet.Pet.Level, pet.Pet.Exp, pet.Rarity,
                 pet.Metadata.Limit.Level, gain, maxLevel);
-            pet.Pet.Level = (short) level;
-            pet.Pet.Exp = exp;
+            trained = pet.Clone();
+            (trained.Pet!.Level, trained.Pet.Exp) = ((short) level, exp);
+            bound = trained.Transfer?.Bind(session.Player.Value.Character) == true;
+        }
 
-            session.Send(PetPacket.Fusion(session.Player.ObjectId, pet));
-            if (level != oldLevel) {
-                session.Send(PetPacket.LevelUp(session.Player.ObjectId, pet));
-                if (session.Pet?.Pet.Uid == pet.Uid) {
-                    // The summoned pet's stats count in the owner's totals.
-                    session.Player.Stats.Refresh();
-                    PetManager.SendItemUpdate(session, pet);
-                }
-            }
-            session.Send(PetPacket.TrainingComplete());
+        // The kit, the exp and the binding are one store (ItemChange).
+        if (!ItemChange.Store(session, pet, trained, [(item.Uid, 1)])) {
+            StoredGift.SendNotStored(session, item);
+            return;
+        }
+        if (bound) {
+            session.Send(ItemBindPacket.For(pet, inBag: session.Item.Inventory.Get(pet.Uid) != null));
+        }
+        SendPetExp(session, pet, oldLevel);
+        session.Send(PetPacket.TrainingComplete());
+    }
+
+    // A pet's new exp, and its new level when it has one.
+    private static void SendPetExp(GameSession session, Item pet, int oldLevel) {
+        session.Send(PetPacket.Fusion(session.Player.ObjectId, pet));
+        if (pet.Pet!.Level == oldLevel) {
+            return;
+        }
+        session.Send(PetPacket.LevelUp(session.Player.ObjectId, pet));
+        if (session.Pet?.Pet.Uid == pet.Uid) {
+            // The summoned pet's stats count in the owner's totals.
+            session.Player.Stats.Refresh();
+            PetManager.SendItemUpdate(session, pet);
         }
     }
 
@@ -1430,8 +1480,11 @@ public class ItemUseHandler : FieldPacketHandler {
             return;
         }
 
+        Item? pet;
+        Item grown;
+        int oldLevel;
         lock (session.Item) {
-            Item? pet = session.Pet?.Pet;
+            pet = session.Pet?.Pet;
             if (pet?.Pet == null || !session.ItemMetadata.TryGetPet(pet.Metadata.Property.PetId, out PetMetadata? petMetadata)) {
                 return;
             }
@@ -1439,24 +1492,19 @@ public class ItemUseHandler : FieldPacketHandler {
             if (!PetFusionRules.IsTarget(petMetadata.Type, pet.Pet.Level, maxLevel)) {
                 return;
             }
-            if (!session.Item.Inventory.Consume(item.Uid, 1)) {
-                return;
-            }
-
-            int oldLevel = pet.Pet.Level;
+            oldLevel = pet.Pet.Level;
             (int level, long exp) = PetFusionRules.Apply(session.TableMetadata.PetExpTable, pet.Pet.Level, pet.Pet.Exp, pet.Rarity,
                 pet.Metadata.Limit.Level, gain, maxLevel);
-            pet.Pet.Level = (short) level;
-            pet.Pet.Exp = exp;
-
-            session.Send(PetPacket.Fusion(session.Player.ObjectId, pet));
-            if (level != oldLevel) {
-                session.Send(PetPacket.LevelUp(session.Player.ObjectId, pet));
-                // The summoned pet's stats count in the owner's totals.
-                session.Player.Stats.Refresh();
-                PetManager.SendItemUpdate(session, pet);
-            }
+            grown = pet.Clone();
+            (grown.Pet!.Level, grown.Pet.Exp) = ((short) level, exp);
         }
+
+        // The stone and the exp are one store (ItemChange).
+        if (!ItemChange.Store(session, pet, grown, [(item.Uid, 1)])) {
+            StoredGift.SendNotStored(session, item);
+            return;
+        }
+        SendPetExp(session, pet, oldLevel);
     }
 
     private void HandleRecallGuild(GameSession session, Item item) {
@@ -1491,12 +1539,13 @@ public class ItemUseHandler : FieldPacketHandler {
         if (!SkinTabPeriod.TryActivate(character.SkinTabStart, character.SkinTabEnd, now, days, Constant.CodiTabMaxDay, out long start, out long end)) {
             return;
         }
-        if (!session.Item.Inventory.Consume(item.Uid, 1)) {
+        (long oldStart, long oldEnd) = (character.SkinTabStart, character.SkinTabEnd);
+        if (!StoredGift.UseForCharacter(session, item, set: () => (character.SkinTabStart, character.SkinTabEnd) = (start, end),
+                unset: () => (character.SkinTabStart, character.SkinTabEnd) = (oldStart, oldEnd))) {
+            StoredGift.SendNotStored(session, item);
             return;
         }
 
-        character.SkinTabStart = start;
-        character.SkinTabEnd = end;
         session.Field.Broadcast(ItemUsePacket.ActiveCodiTab(session.Player.ObjectId, start, end, (long) days * SkinTabPeriod.SecondsPerDay));
     }
 
@@ -1643,16 +1692,6 @@ public class ItemUseHandler : FieldPacketHandler {
         QuestError error = session.Quest.Start(questId, take: [(item.Uid, 1)]);
         if (error != QuestError.none) {
             session.Send(QuestPacket.Error(error));
-        }
-    }
-
-    // Stores the bag at once after an item use whose outcome is stored at once. Not under the bag lock.
-    private static void StoreBag(GameSession session, string use, Item item) {
-        if (!session.TrySavePurchase(db => {
-                session.Item.Inventory.Save(db);
-                return true;
-            })) {
-            Serilog.Log.Error("Item use ({Use}) {ItemUid} of {CharacterId}: done, the bag not stored with it", use, item.Uid, session.CharacterId);
         }
     }
 

@@ -2,8 +2,10 @@ using Maple2.Database.Storage;
 using Maple2.Model;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
+using Maple2.Server.Core.Packets;
 using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Manager.Items;
+using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util.Sync;
 using Serilog;
@@ -43,15 +45,19 @@ public sealed class StoredGift {
     // transaction, false refusing it; afterCommit puts them in memory. Currency the caller took is stored with them.
     // undo: puts the caller's memory back when nothing is given. Both run under the account lock. refused: true when
     // alsoSave's false is no failure (logged as information).
+    // writeBack: writes the caller's own rows as memory has them again after undo, for the one case that gives nothing
+    // although the transaction was committed (a stack left the bag before the take); the wallets' rows go with it.
+    // Without it the rows keep the change until the next session save, and a stop before that keeps it for good.
     // Not under the bag lock (the purchase save takes the account lock first, a session save then takes the bag's).
     public static StoredGift? Store(GameSession session, IReadOnlyList<Item> items, IReadOnlyList<(long Uid, int Amount)>? take = null,
-            Func<GameStorage.Request, bool>? alsoSave = null, Action? afterCommit = null, Action? undo = null, Func<bool>? refused = null) =>
-        Store(session, items, out _, take, alsoSave, afterCommit, undo, refused);
+            Func<GameStorage.Request, bool>? alsoSave = null, Action? afterCommit = null, Action? undo = null, Func<bool>? refused = null,
+            Func<GameStorage.Request, bool>? writeBack = null) =>
+        Store(session, items, out _, take, alsoSave, afterCommit, undo, refused, writeBack);
 
     // resetRunning: a reset being stored refused it (the caller may try again later).
     public static StoredGift? Store(GameSession session, IReadOnlyList<Item> items, out bool resetRunning,
             IReadOnlyList<(long Uid, int Amount)>? take = null, Func<GameStorage.Request, bool>? alsoSave = null,
-            Action? afterCommit = null, Action? undo = null, Func<bool>? refused = null) {
+            Action? afterCommit = null, Action? undo = null, Func<bool>? refused = null, Func<GameStorage.Request, bool>? writeBack = null) {
         var gift = new StoredGift(session);
         List<(long Uid, int Amount)> plan = InventoryManager.MergeTake(take ?? []);
         HashSet<Item> toBag = gift.FitsBag(items, plan);
@@ -108,6 +114,7 @@ public sealed class StoredGift {
                 } else {
                     // First, as a withdrawal that throws (the database gone) would skip it.
                     PutBack();
+                    gift.WriteBack(writeBack);
                     gift.Withdraw();
                 }
             });
@@ -123,10 +130,35 @@ public sealed class StoredGift {
 
     // Store and Hand at once, for a caller with nothing to answer in between.
     public static bool Give(GameSession session, IReadOnlyList<Item> items, IReadOnlyList<(long Uid, int Amount)>? take = null,
-            Func<GameStorage.Request, bool>? alsoSave = null, Action? afterCommit = null, Action? undo = null, Func<bool>? refused = null) {
-        StoredGift? gift = Store(session, items, take, alsoSave, afterCommit, undo, refused);
+            Func<GameStorage.Request, bool>? alsoSave = null, Action? afterCommit = null, Action? undo = null, Func<bool>? refused = null,
+            Func<GameStorage.Request, bool>? writeBack = null) {
+        StoredGift? gift = Store(session, items, take, alsoSave, afterCommit, undo, refused, writeBack);
         gift?.Hand();
         return gift != null;
+    }
+
+    // Uses one item for a change of the character's or account's own rows (a title, a slot, a learned skill): the change
+    // and the used item are one store, or neither. Before, both waited in memory for the next session save.
+    // set runs inside the store, under the account lock, and unset puts the old value back when it is refused. save
+    // writes the change, the player's rows when none is given.
+    public static bool UseForCharacter(GameSession session, Item item, Action set, Action unset, Func<GameStorage.Request, bool>? save = null) {
+        bool isSet = false;
+        bool Save(GameStorage.Request db) => save?.Invoke(db) ?? db.SavePlayer(session.Player);
+        return Give(session, [], [(item.Uid, 1)], alsoSave: db => {
+            isSet = true;
+            set();
+            return Save(db);
+        }, undo: () => {
+            if (isSet) {
+                unset();
+            }
+        }, writeBack: Save);
+    }
+
+    // The answer to a use that was not stored, for the items whose use has no refusal of its own in the client.
+    public static void SendNotStored(GameSession session, Item item) {
+        Logger.Warning("Use of item {ItemId} ({ItemUid}) of {CharacterId} not stored, nothing used or given", item.Id, item.Uid, session.CharacterId);
+        session.Send(NoticePacket.MessageBox(new InterfaceText(StringCode.s_item_err_code, item.Id.ToString())));
     }
 
     // A currency item gets no row of its own: a wallet's (mesos, merets, a token) is added to it here, in the
@@ -320,6 +352,29 @@ public sealed class StoredGift {
         mail.Items.Add(attached);
         mails.Add(mail);
         return true;
+    }
+
+    // Writes the wallets and the caller's rows as memory has them again, in one transaction. A failure is logged: the
+    // next session save writes them then.
+    private void WriteBack(Func<GameStorage.Request, bool>? callersRows) {
+        bool written = false;
+        try {
+            using GameStorage.Request db = session.GameStorage.Context();
+            db.BeginTransaction();
+            written = db.SaveCurrency(session.Player) && callersRows?.Invoke(db) != false && db.Commit();
+        } catch (Exception ex) {
+            Logger.Error(ex, "Rows of {CharacterId} not written back", session.CharacterId);
+        }
+        if (!written) {
+            Logger.Error("The change of {CharacterId} given up after its commit is still in the rows until the next session save", session.CharacterId);
+        }
+    }
+
+    // For a caller's writeBack: the bag item as memory has it. One no longer in the bag is stored by where it went.
+    public static bool WriteItemBack(GameSession session, GameStorage.Request db, Item item) {
+        lock (session.Item) {
+            return session.Item.Inventory.Get(item.Uid) != item || db.SaveItems(session.CharacterId, item);
+        }
     }
 
     // Takes the stored items back: the bag rows to owner 0, the mails deleted with their items.

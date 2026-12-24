@@ -8,6 +8,7 @@ using Maple2.Server.Core.Packets;
 using Maple2.Server.Game.Manager.Config;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Maple2.Server.Game.Util;
 using Serilog;
 
 namespace Maple2.Server.Game.Manager;
@@ -42,34 +43,38 @@ public class SkillManager {
     // Job 7: a skill book item teaches its skill as an extra skill of the book (JobSystem::vfunc_3, guess/jobsystem.cpp:224:
     // changed, learned and extra, kept only when the book does not hold it). The item is checked as the GMS2 client checks
     // it before its learn box (the check @0x14057d8b0: a skill book, the job, the level, the item's use rules, expiry, the
-    // skill not learned), one is taken, and then the skill is added and the book sent as Job 7, whose reader shows the
-    // "learned skill" notice. A refusal takes nothing and adds nothing; the reasons the client's check names get its box.
+    // skill not learned), then the taken item and the learned skill are one store (StoredGift.UseForCharacter), and the
+    // book is sent as Job 7, whose reader shows the "learned skill" notice. A refusal takes nothing and adds nothing; the
+    // reasons the client's check names get its box.
     public SkillBookRules.LearnError LearnSkillBook(int job, long itemUid, int skillId, short level) {
+        Item? item;
+        SkillBookRules.LearnError error;
         lock (session.Item) {
-            Item? item = session.Item.Inventory.Get(itemUid);
-            SkillBookRules.LearnError error = LearnRefusal(item, job, skillId, level);
-            if (error == SkillBookRules.LearnError.None && !session.Item.Inventory.Consume(itemUid, 1)) {
-                error = SkillBookRules.LearnError.NoItem;
-            }
-            if (error != SkillBookRules.LearnError.None) {
-                StringCode? box = error switch {
-                    SkillBookRules.LearnError.Job => StringCode.s_msg_skillbook_error_job,
-                    SkillBookRules.LearnError.Level => StringCode.s_msg_skillbook_error_level,
-                    SkillBookRules.LearnError.Expired => StringCode.s_msg_skillbook_error_expired,
-                    SkillBookRules.LearnError.Held => StringCode.s_msg_skillbook_error_master,
-                    _ => null,
-                };
-                if (box != null) {
-                    session.Send(NoticePacket.MessageBox(box.Value));
-                }
-                return error;
-            }
-
-            SkillInfo.AddExtraSkill(skillId, level, notify: true);
-            SkillBook.ExtraSkills[skillId] = level;
-            session.Send(JobPacket.Learn(session.Player, SkillInfo));
-            return SkillBookRules.LearnError.None;
+            item = session.Item.Inventory.Get(itemUid);
+            error = LearnRefusal(item, job, skillId, level);
         }
+        if (item == null || error != SkillBookRules.LearnError.None) {
+            StringCode? box = error switch {
+                SkillBookRules.LearnError.Job => StringCode.s_msg_skillbook_error_job,
+                SkillBookRules.LearnError.Level => StringCode.s_msg_skillbook_error_level,
+                SkillBookRules.LearnError.Expired => StringCode.s_msg_skillbook_error_expired,
+                SkillBookRules.LearnError.Held => StringCode.s_msg_skillbook_error_master,
+                _ => null,
+            };
+            if (box != null) {
+                session.Send(NoticePacket.MessageBox(box.Value));
+            }
+            return error;
+        }
+
+        if (!StoredGift.UseForCharacter(session, item, set: () => SkillBook.ExtraSkills[skillId] = level, unset: () => SkillBook.ExtraSkills.Remove(skillId),
+                save: session.Config.Save)) {
+            StoredGift.SendNotStored(session, item);
+            return SkillBookRules.LearnError.NoItem;
+        }
+        SkillInfo.AddExtraSkill(skillId, level, notify: true);
+        session.Send(JobPacket.Learn(session.Player, SkillInfo));
+        return SkillBookRules.LearnError.None;
     }
 
     private SkillBookRules.LearnError LearnRefusal(Item? item, int job, int skillId, short level) {

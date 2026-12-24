@@ -112,25 +112,17 @@ public class LapenshardHandler : FieldPacketHandler {
             fodders[fodderUid] = fodderAmount;
         }
 
-        if (!TryUpgrade(session, lapenshardUid, lapenshardId, slot, fodders, out Item? toMail)) {
+        if (!TryUpgrade(session, lapenshardUid, lapenshardId, slot, fodders)) {
             // A refused upgrade answers as a failed one. The client sends mode 5 and waits in state 2 with the upgrade
             // animation running; only a Lapenshard 5 of the source's item id leaves that state, and with success false
             // it shows the result page as failed (src/ms2/guess/uilapenshardsystemdialog.cpp:1788 vfunc_9 case 5 ->
             // vfunc_2(7) -> ShowUpgradeResult(false), :2184 SendLapenshardMode5). Nothing was taken. The uid is the one
             // the success answer would carry (0 for a bag lapenshard); the client reads only the item id and the flag.
             session.Send(LapenshardPacket.Upgrade(lapenshardUid > 0 ? 0 : lapenshardUid, lapenshardId, slot, success: false));
-            return;
-        }
-
-        // A full bag: the upgraded lapenshard goes by mail, stored with the bag (the price taken) in one save, after the
-        // bag lock (see MailWithBag). Should that save fail, it is mailed alone, as before.
-        if (toMail != null && !session.Item.MailWithBag(toMail) && !session.Item.MailHeldItem(toMail)) {
-            Logger.Fatal("Failed to mail upgraded lapenshard {ItemUid}", toMail.Uid);
         }
     }
 
-    private bool TryUpgrade(GameSession session, long lapenshardUid, int lapenshardId, LapenshardSlot slot, Dictionary<long, int> fodders, out Item? toMail) {
-        toMail = null;
+    private bool TryUpgrade(GameSession session, long lapenshardUid, int lapenshardId, LapenshardSlot slot, Dictionary<long, int> fodders) {
         if (!TableMetadata.LapenshardUpgradeTable.Entries.TryGetValue(lapenshardId, out LapenshardUpgradeTable.Entry? entry)) {
             return false;
         }
@@ -140,11 +132,12 @@ public class LapenshardHandler : FieldPacketHandler {
         // A last tier has no next item (NextItemId 0). The client lists only shards it can upgrade for this dialog
         // (FUN_140c60920 with bTableOnly, uilapenshardsystemdialog.cpp:2275/2310, the source panel at :1167), so it
         // never sends one. The worn upgrade wrote 0 into the slot, which no unequip or equip could free after that.
-        if (entry.NextItemId <= 0 || !ItemMetadata.TryGet(entry.NextItemId, out _)) {
+        if (entry.NextItemId <= 0 || !ItemMetadata.TryGet(entry.NextItemId, out ItemMetadata? nextItem)) {
             return false;
         }
 
-        IReadOnlyList<(long Uid, int Amount)>? wornCost;
+        IReadOnlyList<(long Uid, int Amount)>? cost;
+        Item? held;
         lock (session.Item) {
             if (GetLapenshardId(session, lapenshardUid, slot) != lapenshardId) {
                 return false;
@@ -173,24 +166,25 @@ public class LapenshardHandler : FieldPacketHandler {
                 return false;
             }
 
-            if (lapenshardUid > 0) {
-                if (!UpgradeInventoryLapenshard(session, lapenshardUid, fodders, entry, out toMail)) {
-                    return false;
-                }
-                // KMS2 answers with uid 0 for a bag lapenshard too (the old item is gone by now).
-                session.Send(LapenshardPacket.Upgrade(0, lapenshardId, slot));
-                CountUpgrade(session, entry);
-                return true;
-            }
-            wornCost = PlanWornCost(session, fodders, entry);
-            if (wornCost == null) {
+            cost = PlanCost(session, lapenshardUid, fodders, entry);
+            if (cost == null) {
                 return false;
             }
+            held = session.Item.Inventory.Get(lapenshardUid, InventoryType.Lapenshard);
         }
 
-        // The worn upgrade is stored outside the bag lock: its save takes the account lock, which a session save holds
-        // while it waits for the bag.
-        if (!UpgradeEquipLapenshard(session, slot, lapenshardId, wornCost, entry)) {
+        // Stored outside the bag lock: the save takes the account lock, which a session save holds while it waits for
+        // the bag.
+        if (lapenshardUid > 0) {
+            if (held == null || !UpgradeInventoryLapenshard(session, held, nextItem, cost, entry)) {
+                return false;
+            }
+            // KMS2 answers with uid 0 for a bag lapenshard too (the old item is gone by now).
+            session.Send(LapenshardPacket.Upgrade(0, lapenshardId, slot));
+            CountUpgrade(session, entry);
+            return true;
+        }
+        if (!UpgradeEquipLapenshard(session, slot, lapenshardId, cost, entry)) {
             return false;
         }
         session.Config.LoadLapenshard();
@@ -227,71 +221,35 @@ public class LapenshardHandler : FieldPacketHandler {
             .ToArray();
     }
 
-    // The bag stacks a worn upgrade takes (the fodders, then the crystals), each uid once, or null when the bag does
-    // not hold them.
-    private static IReadOnlyList<(long Uid, int Amount)>? PlanWornCost(GameSession session, Dictionary<long, int> fodders, LapenshardUpgradeTable.Entry entry) {
+    // The bag stacks an upgrade takes (the fodders, a bag lapenshard itself, then the crystals), each uid once, or null
+    // when the bag does not hold them.
+    private static IReadOnlyList<(long Uid, int Amount)>? PlanCost(GameSession session, long lapenshardUid, Dictionary<long, int> fodders, LapenshardUpgradeTable.Entry entry) {
         IReadOnlyList<(long Uid, int Amount)>? crystals = session.Item.Inventory.PlanConsume(CostIngredients(session, entry));
         if (crystals == null) {
             return null;
         }
-        return fodders.Select(fodder => (fodder.Key, fodder.Value)).Concat(crystals)
+        IEnumerable<(long, int)> source = lapenshardUid > 0 ? [(lapenshardUid, 1)] : [];
+        return fodders.Select(fodder => (fodder.Key, fodder.Value)).Concat(source).Concat(crystals)
             .GroupBy(part => part.Item1)
             .Select(group => (group.Key, group.Sum(part => part.Item2)))
             .ToList();
     }
 
-    private static bool ConsumeCost(GameSession session, Dictionary<long, int> fodders, LapenshardUpgradeTable.Entry entry) {
-        IngredientInfo[] ingredients = CostIngredients(session, entry);
-        // Rows naming one tag add up, as Consume takes them: a check per row passed two rows that together need
-        // more than is held, and Consume then failed after the meso and the fodders were taken.
-        foreach (IGrouping<ItemTag, IngredientInfo> tag in ingredients.GroupBy(ingredient => ingredient.Tag)) {
-            long needed = tag.Sum(ingredient => (long) Math.Max(ingredient.Amount, 0));
-            if (session.Item.Inventory.SpendableCount(tag.Key) < needed) {
-                return false;
-            }
-        }
-        // The meso is held before the fodders leave without a packet (their packets go out first, and a spend on
-        // another thread could come in between); the packet goes where the take was.
+    // The upgraded lapenshard, the meso and the bag stacks are stored in one save or not at all (StoredGift). Before, all
+    // of it was in memory until the next session save. It goes to the bag, or by mail when that is full (a piece taken
+    // off a stack frees no slot).
+    private static bool UpgradeInventoryLapenshard(GameSession session, Item held, ItemMetadata nextItem, IReadOnlyList<(long Uid, int Amount)> cost,
+            LapenshardUpgradeTable.Entry entry) {
+        Item upgraded = held.Clone(newRow: true).Mutate(nextItem, Constant.LapenshardGrade);
+        upgraded.Amount = 1;
+        long sends = session.Currency.MesoSends;
         if (!session.Currency.TryTakeMeso(entry.Meso, notify: false)) {
             return false;
         }
-
-        foreach ((long uid, int amount) in fodders) {
-            if (!session.Item.Inventory.Consume(uid, amount)) {
-                session.Currency.ReturnMeso(entry.Meso, notify: false);
-                throw new InvalidOperationException($"Failed to consume fodder: {uid} after validating");
-            }
+        if (!StoredGift.Give(session, [upgraded], cost, undo: () => session.Currency.ReturnHeldMeso(entry.Meso, sends))) {
+            return false;
         }
         session.Currency.NotifyMeso();
-        if (!session.Item.Inventory.Consume(ingredients)) {
-            throw new InvalidOperationException("Failed to consume ingredients after validating");
-        }
-        return true;
-    }
-
-    private bool UpgradeInventoryLapenshard(GameSession session, long lapenshardUid, Dictionary<long, int> fodders, LapenshardUpgradeTable.Entry entry,
-            out Item? toMail) {
-        toMail = null;
-        if (!ItemMetadata.TryGet(entry.NextItemId, out ItemMetadata? nextItem)) {
-            return false;
-        }
-
-        if (!ConsumeCost(session, fodders, entry)) {
-            return false;
-        }
-
-        // Taken off without a split (TakeOff): a crash before the session save, which writes the upgraded lapenshard
-        // with the price, keeps the stack whole (the fodder taken off it too) and the price. The split wrote the stack
-        // at once with the fodder taken and lost the lapenshard.
-        if (!session.Item.Inventory.TakeOff(lapenshardUid, 1, out Item? lapenshard)) {
-            throw new InvalidOperationException($"Failed to remove lapenshard: {lapenshardUid} after validating");
-        }
-
-        Item upgradeLapenshard = lapenshard.Mutate(nextItem, Constant.LapenshardGrade);
-        // The bag takes it, or (full: a piece taken off a stack frees no slot) it is mailed after the lock.
-        if (!session.Item.Inventory.Add(upgradeLapenshard)) {
-            toMail = upgradeLapenshard;
-        }
         return true;
     }
 
