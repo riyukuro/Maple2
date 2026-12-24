@@ -6,8 +6,9 @@ using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
 namespace Maple2.Database.Model;
 
-// One row per character and window: a paid merge or change of attributes that waits for the player's choice. The row
-// goes with the character. ItemUid is no foreign key: the item may be gone, and the window then says so.
+// One row per character and window: a paid merge or change of attributes that waits for the player's choice, or the
+// card game's paid picks (Maple2.Model.Game.PendingItemResult.Picks says what its columns hold). The row goes
+// with the character. ItemUid is no foreign key: the item may be gone, and the window then says so.
 internal class PendingItemResult {
     public long CharacterId { get; set; }
     public PendingItemKind Kind { get; set; }

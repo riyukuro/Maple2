@@ -106,7 +106,10 @@ public partial class GameStorage {
 
         // rankNames: the six rank names, master first (GuildRules.DefaultRankNames for the region); the English
         // defaults when not given.
-        public Guild? CreateGuild(string name, long leaderId, IReadOnlyList<string>? rankNames = null) {
+        // paid: the leader's stored price (PendingItemKind.GuildPrice) is used up in the same transaction, and without one
+        // there is no guild: it was given back meanwhile. Last, after the leader's character is locked by its member row, as
+        // the give-back locks the character first too.
+        public Guild? CreateGuild(string name, long leaderId, IReadOnlyList<string>? rankNames = null, bool paid = false) {
             rankNames ??= GuildRules.DefaultRankNames("NA");
             BeginTransaction();
 
@@ -154,7 +157,7 @@ public partial class GameStorage {
             };
             Context.GuildMember.Add(guildLeader);
             RemoveGuildApplicationsOf(leaderId);
-            if (!SaveChanges()) {
+            if (!SaveChanges() || paid && !TakePendingItemResult(leaderId, PendingItemKind.GuildPrice)) {
                 Rollback();
                 return null;
             }

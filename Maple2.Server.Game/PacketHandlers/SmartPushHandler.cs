@@ -6,10 +6,12 @@ using Maple2.Model.Metadata;
 using Maple2.Model.Validators;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Core.Packets;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Game.Session;
+using Maple2.Server.Game.Util;
 
 namespace Maple2.Server.Game.PacketHandlers;
 
@@ -60,29 +62,37 @@ public class SmartPushHandler : FieldPacketHandler {
             return;
         }
 
-        int successCount = 0;
-        for (int i = 0; i < amount; i++) {
-            // The recipe's count today is tested before the item is taken: a gather past the recipe's max count
-            // (a count the client did not ask for, smartpush.cpp: min(items held, gathers left)) costs nothing.
-            float successRate = session.Mastery.GatherSuccessRate(recipeMetadata);
-            if (successRate <= 0.0f) {
-                break;
-            }
-
-            if (!TakeRequiredItem(session, metadata)) {
-                // Out of items part way: the gathers already done are still reported.
-                break;
-            }
-
-            session.Mastery.BeforeGather(recipeMetadata);
-            session.Mastery.Gather(recipeMetadata, session.Player.Position, session.Player.Rotation);
-            successCount++;
+        // The recipe's count today is tested before an item is taken: a gather past the recipe's max count (a count the
+        // client did not ask for, smartpush.cpp: min(items held, gathers left)) costs nothing. With items for fewer
+        // gathers, that many are made.
+        int gathers = session.Mastery.GathersLeft(recipeMetadata, amount);
+        IReadOnlyList<(long Uid, int Amount)>? plan = null;
+        while (gathers > 0 && (plan = PlanRequiredItem(session, metadata, gathers)) == null) {
+            gathers--;
         }
-
-        if (successCount == 0) {
+        if (plan == null) {
             return;
         }
-        session.Send(SmartPushPacket.ActivateGather(metadata.Id, successCount));
+
+        // The items of all gathers are stored as taken in one save before the first one: what is gathered is stored as
+        // it is picked up. Not stored, nothing is gathered.
+        if (plan.Count > 0 && !session.Item.Inventory.ConsumeNow(plan)) {
+            SendNotStored(session, plan);
+            return;
+        }
+        for (int i = 0; i < gathers; i++) {
+            session.Mastery.BeforeGather(recipeMetadata);
+            session.Mastery.Gather(recipeMetadata, session.Player.Position, session.Player.Rotation);
+        }
+        session.Send(SmartPushPacket.ActivateGather(metadata.Id, gathers));
+    }
+
+    private static void SendNotStored(GameSession session, IReadOnlyList<(long Uid, int Amount)> plan) {
+        if (plan.Count > 0 && session.Item.Inventory.Get(plan[0].Uid) is { } item) {
+            StoredGift.SendNotStored(session, item);
+        } else {
+            session.Send(NoticePacket.Message(StringCode.s_common_error_unknown));
+        }
     }
 
     // An object or a farming or breeding cube of the recipe is in reach, with the slack for position lag every reach test
@@ -127,21 +137,21 @@ public class SmartPushHandler : FieldPacketHandler {
             return;
         }
 
-        // The merets are taken before the item, without a packet (another thread can take them too: a wedding hall
-        // paid by the partner), and shown where they were taken before; a failed item take gives them back.
+        IReadOnlyList<(long Uid, int Amount)>? plan = PlanRequiredItem(session, metadata, 1);
+        if (plan == null) {
+            return;
+        }
+
+        // The merets are taken without a packet (another thread can take them too: a wedding hall paid by the partner),
+        // and shown once the price is stored.
         long meretCost = package == null ? metadata.MeretCost : Math.Max(0, package.MeretCost);
         if (meretCost > 0 && !session.Currency.TryTakeMeret(meretCost, notify: false)) {
             return;
         }
-        // A package's mesos the same way (the item take sends a packet, and a spend could come before the old take).
+        // A package's mesos the same way.
         long mesoCost = package != null && package.MeretCost <= 0 ? Math.Max(0, package.MesoCost) : 0;
         if (mesoCost > 0 && !session.Currency.TryTakeMeso(mesoCost, notify: false)) {
             session.Currency.ReturnMeret(meretCost);
-            return;
-        }
-        if (!TakeRequiredItem(session, metadata)) {
-            session.Currency.ReturnMeret(meretCost);
-            session.Currency.ReturnMeso(mesoCost, notify: false);
             return;
         }
 
@@ -150,11 +160,23 @@ public class SmartPushHandler : FieldPacketHandler {
         // without one. The client sends the package index and sets no time itself.
         int effectId = package != null ? SmartPushRules.PackageEffectId(package.Content, package.Duration, (int) metadata.Value) : (int) metadata.Value;
         int durationMs = package != null ? package.Duration * 60 * 1000 : -1;
+        // Only a package is refused while its buff is held: another push starts a held buff again.
+        bool heldBefore = session.Buffs.EnumerateBuffs(effectId).Count > 0;
         // A buff that is not given (no effect data, an immunity, nothing changed) costs nothing and has no notice:
-        // the price comes back. (No KR effect push needs an item, so none is lost to this.)
+        // the price comes back and no item is taken.
         if (!session.Buffs.AddBuff(session.Player, session.Player, effectId, 1, session.Field.FieldTick, durationMs: durationMs)) {
             session.Currency.ReturnMeret(meretCost);
             session.Currency.ReturnMeso(mesoCost, notify: false);
+            return;
+        }
+
+        // The price and the item are stored together, as the buff begins: what it gives (an automatic catch) is stored at
+        // once too. Not stored, the buff ends and the price comes back. A buff held before stays.
+        if (!StorePrice(session, plan, meretCost, mesoCost)) {
+            if (!heldBefore) {
+                session.Buffs.Remove(effectId, session.Player.ObjectId);
+            }
+            SendNotStored(session, plan);
             return;
         }
 
@@ -168,17 +190,49 @@ public class SmartPushHandler : FieldPacketHandler {
         session.Send(SmartPushPacket.ActivateEffect(metadata.Id, package?.Id ?? 0));
     }
 
-    // By the tag when the push names one, else by the item id; a push with neither needs no item.
-    private static bool TakeRequiredItem(GameSession session, SmartPushMetadata metadata) {
+    // The wallet (the price is taken from it already) and the plan's items in one purchase save; the price comes back when
+    // it is refused.
+    private static bool StorePrice(GameSession session, IReadOnlyList<(long Uid, int Amount)> plan, long merets, long mesos) {
+        if (plan.Count == 0 && merets <= 0 && mesos <= 0) {
+            return true;
+        }
+        bool taken = plan.Count == 0;
+        var held = new List<int>();
+        bool stored = session.TrySavePurchase(db => {
+            if (plan.Count == 0) {
+                return true;
+            }
+            if (!session.Item.Inventory.SaveTaken(db, plan)) {
+                return false;
+            }
+            db.AfterCommit(() => taken = session.Item.Inventory.TakeStored(plan, held));
+            return true;
+        }, undo: () => {
+            session.Currency.ReturnMeret(merets);
+            session.Currency.ReturnMeso(mesos, notify: false);
+        });
+        session.Item.Inventory.UpdateHeld(held);
+        if (stored && !taken) {
+            // The item left the bag during the save: the stored price goes back in a save of its own.
+            session.Currency.ReturnMeret(merets);
+            session.Currency.ReturnMeso(mesos, notify: false);
+            session.SaveRefund();
+        }
+        return stored && taken;
+    }
+
+    // The stacks that pay for count uses, null when the bag does not hold them. By the tag when the push names one, else by
+    // the item id; a push with neither needs no item (an empty plan).
+    private static IReadOnlyList<(long Uid, int Amount)>? PlanRequiredItem(GameSession session, SmartPushMetadata metadata, int count) {
         if (metadata.RequiredItem.Tag != ItemTag.None) {
-            return session.Item.Inventory.Consume([metadata.RequiredItem]);
+            return session.Item.Inventory.PlanConsume([new IngredientInfo(metadata.RequiredItem.Tag, metadata.RequiredItem.Amount * count)]);
         }
         if (metadata.RequiredItemId != 0 && metadata.RequiredItem.Amount > 0) {
-            return session.Item.Inventory.ConsumeItemComponents([
+            return session.Item.Inventory.PlanItemComponents([
                 new ItemComponent(metadata.RequiredItemId, -1, metadata.RequiredItem.Amount, ItemTag.None),
-            ]);
+            ], count);
         }
-        return true;
+        return [];
     }
 
     // The client's own rule: a package is bought only without a buff of the push effect's event type (auto fishing

@@ -54,10 +54,12 @@ public sealed class StoredGift {
             Func<GameStorage.Request, bool>? writeBack = null) =>
         Store(session, items, out _, take, alsoSave, afterCommit, undo, refused, writeBack);
 
-    // resetRunning: a reset being stored refused it (the caller may try again later).
+    // resetRunning: a reset being stored refused it (the caller may try again later). resetWait: how long the store waits
+    // for such a reset before it is refused.
     public static StoredGift? Store(GameSession session, IReadOnlyList<Item> items, out bool resetRunning,
             IReadOnlyList<(long Uid, int Amount)>? take = null, Func<GameStorage.Request, bool>? alsoSave = null,
-            Action? afterCommit = null, Action? undo = null, Func<bool>? refused = null, Func<GameStorage.Request, bool>? writeBack = null) {
+            Action? afterCommit = null, Action? undo = null, Func<bool>? refused = null, Func<GameStorage.Request, bool>? writeBack = null,
+            TimeSpan resetWait = default) {
         var gift = new StoredGift(session);
         List<(long Uid, int Amount)> plan = InventoryManager.MergeTake(take ?? []);
         HashSet<Item> toBag = gift.FitsBag(items, plan);
@@ -119,7 +121,7 @@ public sealed class StoredGift {
                 }
             });
             return true;
-        }, refused ?? (() => false), PutBack, out resetRunning);
+        }, refused ?? (() => false), PutBack, out resetRunning, resetWait);
         if (!stored || !taken) {
             return null;
         }
@@ -167,16 +169,51 @@ public sealed class StoredGift {
     // between them left the row in the bag, where nothing turns it into its currency.
     private void AddCurrency(Item item) {
         toHand.Add(item);
+        if (AddToWallet(session, item) is var (send, back)) {
+            walletPackets[item] = send;
+            takeBack += back;
+        }
+    }
+
+    // Adds a currency item to its wallet in memory, inside a store that writes the wallets: Send tells the player once it
+    // is stored and outside it (a quest it completes stores itself), TakeBack is for a refused one. Null for an item of
+    // no wallet (an orb, the guild's funds).
+    internal static (Action Send, Action TakeBack)? AddToWallet(GameSession session, Item item) {
         CurrencyManager currency = session.Currency;
         if (InventoryManager.TokenOf(item.Id) is { } token) {
             CurrencyManager.Added added = currency.AddUnsent(token, item.Amount);
-            walletPackets[item] = () => currency.NotifyAdded(added);
-            takeBack += () => currency.TakeBackAdded(added);
-        } else if (item.IsMeso() || InventoryManager.IsMeret(item.Id)) {
-            (long Meso, long Meret, long GameMeret) added = currency.AddUnsent(item.IsMeso() ? item.Amount : 0, item.IsMeso() ? 0 : item.Amount, 0);
-            walletPackets[item] = () => currency.NotifyAdded(added);
-            takeBack += () => currency.TakeBackAdded(added);
+            return (() => currency.NotifyAdded(added), () => currency.TakeBackAdded(added));
         }
+        if (item.IsMeso() || InventoryManager.IsMeret(item.Id)) {
+            (long Meso, long Meret, long GameMeret) added = currency.AddUnsent(item.IsMeso() ? item.Amount : 0, item.IsMeso() ? 0 : item.Amount, 0);
+            return (() => currency.NotifyAdded(added), () => currency.TakeBackAdded(added));
+        }
+        return null;
+    }
+
+    private static bool HasWallet(Item item) => InventoryManager.TokenOf(item.Id) != null || item.IsMeso() || InventoryManager.IsMeret(item.Id);
+
+    // A stored row that never lies in the bag (a currency or medal item on a mail): the row used up and what it gives, the
+    // wallet or the medal, are one store. False when it was refused: the row stays where it is and nothing is given.
+    // Not under the bag lock.
+    public static bool GiveRow(GameSession session, Item row) {
+        if (row.Type.IsMedal) {
+            return session.Survival.LearnMedal(row);
+        }
+        if (!HasWallet(row)) {
+            return session.Item.Inventory.Add(row, true, commit: true);
+        }
+        (Action Send, Action TakeBack)? added = null;
+        if (!session.TrySavePurchase(db => {
+                added = AddToWallet(session, row);
+                return db.SaveCurrency(session.Player) && db.SaveItems(0, row);
+            }, undo: () => added?.TakeBack())) {
+            Logger.Error("Item {ItemId} x{Amount}: row {Uid} not used up; not given", row.Id, row.Amount, row.Uid);
+            return false;
+        }
+        session.Item.Inventory.CountDestroyed(row);
+        added?.Send();
+        return true;
     }
 
     private void TakeWalletsBack() {
@@ -201,17 +238,36 @@ public sealed class StoredGift {
     // are the character's as Store wrote them, the stacks they joined have their old amounts, and the next session save
     // writes both.
     public void HandEach(Action<Item, Item, bool>? onGiven, bool together = false) {
-        bool medals = toHand.Any(row => row.Type.IsMedal);
+        Hand(toHand.ToArray(), mails.ToArray(), onGiven, together);
+        toHand.Clear();
+        bag.Clear();
+        mails.Clear();
+    }
+
+    // Hand for one of the items given to Store, for a caller whose items have their own places among its answers.
+    public void HandOne(Item item) {
+        bool IsRowOf(Item row) => ReferenceEquals(given.GetValueOrDefault(row, row), item);
+        Item[] rowsOf = toHand.Where(IsRowOf).ToArray();
+        Mail[] mailsOf = mails.Where(mail => mail.Items.Any(IsRowOf)).ToArray();
+        Hand(rowsOf, mailsOf, null, together: false);
+        toHand.RemoveAll(rowsOf.Contains);
+        bag.RemoveAll(rowsOf.Contains);
+        mails.RemoveAll(mailsOf.Contains);
+    }
+
+    private void Hand(Item[] toHand, Mail[] mails, Action<Item, Item, bool>? onGiven, bool together) {
+        Item[] medals = toHand.Where(row => row.Type.IsMedal && row.Uid != 0).ToArray();
+        toHand = toHand.Except(medals).ToArray();
         List<Item> refused;
         if (together) {
             lock (session.Item) {
                 var holders = new HashSet<Item>(ReferenceEqualityComparer.Instance);
                 var merged = new List<Item>();
-                refused = AddRows(onGiven, holders, merged);
+                refused = AddRows(toHand, onGiven, holders, merged);
                 session.Item.Inventory.SaveAdded(holders, merged);
             }
         } else {
-            refused = AddRows(onGiven, null, null);
+            refused = AddRows(toHand, onGiven, null, null);
         }
         foreach (Item row in refused) {
             try {
@@ -235,18 +291,17 @@ public sealed class StoredGift {
                 Logger.Warning(ex, "Stored mail {MailId} of {CharacterId} not noticed; the mailbox shows it", mail.Id, session.CharacterId);
             }
         }
-        toHand.Clear();
-        bag.Clear();
-        mails.Clear();
-        // A medal item used its row up and is in the survival inventory in memory only.
-        if (medals) {
-            session.SavePurchase(session.Survival.Save);
+        // Each a store of its own, so outside the bag lock.
+        foreach (Item medal in medals) {
+            if (!GiveRow(session, medal)) {
+                Logger.Error("Stored medal item {ItemId} row {Uid} of {CharacterId} not learned; the next login loads it", medal.Id, medal.Uid, session.CharacterId);
+            }
         }
     }
 
     // Puts the rows into the bag; the ones it no longer takes are returned. With holders and merged the adds are in memory
     // only: the items that hold them now, and the rows that joined a stack whole, for SaveAdded.
-    private List<Item> AddRows(Action<Item, Item, bool>? onGiven, HashSet<Item>? holders, List<Item>? merged) {
+    private List<Item> AddRows(Item[] toHand, Action<Item, Item, bool>? onGiven, HashSet<Item>? holders, List<Item>? merged) {
         var refused = new List<Item>();
         foreach (Item row in toHand) {
             Item source = given.GetValueOrDefault(row, row);
@@ -259,7 +314,7 @@ public sealed class StoredGift {
                     session.Item.Inventory.Add(row, true);
                     continue;
                 }
-                bool later = holders != null && !row.Type.IsMedal && !row.Type.IsFurnishing && row.Amount <= Math.Max(1, row.Metadata.Property.SlotMax);
+                bool later = holders != null && !row.Type.IsFurnishing && row.Amount <= Math.Max(1, row.Metadata.Property.SlotMax);
                 bool added = session.Item.Inventory.Add(row, true, commit: !later, holder => {
                     if (later) {
                         holders!.Add(holder);
@@ -373,7 +428,7 @@ public sealed class StoredGift {
     // For a caller's writeBack: the bag item as memory has it. One no longer in the bag is stored by where it went.
     public static bool WriteItemBack(GameSession session, GameStorage.Request db, Item item) {
         lock (session.Item) {
-            return session.Item.Inventory.Get(item.Uid) != item || db.SaveItems(session.CharacterId, item);
+            return session.Item.Inventory.Get(item.Uid) != item || session.Item.Inventory.SaveHeld(db, item);
         }
     }
 

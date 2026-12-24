@@ -15,7 +15,7 @@ public static class ChatUtil {
 
         // Saving the item to ensure the latest changes can be seen when broadcasted
         using GameStorage.Request db = session.GameStorage.Context();
-        db.SaveItems(session.CharacterId, item);
+        session.Item.Inventory.SaveHeld(db, item);
 
         const int unknownMode = 3;
         string message = string.Join(",", unknownMode, item.Uid, (int) AnnounceType.s_itemenchant_success_notice, session.PlayerName);
@@ -46,7 +46,7 @@ public static class ChatUtil {
     public static void SendItemBoxAnnouncement(GameSession session, Item item, int boxItemId) {
         // Saved first so the channels load the item as it is now for the link.
         using GameStorage.Request db = session.GameStorage.Context();
-        db.SaveItems(session.CharacterId, item);
+        session.Item.Inventory.SaveHeld(db, item);
 
         // The box is already opened; a world server that cannot be reached only costs the announcement.
         try {

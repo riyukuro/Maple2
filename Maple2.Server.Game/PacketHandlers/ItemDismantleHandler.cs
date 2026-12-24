@@ -208,6 +208,7 @@ public class ItemDismantleHandler : FieldPacketHandler {
         }
 
         var staged = new List<(long Uid, int Amount, List<(int Id, int Min, int Max)> Reward)>();
+        bool donation;
         lock (session.Item) {
             // The item can have changed since it was staged (locked, split, its pet summoned, a gem put in): drop
             // those slots.
@@ -231,14 +232,10 @@ public class ItemDismantleHandler : FieldPacketHandler {
                 return;
             }
 
-            if (session.DismantleType == DONATION_TYPE) {
-                Donate(session);
-                return;
-            }
-
             // Room for every reward at its max before anything is broken. The client's result 3 shows
             // s_err_inventory ("Your inventory is full.") and keeps the staged items.
-            if (!CanHoldRewards(session, GetRewards(session))) {
+            donation = session.DismantleType == DONATION_TYPE;
+            if (!donation && !CanHoldRewards(session, GetRewards(session))) {
                 session.Send(ItemDismantlePacket.Error(3));
                 return;
             }
@@ -250,8 +247,12 @@ public class ItemDismantleHandler : FieldPacketHandler {
                 }
                 // The reward is read before the take: a partial take lowers item.Amount, and GetReward gives
                 // nothing once the stack holds less than the staged amount.
-                staged.Add((uid, amount, GetReward(item, amount).ToList()));
+                staged.Add((uid, amount, donation ? [] : GetReward(item, amount).ToList()));
             }
+        }
+        if (donation) {
+            Donate(session, staged.Select(entry => (entry.Uid, entry.Amount)).ToList());
+            return;
         }
 
         var rewards = new Dictionary<int, (int Min, int Max)>();
@@ -369,22 +370,23 @@ public class ItemDismantleHandler : FieldPacketHandler {
     // result handler (vfunc_84) reads no reward list, it only releases its bindings and ends the break, so the
     // result carries none. The donation counts for donation_item (trophy 22500042) and donation_type with the
     // item's type as code (the Green Hoods missions 93000071, 93000072 and 93000149, code "1,0,0"), not for
-    // item_break. Called under the item lock with every staged slot checked.
-    private static void Donate(GameSession session) {
+    // item_break. The items are stored as taken before they count, all or none (a trophy's or a mission's reward is
+    // stored at once); refused, result 4 as for a break. Not under the item lock (a purchase save takes the account lock).
+    private static void Donate(GameSession session, IReadOnlyList<(long Uid, int Amount)> staged) {
         var donated = new List<(int Type, int Amount)>();
-        for (short slot = 0; slot < session.DismantleStaging.Length; slot++) {
-            (long uid, int amount) = session.DismantleStaging[slot];
-            Item? item = session.Item.Inventory.Get(uid);
-            if (item == null) {
-                continue;
-            }
-            int type = item.Metadata.Property.Type;
-            if (session.Item.Inventory.Consume(uid, amount)) {
-                donated.Add((type, amount));
+        foreach ((long uid, int amount) in staged) {
+            if (session.Item.Inventory.Get(uid) is { } item) {
+                donated.Add((item.Metadata.Property.Type, amount));
             }
         }
+        if (!session.Item.Inventory.ConsumeNow(staged)) {
+            session.Send(ItemDismantlePacket.Error(4));
+            return;
+        }
 
-        Array.Clear(session.DismantleStaging);
+        lock (session.Item) {
+            Array.Clear(session.DismantleStaging);
+        }
         session.Send(ItemDismantlePacket.Result(DONATION_TYPE, new Dictionary<int, int>()));
         foreach ((int type, int amount) in donated) {
             session.ConditionUpdate(ConditionType.donation_item, counter: amount);

@@ -93,10 +93,10 @@ public class AdventureLevelConditionTests {
         Assert.That(test.Errors, Is.Empty);
     }
 
-    // A refused store of the level does not take back the level already earned and shown: its items are given as
-    // before, the stored level stays as it was, and the next save stores the level.
+    // A refused store of the level does not take back the level already earned and shown: the stored
+    // level stays as it was, and the next save stores the level and mails its items.
     [Test]
-    public void PrestigeLevelUp_ARefusedStoreStillGivesTheItems() {
+    public void PrestigeLevelUp_ARefusedStoreMailsTheItemsWithTheNextSave() {
         var test = new TestGameSession();
         test.Register(TestGameSession.Metadata(30001133));
         test.SetTable(new PrestigeLevelRewardTable(new Dictionary<int, PrestigeLevelRewardMetadata>()));
@@ -111,7 +111,7 @@ public class AdventureLevelConditionTests {
         using (Maple2.Database.Storage.GameStorage.Request db = test.Storage.Context()) {
             storedBefore = db.LoadPlayer(test.AccountId, test.CharacterId, 1, 1)!.Account.PrestigeLevel;
         }
-        // Only the account row's store is refused; the items' own rows are stored.
+        // Only the account row's store is refused.
         test.FailSave = context => context.ChangeTracker.Entries<Maple2.Database.Model.Account>()
             .Any(entry => entry.State == Microsoft.EntityFrameworkCore.EntityState.Modified);
 
@@ -119,14 +119,18 @@ public class AdventureLevelConditionTests {
         test.FailSave = null;
 
         Assert.That(session.Exp.PrestigeLevel, Is.EqualTo(11));
-        Assert.That(session.Item.Inventory.Find(30001133).Sum(item => item.Amount), Is.EqualTo(2));
+        Assert.That((session.Item.Inventory.Find(30001133).Count(), test.Mailed(30001133)), Is.EqualTo((0, 0)));
         using Maple2.Database.Storage.GameStorage.Request check = test.Storage.Context();
         Assert.That(check.LoadPlayer(test.AccountId, test.CharacterId, 1, 1)!.Account.PrestigeLevel, Is.EqualTo(storedBefore));
         Assert.That(storedBefore, Is.Not.EqualTo(11));
-        // The items' own rows were stored although the account row was refused.
-        Assert.That(session.Item.Inventory.Find(30001133).Select(item => check.GetItem(item.Uid)?.Amount ?? 0).Sum(), Is.EqualTo(2));
         // The refused store's own line (the refusal ran) and nothing else: no item neither added nor mailed.
         Assert.That(test.Errors, Is.Not.Empty.And.All.StartsWith("SavePurchase:"));
+        // The items come once, with the save that stores the level.
+        session.Item.MailKept();
+        Assert.That(test.Mailed(30001133), Is.Zero, "not in a store of their own before it");
+        session.TrySavePurchase(session.Item.MailWithSave);
+        session.TrySavePurchase(session.Item.MailWithSave);
+        Assert.That(test.Mailed(30001133), Is.EqualTo(2));
     }
 
     // Prestige 2 (level up): the client finds the PC by its object id and sets the level and plays the effect for

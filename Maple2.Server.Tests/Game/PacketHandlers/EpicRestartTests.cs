@@ -22,11 +22,11 @@ namespace Maple2.Server.Tests.Game.PacketHandlers;
 // character's epic quests are dropped, except those of the event's table, the chapter points are taken back and the
 // character is sent to the event's map. Made-up quest, event and map ids.
 public class EpicRestartTests {
-    private const int EventId = 320002;
-    private const int Kept = 60001000;
-    private const int InRange = 70000005;
-    private const int Dropped = 10000001;
-    private const int World = 10000002;
+    internal const int EventId = 320002;
+    internal const int Kept = 60001000;
+    internal const int InRange = 70000005;
+    internal const int Dropped = 10000001;
+    internal const int World = 10000002;
 
     private TestGameSession test = null!;
 
@@ -37,6 +37,13 @@ public class EpicRestartTests {
 
     private GameSession Login(EpicRestart? restart = null) {
         test = new TestGameSession();
+        BeforeStart(test, restart);
+        GameSession session = test.Start();
+        AfterStart(test, session);
+        return session;
+    }
+
+    internal static void BeforeStart(TestGameSession test, EpicRestart? restart = null) {
         test.AddEvent(EventId, GameEventType.EpicRestart, restart ?? Restart());
         test.SetServerTable(new PrestigeExpTable(new Dictionary<ExpType, long>()));
         test.SetTable(new FameTable([], new Dictionary<int, AllianceType>()));
@@ -47,7 +54,9 @@ public class EpicRestartTests {
             [1] = new(1, Kept, Dropped, [new ChapterBookTable.Entry.SkillPoint(2, 0)], 3, []),
             [2] = new(2, Dropped, Kept, [new ChapterBookTable.Entry.SkillPoint(1, 1)], 4, []),
         }));
-        GameSession session = test.Start();
+    }
+
+    internal static void AfterStart(TestGameSession test, GameSession session) {
         // The event's map is one the played client does not have, so the move stops in PrepareField.
         test.AddMap(TestGameSession.Map(2000062, notInPlayedClient: true) with {
             Limit = new MapMetadataLimit(0, 0, 0, 0, [], false, false, false, false, false, false, false),
@@ -62,15 +71,16 @@ public class EpicRestartTests {
         session.Config.AddSkillPoint(SkillPointSource.Chapter, 1, 1);
         session.Config.AddStatPoint(AttributePointSource.Quest, 7);
         test.TakeSent();
-        return session;
     }
 
-    private void Request(GameSession session) {
+    private void Request(GameSession session) => Request(test, session);
+
+    internal static void Request(TestGameSession test, GameSession session) {
         var handler = new QuestHandler { TableMetadata = test.TableMetadata, ServerTableMetadata = test.ServerTableMetadata };
         handler.Handle(session, TestGameSession.Packet(writer => writer.WriteByte(17)));
     }
 
-    private static int[] Quests(GameSession session) {
+    internal static int[] Quests(GameSession session) {
         return new[] { Kept, InRange, Dropped, World }.Where(id => session.Quest.TryGetQuest(id, out _)).ToArray();
     }
 

@@ -174,15 +174,17 @@ public class AttendanceHandler : FieldPacketHandler {
     // price, already held) and the used coupon, so a crash cannot keep the mail and lose the claim (a second gift
     // after the restart) or the other way round. Memory takes the values once the transaction committed. False when
     // nothing was given (no reward left, no item, or the transaction was not stored). couponTaken is false when the
-    // coupon left the bag between its save and the commit.
+    // coupon left the bag between its save and the commit. giveBack: returns what the caller holds as the price when
+    // nothing was given; for a refused store under the account lock, so no save in between writes the wallet without it.
     private bool GetRewards(GameSession session, AttendGift attendGift, GameEvent gameEvent, GameEventUserValueType markType,
-                            long markValue, long couponUid, out bool couponTaken, out bool resetRunning) {
+                            long markValue, long couponUid, out bool couponTaken, out bool resetRunning, Action? giveBack = null) {
         couponTaken = true;
         resetRunning = false;
         GameEventUserValue claimedValue = session.GameEvent.Get(GameEventUserValueType.AttendanceRewardsClaimed, gameEvent.Id, gameEvent.EndTime);
         int rewardsClaimed = claimedValue.Int();
         int index = AttendanceRules.RewardIndex(rewardsClaimed, attendGift.Items.Length);
         if (index < 0) {
+            giveBack?.Invoke();
             return false;
         }
         GameEventUserValue markCurrent = session.GameEvent.Get(markType, gameEvent.Id, gameEvent.EndTime);
@@ -191,6 +193,7 @@ public class AttendanceHandler : FieldPacketHandler {
 
         Item? item = session.Field?.ItemDrop.CreateItem(reward.ItemId, reward.Rarity, reward.Amount);
         if (item == null) {
+            giveBack?.Invoke();
             return false;
         }
 
@@ -236,7 +239,7 @@ public class AttendanceHandler : FieldPacketHandler {
                 }
             });
             return true;
-        }, out resetRunning);
+        }, () => giveBack?.Invoke(), out resetRunning);
         couponTaken = taken;
         if (!stored && resetRunning) {
             Logger.Information("Attendance reward {ItemId} of event {EventId} not stored for {CharacterId}: a reset is being stored",
@@ -306,7 +309,14 @@ public class AttendanceHandler : FieldPacketHandler {
         // gift costs nothing and a crash cannot keep one without the others.
         long usedCoupon = step == AttendanceRules.PayStep.Coupon ? couponUid : 0;
         bool given = GetRewards(session, attendGift, gameEvent, GameEventUserValueType.AttendanceEarlyParticipationRemaining,
-            paid + 1, usedCoupon, out bool couponTaken, out _);
+            paid + 1, usedCoupon, out bool couponTaken, out _, giveBack: () => {
+                if (meretPrice > 0) {
+                    session.Currency.ReturnMeret(meretPrice);
+                }
+                if (mesoPrice > 0) {
+                    session.Currency.ReturnMeso(mesoPrice, notify: false); // no meso packet was sent for the take
+                }
+            });
         if (given) {
             switch (step) {
                 case AttendanceRules.PayStep.Coupon:
@@ -332,12 +342,6 @@ public class AttendanceHandler : FieldPacketHandler {
                     }
                     break;
             }
-        }
-        if (!given && meretPrice > 0) {
-            session.Currency.ReturnMeret(meretPrice);
-        }
-        if (!given && mesoPrice > 0) {
-            session.Currency.ReturnMeso(mesoPrice, notify: false); // no meso packet was sent for the take
         }
     }
 }

@@ -4,11 +4,15 @@ using Maple2.Model.Enum;
 namespace Maple2.Model.Game;
 
 // The windows that show a paid result against the item's old options and wait for the player's choice. The first two
-// are the kinds of the attribute window's own packets (ChangeAttributes 5 and 6).
+// are the kinds of the attribute window's own packets (ChangeAttributes 5 and 6). CardPicks is no item's result: the
+// picks a paid shuffle of the card game still has (PendingItemResult.Picks). Nor is GuildPrice: mesos taken for a guild
+// that the World has not made yet (PendingItemResult.OfGuildPrice).
 public enum PendingItemKind : byte {
     GearOption = 1,
     PetOption = 2,
     Merge = 3,
+    CardPicks = 4,
+    GuildPrice = 5,
 }
 
 // A paid result the player has not chosen yet: the options a change of attributes rolled (the Random group), or the
@@ -24,6 +28,17 @@ public sealed record PendingItemResult(PendingItemKind Kind, long ItemUid, int I
         stats.SetMergeOption(roll, crystalId);
         return new PendingItemResult(PendingItemKind.Merge, item.Uid, item.Id, item.Rarity, stats[ItemStats.Type.Empowerment], crystalId);
     }
+
+    // The open picks of a card game: the game's id as the item's, the picks left as the rarity, and the deck indexes
+    // already opened as the bits of the uid (an index past them may open again).
+    public static PendingItemResult Picks(int gameId, int left, IEnumerable<int> opened) => new(PendingItemKind.CardPicks,
+        opened.Where(index => index is >= 0 and < 63).Aggregate(0L, (bits, index) => bits | 1L << index), gameId, left,
+        new ItemStats.Option([], []));
+
+    // A guild's price that waits for its guild: the mesos as the uid.
+    public static PendingItemResult OfGuildPrice(long mesos) => new(PendingItemKind.GuildPrice, mesos, 0, 0, new ItemStats.Option([], []));
+
+    public bool Opened(int index) => index is >= 0 and < 63 && (ItemUid & 1L << index) != 0;
 
     // The item the result was rolled for. A row that came back under another id or rarity is another item to it.
     public bool IsFor([NotNullWhen(true)] Item? item) => item != null && item.Uid == ItemUid && item.Id == ItemId && item.Rarity == Rarity;

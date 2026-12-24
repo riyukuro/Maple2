@@ -443,8 +443,10 @@ public partial class FieldManager {
             if (payments != null) {
                 logger.Information("OX quiz event of {HostCharacterId} settled: pot {Pot}, {Count} payments (refund all: {RefundAll}, game ended: {GameEnded})",
                     ox.HostCharacterId, pot, payments.Count, refundAll, gameEnded);
-                foreach (UgcOxPayment payment in payments) {
-                    PayUgcOx(ox, payment, refundAll ? null : stadium);
+                GameSession?[] payees = payments.Select(payment => refundAll ? null : OnlinePayee(payment.CharacterId, stadium)).ToArray();
+                UgcOxPaid[] paid = PayUgcOxNow(payments, payees);
+                for (int i = 0; i < payments.Count; i++) {
+                    TellUgcOx(ox, payments[i], payees[i], paid[i]);
                 }
             }
             if (!ugcOxEvents.TryRemove(new KeyValuePair<long, UgcOxEvent>(ox.HostAccountId, ox))) {
@@ -456,17 +458,26 @@ public partial class FieldManager {
             }
         }
 
-        private void PayUgcOx(UgcOxEvent ox, UgcOxPayment payment, FieldManager? stadium) {
-            GameSession? payee = null;
-            if (stadium != null) {
-                payee = stadium.Players.Values.FirstOrDefault(player => player.Value.Character.Id == payment.CharacterId)?.Session;
-                if (payee == null && stadium.Players.Values.FirstOrDefault() is { } any
-                    && any.Session.FindSession(payment.CharacterId, out GameSession? other)) {
-                    payee = other;
-                }
+        private static GameSession? OnlinePayee(long characterId, FieldManager? stadium) {
+            if (stadium == null) {
+                return null;
             }
-            if (payee != null) {
-                payee.Currency.ChangeMeso(payment.Amount);
+            GameSession? payee = stadium.Players.Values.FirstOrDefault(player => player.Value.Character.Id == characterId)?.Session;
+            if (payee == null && stadium.Players.Values.FirstOrDefault() is { } any
+                && any.Session.FindSession(characterId, out GameSession? other)) {
+                payee = other;
+            }
+            return payee;
+        }
+
+        // What became of a payment: tell is set when it is stored in its payee's wallet, unknown when the database did not
+        // say whether it is. Neither: a mail brings it.
+        private readonly record struct UgcOxPaid(Action? Tell, bool Unknown);
+
+        // The notice of a payment that is stored, or its mail.
+        private void TellUgcOx(UgcOxEvent ox, UgcOxPayment payment, GameSession? payee, UgcOxPaid paid) {
+            if (payee != null && paid.Tell != null) {
+                paid.Tell();
                 // The result window of the stadium's end_mini_game lists the mesos the player earned: a prize or a commission
                 // counts, a refunded fee is the player's own money.
                 if (payment.Kind != UgcOxPaymentKind.Refund && payee.MiniGameRecord is { } record) {
@@ -474,6 +485,12 @@ public partial class FieldManager {
                 }
                 payee.Send(NoticePacket.Message(new InterfaceText(UgcOxRules.PaymentText(payment.Kind), $"{payment.Amount}")));
                 logger.Information("OX quiz event of {HostCharacterId}: {Kind} of {Amount} mesos paid to {CharacterId}",
+                    ox.HostCharacterId, payment.Kind, payment.Amount, payment.CharacterId);
+                return;
+            }
+            if (paid.Unknown) {
+                // The database did not say whether the mesos are in the payee's row: a mail could pay them twice.
+                logger.Error("OX quiz event of {HostCharacterId}: {Kind} of {Amount} mesos for {CharacterId}: the store's outcome is not known, not mailed",
                     ox.HostCharacterId, payment.Kind, payment.Amount, payment.CharacterId);
                 return;
             }
@@ -493,6 +510,51 @@ public partial class FieldManager {
             } catch (Exception ex) {
                 logger.Error(ex, "OX quiz event of {HostCharacterId}: {Kind} of {Amount} mesos for {CharacterId} could not be mailed",
                     ox.HostCharacterId, payment.Kind, payment.Amount, payment.CharacterId);
+            }
+        }
+
+        // The payees' stores that run at the same time (chosen here): each is mostly a wait for the World's lock and the
+        // database's commit.
+        private const int UgcOxStores = 8;
+
+        // The mesos into the online payees' wallets, stored at once: the entrants' fees are stored already and nothing else
+        // keeps the event. One store for each payee. The field waits for them (the result window that follows shows what
+        // was paid), so they run beside each other: one after the other, 50 winners held the field's thread for all 50.
+        // No payment is told here.
+        private UgcOxPaid[] PayUgcOxNow(IReadOnlyList<UgcOxPayment> payments, GameSession?[] payees) {
+            var paid = new UgcOxPaid[payments.Count];
+            IGrouping<GameSession, int>[] stores = Enumerable.Range(0, payments.Count).Where(i => payees[i] != null)
+                .GroupBy(i => payees[i]!).ToArray();
+            if (stores.Length == 1) {
+                Pay(stores[0]);
+            } else {
+                Parallel.ForEach(stores, new ParallelOptions { MaxDegreeOfParallelism = UgcOxStores }, Pay);
+            }
+            return paid;
+
+            void Pay(IGrouping<GameSession, int> store) {
+                GameSession payee = store.Key;
+                bool unknown = false;
+                try {
+                    var pay = new StoredPay(payee);
+                    (int Index, Action Tell)[] tells = store.Select(i => (i, pay.Mesos(payments[i].Amount))).ToArray();
+                    if (payee.TrySavePurchase(pay.Write, undo: () => {
+                            unknown = payee.StoreUnknown;
+                            pay.TakeBack();
+                        }, out _)) {
+                        foreach ((int index, Action tell) in tells) {
+                            paid[index] = new UgcOxPaid(tell, false);
+                        }
+                        return;
+                    }
+                } catch (Exception ex) {
+                    // The others are still paid. Whether this one is stored cannot be told from here.
+                    unknown = true;
+                    logger.Error(ex, "OX quiz: the store of {CharacterId}'s payments failed", payee.CharacterId);
+                }
+                foreach (int index in store) {
+                    paid[index] = new UgcOxPaid(null, unknown);
+                }
             }
         }
 

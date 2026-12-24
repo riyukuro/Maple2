@@ -92,8 +92,7 @@ public class InteriorCheckInTests {
 
     private int Held(GameSession session, int itemId) => session.Item.Inventory.Find(itemId).Sum(item => item.Amount);
 
-    // The check-in is stored before the box is given: a mailed box item's row is written at once, so a crash before
-    // the next session save left the home not checked in and the box could be taken again after a relog.
+    // The check-in and the box's items are one store.
     [Test]
     public void CheckIn_IsStoredWithTheBox() {
         (GameSession session, _) = StartFurnished();
@@ -126,13 +125,17 @@ public class InteriorCheckInTests {
         });
     }
 
+    private static bool FailsAt(DbContext context, string row) => row == "home"
+        ? context.ChangeTracker.Entries<Maple2.Database.Model.Home>().Any(entry => entry.State == EntityState.Modified)
+        : context.ChangeTracker.Entries<Maple2.Database.Model.Item>().Any(entry => entry.State == EntityState.Added);
+
     // A check-in whose store fails gives nothing, puts the exp back and leaves the day's check-in open (0x28 85).
     [Test]
-    public void CheckIn_NotStored_GivesNothing() {
+    public void CheckIn_NotStored_GivesNothing([Values("home", "item")] string row) {
         (GameSession session, _) = StartFurnished();
         Home home = session.Player.Value.Home;
         (long level, long exp) = (home.DecorationLevel, home.DecorationExp);
-        test.FailSave = context => context.ChangeTracker.Entries<Maple2.Database.Model.Home>().Any(entry => entry.State == EntityState.Modified);
+        test.FailSave = context => FailsAt(context, row);
 
         Send(session, 0x28);
         test.FailSave = null;
@@ -150,13 +153,13 @@ public class InteriorCheckInTests {
         Assert.That(Held(session, BoxItem), Is.EqualTo(1));
     }
 
-    // A grade reward: the claimed grade is stored before the item is given; a failed store gives nothing (0x29 85)
-    // and leaves the grade to claim.
+    // A grade reward: the claimed grade and the item are one store; a failed one gives nothing (0x29 85) and leaves the
+    // grade to claim.
     [Test]
-    public void GradeReward_IsStoredBeforeTheItem() {
+    public void GradeReward_IsStoredWithTheItem([Values("home", "item")] string row) {
         (GameSession session, _) = StartFurnished();
         Home home = session.Player.Value.Home;
-        test.FailSave = context => context.ChangeTracker.Entries<Maple2.Database.Model.Home>().Any(entry => entry.State == EntityState.Modified);
+        test.FailSave = context => FailsAt(context, row);
 
         Send(session, 0x29, 1);
         test.FailSave = null;

@@ -141,9 +141,8 @@ public partial class TriggerContext {
     }
 
     // The user-opened games' extra reward, userMassiveExtraRewardMax times a day; past that the clear pays nothing
-    // more. The count is stored in the database (with the session's currency, as a purchase) before the reward is
-    // given, so a crash after the reward's item rows cannot give the day's count back; a count that is not stored
-    // pays nothing and is not taken.
+    // more. The count and the reward are stored in one transaction: a stop leaves both or neither, and a count that is
+    // not stored pays nothing and is not taken.
     private static void GiveExtraReward(GameSession session, MiniGameUserRecord record, int rewardId) {
         Character character = session.Player.Value.Character;
         int maxPerDay = session.ServerTableMetadata.ConstantsTable.userMassiveExtraRewardMax;
@@ -162,13 +161,17 @@ public partial class TriggerContext {
         long oldTime = character.MassiveExtraRewardTime;
         character.MassiveExtraRewardCount = paidToday + 1;
         character.MassiveExtraRewardTime = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        if (!session.TrySavePurchase(db => db.SaveCooldown(session.Player.Value))) {
-            character.MassiveExtraRewardCount = oldCount;
-            character.MassiveExtraRewardTime = oldTime;
+        var pay = new StoredPay(session);
+        (RewardRecord reward, Action give) = session.PrepareRewardContent(rewardId, pay: pay);
+        if (!pay.Store(db => db.SaveCooldown(session.Player.Value), undo: () => {
+                character.MassiveExtraRewardCount = oldCount;
+                character.MassiveExtraRewardTime = oldTime;
+            })) {
             Log.Logger.Warning("MiniGameGiveReward: extra reward count of {CharacterId} not stored, not paid", session.CharacterId);
             return;
         }
-        record.Add(session.GetRewardContent(rewardId));
+        give();
+        record.Add(reward);
         (int a, int b) = MiniGameClearRules.NoticeArgs(paidToday + 1, maxPerDay);
         session.Send(PlayerHostPacket.MiniGameRewardReceive(a, b));
     }

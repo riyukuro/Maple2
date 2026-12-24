@@ -189,7 +189,9 @@ public sealed class PetManager : IDisposable {
                 return StringCode.s_pet_inventory_not_sendin;
             }
 
-            if (!session.Item.Inventory.Remove(uid, out deposit, amount)) {
+            // A part split off a stack is the pet bag's row from the split on (the split writes the stack lowered): a stop
+            // before the bag's write below finds it in the bag, not lost at owner 0.
+            if (!session.Item.Inventory.Remove(uid, out deposit, amount, splitOwner: Pet.Uid)) {
                 return StringCode.s_empty_string;
             }
 
@@ -198,11 +200,12 @@ public sealed class PetManager : IDisposable {
             if (result.Count == 0) {
                 // Not reached after TakesAll; the item goes back to the inventory rather than being lost.
                 Log.Error("Pet bag refused deposit {Uid} of {CharacterId}; given back", deposit.Uid, session.CharacterId);
-                deposit.Slot = -1;
-                session.Item.Inventory.Add(deposit, commit: true, returned: true);
+                GiveBack(deposit);
                 return StringCode.s_pet_inventory_not_sendin;
             }
-            StoreDeposit(deposit, result.Select(entry => entry.Item1).ToArray());
+            if (!StoreDeposit(deposit, result)) {
+                return StringCode.s_pet_inventory_not_sendin;
+            }
             foreach ((Item item, int _) in result) {
                 session.Send(deposit.Uid == item.Uid
                     ? PetInventoryPacket.Add(item)
@@ -213,16 +216,36 @@ public sealed class PetManager : IDisposable {
         }
     }
 
-    // A deposit's rows are stored at once, in one transaction: the bag's stacks it went into, and the deposit's own row
-    // at owner 0 when it merged away. Before, they waited for the unsummon: a part split off a stack sat at owner 0
-    // until then (the split stores it so), and a stop before it lost that part.
-    private void StoreDeposit(Item deposit, Item[] stacks) {
-        using GameStorage.Request db = session.GameStorage.Context();
-        db.BeginTransaction();
-        if (db.SaveItems(Pet.Uid, stacks) && (deposit.Amount > 0 || db.SaveItems(0, deposit)) && db.Commit()) {
-            return;
+    // A deposit's rows are stored at once, in one save: the bag's stacks it went into, and the deposit's own row at owner 0
+    // when it merged away. Before, they waited for the unsummon. A save that fails takes the stacks back and returns the
+    // deposit to the inventory, as the storage does (StorageManager.StoreDeposit); false then.
+    private bool StoreDeposit(Item deposit, IList<(Item Item, int Added)> result) {
+        bool usedUp = deposit.Amount <= 0;
+        using (GameStorage.Request db = session.GameStorage.Context()) {
+            if (db.SaveItems(Pet.Uid, result.Select(entry => entry.Item).ToArray(), usedUp ? [deposit] : [])) {
+                return true;
+            }
         }
-        Log.Error("Pet bag deposit of {Uid} for {CharacterId} not stored; the unsummon stores the bag", deposit.Uid, session.CharacterId);
+
+        Log.Error("Pet bag deposit {Uid} ({ItemId}) of {CharacterId} not written", deposit.Uid, deposit.Id, session.CharacterId);
+        foreach ((Item stack, int added) in result.Where(entry => !ReferenceEquals(entry.Item, deposit))) {
+            stack.Amount -= added;
+            deposit.Amount += added;
+        }
+        if (!usedUp) {
+            items.Remove(deposit.Uid, out _);
+        }
+        GiveBack(deposit);
+        return false;
+    }
+
+    // An item the pet's bag did not keep goes back to the inventory (or the mail). When that is not written either, it is
+    // held in memory and the inventory's next save writes its row with the stack it joined.
+    private void GiveBack(Item deposit) {
+        deposit.Slot = -1;
+        if (!session.Item.AddOrMail(deposit, commit: true, returned: true) && !session.Item.Inventory.Add(deposit, commit: false, returned: true)) {
+            Log.Error("Pet bag deposit {Uid} ({ItemId} x{Amount}) of {CharacterId} not returned", deposit.Uid, deposit.Id, deposit.Amount, session.CharacterId);
+        }
     }
 
     public StringCode Remove(long uid, short slot, int amount) {
@@ -241,8 +264,27 @@ public sealed class PetManager : IDisposable {
                 return StringCode.s_empty_string;
             }
 
+            short heldSlot = withdraw.Slot;
             withdraw.Slot = slot;
-            session.Item.Inventory.Add(withdraw, commit: true, returned: true);
+            if (!session.Item.Inventory.Add(withdraw, commit: true, returned: true)) {
+                // The inventory did not keep it (its write failed): it goes back into the pet's bag, written at once, as a
+                // part split off a stack is the character's row by now. Before, it was in neither.
+                withdraw.Slot = heldSlot;
+                IList<(Item Item, int Added)> result = items.Add(withdraw, true);
+                bool usedUp = withdraw.Amount <= 0;
+                using (GameStorage.Request db = session.GameStorage.Context()) {
+                    if (!db.SaveItems(Pet.Uid, result.Select(entry => entry.Item).ToArray(), usedUp ? [withdraw] : []) && usedUp) {
+                        // Left to the inventory's next save.
+                        session.Item.Inventory.Discard(withdraw);
+                    }
+                }
+                foreach ((Item item, int _) in result) {
+                    session.Send(withdraw.Uid == item.Uid
+                        ? PetInventoryPacket.Add(item)
+                        : PetInventoryPacket.Update(item.Uid, item.Amount));
+                }
+                return StringCode.s_err_inventory;
+            }
             return StringCode.s_empty_string;
         }
     }
@@ -438,7 +480,9 @@ public sealed class PetManager : IDisposable {
             // Otherwise, we would just do a full remove.
             if (item.Amount > amount) {
                 using GameStorage.Request db = session.GameStorage.Context();
-                removed = db.SplitItem(0, item, amount);
+                // The part is the character's row from the split on (the split writes the stack lowered): a stop before
+                // the inventory's save finds it in the inventory, not lost at owner 0.
+                removed = db.SplitItem(session.CharacterId, item, amount);
                 if (removed == null) {
                     return false;
                 }

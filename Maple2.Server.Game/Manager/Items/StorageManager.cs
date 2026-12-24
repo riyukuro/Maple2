@@ -345,7 +345,16 @@ public sealed class StorageManager : IDisposable {
             mesos += amount;
             session.Send(StorageInventoryPacket.UpdateMesos(mesos));
         }
-        StoreMesoMove(amount);
+        // A deposit that is not stored goes back before the account lock does: no other store writes the wallet
+        // without it.
+        if (!session.TrySavePurchase(db => db.SaveStorageInfo(session.AccountId, mesos, expand), undo: () => {
+                lock (session.Item) {
+                    mesos -= amount;
+                }
+                session.Currency.ReturnMeso(amount);
+            })) {
+            MesoMoveRefused();
+        }
     }
 
     private bool CanWithdrawMeso(long amount) => 0 <= amount && amount <= mesos;
@@ -361,34 +370,39 @@ public sealed class StorageManager : IDisposable {
                 return;
             }
 
-            mesos -= amount;
-            session.Send(StorageInventoryPacket.UpdateMesos(mesos));
-            session.Currency.ChangeMeso(amount);
         }
-        StoreMesoMove(-amount);
+
+        // The mesos reach the wallet inside the store that takes them out of the storage's row, and a refused store
+        // takes them back before the account lock is given back: every other store writes both or neither.
+        (long Meso, long Meret, long GameMeret) added = default;
+        if (!session.TrySavePurchase(db => {
+                if (!CanWithdrawMeso(amount)) {
+                    return false;
+                }
+                added = session.Currency.AddUnsent(amount, 0, 0);
+                if (added.Meso != amount || !db.SaveStorageInfo(session.AccountId, mesos - amount, expand)) {
+                    return false;
+                }
+                db.AfterCommit(() => {
+                    lock (session.Item) {
+                        mesos -= amount;
+                    }
+                });
+                return db.SaveCurrency(session.Player);
+            }, undo: () => session.Currency.TakeBackAdded(added))) {
+            MesoMoveRefused();
+            return;
+        }
+        session.Send(StorageInventoryPacket.UpdateMesos(mesos));
+        session.Currency.NotifyAdded(added);
     }
 
     // The storage's mesos are stored with the character's at each move, in one transaction (the storage used to be
     // stored only when it closed, so a crash after an autosave kept a withdrawal in both places or lost a deposit).
-    // A move that is not stored is given back, so the session again holds what the database holds.
-    private void StoreMesoMove(long deposited) {
-        if (session.TrySavePurchase(db => db.SaveStorageInfo(session.AccountId, mesos, expand))) {
-            return;
-        }
-
-        lock (session.Item) {
-            // A withdrawal is taken back from the bag only as far as the bag still holds it (read and taken in one
-            // step, so a spend meanwhile cannot make the take throw).
-            long back = deposited < 0 ? -session.Currency.TakeMesoUpTo(-deposited) : deposited;
-            mesos -= back;
-            if (deposited < 0) {
-                session.Currency.NotifyMeso();
-            } else {
-                session.Currency.ChangeMeso(back);
-            }
-            session.Send(StorageInventoryPacket.UpdateMesos(mesos));
-            session.Send(StorageInventoryPacket.Error(s_store_err_code));
-        }
+    // A move that is not stored is undone, so the session again holds what the database holds, and the client is told.
+    private void MesoMoveRefused() {
+        session.Send(StorageInventoryPacket.UpdateMesos(mesos));
+        session.Send(StorageInventoryPacket.Error(s_store_err_code));
     }
 
     public void Expand() {

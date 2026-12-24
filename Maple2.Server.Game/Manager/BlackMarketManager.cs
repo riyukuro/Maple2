@@ -121,10 +121,13 @@ public sealed class BlackMarketManager {
 
         // The listing (with the item's row moved to it) and the deposit taken are stored in one purchase save: the
         // listing stored first and the deposit after, a stop between kept the listing and gave the deposit back.
+        // Refused, nothing of it is stored: the deposit is back in the wallet before another save can store it as paid,
+        // and the item back in the bag. No mail: it would be a store of its own, beside a wallet stored later.
         BlackMarketListing? created = null;
-        if (!session.TrySavePurchase(db => (created = db.CreateBlackMarketingListing(listing)) != null)) {
+        if (!session.TrySavePurchase(db => (created = db.CreateBlackMarketingListing(listing)) != null,
+                undo: () => session.Currency.ReturnMeso(depositFee), out _)) {
+            session.Item.TakeBackIn(item);
             session.Send(BlackMarketPacket.Error(BlackMarketError.s_blackmarket_error_fail_register, 2));
-            CreateRefundErrorMail(item, depositFee);
             return;
         }
         listing = created!;
@@ -435,21 +438,6 @@ public sealed class BlackMarketManager {
         mail.SetContent(StringCode.s_blackmarket_mail_to_fail_add_content);
         mail.SetSenderName(StringCode.s_blackmarket_mail_to_sender);
         return mail;
-    }
-
-    private void CreateRefundErrorMail(Item item, long refund) {
-        Mail? mail = RefundErrorMail(item.Id, refund);
-
-        using GameStorage.Request db = session.GameStorage.Context();
-        mail = db.CreateMail(mail);
-        if (mail == null) {
-            logger.Fatal("Failed to create failure black market mail for {CharacterId}", session.CharacterId);
-            return;
-        }
-        mail.Items.Add(item);
-        db.SaveItems(mail.Id, item);
-
-        session.Mail.Notify(true);
     }
 
     public void Preview(int itemId, int rarity) {

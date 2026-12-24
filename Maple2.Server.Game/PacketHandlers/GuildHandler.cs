@@ -243,10 +243,22 @@ public class GuildHandler : FieldPacketHandler {
             session.Send(GuildPacket.Error(GuildError.s_guild_err_not_enough_level));
             return;
         }
+        // One that still waits for an earlier guild is settled first: there is one row for it.
+        if (!GuildPrice.GiveBack(session)) {
+            session.Send(GuildPacket.Error(GuildError.s_guild_err_unknown));
+            return;
+        }
         // The price is taken here, without a packet, and given back on every refusal below: the World's answer
         // takes a while, and a take on another thread meanwhile (a trade) could leave too little for the guild.
+        long sends = session.Currency.MesoSends;
         if (!session.Currency.TryTakeMeso(Constants.GuildCreatePrice, notify: false)) {
             session.Send(GuildPacket.Error(GuildError.s_guild_err_no_money));
+            return;
+        }
+        // The price is stored before the World is asked, with a row the World's store of the guild uses up, so no stop
+        // leaves a guild without its price or a price without its guild (GuildPrice).
+        if (!GuildPrice.Take(session, Constants.GuildCreatePrice)) {
+            session.Send(GuildPacket.Error(GuildError.s_guild_err_unknown));
             return;
         }
 
@@ -261,31 +273,30 @@ public class GuildHandler : FieldPacketHandler {
             GuildResponse response = World.Guild(request);
             var error = (GuildError) response.Error;
             if (error != GuildError.none) {
-                session.Currency.ReturnMeso(Constants.GuildCreatePrice, notify: false);
+                GuildPrice.GiveBack(session, sends);
                 session.Send(GuildPacket.Error(error));
                 return;
             }
             if (response.InfoCase != GuildResponse.InfoOneofCase.Guild) {
-                session.Currency.ReturnMeso(Constants.GuildCreatePrice, notify: false);
+                GuildPrice.GiveBack(session, sends);
                 session.Send(GuildPacket.Error(GuildError.s_guild_err_null_guild));
                 return;
             }
+            GuildPrice.Paid(session);
 
             // The answers in the order KMS2 sends them: the name tag (77, from SetGuild), the result (1), the
             // meso, the guild (0), then the founder as a joined member without a notice line (18 with an
             // empty requestor and the notice byte 0) and the founder's data (32). The client's reader of 18
             // (CGuildManager::OnPacketMemberJoined) updates the member the load brought and redraws the
             // guild window.
+            // One that is not taken in shows at the next login; the World has it, so its price stays paid.
             if (!session.Guild.SetGuild(response.Guild)) {
-                session.Currency.ReturnMeso(Constants.GuildCreatePrice, notify: false);
+                session.Currency.NotifyMeso();
                 return;
             }
             session.Send(GuildPacket.Created(guildName));
             session.Currency.NotifyMeso();
             paid = true;
-            // The World stored the guild: the price is stored now too. Before, it waited for the next session save, and
-            // a crash in between gave it back with the guild kept.
-            session.SavePurchase();
 
             session.Guild.Load();
             GuildMember? founder = session.Guild.GetMember(session.CharacterId);
@@ -302,16 +313,17 @@ public class GuildHandler : FieldPacketHandler {
                 Logger.Error(ex, "Failed after creating guild: {Name}", guildName);
                 return;
             }
-            // A call that ran out may still found the guild on the World (it shows at the next load): the price is
-            // kept then. Only a call that did not reach the World (or failed there) gives it back.
+            // A call that ran out may still found the guild on the World (it shows at the next load): the price is given
+            // back a little later then, if no guild took it.
             if (ex.StatusCode == StatusCode.DeadlineExceeded) {
-                Logger.Error(ex, "Guild create {Name} of {CharacterId} ran out: the outcome is unknown, the price of {Price} stays taken",
+                Logger.Error(ex, "Guild create {Name} of {CharacterId} ran out: the outcome is unknown, the price of {Price} waits for it",
                     guildName, session.CharacterId, Constants.GuildCreatePrice);
                 session.Currency.NotifyMeso();
                 session.Send(GuildPacket.Error(GuildError.s_guild_err_unknown));
+                GuildPrice.GiveBackSoon(session);
                 return;
             }
-            session.Currency.ReturnMeso(Constants.GuildCreatePrice, notify: false);
+            GuildPrice.GiveBack(session, sends);
             Logger.Error(ex, "Failed to create guild: {Name}", guildName);
             session.Send(GuildPacket.Error(GuildError.s_guild_err_unknown));
         }

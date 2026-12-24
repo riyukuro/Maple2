@@ -152,22 +152,10 @@ public partial class HomeActionHandler {
             Logger.Error("OX quiz stadium of {CharacterId} could not be made", session.CharacterId);
             return;
         }
-        // The host pays the event's fee (s_ugcox_create_complete, sent by the client on s2c 4) and one host ticket
-        // (s_ugcox_create_fail_item_lack names it as what the event needs). The fee is the host's cost: it is
-        // never given back (chosen here, FORK.md).
-        if (!session.Currency.TryTakeMeso(settings.Fee, notify: false)) {
+        if (!PayUgcOxHosting(session, ox)) {
             session.FieldFactory.RemoveUgcOx(ox);
-            session.Send(NoticePacket.Message("s_ugcox_create_fail_fee_lack"));
             return;
         }
-        Item? ticket = session.Item.Inventory.Find(UgcOxRules.TicketItemId).FirstOrDefault();
-        if (ticket == null || !session.Item.Inventory.Consume(ticket.Uid, 1)) {
-            session.Currency.ReturnMeso(settings.Fee);
-            session.FieldFactory.RemoveUgcOx(ox);
-            session.Send(NoticePacket.Message("s_ugcox_create_fail_item_lack"));
-            return;
-        }
-        session.Currency.NotifyMeso();
         Logger.Information("OX quiz host {CharacterId} paid the hosting fee of {Fee} mesos", session.CharacterId, settings.Fee);
         FieldPortal portal = home.SpawnUgcOxPortal(session.Player);
         ox.HomePortalId = portal.Value.Id;
@@ -180,6 +168,29 @@ public partial class HomeActionHandler {
             UgcOxRules.PromoteTotal, UgcOxRules.PromoteCooldownMs));
         session.Send(MoveBox(ox));
         home.Broadcast(NoticePacket.Message(new InterfaceText(StringCode.s_ugcox_create_portal, ox.HostName)));
+    }
+
+    // The host pays the event's fee (s_ugcox_create_complete, sent by the client on s2c 4) and one host ticket
+    // (s_ugcox_create_fail_item_lack names it as what the event needs). The fee is the host's cost: it is never given
+    // back (chosen here, FORK.md). Fee and ticket are stored together before the event opens; false when they are not
+    // taken, and the host is told why.
+    internal static bool PayUgcOxHosting(GameSession session, UgcOxEvent ox) {
+        if (!session.Currency.TryTakeMeso(ox.Settings.Fee, notify: false)) {
+            session.Send(NoticePacket.Message("s_ugcox_create_fail_fee_lack"));
+            return false;
+        }
+        Item? ticket = session.Item.Inventory.Find(UgcOxRules.TicketItemId).FirstOrDefault();
+        if (ticket == null || !session.Item.Inventory.ConsumeNow([(ticket.Uid, 1)])) {
+            session.Currency.ReturnMeso(ox.Settings.Fee);
+            if (ticket == null) {
+                session.Send(NoticePacket.Message("s_ugcox_create_fail_item_lack"));
+            } else {
+                StoredGift.SendNotStored(session, ticket);
+            }
+            return false;
+        }
+        session.Currency.NotifyMeso();
+        return true;
     }
 
     // c2s 5: a use of the home's stadium portal; the client then moves (the host) or shows the fee box (anyone else).

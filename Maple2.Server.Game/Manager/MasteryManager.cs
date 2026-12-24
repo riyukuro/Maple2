@@ -292,7 +292,22 @@ public class MasteryManager {
         if (!gatheringCounts.TryGetValue(recipeMetadata.Id, out int currentCount)) {
             gatheringCounts[recipeMetadata.Id] = 0;
         }
+        return GatherSuccessRate(recipeMetadata, currentCount);
+    }
 
+    // The gathers of the recipe that can still be made today, at most max: each one raises the count its rate is read by.
+    public int GathersLeft(MasteryRecipeTable.Entry recipeMetadata, int max) {
+        if (!gatheringCounts.TryGetValue(recipeMetadata.Id, out int currentCount)) {
+            gatheringCounts[recipeMetadata.Id] = 0;
+        }
+        int gathers = 0;
+        while (gathers < max && GatherSuccessRate(recipeMetadata, currentCount + gathers) > 0) {
+            gathers++;
+        }
+        return gathers;
+    }
+
+    private float GatherSuccessRate(MasteryRecipeTable.Entry recipeMetadata, int currentCount) {
         int myHome = 1; // For outside gathering, it should be always 1
         if (session.Field is HomeFieldManager homeField) {
             myHome = homeField.OwnerId == session.AccountId ? 1 : 0;

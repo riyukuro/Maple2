@@ -377,15 +377,12 @@ public class TradeManager : IDisposable {
             }
 
             // A raise of the offer is checked and taken in one step (the trader's own takes run on other threads);
-            // a lowered offer gives the difference back.
-            long diff = amount - self.Mesos;
-            if (diff >= 0) {
-                if (!self.Session.Currency.TryTakeMeso(diff)) {
-                    caller.Send(TradePacket.Error(s_trade_error_meso));
-                    return;
-                }
-            } else {
-                self.Session.Currency.ChangeMeso(-diff);
+            // a lowered offer gives the difference back. Until the trade is stored the offer is still in the stored
+            // wallet (CurrencyManager.TryOfferMeso): before, a save while the trade was open stored the wallet without
+            // it, and a server that stopped then lost it.
+            if (!self.Session.Currency.TryOfferMeso(amount - self.Mesos)) {
+                caller.Send(TradePacket.Error(s_trade_error_meso));
+                return;
             }
             self.Mesos = amount;
 
@@ -481,8 +478,8 @@ public class TradeManager : IDisposable {
         }
     }
 
-    // Stores the finished trade before the sessions are swapped: each wallet (its own offer is taken from it in
-    // memory since SetMesos) with the mesos it receives, and the rows of all offered items with their new owners, all
+    // Stores the finished trade before the sessions are swapped: each wallet without its own offer (stored in it until
+    // now) and with the mesos it receives, and the rows of all offered items with their new owners, all
     // in one transaction (TryStoreExchange), so a stop at any moment leaves the whole trade or nothing of it. Before,
     // the wallets were stored one after the other and the received mesos in stores of their own after the hand-over: a
     // stop between them lost the mesos paid.
@@ -506,8 +503,8 @@ public class TradeManager : IDisposable {
                     item.Transfer.RemainTrades--;
                 }
             }
-            result = GameSession.TryStoreExchange((sender.Session, Received(receiver.Mesos, sender.Session)),
-                (receiver.Session, Received(sender.Mesos, receiver.Session)),
+            result = GameSession.TryStoreExchange((sender.Session, Received(receiver.Mesos, sender.Session), sender.Mesos),
+                (receiver.Session, Received(sender.Mesos, receiver.Session), receiver.Mesos),
                 db => db.SaveItems(receiver.Session.CharacterId, sent) && db.SaveItems(sender.Session.CharacterId, received), out gained);
         } finally {
             foreach ((Item item, short slot) in slots) {
@@ -554,9 +551,8 @@ public class TradeManager : IDisposable {
         // On success the sessions were swapped: each offer's giver is the other trader's session.
         HandOver(sender, success ? receiver.Session : sender.Session, success, gained);
         HandOver(receiver, success ? sender.Session : receiver.Session, success, gained);
-        // A cancel gives the offered mesos back in memory. A save made while they were offered (a timed save) stored
-        // the wallet without them, so the refund is stored too (SaveRefund, tried again on a failure); without it a
-        // crash before the next save lost the offer.
+        // A cancel gives the offered mesos back in memory; the stored wallet had them all the time. The refund is stored
+        // all the same (SaveRefund, tried again on a failure), as every wallet that came back.
         foreach (GameSession wallet in refunded) {
             if (!wallet.SaveRefund()) {
                 logger.Error("Trade mesos given back to {CharacterId} not stored now, left to the next save", wallet.CharacterId);
@@ -576,7 +572,7 @@ public class TradeManager : IDisposable {
             Dictionary<GameSession, (long Meso, long Meret, long GameMeret)>? gained) {
         lock (trader.Session.Item) {
             if (!success && trader.Mesos != 0) {
-                trader.Session.Currency.ChangeMeso(trader.Mesos);
+                trader.Session.Currency.TryOfferMeso(-trader.Mesos);
                 trader.Mesos = 0;
             }
             (Item Item, int Slot)[] items = trader.Items.Select(item => (item, (int) item.Slot)).ToArray();

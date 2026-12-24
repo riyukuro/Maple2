@@ -43,5 +43,20 @@ public partial class GameStorage {
             }
             return Context.TrySaveChanges();
         }
+
+        // Removes the row and says whether it was this call that did: of two transactions that take the same row, one is
+        // answered false, once the other has ended.
+        public bool TakePendingItemResult(long characterId, PendingItemKind kind) {
+            IQueryable<Model.PendingItemResult> rows = Context.PendingItemResult.Where(row => row.CharacterId == characterId && row.Kind == kind);
+            if (Context.Database.IsRelational()) {
+                return rows.ExecuteDelete() == 1;
+            }
+            Model.PendingItemResult? found = rows.AsTracking().FirstOrDefault();
+            if (found == null) {
+                return false;
+            }
+            Context.PendingItemResult.Remove(found);
+            return Context.TrySaveChanges();
+        }
     }
 }
