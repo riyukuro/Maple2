@@ -251,7 +251,7 @@ public interface ITriggerContext {
     public bool NpcIsDeadByStringId(string stringId);
     public bool ObjectInteracted(int[] interactIds, int state);
     public bool PvpZoneEnded(int boxId);
-    public bool QuestUserDetected(int[] boxIds, int[] questIds, int[] questStates, int jobCode, bool negate);
+    public bool QuestUserDetected(int[] boxIds, int[] questIds, int[] questStates, int jobCode, bool negate, int[] withoutQuestIds);
     public bool RandomCondition(float weight, string desc);
     public bool ScoreBoardScore(int score, OperatorType operatorType);
     public bool ShadowExpeditionPoints(int point);

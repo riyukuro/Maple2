@@ -79,7 +79,7 @@ public partial class ScriptedFightDataTests : NpcCastFixture {
 
             var ais = new AiMapper(server);
             ais.Process();
-            AiMetadata[] trees = ais.Results.Where(ai => ai.Name.Contains("EyeOfLapenta/") || ai.Name.Contains("IshuraRbladerDark/") || ai.Name.Contains("TurkaHoodForce/"))
+            AiMetadata[] trees = ais.Results.Where(ai => ai.Name.Contains("EyeOfLapenta/") || ai.Name.Contains("IshuraRbladerDark/") || ai.Name.Contains("TurkaHoodForce/") || ai.Name.Contains("DevilHugeBlue/") || ai.Name.Contains("SandstoneGiant/AI_SandstoneGiant_NPC_default"))
                 .Append(new AiMetadata("AI_StateTest.xml", [], [], [], [])).ToArray();
 
             var paths = trees.Select(ai => ai.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);

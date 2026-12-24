@@ -1170,6 +1170,24 @@ public class TriggerFieldStateTests : TriggerTestBase {
         Assert.That(Condition("""<condition name="quest_user_detected" box_ids="1" quest_ids="100" quest_states="3" negate="1" />"""), Is.False);
     }
 
+    // without_quest_ids (the ingest's own exits only): a player who holds one of them does not count; another in the
+    // boxes who does not still meets the condition.
+    [Test]
+    public void QuestUserDetected_WithoutAQuest() {
+        const string Xml = "<condition name=\"quest_user_detected\" box_ids=\"1\" quest_ids=\"100\" quest_states=\"3\" without_quest_ids=\"101\" />";
+        StartWithBoxes();
+        test.SetQuest(100, QuestState.Completed);
+        Assert.That(Condition(Xml), Is.True);
+
+        test.SetQuest(101, QuestState.Started);
+        Assert.That(Condition(Xml), Is.False);
+
+        TestGameSession other = SecondPlayer();
+        other.Session.Player.Position = test.Session.Player.Position;
+        other.SetQuest(100, QuestState.Completed);
+        Assert.That(Condition(Xml), Is.True);
+    }
+
     // quest_user_detected states 1 (started, not yet completable) and 2 (started and completable), 3 completed: a started
     // quest with an open condition is state 1 only, one with every condition met state 2 only, and a quest the player
     // does not hold matches none.
