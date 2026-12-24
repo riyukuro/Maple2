@@ -274,11 +274,27 @@ function Invoke-Ingest([string[]] $Arguments) {
     & dotnet run --project (Join-Path $Root 'Maple2.File.Ingest') -c Release --no-build -- $Arguments
 }
 
+# The programs of this folder that run now. start.bat starts them as "dotnet <file>.dll", so no process has their name; the
+# files say it: Windows opens the file of a running program for nobody who wants to write.
+function Get-RunningServers {
+    foreach ($name in 'World', 'Login', 'Web', 'Game') {
+        $dll = Join-Path $Root "Maple2.Server.$name/bin/Release/net8.0/Maple2.Server.$name.dll"
+        if (-not (Test-Path -LiteralPath $dll)) { continue }
+        try {
+            [IO.File]::Open($dll, 'Open', 'ReadWrite', 'None').Dispose()
+        } catch [IO.IOException] {
+            $name
+        } catch [UnauthorizedAccessException] {
+            continue   # not writable for another reason; the build says which
+        }
+    }
+}
+
 function Step-Build {
     Write-Step '3 of 7: build the server'
-    $running = @(Get-Process -Name 'Maple2.*' -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($Root) })
+    $running = @(Get-RunningServers)
     if ($running.Count -gt 0) {
-        Stop-Setup "The server is still running ($(($running | ForEach-Object { $_.ProcessName }) -join ', ')), and Windows does not replace the files of a running program. Close its windows and run setup again."
+        Stop-Setup "The server is still running ($($running -join ', ')), and Windows does not replace the files of a running program. Stop it (Ctrl+C in its windows, Game before World) and run setup again."
     }
     & dotnet build (Join-Path $Root 'Maple2.sln') -c Release -v minimal -nologo -clp:ErrorsOnly
     if ($LASTEXITCODE -ne 0) {

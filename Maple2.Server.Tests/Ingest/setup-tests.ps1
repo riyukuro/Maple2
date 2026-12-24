@@ -89,4 +89,16 @@ Assert-Same 'added: named' @($said -like 'Added DB_PASSWORD*').Count 1
 Assert-Same 'added: no value' @($said -like '*maplestory*').Count 0
 Assert-Same 'added: own line kept' (Get-EnvValue 'DB_IP') 'here'
 
+# A running server is seen by its file.
+$realRoot = $Root
+$Root = Join-Path $Scratch 'server [1]'
+$dll = Join-Path $Root 'Maple2.Server.Game/bin/Release/net8.0/Maple2.Server.Game.dll'
+$null = New-Item -ItemType Directory -Force -Path (Split-Path $dll -Parent)
+[IO.File]::WriteAllText($dll, 'x')
+Assert-Same 'running: none' "$(Get-RunningServers)" ''
+$open = [IO.File]::Open($dll, 'Open', 'Read', 'Read')
+Assert-Same 'running: Game' "$(Get-RunningServers)" 'Game'
+$open.Dispose()
+$Root = $realRoot
+
 exit $bad
