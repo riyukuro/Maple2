@@ -5,8 +5,8 @@ using Serilog;
 
 namespace Maple2.Server.Game.Manager.Items;
 
-// The paid results that wait for the player's choice, one per window (PendingItemKind), and the card game's open picks
-// (CardReverseGameHandler). Read with the character and
+// The paid results that wait for the player's choice, one per window (PendingItemKind), the card game's open picks
+// (CardReverseGameHandler) and a guild's price that waits for its guild (GuildPrice). Read with the character and
 // written only by the stores that make, choose or drop one, never by the session save: a relog, a channel change or a
 // crash keeps them. Before, they lived in the session alone, and what was paid was gone with it.
 // A result is for the item it was rolled for while the character holds that item. It does not go with an item that is

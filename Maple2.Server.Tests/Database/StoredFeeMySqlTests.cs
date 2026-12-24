@@ -4,6 +4,7 @@ using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Threading;
+using Grpc.Core;
 using Maple2.Database.Context;
 using Maple2.Database.Storage;
 using Maple2.Model.Enum;
@@ -140,6 +141,82 @@ public class StoredFeeMySqlTests : MySqlSessionTests {
     // The World stores the guild, in a database transaction of its own: the price is stored before it is asked.
     [Test]
     public void AGuildsPrice_IsStoredBeforeTheWorldIsAsked_AndGivenBackWhenItRefuses([Values("stored", "mark", "commit")] string at) {
+        GuildHandler handler = BeginGuild();
+        long whenAsked = -1;
+        test.World.GuildWorld = _ => {
+            whenAsked = test.StoredMeso();
+            return new GuildResponse { Error = (int) GuildError.s_guild_err_name_exist };
+        };
+        Refuse(at);
+
+        Create(handler);
+        faults.Statement = null;
+
+        GuildError told = at == "stored" ? GuildError.s_guild_err_name_exist : GuildError.s_guild_err_unknown;
+        Assert.Multiple(() => {
+            Assert.That(whenAsked, Is.EqualTo(at == "stored" ? 5000 - CreatePrice : -1), "a price that is not stored founds nothing");
+            Assert.That((session.Currency.Meso, test.StoredMeso()), Is.EqualTo((5000L, 5000L)));
+            Assert.That(test.TakeSent().Select(Convert.ToHexString), Does.Contain(Convert.ToHexString(GuildPacket.Error(told).ToArray())));
+        });
+    }
+
+    // The World's store of a guild, with the row of its price (GuildLookup.Create); null when it makes none.
+    private Guild? Found() {
+        using GameStorage.Request db = test.Storage.Context();
+        return db.CreateGuild("g" + Guid.NewGuid().ToString("N")[..8], test.CharacterId, paid: true);
+    }
+
+    // What the next login of the character reads of a price that waits.
+    private void ReadAgain() {
+        using GameStorage.Request db = test.Storage.Context();
+        session.PendingItem = new Maple2.Server.Game.Manager.Items.PendingItemManager(db, session);
+    }
+
+    // The World's answer never comes: the server stopped, or the call ran out. Without a guild the price comes back once, at
+    // the next field entry; with one it stays paid. Before, it was gone in both cases.
+    [Test]
+    public void AGuildsPriceWithoutAnAnswer_IsForTheGuildOrComesBack([Values] bool founded) {
+        GuildHandler handler = BeginGuild();
+        Guild? guild = null;
+        test.World.GuildWorld = _ => {
+            guild = founded ? Found() : null;
+            throw new RpcException(new Status(StatusCode.DeadlineExceeded, "no answer"));
+        };
+
+        Create(handler);
+
+        Assert.That(guild != null, Is.EqualTo(founded));
+        Assert.That((session.Currency.Meso, test.StoredMeso()), Is.EqualTo((5000 - CreatePrice, 5000 - CreatePrice)), "taken while the answer is open");
+        ReadAgain();
+        Maple2.Server.Game.Util.GuildPrice.GiveBack(session);
+        ReadAgain();
+        Maple2.Server.Game.Util.GuildPrice.GiveBack(session);
+        long left = founded ? 5000 - CreatePrice : 5000;
+        Assert.That((session.Currency.Meso, test.StoredMeso()), Is.EqualTo((left, left)));
+        Assert.That(Found(), Is.Null, "a late store of the World finds no price");
+        using var context = new Ms2Context(test.Options);
+        Assert.That(context.Guild.Count(row => row.LeaderId == test.CharacterId), Is.EqualTo(founded ? 1 : 0));
+    }
+
+    // A give-back that is not stored: the price stays taken in memory as in the database, and the next try brings it.
+    [Test]
+    public void AGuildsPriceNotGivenBack_IsTriedAgain([Values("commit refused", "answer lost")] string how) {
+        GuildHandler handler = BeginGuild();
+        test.World.GuildWorld = _ => {
+            FailCommit(stored: how == "answer lost");
+            return new GuildResponse { Error = (int) GuildError.s_guild_err_name_exist };
+        };
+
+        Create(handler);
+
+        long now = how == "answer lost" ? 5000 : 5000 - CreatePrice;
+        Assert.That((session.Currency.Meso, test.StoredMeso()), Is.EqualTo((now, now)));
+        Assert.That(Maple2.Server.Game.Util.GuildPrice.GiveBack(session) && Maple2.Server.Game.Util.GuildPrice.GiveBack(session), Is.True);
+        Assert.That((session.Currency.Meso, test.StoredMeso()), Is.EqualTo((5000L, 5000L)));
+    }
+
+    // Logged in with 5000 mesos and no guild.
+    private GuildHandler BeginGuild() {
         const BindingFlags any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
         Begin();
         test.SetServerTable(test.ServerTableMetadata.ConstantsTable with {
@@ -154,32 +231,18 @@ public class StoredFeeMySqlTests : MySqlSessionTests {
         session.Player.Value.Character.Level = 20;
         session.Currency.Meso = 5000;
         SaveAll();
-        long whenAsked = -1;
-        test.World.GuildWorld = _ => {
-            whenAsked = test.StoredMeso();
-            return new GuildResponse { Error = (int) GuildError.s_guild_err_name_exist };
-        };
-        var handler = new GuildHandler {
+        return new GuildHandler {
             World = test.World,
             TableMetadata = test.TableMetadata,
             BanWordStorage = new BanWordStorage(new MetadataContext(new DbContextOptionsBuilder().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options)),
             ServerTableMetadata = test.ServerTableMetadata,
         };
-        Refuse(at);
-
-        handler.Handle(session, TestGameSession.Packet(writer => {
-            writer.WriteByte(1);
-            writer.WriteUnicodeString("Founders");
-        }));
-        faults.Statement = null;
-
-        GuildError told = at == "stored" ? GuildError.s_guild_err_name_exist : GuildError.s_guild_err_unknown;
-        Assert.Multiple(() => {
-            Assert.That(whenAsked, Is.EqualTo(at == "stored" ? 5000 - CreatePrice : -1), "a price that is not stored founds nothing");
-            Assert.That((session.Currency.Meso, test.StoredMeso()), Is.EqualTo((5000L, 5000L)));
-            Assert.That(test.TakeSent().Select(Convert.ToHexString), Does.Contain(Convert.ToHexString(GuildPacket.Error(told).ToArray())));
-        });
     }
+
+    private void Create(GuildHandler handler) => handler.Handle(session, TestGameSession.Packet(writer => {
+        writer.WriteByte(1);
+        writer.WriteUnicodeString("Founders");
+    }));
 
     // A session whose timed save can run.
     private void Saving() {
