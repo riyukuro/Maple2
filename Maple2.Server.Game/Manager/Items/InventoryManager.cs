@@ -507,13 +507,14 @@ public class InventoryManager {
 
     // Adds an item picked up from the field: false when the item still holds an amount the bag or furnishing storage did
     // not take. An exception after pieces went in counts them as given, so the pickup gives none of them twice; one before
-    // goes on to the caller, with nothing given.
+    // goes on to the caller, with nothing given. An item with a row (one a player dropped) is the character's row at once: on
+    // the ground it is nobody's. Loot has no row before; its new one is written by the add itself.
     public bool AddPicked(Item item) {
         lock (session.Item) {
             int id = item.Id, amount = item.Amount;
             long before = Held();
             try {
-                return Add(item, true);
+                return Add(item, true, commit: item.Uid != 0);
             } catch (Exception ex) when (Held() > before) {
                 int left = (int) Math.Max(0, amount - (Held() - before));
                 logger.Error(ex, "Item {ItemId} x{Amount} picked up, its update failed; {Left} not added", id, amount, left);
@@ -1464,7 +1465,7 @@ public class InventoryManager {
     // Counted once the session's store has given its lock back (GameSession.AfterStore), at once outside one: a
     // stack's last ones are taken in a store's AfterCommit (ConsumeStored), and a quest or trophy the count fills
     // starts a store of its own, which was refused there.
-    private void CountDestroyed(Item item) {
+    internal void CountDestroyed(Item item) {
         if (item.Type is { IsSkin: false, IsHair: false, IsDecal: false, IsEar: false, IsFace: false }) {
             session.AfterStore(() => {
                 lock (session.Item) {
