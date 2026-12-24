@@ -39,13 +39,16 @@ The restored and stock clients get retail packets only; outside Mushking Royale 
 
 1. Install the [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0) and
    [MySQL 8](https://dev.mysql.com/downloads/installer/). Remember the password you give MySQL's `root` user.
-2. Download this repository (the ZIP is fine) and double-click `setup.bat`. It asks for the MySQL login and for the
+2. Download this repository (the ZIP is fine: unpack all of it) into a folder of your own, not under Program Files or
+   OneDrive, and double-click `setup.bat`. It asks for the MySQL login and for the
    `MapleStory2.exe` of your client, and does the rest: settings, build, data pack, a copy of the client files the
    server needs (5.6 GB, your client is not changed) and the databases. The last part, the navigation meshes of about
    1,900 maps, takes some hours the first time and up to 12 GB of memory.
-3. If it stops, the last lines say why. Run `setup.bat` again: it goes on where it stopped and keeps your settings.
+3. If it stops, the last lines say why. Run `setup.bat` again: it goes on where it stopped and keeps your settings
+   and characters.
 4. Double-click `start.bat`. It starts World, then Login, Web and Game, each in its own window or tab.
-   Ctrl+C in a window stops that server; stop Game before World.
+   Ctrl+C in a window stops that server; stop Game before World. With many players online, do not close the Game window
+   instead: Windows gives a closed window about five seconds, which may not be enough to save everyone.
 
 ### By hand (Linux, or without the script)
 
@@ -100,6 +103,7 @@ Ingest (`Maple2.File.Ingest`):
 | `MS2_FEATURE_ENV` | `Live` | The `feature_setting.xml` server type the features are read at: Dev, Qa, DevStage, Stage or Live. An unknown value stops the ingest. |
 | `MS2_REPLAY_ATTEND_GIFT` | `0` | `1` replays one ended event of each type that the data pack has only ended rows of, moved to start on the ingest day with its own length: attendance gifts, the stamp card, sales, hot times, event arcades, the minigames, the item box, the snowman and others. See "Ended attendance event replay" in [Known not to work](FORK.md#known-not-to-work). |
 | `MS2_REPLAY_EVENTS` | unset | Ended game event ids, comma separated, to run again from the ingest day with their own length, e.g. `320002` for the epic quest restart or the Mapleopoly boards `270001` to `270005`. An event the played client lacks an item or quest for is not replayed, with a line. A value that is not a list of ids stops the ingest. See "Ended event replay by id" in [Known not to work](FORK.md#known-not-to-work). |
+| `MS2_SKIP_BROKEN_MAPS` | unset | Map names (xblock names), comma separated, that the ingest goes on without when their file cannot be read, e.g. `02100005_bf`. Such a map is left empty and cannot be played. Any other map that cannot be read stops the ingest and is named. |
 
 Servers:
 
