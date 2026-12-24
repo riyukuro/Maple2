@@ -45,7 +45,7 @@ public class MesoPickupHandler : FieldPacketHandler {
             }
 
             // If item is mesos, attempt to loot it
-            if (session.Field.PickupItem(session.Player, objectId, out Item? item, deliver: session.Item.Inventory.AddPickedMeso)) {
+            if (session.Field.PickupItem(session.Player, objectId, out Item? item, deliver: session.Item.Inventory.AddPickedCurrency)) {
                 session.ConditionUpdate(ConditionType.meso, item.Amount);
             }
         }

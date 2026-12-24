@@ -93,6 +93,13 @@ public class FurnishingManager {
     // A cube of this account placed on one of its plots (the furnishing inventory, the client's cube stock).
     public PlotCube? GetPlacedCube(long cubeUid) => inventory.GetValueOrDefault(cubeUid);
 
+    // The pieces of an item in storage, over all its stacks.
+    public long StoredAmount(int itemId) {
+        lock (session.Item) {
+            return storage.Where(item => item.Id == itemId).Sum(item => (long) item.Amount);
+        }
+    }
+
     public Item? GetItem(int itemId) {
         lock (session.Item) {
             return storage.FirstOrDefault(item => item.Id == itemId);
