@@ -169,16 +169,51 @@ public sealed class StoredGift {
     // between them left the row in the bag, where nothing turns it into its currency.
     private void AddCurrency(Item item) {
         toHand.Add(item);
+        if (AddToWallet(session, item) is var (send, back)) {
+            walletPackets[item] = send;
+            takeBack += back;
+        }
+    }
+
+    // Adds a currency item to its wallet in memory, inside a store that writes the wallets: Send tells the player once it
+    // is stored and outside it (a quest it completes stores itself), TakeBack is for a refused one. Null for an item of
+    // no wallet (an orb, the guild's funds).
+    internal static (Action Send, Action TakeBack)? AddToWallet(GameSession session, Item item) {
         CurrencyManager currency = session.Currency;
         if (InventoryManager.TokenOf(item.Id) is { } token) {
             CurrencyManager.Added added = currency.AddUnsent(token, item.Amount);
-            walletPackets[item] = () => currency.NotifyAdded(added);
-            takeBack += () => currency.TakeBackAdded(added);
-        } else if (item.IsMeso() || InventoryManager.IsMeret(item.Id)) {
-            (long Meso, long Meret, long GameMeret) added = currency.AddUnsent(item.IsMeso() ? item.Amount : 0, item.IsMeso() ? 0 : item.Amount, 0);
-            walletPackets[item] = () => currency.NotifyAdded(added);
-            takeBack += () => currency.TakeBackAdded(added);
+            return (() => currency.NotifyAdded(added), () => currency.TakeBackAdded(added));
         }
+        if (item.IsMeso() || InventoryManager.IsMeret(item.Id)) {
+            (long Meso, long Meret, long GameMeret) added = currency.AddUnsent(item.IsMeso() ? item.Amount : 0, item.IsMeso() ? 0 : item.Amount, 0);
+            return (() => currency.NotifyAdded(added), () => currency.TakeBackAdded(added));
+        }
+        return null;
+    }
+
+    private static bool HasWallet(Item item) => InventoryManager.TokenOf(item.Id) != null || item.IsMeso() || InventoryManager.IsMeret(item.Id);
+
+    // A stored row that never lies in the bag (a currency or medal item on a mail): the row used up and what it gives, the
+    // wallet or the medal, are one store. False when it was refused: the row stays where it is and nothing is given.
+    // Not under the bag lock.
+    public static bool GiveRow(GameSession session, Item row) {
+        if (row.Type.IsMedal) {
+            return session.Survival.LearnMedal(row);
+        }
+        if (!HasWallet(row)) {
+            return session.Item.Inventory.Add(row, true, commit: true);
+        }
+        (Action Send, Action TakeBack)? added = null;
+        if (!session.TrySavePurchase(db => {
+                added = AddToWallet(session, row);
+                return db.SaveCurrency(session.Player) && db.SaveItems(0, row);
+            }, undo: () => added?.TakeBack())) {
+            Logger.Error("Item {ItemId} x{Amount}: row {Uid} not used up; not given", row.Id, row.Amount, row.Uid);
+            return false;
+        }
+        session.Item.Inventory.CountDestroyed(row);
+        added?.Send();
+        return true;
     }
 
     private void TakeWalletsBack() {
@@ -221,7 +256,8 @@ public sealed class StoredGift {
     }
 
     private void Hand(Item[] toHand, Mail[] mails, Action<Item, Item, bool>? onGiven, bool together) {
-        bool medals = toHand.Any(row => row.Type.IsMedal);
+        Item[] medals = toHand.Where(row => row.Type.IsMedal && row.Uid != 0).ToArray();
+        toHand = toHand.Except(medals).ToArray();
         List<Item> refused;
         if (together) {
             lock (session.Item) {
@@ -255,9 +291,11 @@ public sealed class StoredGift {
                 Logger.Warning(ex, "Stored mail {MailId} of {CharacterId} not noticed; the mailbox shows it", mail.Id, session.CharacterId);
             }
         }
-        // A medal item used its row up and is in the survival inventory in memory only.
-        if (medals) {
-            session.SavePurchase(session.Survival.Save);
+        // Each a store of its own, so outside the bag lock.
+        foreach (Item medal in medals) {
+            if (!GiveRow(session, medal)) {
+                Logger.Error("Stored medal item {ItemId} row {Uid} of {CharacterId} not learned; the next login loads it", medal.Id, medal.Uid, session.CharacterId);
+            }
         }
     }
 
@@ -276,7 +314,7 @@ public sealed class StoredGift {
                     session.Item.Inventory.Add(row, true);
                     continue;
                 }
-                bool later = holders != null && !row.Type.IsMedal && !row.Type.IsFurnishing && row.Amount <= Math.Max(1, row.Metadata.Property.SlotMax);
+                bool later = holders != null && !row.Type.IsFurnishing && row.Amount <= Math.Max(1, row.Metadata.Property.SlotMax);
                 bool added = session.Item.Inventory.Add(row, true, commit: !later, holder => {
                     if (later) {
                         holders!.Add(holder);

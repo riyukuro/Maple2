@@ -34,13 +34,23 @@ public static class EventClaim {
         bool toBag = session.Field != null && (items.Count == 0 || session.Item.Inventory.TakesAll(items));
         var rows = new List<Item>();
         var mails = new List<Mail>();
+        // Mesos, merets and tokens get no row: they are in the wallet the claim stores.
+        var wallets = new Dictionary<Item, (Action Send, Action TakeBack)>(ReferenceEqualityComparer.Instance);
         bool stored = session.TrySavePurchase(db => {
             rows.Clear();
             mails.Clear();
             foreach (Item item in items) {
+                if (toBag && StoredGift.AddToWallet(session, item) is { } wallet) {
+                    wallets[item] = wallet;
+                    rows.Add(item);
+                    continue;
+                }
                 if (!StoredGift.Write(session, db, item, toBag, rows, mails)) {
                     return false;
                 }
+            }
+            if (wallets.Count > 0 && !db.SaveCurrency(session.Player)) {
+                return false;
             }
             if (!SaveValues(db, session, characterValues, accountValues)) {
                 return false;
@@ -55,6 +65,13 @@ public static class EventClaim {
                 // stored" for a claim that was).
                 if (toBag) {
                     foreach (Item row in rows) {
+                        if (wallets.TryGetValue(row, out (Action Send, Action TakeBack) wallet)) {
+                            session.AfterStore(wallet.Send);
+                            continue;
+                        }
+                        if (row.Type.IsMedal) {
+                            continue;
+                        }
                         // The room was checked above; a row the bag no longer takes moves to a mail (it is the
                         // character's stored bag row until then, so it is not lost either way: a load places it).
                         try {
@@ -77,7 +94,11 @@ public static class EventClaim {
                 }
             });
             return true;
-        }, refused ?? (() => false), out _);
+        }, refused ?? (() => false), () => {
+            foreach ((_, Action takeBack) in wallets.Values) {
+                takeBack();
+            }
+        }, out _);
         if (!stored) {
             if (refused?.Invoke() != true) {
                 Logger.Error("Event claim of {Marks} not stored for {CharacterId}, nothing given", string.Join(",", marks.Select(mark => $"{mark.EventId}:{mark.Type}")), session.CharacterId);
@@ -85,6 +106,12 @@ public static class EventClaim {
             return null;
         }
 
+        // A medal item's row and its medal are a store of their own; one refused stays the character's row.
+        foreach (Item medal in rows.Where(row => row.Type.IsMedal)) {
+            if (!StoredGift.GiveRow(session, medal)) {
+                Logger.Error("Event claim: stored medal item {ItemId} row {Uid} of {CharacterId} not learned; the next login loads it", medal.Id, medal.Uid, session.CharacterId);
+            }
+        }
         foreach (Mail mail in mails) {
             try {
                 session.World.MailNotification(new MailNotificationRequest {
