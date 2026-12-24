@@ -46,6 +46,10 @@ public static class PlayedClientOverlay {
         return files;
     }
 
+    // Whether two paths name the same file (Windows ignores the case).
+    public static bool SameFile(string a, string b) => string.Equals(Path.GetFullPath(a), Path.GetFullPath(b),
+        OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+
     // Added: the names the overlay added (lower case, as pack names are), which the played pack did not have.
     public readonly record struct Counts(int Kept, int Replaced, IReadOnlyList<string> Added);
 
@@ -60,7 +64,8 @@ public static class PlayedClientOverlay {
         using (var headerReader = new BinaryReader(System.IO.File.OpenRead(Path.ChangeExtension(packM2d, ".m2h")))) {
             stream = IPackStream.CreateStream(headerReader);
         }
-        using var packData = new FileStream(packM2d, FileMode.Open, FileAccess.Read, FileShare.Read);
+        // the reader above holds the pack open for writing too, so Windows opens it again only when that is shared
+        using var packData = new FileStream(packM2d, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
         return Write(stream.Version, stream, reader.Files.OrderBy(entry => entry.Index).ToList(), packData, overlay, outM2d);
     }
 

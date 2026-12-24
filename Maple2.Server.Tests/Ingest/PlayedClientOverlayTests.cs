@@ -57,6 +57,13 @@ public class PlayedClientOverlayTests {
     }
 
     [Test]
+    public void SameFile_ComparesFullPaths() {
+        string pack = Path.Combine(root, "Xml.m2d");
+        Assert.That(PlayedClientOverlay.SameFile(pack, Path.Combine(root, "a", "..", "Xml.m2d")));
+        Assert.That(PlayedClientOverlay.SameFile(pack, Path.Combine(root, "Server.m2d")), Is.False);
+    }
+
+    [Test]
     public void Merge_ReplacesKeepsAndAdds() {
         string packDir = Dir("pack", ("itemdata/200.xml", "<ms2 a=\"pack\" />"), ("itemdata/203.xml", "<ms2 b=\"pack\" />"),
             ("table/x.xml", "<ms2 c=\"pack\" />"));

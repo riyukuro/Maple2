@@ -239,9 +239,6 @@ if (process.ExitCode != 0) {
 
 Console.WriteLine("Game Migration complete!");
 
-using var xmlReader = new M2dReader(xmlPath);
-using var exportedReader = new M2dReader(Maple2.File.Ingest.Helpers.PlayedXBlocks.ExportedPath(exportedPath, playedExportedPath));
-using var serverReader = new M2dReader(serverPath);
 string? playedMergedDir = null;
 if (playedXmlPath != null && playedOverlayDirs.Count > 0) {
     playedMergedDir = Directory.CreateTempSubdirectory("ms2-played-").FullName;
@@ -261,7 +258,13 @@ if (playedXmlPath != null && playedOverlayDirs.Count > 0) {
     PackTables.PlayedOverlayNames = counts.Added.ToHashSet();
     playedXmlPath = merged;
 }
-using M2dReader? playedReader = playedXmlPath == null ? null : new M2dReader(playedXmlPath);
+// A pack is opened once: M2dReader maps the file for reading and writing, and Windows refuses a second open of it ("used by
+// another process"), also from this process. Linux allows it.
+using var xmlReader = new M2dReader(xmlPath);
+using var exportedReader = new M2dReader(Maple2.File.Ingest.Helpers.PlayedXBlocks.ExportedPath(exportedPath, playedExportedPath));
+using var serverReader = new M2dReader(serverPath);
+using M2dReader? playedReader = playedXmlPath == null ? null
+    : PlayedClientOverlay.SameFile(playedXmlPath, xmlPath) ? xmlReader : new M2dReader(playedXmlPath);
 
 string dataDbConnection = $"Server={server};Port={port};Database={database};User={user};Password={password};oldguids=true";
 
@@ -341,9 +344,7 @@ UpdateDatabase(metadataContext, serverTableMapper);
 UpdateDatabase(metadataContext, new AiMapper(serverReader, rebuiltNpcAi));
 
 UpdateDatabase(metadataContext, new AdditionalEffectMapper(xmlReader, playedReader));
-using (var npcModelReader = new M2dReader(Path.Combine(ms2Root, "Resource/Model/Npc.m2d"))) {
-    UpdateDatabase(metadataContext, new AnimationMapper(xmlReader, npcModelReader));
-}
+UpdateDatabase(metadataContext, new AnimationMapper(xmlReader, modelReaders.Single(reader => reader.PathPrefix == "/model/npc/")));
 UpdateDatabase(metadataContext, new PetMapper(xmlReader, playedReader));
 var mapMapper = new MapMapper(xmlReader, language, playedReader);
 UpdateDatabase(metadataContext, mapMapper);
@@ -365,7 +366,7 @@ UpdateDatabase(metadataContext, new NxsMeshMapper());
 var index = new FlatTypeIndex(exportedReader);
 
 var xBlockParser = new XBlockParser(exportedReader, index);
-if (playedExportedPath != null) {
+if (playedExportedPath != null && !PlayedClientOverlay.SameFile(playedExportedPath, exportedPath)) {
     // What the played client's xblocks change against the data folder's, per entity kind (PlayedXBlocks.Diff).
     using var packExportedReader = new M2dReader(exportedPath);
     var packXBlockParser = new XBlockParser(packExportedReader, new FlatTypeIndex(packExportedReader));
