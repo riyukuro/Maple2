@@ -272,6 +272,7 @@ The four server-to-client warnings are kept on purpose; in each the client reads
   - Mesos put into or taken out of the storage: the storage's row with the wallet. Refused, both stay as they were and the player is told.
   - The extra reward of a player-opened mini game: the day's count with the mesos, exp and items. The epic quest restart: the event's mark, the quests that go, and the chapter points taken back. Tested on MySQL with the storage's mesos: RestartAndWithdrawalMySqlTests.
   - A refused divorce, beauty slot or bought attendance day gives its price back before the next store of the same account can start.
+  - An item is not mailed back once a store of the session ended without a known result: that store may have given its row to a buyer. The next login loads what the database holds.
   - Still open: the mesos a player offers in a trade are out of the wallet while the trade is open; a server that stops then, after a save of the session, has the lowered wallet. The items offered keep their rows.
 - **Ride:**
   - RideSync reads one trailing int per record.

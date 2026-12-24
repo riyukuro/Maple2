@@ -154,6 +154,19 @@ public class BagMergeMySqlTests : MySqlSessionTests {
         Assert.That(StoredCount(StackId), Is.EqualTo(90));
     }
 
+    // A store that ended unknown gave the item to its buyer; with the bag full it is not mailed back from there.
+    [Test]
+    public void AnItemOfAnUnknownStoreIsNotMailedBack() {
+        const long buyer = 777002;
+        Assert.That(session.Item.Inventory.Remove(other.Uid, out Item? sold), Is.True);
+        FailCommit(stored: true);
+        session.MarkReadFault = () => throw new System.InvalidOperationException("the mark cannot be read");
+        Assert.That(session.TrySavePurchase(db => db.SaveItems(buyer, sold!)), Is.False);
+        session.MarkReadFault = null;
+        Assert.That(session.Item.MailHeldItem(sold!, returned: true), Is.False);
+        Assert.That((Row(sold!.Uid).Owner, test.Mailed(OtherId)), Is.EqualTo((buyer, 0)));
+    }
+
     // The bag's save itself: refused, the merge still waits and the next write takes it along.
     [Test]
     public void ABagSaveThatIsNotKeptLeavesTheMergeWaiting() {

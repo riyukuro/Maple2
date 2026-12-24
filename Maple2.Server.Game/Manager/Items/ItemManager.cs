@@ -307,8 +307,14 @@ public class ItemManager {
 
     // Mails an item row that another owner holds (a mannequin's item): the row moves to the mail as it is.
     // returned: the player's own item on its way back; the mark on its transfer keeps it unbound when it is collected.
+    // Refused once a store of the session ended unknown: that store may have given the row a new owner (a buyer, a
+    // listing), and a move to the mail would take it back from there. The next login loads what the database holds.
     public bool MailHeldItem(Item item, bool returned = false) {
         lock (session.Item) {
+            if (session.StoreEndUnknown) {
+                LogNotMailed(item, "left as the database holds it, an earlier store ended unknown");
+                return false;
+            }
             using GameStorage.Request db = session.GameStorage.Context();
             Mail? mail = db.CreateMail(new Mail {
                 Type = MailType.System,
