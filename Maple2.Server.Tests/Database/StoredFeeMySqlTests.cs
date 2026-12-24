@@ -221,6 +221,42 @@ public class StoredFeeMySqlTests : MySqlSessionTests {
         });
     }
 
+    // The save that stores the level fails at its commit: its item's mail is not there without it. Before, the mail was a
+    // store of its own ahead of the save.
+    [Test]
+    public void AnItemThatWaitsForASave_IsStoredWithIt() {
+        Begin(LevelItem);
+        test.SetTable(new PrestigeLevelRewardTable(new Dictionary<int, PrestigeLevelRewardMetadata>()));
+        test.SetTable(new PrestigeLevelAbilityTable(new Dictionary<int, PrestigeLevelAbilityMetadata>()));
+        Start();
+        Saving();
+        int level = session.Exp.PrestigeLevel;
+        Refuse("mark");
+        session.Exp.PrestigeLevelUp();
+        faults.Statement = null;
+        int commits = 0;
+        (int, int) between = default;
+        DatabaseRequest<Ms2Context>.CommitFault = after => {
+            if (after) {
+                return;
+            }
+            if (++commits == 1) {
+                throw new InvalidOperationException("the test stopped this commit");
+            }
+            if (commits == 2) { // the save's second try, about to commit
+                between = (StoredPrestige(), test.Mailed(LevelItem));
+            }
+        };
+
+        Assert.That(session.SessionSave(), Is.True);
+        DatabaseRequest<Ms2Context>.CommitFault = null;
+
+        Assert.Multiple(() => {
+            Assert.That(between, Is.EqualTo((level, 0)), "neither before the save is kept");
+            Assert.That((StoredPrestige(), test.Mailed(LevelItem)), Is.EqualTo((level + 1, 1)), "both with it");
+        });
+    }
+
     [Test]
     public void AHairPutBackThatIsNotStored_HasItsCouponWaitForTheSaveOfTheHair([Values("mark", "commit")] string at) {
         const int hair = 10200002;

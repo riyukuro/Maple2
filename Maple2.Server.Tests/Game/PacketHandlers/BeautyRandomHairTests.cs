@@ -328,7 +328,9 @@ public class BeautyRandomHairTests {
             Assert.That(test.Mailed(coupon), Is.Zero, "the hair is not stored yet");
         });
         session.Item.MailKept();
-        session.Item.MailKept();
+        Assert.That(test.Mailed(coupon), Is.Zero, "not in a store of its own before it");
+        session.TrySavePurchase(session.Item.MailWithSave);
+        session.TrySavePurchase(session.Item.MailWithSave);
         Assert.That((test.Mailed(coupon), session.Item.Inventory.Find(coupon).Count()), Is.EqualTo((1, 0)));
     }
 }

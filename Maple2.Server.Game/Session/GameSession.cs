@@ -3865,7 +3865,8 @@ public sealed partial class GameSession : Core.Network.Session {
         // SavePlayer may fail a save on a concurrency conflict it then retries; count from after it.
         int failedSaves = db.FailedSaves;
         bool threw = !SaveComponents(db, out long[] ugcRemovals, out ClubManager[] countedJoins, out GuildManager.GuildJoin? guildJoin);
-        if (threw || !db.SaveChanges() || db.FailedSaves != failedSaves) {
+        // The items that belong to what this save stores (a level, a hair put back) come with it.
+        if (threw || Item?.MailWithSave(db) == false || !db.SaveChanges() || db.FailedSaves != failedSaves) {
             Logger.Error("Save: a component was not saved, nothing stored AccountId={AccountId} CharacterId={CharacterId}", AccountId, CharacterId);
             return false;
         }

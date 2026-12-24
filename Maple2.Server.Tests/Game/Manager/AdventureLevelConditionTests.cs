@@ -127,7 +127,9 @@ public class AdventureLevelConditionTests {
         Assert.That(test.Errors, Is.Not.Empty.And.All.StartsWith("SavePurchase:"));
         // The items come once, with the save that stores the level.
         session.Item.MailKept();
-        session.Item.MailKept();
+        Assert.That(test.Mailed(30001133), Is.Zero, "not in a store of their own before it");
+        session.TrySavePurchase(session.Item.MailWithSave);
+        session.TrySavePurchase(session.Item.MailWithSave);
         Assert.That(test.Mailed(30001133), Is.EqualTo(2));
     }
 
