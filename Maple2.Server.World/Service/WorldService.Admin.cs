@@ -31,7 +31,7 @@ public partial class WorldService {
     // the account. All are asked at once: a channel that is down, stopping or hangs fails its own call only.
     private AdminResponse Alert(AdminRequest request) {
         string responseMessage = string.Empty;
-        foreach ((int channel, AdminResponse? answer, Exception? error) in channelClients.AskAll(client => client.Admin(request))) {
+        foreach ((int channel, AdminResponse? answer, Exception? error) in channelClients.AskAll((_, client) => client.Admin(request))) {
             string name = channelClients.IsInstanced(channel) ? "Instanced channel" : $"Channel {channel}";
             if (error != null) {
                 if (error is not RpcException) {

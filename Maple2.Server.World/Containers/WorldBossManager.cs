@@ -26,69 +26,58 @@ public class WorldBossManager : IDisposable {
     public void Announce() {
         // KMS2 sends every player one "boss appeared" row per channel (WorldShareInfo), not only its own channel's.
         int[] channels = ChannelClients.Keys.OrderBy(channel => channel).ToArray();
-        foreach ((int channelId, ChannelClient channelClient) in ChannelClients) {
+        TellChannels("announce", (channelId, client) => {
             // The instanced-content channel's players (in dungeons) get the rows too; the boss spawns on the player
             // channels only.
             bool instanced = ChannelClients.IsInstanced(channelId);
-            try {
-                channelClient.TimeEvent(new TimeEventRequest {
-                    AnnounceWorldBoss = new TimeEventRequest.Types.AnnounceWorldBoss {
-                        MetadataId = Boss.MetadataId,
-                        EventId = Boss.Id,
-                        EndTick = Boss.EndTick,
-                        NextSpawnTimestamp = Boss.NextSpawnTimestamp,
-                        Channels = { channels },
-                        NoSpawn = instanced,
-                    },
-                });
-
-                if (!instanced) {
-                    AliveChannels.TryAdd(channelId, 0);
-                }
-            } catch (RpcException rpcException) {
-                if (rpcException.StatusCode == StatusCode.Unavailable) {
-                    Log.Warning("Channel {Channel} unavailable when announcing field boss {BossId}", channelId, Boss.MetadataId);
-                    continue;
-                }
-                Log.Error(rpcException, "Error announcing field boss {BossId} to channel {Channel}", Boss.MetadataId, channelId);
+            TimeEventResponse response = client.TimeEvent(new TimeEventRequest {
+                AnnounceWorldBoss = new TimeEventRequest.Types.AnnounceWorldBoss {
+                    MetadataId = Boss.MetadataId,
+                    EventId = Boss.Id,
+                    EndTick = Boss.EndTick,
+                    NextSpawnTimestamp = Boss.NextSpawnTimestamp,
+                    Channels = { channels },
+                    NoSpawn = instanced,
+                },
+            });
+            // Here, not after the others' answers: the boss is alive on this channel from now on.
+            if (!instanced) {
+                AliveChannels.TryAdd(channelId, 0);
             }
-        }
+            return response;
+        });
     }
 
     public void WarnChannels() {
-        foreach ((int channelId, ChannelClient channelClient) in ChannelClients) {
-            try {
-                channelClient.TimeEvent(new TimeEventRequest {
-                    WarnWorldBoss = new TimeEventRequest.Types.WarnWorldBoss {
-                        MetadataId = Boss.MetadataId,
-                        EventId = Boss.Id,
-                    },
-                });
-            } catch (RpcException rpcException) {
-                if (rpcException.StatusCode == StatusCode.Unavailable) {
-                    Log.Warning("Channel {Channel} unavailable when warning field boss {BossId}", channelId, Boss.MetadataId);
-                    continue;
-                }
-                Log.Error(rpcException, "Error warning field boss {BossId} on channel {Channel}", Boss.MetadataId, channelId);
-            }
-        }
+        TellChannels("warning", (_, client) => client.TimeEvent(new TimeEventRequest {
+            WarnWorldBoss = new TimeEventRequest.Types.WarnWorldBoss {
+                MetadataId = Boss.MetadataId,
+                EventId = Boss.Id,
+            },
+        }));
     }
 
     public void Dispose() {
-        foreach ((int channelId, ChannelClient channelClient) in ChannelClients) {
-            try {
-                channelClient.TimeEvent(new TimeEventRequest {
-                    CloseWorldBoss = new TimeEventRequest.Types.CloseWorldBoss {
-                        MetadataId = Boss.MetadataId,
-                        EventId = Boss.Id,
-                    },
-                });
-            } catch (RpcException rpcException) {
-                if (rpcException.StatusCode == StatusCode.Unavailable) {
-                    Log.Warning("Channel {Channel} unavailable when closing field boss {BossId}", channelId, Boss.MetadataId);
-                    continue;
-                }
-                Log.Error(rpcException, "Error closing field boss {BossId} on channel {Channel}", Boss.MetadataId, channelId);
+        TellChannels("close", (_, client) => client.TimeEvent(new TimeEventRequest {
+            CloseWorldBoss = new TimeEventRequest.Types.CloseWorldBoss {
+                MetadataId = Boss.MetadataId,
+                EventId = Boss.Id,
+            },
+        }));
+    }
+
+    // Every channel at once: one that is down or hangs keeps it from no other.
+    private void TellChannels(string what, Func<int, ChannelClient, TimeEventResponse> tell) {
+        foreach ((int channelId, _, Exception? error) in ChannelClients.AskAll(tell)) {
+            switch (error) {
+                case null:
+                    break;
+                case RpcException { StatusCode: StatusCode.Unavailable }:
+                    Log.Warning("Channel {Channel} unavailable for the {What} of field boss {BossId}", channelId, what, Boss.MetadataId);
+                    break;
+                default:
+                    Log.Error(error, "The {What} of field boss {BossId} not sent to channel {Channel}", what, Boss.MetadataId, channelId);
+                    break;
             }
         }
     }

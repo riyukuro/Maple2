@@ -352,12 +352,14 @@ public class ChannelClientLookup : IEnumerable<(int, ChannelClient)> {
 
     // Asks every active channel at once and gives their answers in channel order: one that hangs until its deadline holds
     // up its own answer only, the others have the request by then. An answer is missing where the call failed (Error).
-    public IReadOnlyList<(int Channel, T? Answer, Exception? Error)> AskAll<T>(Func<ChannelClient, T> ask) where T : class {
+    // It returns when all have answered or failed, so what a caller asks next comes after this on every channel. The
+    // calls run at the same time on threads of their own: ask changes nothing they share.
+    public IReadOnlyList<(int Channel, T? Answer, Exception? Error)> AskAll<T>(Func<int, ChannelClient, T> ask) where T : class {
         List<Task<(int Channel, T? Answer, Exception? Error)>> asked = [];
         foreach ((int channelId, ChannelClient client) in this) {
             asked.Add(Task.Run<(int, T?, Exception?)>(() => {
                 try {
-                    return (channelId, ask(client), null);
+                    return (channelId, ask(channelId, client), null);
                 } catch (Exception ex) {
                     return (channelId, null, ex);
                 }
