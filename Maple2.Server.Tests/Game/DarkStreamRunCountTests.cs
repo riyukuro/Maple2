@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Maple2.Database.Storage;
 using Maple2.Model.Enum;
+using Maple2.Model.Game;
 using Maple2.Model.Game.Dungeon;
 using Maple2.Model.Metadata;
 using Maple2.Server.Core.Constants;
@@ -209,6 +210,36 @@ public class DarkStreamRunCountTests {
             Assert.That(Take(), Is.True);
         }
         Assert.That((Stored(), InMemory()), Is.EqualTo(((before + 1, 300L, 700L), (300L, 700L))));
+    }
+
+    // The run's item has its row in the same store: with the count, or not at all; in the bag when the caller asks.
+    [TestCase(false)]
+    [TestCase(true)]
+    public void AStopAtTheCommit_StoresTheItemWithTheCount(bool kept) {
+        const int reward = 20000009;
+        test = new TestGameSession(ScratchDatabase.Options());
+        test.Register(TestGameSession.Metadata(reward));
+        GameSession session = Enter(rewardCount: 3);
+        long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        (int, int) Stored() {
+            using var context = new Maple2.Database.Context.Ms2Context(test.Options);
+            return (StoredTotalClears(session), context.Item.Count(row => row.OwnerId == test.CharacterId && row.ItemId == reward));
+        }
+        (int clears, int items) = Stored();
+        var pay = new StoredPay(session);
+        Action hand = pay.Item(new Item(TestGameSession.Metadata(reward)));
+
+        ScratchDatabase.WithCommitStopped(kept, () => Assert.That(session.Dungeon.TakeDarkStreamRun(session.Field, now, pay), Is.EqualTo(kept)));
+
+        int given = kept ? 1 : 0;
+        Assert.That(Stored(), Is.EqualTo((clears + given, items + given)));
+        Assert.That(Manager.BagSplitTests.Held(session, reward), Is.Zero);
+        if (kept) {
+            hand();
+            Assert.That(Manager.BagSplitTests.Held(session, reward), Is.EqualTo(1));
+            Assert.That(Stored(), Is.EqualTo((clears + 1, items + 1)));
+        }
+        test.Errors.Clear();
     }
 
     // Two mesos of one pay: the client shows each as the difference to the balance it holds.

@@ -2,6 +2,7 @@ using Grpc.Core;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Maple2.Server.Game.Util.Sync;
 
 namespace Maple2.Server.Game.Util;
 
@@ -90,18 +91,14 @@ public static class UserRecallUtil {
             return;
         }
 
-        try {
-            target.World.PlayerWarp(new PlayerWarpRequest {
-                RequesterId = target.CharacterId,
-                RecallResult = new PlayerWarpRequest.Types.RecallResult {
-                    CallerId = callerId,
-                    TargetName = targetName,
-                    Recalled = recalled,
-                    Fail = fail,
-                },
-            });
-        } catch (RpcException) {
-            // The caller is gone; nobody to tell.
-        }
+        target.World.Tell(new PlayerWarpRequest {
+            RequesterId = target.CharacterId,
+            RecallResult = new PlayerWarpRequest.Types.RecallResult {
+                CallerId = callerId,
+                TargetName = targetName,
+                Recalled = recalled,
+                Fail = fail,
+            },
+        });
     }
 }

@@ -15,6 +15,7 @@ using Maple2.Server.Core.Packets;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
+using Maple2.Server.Game.Util.Sync;
 using Serilog;
 using WorldClient = Maple2.Server.World.Service.World.WorldClient;
 
@@ -262,9 +263,7 @@ public class UserChatHandler : FieldPacketHandler {
             Whisper = new ChatRequest.Types.Whisper { RecipientId = characterId, RecipientName = recipient, Reject = true },
         };
 
-        try {
-            World.Chat(request);
-        } catch (RpcException) { }
+        World.Tell(request);
     }
 
     private void HandleParty(GameSession session, string message, ICollection<long> itemUids) {

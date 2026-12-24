@@ -265,6 +265,22 @@ public sealed class NpcScriptManager {
             metadata.States.TryGetValue(id, out ScriptState? state) && (metadata.Type != ScriptType.Npc || state.Type == ScriptStateType.Script))).ToArray();
     }
 
+    // Whether the talker can pay what a script's maidPay function takes; true for a script without one. The pay choice
+    // of the maid talks lists the thanking scripts (8000, 8001, 8010, 8011) and, as gotoFail, the ones for an owner short
+    // of money (8900, 8910). The thanking scripts' npcScriptCondition rows ask nothing about money and one of them always
+    // passes while a salary is due, so the price is checked here (worked out from the data; no client code shows it).
+    private bool CanPayMaidOf(ScriptState script) {
+        if (Npc is not { MaidUid: not 0 }
+            || !session.ServerTableMetadata.ScriptFunctionTable.Entries.TryGetValue(metadata!.Id, out Dictionary<int, Dictionary<int, ScriptFunctionMetadata>>? scripts)
+            || !scripts.TryGetValue(script.Id, out Dictionary<int, ScriptFunctionMetadata>? functions)
+            || !script.Contents.Any(content => functions.TryGetValue(content.FunctionId, out ScriptFunctionMetadata? function) && function.MaidPay)) {
+            return true;
+        }
+        return session.Field?.GetMaid(Npc.MaidUid) is not { } maid
+               || !session.TableMetadata.MaidTable.Entries.TryGetValue(maid.MaidId, out MaidTable.Entry? salary)
+               || HasSalary(salary);
+    }
+
     private ScriptState? NextState(int pick) {
         if (State == null) {
             return null;
@@ -284,7 +300,7 @@ public sealed class NpcScriptManager {
 
             IList<ScriptState> goToScripts = new List<ScriptState>();
             foreach (int goToScriptId in distractor.Goto) {
-                if (!metadata!.States.TryGetValue(goToScriptId, out ScriptState? goToScript)) {
+                if (!metadata!.States.TryGetValue(goToScriptId, out ScriptState? goToScript) || !CanPayMaidOf(goToScript)) {
                     continue;
                 }
 
@@ -757,8 +773,10 @@ public sealed class NpcScriptManager {
     // The maid functions of a maid npc's script (maidMoodUp, maidAffinityUp, maidPay), for its owner only: the talk
     // menus that run them are behind maid_auth. maidPay takes the salary of table/maidsalary.xml (mesos for salary
     // type 0, else merets) and extends the contract by PeriodOfMaidEmployment days from its end, or from now when it
-    // has ended. All of it runs on the field thread, which owns the maid: the salary is taken there, after the maid is
-    // found still placed, so no salary is taken for a maid removed meanwhile.
+    // has ended. The talk's packets are handled on the field thread, which owns the maid, so all of it is done here and
+    // now: put off to the end of the update, a second pick of the same update still found the salary due (or the
+    // talk's wait over) and paid again. The mood and closeness of a pay talk are for the salary: none when it is not
+    // paid. A change that is not stored is taken back.
     private void MaidFunction(ScriptFunctionMetadata scriptFunction, long maidUid) {
         FieldManager? field = session.Field;
         Maid? maid = field?.GetMaid(maidUid);
@@ -771,76 +789,81 @@ public sealed class NpcScriptManager {
         if (scriptFunction.MaidPay && !table.Entries.TryGetValue(maid.MaidId, out salary)) {
             logger.Warning("No salary for maid {MaidId}", maid.MaidId);
         }
+
         int mood = scriptFunction.MaidMoodIncrease;
         int exp = scriptFunction.MaidClosenessIncrease;
         IReadOnlyDictionary<int, int> exps = table.Exps ?? new Dictionary<int, int>();
-        SendMaidRewards(maid.Copy(), mood, exp, exps, constants.MaidAffinityMax);
-        field.Scheduler.Schedule(() => {
-            if (!MaidRules.StillPlaced(field.GetMaid(maidUid), maid) || maid.OwnerId != session.AccountId) {
-                return; // removed meanwhile: nothing was taken
-            }
-            long now = DateTime.UtcNow.ToEpochSeconds();
-            bool changed = mood != 0 && MaidRules.AddMood(maid, mood);
-            // The talk of each kind starts its maid_mood_time / maid_affinity_time wait, also when the value is at its end.
-            if (mood != 0) {
-                maid.MoodTime = now;
-                changed = true;
-            }
-            if (exp != 0) {
-                maid.AffinityTime = now;
-                changed = true;
-                int level = maid.Level, oldExp = maid.Exp;
-                MaidRules.AddExp(maid, exp, exps, constants.MaidAffinityMax);
-                changed |= maid.Level != level || maid.Exp != oldExp;
-                if (maid.Level > level) {
-                    session.ConditionUpdate(ConditionType.maid_affinity, counter: maid.Level); // 23500014, the level reached
-                }
-            }
-            if (salary != null && PaySalary(field, maid, salary, now, constants.PeriodOfMaidEmployment)) {
-                return; // stored and shown with the changes above
-            }
-            if (changed) {
-                field.SaveMaid(maid);
-            }
-        });
-    }
-
-    // The mood and closeness lines of the reward box. The page that shows them is sent right after its function, before
-    // the field thread changes the maid, so they are worked out on a copy: what the maid gains, nothing at the end of
-    // a scale. The rank of a rank up is read from the field's maid, so the talker gets that maid first.
-    private void SendMaidRewards(Maid copy, int mood, int exp, IReadOnlyDictionary<int, int> exps, int affinityMax) {
-        int oldMood = copy.Mood;
-        if (mood != 0 && MaidRules.AddMood(copy, mood)) {
-            session.Send(NpcTalkPacket.MaidMood(copy.Mood - oldMood));
+        long now = DateTime.UtcNow.ToEpochSeconds();
+        (int oldMood, long moodTime) = (maid.Mood, maid.MoodTime);
+        (int oldLevel, int oldExp, long affinityTime) = (maid.Level, maid.Exp, maid.AffinityTime);
+        bool affinity = exp != 0 && !MaidRules.IsAffinityLevelAtMax(maid, constants.MaidAffinityMax, exps.Count);
+        // The talk of each kind starts its maid_mood_time / maid_affinity_time wait, also when the value is at its end.
+        if (mood != 0) {
+            MaidRules.AddMood(maid, mood);
+            maid.MoodTime = now;
         }
-        if (exp == 0 || MaidRules.IsAffinityLevelAtMax(copy, affinityMax, exps.Count)) {
+        if (exp != 0) {
+            MaidRules.AddExp(maid, exp, exps, constants.MaidAffinityMax);
+            maid.AffinityTime = now;
+        }
+        void TakeBack() {
+            (maid.Mood, maid.MoodTime) = (oldMood, moodTime);
+            (maid.Level, maid.Exp, maid.AffinityTime) = (oldLevel, oldExp, affinityTime);
+        }
+
+        if (salary != null) {
+            if (!PaySalary(field, maid, salary, now, constants.PeriodOfMaidEmployment, TakeBack)) {
+                return;
+            }
+        } else if ((mood != 0 || exp != 0) && !field.SaveMaid(maid)) {
+            TakeBack();
             return;
         }
-        bool gradeUp = MaidRules.AddExp(copy, exp, exps, affinityMax);
-        if (gradeUp) {
-            session.Send(FieldMaidPacket.Add(copy));
+
+        // The mood and closeness lines of the reward box, for the page that is sent right after its function: what the
+        // maid gained, nothing at the end of a scale. The client reads the rank of a rank up from the field's maid,
+        // which it has by now (ShowMaid).
+        if (maid.Mood != oldMood) {
+            session.Send(NpcTalkPacket.MaidMood(maid.Mood - oldMood));
         }
-        session.Send(NpcTalkPacket.MaidAffinity(exp, gradeUp));
+        if (affinity) {
+            session.Send(NpcTalkPacket.MaidAffinity(exp, maid.Level != oldLevel));
+        }
+        if (maid.Level > oldLevel) {
+            session.ConditionUpdate(ConditionType.maid_affinity, counter: maid.Level); // 23500014, the level reached
+        }
     }
 
-    // Takes the salary and extends the contract, both stored in one transaction (at different times before). False when
-    // nothing was paid; the maid then keeps its contract end.
-    private bool PaySalary(FieldManager field, Maid maid, MaidTable.Entry salary, long now, int periodDays) {
+    // Takes the salary and extends the contract, stored in one transaction with the maid's other changes. False when
+    // nothing was paid: the maid keeps its contract end, and takeBack undoes the other changes. The stored end is
+    // tested, because another channel with the same home open has a maid of its own: one paid for there is not paid
+    // for again from the end this field still shows.
+    private bool PaySalary(FieldManager field, Maid maid, MaidTable.Entry salary, long now, int periodDays, Action takeBack) {
         long until = maid.ExpiryTime;
         long sends = session.Currency.MesoSends;
         if (!MaidRules.Pay(maid, () => TakeSalary(salary), now, periodDays)) {
+            takeBack();
             return false;
         }
         bool mesos = salary.SalaryType == 0;
-        if (!session.TrySavePurchase(db => db.SaveMaid(maid), undo: () => {
+        bool paidElsewhere = false;
+        if (!session.TrySavePurchase(db => {
+                paidElsewhere = !db.SetMaidExpiry(maid.Uid, until, maid.ExpiryTime);
+                return !paidElsewhere && db.SaveMaid(maid);
+            }, refused: () => paidElsewhere, undo: () => {
                 maid.ExpiryTime = until;
+                takeBack();
                 if (mesos) {
                     session.Currency.ReturnHeldMeso(salary.Salary, sends);
                 } else {
                     session.Currency.ReturnMeret(salary.Salary);
                 }
-            })) {
+            }, out _)) {
             logger.Warning("Salary of maid {MaidUid} not stored, nothing paid", maid.Uid);
+            if (paidElsewhere) {
+                field.ReloadMaidExpiry(maid);
+                field.ShowMaid(maid);
+            }
             return false;
         }
         if (mesos) {
@@ -850,6 +873,11 @@ public sealed class NpcScriptManager {
         }
         field.ShowMaid(maid);
         return true;
+    }
+
+    // Whether the talker has the salary of a maid row now, in the money TakeSalary takes.
+    private bool HasSalary(MaidTable.Entry salary) {
+        return (salary.SalaryType == 0 ? session.Currency.Meso : session.Currency.Meret) >= salary.Salary;
     }
 
     // The salary of a maid row: mesos for salary type 0, else merets; false when the talker cannot pay it. Taken in

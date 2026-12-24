@@ -124,7 +124,11 @@ public class MaidHandler : FieldPacketHandler {
             if (maid == null || !session.Player.AdminPermissions.HasFlag(AdminPermissions.Debug)) {
                 return;
             }
+            long until = maid.ExpiryTime;
             MaidRules.ApplyDebug(maid, (MaidRules.DebugCommand) command, flag, seconds, exps, affinityMax, DebugMoodStep);
+            if (maid.ExpiryTime != until) {
+                field.SaveMaidExpiry(maid, until);
+            }
             field.SaveMaid(maid);
         });
     }

@@ -384,9 +384,9 @@ public sealed class MarriageManager {
         using GameStorage.Request db = session.GameStorage.Context();
         if (WeddingHall.Id != 0) {
             // The partner may have sent invitations since this session loaded the hall.
-            WeddingHall? stored = db.GetWeddingHall(Marriage);
-            if (stored != null) {
-                WeddingHall.GuestList = stored.GuestList;
+            WeddingHall? hall = db.GetWeddingHall(Marriage);
+            if (hall != null) {
+                WeddingHall.GuestList = hall.GuestList;
             }
         }
 
@@ -402,23 +402,19 @@ public sealed class MarriageManager {
             return WeddingError.s_wedding_result_lack_meso_invitation;
         }
 
-        // The stored list is tested again under the row lock; nothing is paid or mailed when it refuses.
-        Dictionary<long, long>? list;
-        WeddingError addError;
-        try {
-            list = db.AddWeddingGuests(WeddingHall.Id, accounts, constants.WeddingInvitationMaxCount, out addError);
-        } catch {
-            session.Currency.ReturnMeso(cost, notify: false);
-            throw;
-        }
-        if (list == null) {
-            session.Currency.ReturnMeso(cost, notify: false);
+        // The stored list is tested again under the row lock; nothing is paid or mailed when it refuses. The guests and
+        // the price are one store.
+        Dictionary<long, long>? list = null;
+        WeddingError addError = WeddingError.none;
+        bool stored = session.TrySavePurchase(save => {
+            list = save.AddWeddingGuests(WeddingHall.Id, accounts, constants.WeddingInvitationMaxCount, out addError);
+            return list != null;
+        }, () => addError != WeddingError.none, () => session.Currency.ReturnMeso(cost, notify: false), out _);
+        if (!stored || list == null) {
             return addError != WeddingError.none ? addError : WeddingError.s_wedding_result_not_find_weddinghall;
         }
         WeddingHall.GuestList = list;
         session.Currency.NotifyMeso();
-        // The guests are stored: a crash before the next session save would give the invitations for nothing.
-        session.SavePurchase();
 
         MailGuests(db, WeddingHall, guests, WeddingGuestMail.Invite);
 
@@ -524,13 +520,10 @@ public sealed class MarriageManager {
         }
 
 
-        try {
-            session.World.Marriage(new MarriageRequest {
-                ReceiverId = Marriage.Partner1.CharacterId,
-                RemoveMarriage = new MarriageRequest.Types.RemoveMarriage(),
-            });
-        } catch { /* ignored */
-        }
+        session.World.Tell(new MarriageRequest {
+            ReceiverId = Marriage.Partner1.CharacterId,
+            RemoveMarriage = new MarriageRequest.Types.RemoveMarriage(),
+        });
 
         RemoveMarriage(false);
     }
@@ -592,12 +585,10 @@ public sealed class MarriageManager {
             return;
         }
 
-        try {
-            session.World.Marriage(new MarriageRequest {
-                ReceiverId = Partner.CharacterId,
-                RemoveWeddingHall = new MarriageRequest.Types.RemoveWeddingHall(),
-            });
-        } catch { /* ignored */ }
+        session.World.Tell(new MarriageRequest {
+            ReceiverId = Partner.CharacterId,
+            RemoveWeddingHall = new MarriageRequest.Types.RemoveWeddingHall(),
+        });
 
         (Marriage, WeddingHall) = WeddingCeremony.AfterHallExpiry(Marriage);
     }
@@ -721,12 +712,10 @@ public sealed class MarriageManager {
             return;
         }
 
-        try {
-            session.World.Marriage(new MarriageRequest {
-                ReceiverId = partnerId,
-                Reload = new MarriageRequest.Types.Reload(),
-            });
-        } catch { /* ignored */ }
+        session.World.Tell(new MarriageRequest {
+            ReceiverId = partnerId,
+            Reload = new MarriageRequest.Types.Reload(),
+        });
     }
 
     private void SendDivorceMail(GameStorage.Request db, long receiverId, int mailId, long meso = 0, params string[] args) {
@@ -900,7 +889,7 @@ public sealed class MarriageManager {
                     stored = session.TrySavePurchase(purchase => {
                         refused = !purchase.FileDivorce(marriageId, session.CharacterId, now.FromEpochSeconds());
                         return !refused;
-                    }, () => refused, () => session.Currency.ChangeMeso(DivorceRules.MesoAfterFiling(0, fee, stored: false)), out _);
+                    }, () => refused, () => session.Currency.ReturnMeso(DivorceRules.MesoAfterFiling(0, fee, stored: false)), out _);
                     if (stored) {
                         string end = MailDate(DivorceRules.CoolingOffEnd(now, constants.WeddingCoolingOffDay));
                         SendDivorceMail(db, session.CharacterId, MailFiled, 0, partnerName, end);
@@ -1529,12 +1518,10 @@ public sealed class MarriageManager {
             fieldPartner.Session.Marriage.WeddingHall = WeddingHall.Default;
             fieldPartner.Session.ConditionUpdate(ConditionType.wedding_hall_cancel);
         } else {
-            try {
-                session.World.Marriage(new MarriageRequest {
-                    ReceiverId = Partner.CharacterId,
-                    RemoveWeddingHall = new MarriageRequest.Types.RemoveWeddingHall(),
-                });
-            } catch { /* not online */ }
+            session.World.Tell(new MarriageRequest {
+                ReceiverId = Partner.CharacterId,
+                RemoveWeddingHall = new MarriageRequest.Types.RemoveWeddingHall(),
+            });
         }
 
         return WeddingError.none;

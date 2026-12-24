@@ -420,7 +420,7 @@ public sealed class RankDuelField {
         bool ended = pays.Any(pay => pay.Session.StoreEndUnknown);
         bool stored = !ended && pays.Count switch {
             1 => pays[0].Session.TrySavePurchase(Write, undo: TakeBack),
-            2 => GameSession.TryStoreExchange((pays[0].Session, 0), (pays[1].Session, 0), Write, out _, TakeBack) == GameSession.ExchangeResult.Stored,
+            2 => GameSession.TryStoreExchange((pays[0].Session, 0, 0), (pays[1].Session, 0, 0), Write, out _, TakeBack) == GameSession.ExchangeResult.Stored,
             _ => false,
         };
         if (stored) {

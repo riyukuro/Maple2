@@ -1,5 +1,6 @@
 ﻿using System.Collections.Immutable;
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
 using System.Text;
 using Maple2.Database.Storage;
 using Maple2.Model;
@@ -30,6 +31,14 @@ public class InventoryManager {
 
     private readonly Dictionary<InventoryType, ItemCollection> tabs;
     private readonly List<Item> delete;
+
+    // The items that took part in a merge the database does not have yet (the stack and what it took in, emptied or not),
+    // each with the number of its last merge. SaveRows keeps them together; empty after each bag save.
+    private readonly Dictionary<Item, long> joined = new(ReferenceEqualityComparer.Instance);
+    private long joins;
+    // The rows SaveRows wrote in a transaction that is still open, each with the number of its item's last merge then
+    // (0: none waited).
+    private readonly ConditionalWeakTable<GameStorage.Request, Dictionary<long, long>> requestRows = new();
 
     private readonly ILogger logger = Log.Logger.ForContext<InventoryManager>();
 
@@ -185,6 +194,7 @@ public class InventoryManager {
                 IList<(Item, int)> results = items.Stack(srcItem, dstSlot);
                 if (results.Count > 0) {
                     (Item item, int _) = results.First();
+                    Joined([srcItem, item]);
                     if (srcItem.Amount == 0) {
                         items.Remove(uid, out _);
                         Discard(srcItem);
@@ -387,6 +397,9 @@ public class InventoryManager {
             // save is kept (below): one that fails undoes the add, and the entry must still write the row.
             if (!commit) {
                 Forget(add.Uid);
+                if (result.Any(entry => !ReferenceEquals(entry.Item1, add))) {
+                    Joined(result.Select(entry => entry.Item1).Append(add));
+                }
             }
 
             bool mergedAway = add.Amount == 0;
@@ -408,7 +421,7 @@ public class InventoryManager {
                 // keeping it while the row stayed the mail's gave the item twice after a crash before the next
                 // character save. A just-created row is given back to owner 0, because the caller mails or drops
                 // the item again as a new row.
-                if ((changed.Count > 0 || mergedAway) && !db.SaveItems(session.CharacterId, changed.ToArray(), mergedAway ? [add] : [])) {
+                if ((changed.Count > 0 || mergedAway) && !SaveRows(db, changed.ToArray(), mergedAway ? [add] : [])) {
                     foreach ((Item item, int added) in result) {
                         if (item.Uid == add.Uid) {
                             items.Remove(add.Uid, out _);
@@ -459,16 +472,16 @@ public class InventoryManager {
     public bool SaveAdded(IEnumerable<Item> holders, IEnumerable<Item> merged) {
         lock (session.Item) {
             Item[] held = holders.Where(item => ReferenceEquals(Get(item.Uid), item)).ToArray();
-            Item[] joined = merged.Where(delete.Contains).ToArray();
-            if (held.Length == 0 && joined.Length == 0) {
+            Item[] emptied = merged.Where(delete.Contains).ToArray();
+            if (held.Length == 0 && emptied.Length == 0) {
                 return true;
             }
             using GameStorage.Request db = session.GameStorage.Context();
-            if (!db.SaveItems(session.CharacterId, held, joined)) {
-                logger.Error("Items {Uids}: the bag adds were not saved; the next session save writes them", string.Join(",", held.Concat(joined).Select(item => item.Uid)));
+            if (!SaveRows(db, held, emptied)) {
+                logger.Error("Items {Uids}: the bag adds were not saved; the next session save writes them", string.Join(",", held.Concat(emptied).Select(item => item.Uid)));
                 return false;
             }
-            foreach (Item item in joined) {
+            foreach (Item item in emptied) {
                 Forget(item.Uid);
             }
             return true;
@@ -495,13 +508,14 @@ public class InventoryManager {
 
     // Adds an item picked up from the field: false when the item still holds an amount the bag or furnishing storage did
     // not take. An exception after pieces went in counts them as given, so the pickup gives none of them twice; one before
-    // goes on to the caller, with nothing given.
+    // goes on to the caller, with nothing given. An item with a row (one a player dropped) is the character's row at once: on
+    // the ground it is nobody's. Loot has no row before; its new one is written by the add itself.
     public bool AddPicked(Item item) {
         lock (session.Item) {
             int id = item.Id, amount = item.Amount;
             long before = Held();
             try {
-                return Add(item, true);
+                return Add(item, true, commit: item.Uid != 0);
             } catch (Exception ex) when (Held() > before) {
                 int left = (int) Math.Max(0, amount - (Held() - before));
                 logger.Error(ex, "Item {ItemId} x{Amount} picked up, its update failed; {Left} not added", id, amount, left);
@@ -905,7 +919,7 @@ public class InventoryManager {
             }
             Item[] kept = plan.Select(part => Get(part.Uid)).OfType<Item>().ToArray();
             using GameStorage.Request db = session.GameStorage.Context();
-            bool written = kept.Length == 0 || db.SaveItems(session.CharacterId, kept);
+            bool written = kept.Length == 0 || SaveRows(db, kept, []);
             logger.Error("A stored take of {Uids} was not taken from the bag of {CharacterId}; nothing given (stacks kept written: {Written})",
                 string.Join(",", plan.Select(part => part.Uid)), session.CharacterId, written);
             return false;
@@ -1062,11 +1076,14 @@ public class InventoryManager {
                 // item_destroy. As in KMS2, an emptied stack is removed and a changed one updated before the
                 // tab is reloaded.
                 Dictionary<long, int> amounts = items.ToDictionary(item => item.Uid, item => item.Amount);
-                foreach (Item emptied in items.MergeStacks()) {
+                IList<Item> merged = items.MergeStacks();
+                Item[] changed = items.Where(item => amounts[item.Uid] != item.Amount).ToArray();
+                Joined(merged.Concat(changed));
+                foreach (Item emptied in merged) {
                     delete.Add(emptied);
                     session.Send(ItemInventoryPacket.Remove(emptied.Uid));
                 }
-                foreach (Item item in items.Where(item => amounts[item.Uid] != item.Amount)) {
+                foreach (Item item in changed) {
                     session.Send(ItemInventoryPacket.UpdateAmount(item.Uid, item.Amount));
                 }
             }
@@ -1290,9 +1307,11 @@ public class InventoryManager {
                 return;
             }
 
-            foreach (Item item in items) {
-                Remove(item.Uid, out _, item.Amount);
-                Discard(item);
+            foreach (Item item in items.ToArray()) {
+                // One whose merge could not be stored stays in the bag, so its row is not given up either.
+                if (Remove(item.Uid, out Item? removed, item.Amount)) {
+                    Discard(removed);
+                }
             }
         }
     }
@@ -1316,6 +1335,10 @@ public class InventoryManager {
 
             // Otherwise, we would just do a full remove.
             if (item.Amount > amount) {
+                if (!StoreJoined(item)) {
+                    removed = null;
+                    return false;
+                }
                 using GameStorage.Request db = session.GameStorage.Context();
                 removed = db.SplitItem(splitOwner, item, amount);
                 if (removed == null) {
@@ -1330,6 +1353,10 @@ public class InventoryManager {
         }
 
         // Full remove of item
+        if (items.Get(uid) is { } leaving && !StoreJoined(leaving)) {
+            removed = null;
+            return false;
+        }
         if (items.Remove(uid, out removed)) {
             // It leaves the bag to a new owner (the caller writes it there), so an entry of its uid left on the
             // delete list must not write the row to owner 0 at the next save.
@@ -1414,7 +1441,7 @@ public class InventoryManager {
     private void DeleteNow(Item item) {
         lock (session.Item) {
             using GameStorage.Request db = session.GameStorage.Context();
-            if (!db.SaveItems(0, item)) {
+            if (!SaveRows(db, [], [item])) {
                 logger.Error("Item {ItemId} x{Amount}: row {Uid} not written to owner 0; written again at the next save", item.Id, item.Amount, item.Uid);
                 delete.Add(item);
             }
@@ -1441,7 +1468,7 @@ public class InventoryManager {
     // Counted once the session's store has given its lock back (GameSession.AfterStore), at once outside one: a
     // stack's last ones are taken in a store's AfterCommit (ConsumeStored), and a quest or trophy the count fills
     // starts a store of its own, which was refused there.
-    private void CountDestroyed(Item item) {
+    internal void CountDestroyed(Item item) {
         if (item.Type is { IsSkin: false, IsHair: false, IsDecal: false, IsEar: false, IsFace: false }) {
             session.AfterStore(() => {
                 lock (session.Item) {
@@ -1454,6 +1481,87 @@ public class InventoryManager {
     private void Forget(long uid) {
         if (uid != 0) {
             delete.RemoveAll(item => item.Uid == uid);
+        }
+    }
+
+    private void Joined(IEnumerable<Item> items) {
+        joins++;
+        foreach (Item item in items) {
+            joined[item] = joins;
+        }
+    }
+
+    // The bag's writes of single rows go through here: held to the character, dropped to owner 0, in one save. When one of
+    // them took part in a merge the database does not have yet, every item of such a merge is written with it: a stack's
+    // new amount and the rows it took in are stored together or not at all. In a transaction, a row written before in it
+    // stays as it was written (a take of several stacks lowers one after the other, memory follows at the commit). One
+    // that merged again since (another thread) can be neither left nor written anew without losing a part, so the
+    // write is refused and with it the transaction.
+    // Under the bag lock, which comes after the account lock a purchase save holds.
+    private bool SaveRows(GameStorage.Request db, Item[] held, Item[] dropped) {
+        Dictionary<long, long> rows = requestRows.GetOrCreateValue(db);
+        KeyValuePair<Item, long>[] merges = [];
+        if (joined.Count > 0 && held.Concat(dropped).Any(joined.ContainsKey)) {
+            if (joined.Any(entry => rows.TryGetValue(entry.Key.Uid, out long join) && join != entry.Value)) {
+                logger.Error("Items {Uids}: a stack written in this store merged again before its end, nothing stored", string.Join(",", held.Concat(dropped).Select(item => item.Uid)));
+                return false;
+            }
+            merges = joined.Where(entry => !rows.ContainsKey(entry.Key.Uid)).ToArray();
+        }
+        Item[] others = merges.Select(entry => entry.Key).Where(item => !held.Contains(item) && !dropped.Contains(item)).ToArray();
+        held = [..held, ..others.Where(Holds)];
+        Item[] emptied = others.Where(delete.Contains).ToArray();
+        if (!db.SaveItems(session.CharacterId, held, [..dropped, ..emptied])) {
+            return false;
+        }
+        foreach (Item item in held.Concat(dropped).Concat(emptied)) {
+            rows[item.Uid] = joined.GetValueOrDefault(item);
+        }
+        SettleJoined(db, merges, emptied);
+        // At once without a transaction: the next write of the same request takes a later merge along whole.
+        db.AfterEnd(() => requestRows.Remove(db), () => requestRows.Remove(db));
+        return true;
+    }
+
+    // Once db's writes are kept, the merges it wrote are no longer waiting; one that went on meanwhile still is.
+    private void SettleJoined(GameStorage.Request db, KeyValuePair<Item, long>[] merges, Item[] emptied) {
+        if (merges.Length == 0) {
+            return;
+        }
+        db.AfterCommit(() => {
+            lock (session.Item) {
+                foreach ((Item item, long join) in merges) {
+                    if (joined.TryGetValue(item, out long last) && last == join) {
+                        joined.Remove(item);
+                    }
+                }
+                foreach (Item item in emptied.Where(item => !Holds(item))) {
+                    delete.Remove(item);
+                }
+            }
+        });
+    }
+
+    private bool Holds(Item item) => ReferenceEquals(tabs.Values.FirstOrDefault(tab => tab.Contains(item.Uid))?.Get(item.Uid), item);
+
+    // Before an item leaves the bag, or is split: its merges are stored, as its row goes on without the bag's. Writes
+    // nothing for an item without one. False when they could not be stored: the item stays then.
+    private bool StoreJoined(Item item) {
+        if (!joined.ContainsKey(item)) {
+            return true;
+        }
+        using GameStorage.Request db = session.GameStorage.Context();
+        if (SaveRows(db, [item], [])) {
+            return true;
+        }
+        logger.Error("Item {Uid} ({ItemId} x{Amount}) stays in the bag: its merge was not stored", item.Uid, item.Id, item.Amount);
+        return false;
+    }
+
+    // Writes one item of the bag as it is now (SaveRows), for a caller that needs its row up to date.
+    public bool SaveHeld(GameStorage.Request db, Item item) {
+        lock (session.Item) {
+            return SaveRows(db, [item], []);
         }
     }
 
@@ -1514,11 +1622,11 @@ public class InventoryManager {
                 return false;
             }
             if (item.Amount == amount) {
-                return db.SaveItems(0, item);
+                return SaveRows(db, [], [item]);
             }
             item.Amount -= amount;
             try {
-                return db.SaveItems(session.CharacterId, item);
+                return SaveRows(db, [item], []);
             } finally {
                 item.Amount += amount;
             }
@@ -1592,6 +1700,9 @@ public class InventoryManager {
             }
             foreach (ItemCollection tab in tabs.Values) {
                 saved &= db.SaveItems(session.CharacterId, tab.Where(item => !written.Contains(item.Uid)).ToArray());
+            }
+            if (saved) {
+                SettleJoined(db, joined.ToArray(), []);
             }
             return saved;
         }

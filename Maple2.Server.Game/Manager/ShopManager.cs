@@ -524,9 +524,10 @@ public sealed class ShopManager {
 
 
     // The command an error answers (its second field): the client's shop window resets the selection it made for that
-    // command (UIShopDialog::ReadShopError, Selection::ResetIf: a buy is 4, a buy back 3).
+    // command (UIShopDialog::ReadShopError, Selection::ResetIf: a buy is 4, a buy back 3, a sale 5).
     private const byte BuyBackCommand = 3;
     private const byte BuyCommand = 4;
+    private const byte SellCommand = 5;
 
     // Every buy is answered: the client turns its shop window off when it sends one (uishopdialog.cpp:992, 1514,
     // 3191) and on again only with a reply (ReadShopError, ReadPurchaseResult, ReadProductUpdate). A refusal whose
@@ -868,7 +869,7 @@ public sealed class ShopManager {
             return;
         }
         if (session.Instrument?.Score?.Uid == item.Uid) {
-            session.Send(ShopPacket.Error(ShopError.s_err_cannot_sell_item, 5));
+            session.Send(ShopPacket.Error(ShopError.s_err_cannot_sell_item, SellCommand));
             return;
         }
         // Nor a pet whose bag holds items (the client does not test it; the bag's rows would be left with no pet).
@@ -880,7 +881,7 @@ public sealed class ShopManager {
         bool hasGem = item.Socket?.Sockets.Any(gem => gem != null && gem.ItemId != 0) ?? false;
         if (!ShopRules.CanSell(item.Metadata.Limit.ShopSell, item.IsLocked, item.UnlockTime, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), hasGem) || SurvivalItemRules.IsMatchOnly(item.Metadata)) {
             // In KMS2 a refused sale is answered with code 5 and the sell command's number.
-            session.Send(ShopPacket.Error(ShopError.s_err_cannot_sell_item, 5));
+            session.Send(ShopPacket.Error(ShopError.s_err_cannot_sell_item, SellCommand));
             return;
         }
 
@@ -899,16 +900,26 @@ public sealed class ShopManager {
             return;
         }
 
-        if (!session.Item.Inventory.Remove(item.Uid, out item, quantity)) {
+        // A part sold stays the character's row until the store below writes it to owner 0 with the mesos.
+        if (!session.Item.Inventory.Remove(item.Uid, out item, quantity, splitOwner: session.CharacterId)) {
             logger.Error("Failed to remove item {Uid} from inventory", itemUid);
             return;
         }
 
-        if (buyBackItems.Count >= Constant.MaxBuyBackItems && !RemoveBuyBackItem()) {
-            session.Currency.ChangeMeso(sellPrice);
+        // The sold row and the wallet are stored together, and only then is the sale made: a refused store takes the
+        // mesos back, the item returns to the bag and the player is told. The mesos are added inside the store, so no
+        // other save has them without the row.
+        Item sold = item;
+        var pay = new StoredPay(session);
+        Action tellMesos = pay.Mesos(sellPrice);
+        if (!session.TrySavePurchase(db => db.SaveItems(0, sold) && pay.Write(db), undo: pay.TakeBack, out _)) {
+            session.Item.TakeBackIn(sold);
+            session.Send(ShopPacket.Error(ShopError.s_err_no_notice, SellCommand));
             return;
         }
 
+        // The oldest entry makes room once the sale is stored.
+        RemoveBuyBackItem();
         int entryId = NextEntryId();
         buyBackItems[entryId] = new BuyBackItem {
             Id = entryId,
@@ -919,19 +930,7 @@ public sealed class ShopManager {
 
         // KMS2 order: the item leaves the bag, the buy-back entry is listed, then the mesos are paid.
         session.Send(ShopPacket.LoadBuyBackItem(buyBackItems[entryId]));
-        session.Currency.ChangeMeso(sellPrice);
-        // The sold row (a whole stack keeps the character as owner until the next session save) and the wallet are
-        // stored together at once. Before, a later purchase stored the sale's mesos while the row waited for that
-        // save, so a stop in between gave back the item and kept the mesos.
-        Item sold = item;
-        session.SavePurchase(db => StoreSold(db, entryId, sold));
-    }
-
-    // The sold row goes to owner 0 only while its buy-back entry is still listed: a store retried later (a reset was
-    // being stored) must not write a row bought back in between to owner 0. An entry dropped from the full list was
-    // discarded already.
-    internal bool StoreSold(GameStorage.Request db, int entryId, Item sold) {
-        return buyBackItems.TryGetValue(entryId, out BuyBackItem? entry) && ReferenceEquals(entry.Item, sold) && db.SaveItems(0, sold);
+        tellMesos();
     }
 
     // A shop price taken in memory and not yet stored (HoldPayment): the purchase's transaction stores it (SavePayment),
@@ -1119,20 +1118,18 @@ public sealed class ShopManager {
         }
     }
 
-    private bool RemoveBuyBackItem() {
+    private void RemoveBuyBackItem() {
         while (buyBackItems.Count >= Constant.MaxBuyBackItems) {
             // The oldest entry by id (ids rise with each sale); the added time is in seconds and ties.
             BuyBackItem? item = buyBackItems.Values.MinBy(entry => entry.Id);
             if (item == null) {
-                logger.Error("Failed to remove buyback item");
-                return false;
+                return;
             }
 
             buyBackItems.Remove(item.Id);
             session.Item.Inventory.Discard(item.Item);
             session.Send(ShopPacket.RemoveBuyBackItem(item.Id));
         }
-        return true;
     }
 
     public void DailyReset() {

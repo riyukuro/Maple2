@@ -599,12 +599,18 @@ public partial class DesignLabRoomTests {
 
     // A paid clear stores the day's mark at once, until the next local midnight.
     [Test]
-    public void Reward_StoresTheDaysMark() {
+    public void Reward_StoresThePayWithTheDaysMark() {
         Lab();
         TestGameSession member = Visitor(2);
         PartyWith(member);
         StartClearRun();
+        (long meso, long exp) = (member.StoredMeso(), member.StoredCharacter().Exp);
+        // What a server that stops as soon as the mark's store is done has in the database.
+        (long Meso, long Exp)? stopped = null;
+        member.World.OnRelease = () => stopped ??= (member.StoredMeso() - meso, member.StoredCharacter().Exp - exp);
         Tick(61_000);
+        member.World.OnRelease = null;
+        Assert.That(stopped, Is.EqualTo((DesignLabRewardRules.Meso, DesignLabRewardRules.Exp)));
 
         using GameStorage.Request db = member.Session.GameStorage.Context();
         GameEventUserValue? stored = db.GetEventUserValues(member.Session.CharacterId)

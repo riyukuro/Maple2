@@ -1,5 +1,6 @@
 ﻿using System.Collections.Immutable;
 using Maple2.Database.Storage;
+using Maple2.Model;
 using Maple2.Model.Enum;
 using Maple2.Model.Error;
 using Maple2.Model.Game;
@@ -200,9 +201,9 @@ public sealed class MailManager {
         // nothing on the mail (CollectCurrency), so they wait until no item is left.
         lock (session.Item) {
             error = CollectCheck(db, mail, now);
-            if (error == MailError.none) {
-                error = CollectItems(mail, now);
-            }
+        }
+        if (error == MailError.none) {
+            error = CollectItems(mail, now);
         }
         // The currency is stored with the collect mark under the account lock, which is taken before the bag lock
         // (a purchase's after-commit work takes the bag lock under the account lock).
@@ -424,13 +425,19 @@ public sealed class MailManager {
 
     // Items on input mail will be cleared. Each item given is reported at once (mode 10 with its slot); the closing
     // packet (mode 11) is CollectCurrency's.
+    // Not under the bag lock: a currency or medal attachment is stored with the wallet or the medal it becomes, under the
+    // account lock, which is taken before the bag lock (CollectCurrency). A bag filled since CollectCheck refuses the
+    // attachment, which stays on the mail.
     private MailError CollectItems(Mail mail, long now) {
         // The slot of an attachment is its place in the list (Mail.WriteTo).
         MailError error = MailError.none;
         bool returned = HoldsOwnItem(mail);
         for (int i = mail.Items.Count - 1; i >= 0; i--) {
             Item item = mail.Items[i];
-            if (!session.Item.Inventory.Add(item, notifyNew: true, commit: true, returned: returned)) {
+            bool given = item.IsCurrency() || item.Type.IsMedal
+                ? StoredGift.GiveRow(session, item)
+                : session.Item.Inventory.Add(item, notifyNew: true, commit: true, returned: returned);
+            if (!given) {
                 logger.Error("Mail {MailId} was collected but items could not be added to inventory. Item: {Item}", mail.Id, item);
                 error = MailError.s_mail_error_receiveitem_to_inven;
                 break;

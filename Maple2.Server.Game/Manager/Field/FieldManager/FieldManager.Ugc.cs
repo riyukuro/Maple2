@@ -63,12 +63,7 @@ public partial class FieldManager {
     // Tells the receivers of the mails a plot save sent (a mannequin's items given back) that they have mail.
     public static void NotifyMailed(GameSession session, IEnumerable<(long CharacterId, long MailId)> mailed) {
         foreach ((long characterId, long mailId) in mailed) {
-            try {
-                session.World.MailNotification(new MailNotificationRequest {
-                    CharacterId = characterId,
-                    MailId = mailId,
-                });
-            } catch { /* ignored */ }
+            session.World.NotifyMail(characterId, mailId);
         }
     }
 

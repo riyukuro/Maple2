@@ -502,6 +502,13 @@ public class AiState {
         return skill;
     }
 
+    private bool HasSkill(int idx) => idx >= 1 && idx <= actor.Skills.Length && actor.Skills[idx - 1] is not null;
+
+    // Whether the npc can cast nothing because the tree asks for the reach of skills it lacks (AiMissingSkills). Then such
+    // a skillRange lets it through to the casts it has, and a trace to such a skill walks into the reach of its own.
+    private bool? everyCastClosedOff;
+    private bool EveryCastClosedOff => everyCastClosedOff ??= AiMetadata is not null && AiMissingSkills.CloseEveryCast(AiMetadata, HasSkill);
+
     private void Push(Entry entry) {
         Push((dynamic) entry);
     }
@@ -667,6 +674,10 @@ public class AiState {
 
         if (node.Till <= 0 && node.SkillIdx != 0) {
             SkillMetadata? skill = TryGetSkill(node.SkillIdx);
+
+            if (skill is null && EveryCastClosedOff) {
+                skill = actor.Skills.OfType<SkillMetadata>().MinBy(own => AiSkillReach.Radius(own.Data));
+            }
 
             if (skill is null) {
                 return;
@@ -1129,12 +1140,18 @@ public class AiState {
     private bool ProcessCondition(SkillRangeCondition node) {
         SkillMetadata? skill = TryGetSkill(node.SkillIdx, node.SkillLev);
 
-        if (skill is null) {
+        if (actor.BattleState.Target is null) {
             return false;
         }
 
-        if (actor.BattleState.Target is null) {
-            return false;
+        if (skill is null) {
+            if (!EveryCastClosedOff || AiMissingSkills.FirstCastBehind(AiMetadata!, node, HasSkill) is not { } cast) {
+                return false;
+            }
+            if (cast.WalksUp) {
+                return true;
+            }
+            skill = actor.Skills[cast.Idx - 1]!;
         }
 
         // The skill's reach as the client reads it (AiSkillReach), not its detectProperty distance (0 in most npc skills).

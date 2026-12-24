@@ -16,17 +16,17 @@ using Serilog.Events;
 
 namespace Maple2.Server.Tests.Game;
 
-// A clear's reward item goes to the bag first, and by system mail when the bag does not take it (DungeonManager.GiveItem):
+// A clear's reward item goes to the bag first, and by system mail when the bag does not take it (StoredPay.Item):
 // the mail of the full bag's item (system mail content 50000000) with its unread notice, the bag's item when there is
-// room, the mail when the player left the field between the clear's store and its grants, and an error line naming
-// the item when neither the bag nor the mail took it.
+// room, the mail when the player left the field between the clear's store and its grants. The item's row is stored with
+// the clear's counts, or neither is. An item given outside such a store is kept until it can be mailed.
 [NonParallelizable]
 public class DungeonClearMailTests {
-    private const int RoomId = 21001002;
+    protected const int RoomId = 21001002;
     private const int GlobalBoxId = 10;
-    private const int RewardItem = 30000101;
-    private TestGameSession test = null!;
-    private DungeonFieldManager room = null!;
+    protected const int RewardItem = 30000101;
+    protected TestGameSession test = null!;
+    protected DungeonFieldManager room = null!;
     private readonly List<string> logged = [];
     private ILogger before = null!;
 
@@ -49,8 +49,10 @@ public class DungeonClearMailTests {
         }
     }
 
-    private GameSession Start(bool fullBag) {
-        test = new TestGameSession();
+    protected virtual TestGameSession NewSession() => new();
+
+    protected GameSession Start(bool fullBag) {
+        test = NewSession();
         test.Register(TestGameSession.Metadata(RewardItem));
         DungeonRoomMetadata metadata = TestGameSession.DungeonRoom(RoomId, 90000302) with { GroupType = DungeonGroupType.normal };
         metadata = metadata with { Reward = metadata.Reward with { UnlimitedDropBoxIds = [GlobalBoxId] } };
@@ -68,7 +70,7 @@ public class DungeonClearMailTests {
         // Items are owned by a character, account or mail id; the in-memory database starts each at 1, so one mail
         // id is used up first (see BagSplitTests.Mail).
         using (GameStorage.Request db = test.Storage.Context()) {
-            db.CreateMail(new Mail { ReceiverId = test.CharacterId + 1, Type = MailType.System, Title = "t", Content = "c" });
+            db.CreateMail(new Mail { ReceiverId = -1, Type = MailType.System, Title = "t", Content = "c" });
         }
         if (fullBag) {
             Item sample = session.Field!.ItemDrop.CreateItem(RewardItem)!;
@@ -86,7 +88,7 @@ public class DungeonClearMailTests {
         return db.GetAllMail(test.CharacterId).ToList();
     }
 
-    private int Mailed() => Mails().SelectMany(mail => mail.Items).Where(item => item.Id == RewardItem).Sum(item => item.Amount);
+    protected int Mailed() => Mails().SelectMany(mail => mail.Items).Where(item => item.Id == RewardItem).Sum(item => item.Amount);
 
     // The bag holds the reward item when there is room, and no mail is sent.
     [Test]
@@ -146,36 +148,43 @@ public class DungeonClearMailTests {
         });
     }
 
-    // A full bag and a mail whose item row is not written: no mail and no item row stay, and an error line names the
-    // item and the character. Before, the item was lost without a line.
-    [Test]
-    public void Clear_FullBagAndTheMailFails_LogsTheItem() {
-        GameSession session = Start(fullBag: true);
-        test.FailSave = context => context.ChangeTracker.Entries().Any(entry => entry.State == EntityState.Added
-                                                                               && entry.Entity.GetType().Name == "Item");
+    // The item's row and the counts are one store: a row that is not written gives nothing and counts nothing, and an
+    // error line names the room and the character. The next clear pays.
+    [TestCase(true)]
+    [TestCase(false)]
+    public void Clear_TheItemRowFails_GivesAndCountsNothing(bool fullBag) {
+        GameSession session = Start(fullBag);
+        test.FailSave = NewItemRow;
 
         room.ChangeState(DungeonState.Clear);
         test.FailSave = null;
 
         Assert.Multiple(() => {
             Assert.That(BagSplitTests.Held(session, RewardItem), Is.Zero);
-            Assert.That(Mails(), Is.Empty);
+            Assert.That(Mailed(), Is.Zero);
             Assert.That(test.World.MailNotifications, Is.Empty);
-            Assert.That(logged.Where(line => line.Contains("neither added nor mailed")
-                                             && line.Contains(RewardItem.ToString()) && line.Contains(test.CharacterId.ToString())),
+            Assert.That(session.Dungeon.UserRecord!.RewardItems, Is.Empty);
+            Assert.That(session.Dungeon.Records.Values.Sum(record => record.TotalClears), Is.Zero);
+            Assert.That(logged.Where(line => line.Contains("not stored, no reward given")
+                                             && line.Contains(RoomId.ToString()) && line.Contains(test.CharacterId.ToString())),
                 Has.Exactly(1).Items);
         });
     }
 
-    // The clear is paid and stored, so an item whose mail was not stored is still owed: it is mailed at the session's
-    // next save, or at its end, and once only. Before, it was lost.
+    private static bool NewItemRow(DbContext context) => context.ChangeTracker.Entries()
+        .Any(entry => entry.State == EntityState.Added && entry.Entity.GetType().Name == "Item");
+
+    private void GiveOwed(GameSession session) => session.Item.AddOrKeep(session.Field!.ItemDrop.CreateItem(RewardItem)!, true);
+
+    // An item whose mail was not stored is still owed: it is mailed at the session's next save, or at its end, and once
+    // only. Before, it was lost.
     [TestCase(false)]
     [TestCase(true)]
-    public void Clear_FullBagAndTheMailFails_TheItemIsMailedLaterOnce(bool sessionEnds) {
+    public void Item_FullBagAndTheMailFails_IsMailedLaterOnce(bool sessionEnds) {
         GameSession session = Start(fullBag: true);
         test.FailSave = context => context.ChangeTracker.Entries().Any(entry => entry.State == EntityState.Added
                                                                                && entry.Entity.GetType().Name == "Item");
-        room.ChangeState(DungeonState.Clear);
+        GiveOwed(session);
         // Still failing at the next save: the item stays owed.
         session.SessionSave();
         Assert.That(Mails(), Is.Empty);
@@ -199,11 +208,11 @@ public class DungeonClearMailTests {
 
     // An item that is still not mailed when the session ends is named in the log with its owner.
     [Test]
-    public void Clear_FullBagAndEveryMailFails_LogsTheLostItem() {
+    public void Item_FullBagAndEveryMailFails_LogsTheLostItem() {
         GameSession session = Start(fullBag: true);
         test.FailSave = context => context.ChangeTracker.Entries().Any(entry => entry.State == EntityState.Added
                                                                                && entry.Entity.GetType().Name == "Item");
-        room.ChangeState(DungeonState.Clear);
+        GiveOwed(session);
 
         typeof(GameSession).GetMethod("LastSave", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(session, null);
 
@@ -234,7 +243,7 @@ public class DungeonClearMailTests {
             }
             return context.ChangeTracker.Entries<Maple2.Database.Model.Mail>().Any(entry => entry.State == EntityState.Deleted);
         };
-        room.ChangeState(DungeonState.Clear);
+        GiveOwed(session);
         test.FailSave = null;
         Assert.That(Mailed(), Is.EqualTo(1), "the write is stored");
 

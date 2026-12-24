@@ -728,59 +728,72 @@ public class PlaceHeldCubeTests {
         });
     }
 
-    // A raise whose store fails after a helper spent part of it meanwhile: the budget goes back by the raise (what is
-    // left of it) and only that much comes back to the wallet. Before, the budget was put back only when unchanged,
-    // so it kept the raise's rest and the wallet got the whole raise back.
+    // Runs once at the next store's first write, before the budget changes: a helper's place meanwhile.
+    private void Meanwhile(Action action) => test.FailSave = _ => {
+        test.FailSave = null;
+        action();
+        return false;
+    };
+
+    // The budget changes by the difference the wallet paid: what a helper spent of it meanwhile stays spent.
     [Test]
-    public void ABudgetRaise_NotStored_AfterASpend_GivesBackOnlyTheRest() {
+    public void ABudgetRaise_AfterASpend_KeepsTheSpend() {
         (GameSession session, _) = StartInHome();
         Home home = session.Player.Value.Home;
-        test.FailSave = context => {
-            if (!context.ChangeTracker.Entries<Maple2.Database.Model.Home>().Any()) {
-                return false;
-            }
-            home.BuildMeso -= 1000; // a helper's place between the raise and its store
-            return true;
-        };
-
-        test.TakeSent();
+        home.BuildMeso = 2000;
+        Meanwhile(() => home.BuildMeso -= 1500);
 
         session.Housing.SetBuildBudget(3000, 0);
-        test.FailSave = null;
 
         Assert.Multiple(() => {
-            Assert.That(home.BuildMeso, Is.EqualTo(0));
-            Assert.That(session.Currency.Meso, Is.EqualTo(4000));
-            // The silent take's kept part is shown: the client had the wallet before the rise (5000).
-            Assert.That(test.TakeSent().Select(Convert.ToHexString),
-                Does.Contain(Convert.ToHexString(CurrencyPacket.UpdateMeso(session.Player.Value.Currency).ToArray())));
+            Assert.That((home.BuildMeso, StoredBuildMeso()), Is.EqualTo((1500L, 1500L)));
+            Assert.That((session.Currency.Meso, StoredMeso(session)), Is.EqualTo((4000L, 4000L)));
+            Assert.That(test.Errors, Is.Empty);
         });
     }
 
-    // The same race for merets: only the rest comes back, and the kept part is sent with its change (the client had
-    // the wallet before the rise).
+    // A fall by more than a helper left of the budget is refused, and nothing changes.
     [Test]
-    public void AMeretBudgetRaise_NotStored_AfterASpend_SendsTheKeptPart() {
+    public void ABudgetFall_AfterASpend_IsRefused() {
+        (GameSession session, _) = StartInHome();
+        Home home = session.Player.Value.Home;
+        home.BuildMerat = 300;
+        session.Player.Value.Currency.Meret = 500;
+        Meanwhile(() => home.BuildMerat -= 250);
+        test.TakeSent();
+
+        session.Housing.SetBuildBudget(0, 100);
+
+        Assert.Multiple(() => {
+            Assert.That(home.BuildMerat, Is.EqualTo(50));
+            Assert.That(session.Player.Value.Currency.Meret, Is.EqualTo(500));
+            Assert.That(test.TakeSent().Select(Convert.ToHexString),
+                Does.Contain(Convert.ToHexString(CubePacket.UpdateBuildBudget((byte) HomeBuildRules.Refused).ToArray())));
+            Assert.That(test.Errors, Is.Empty);
+        });
+    }
+
+    // A raise is not in the budget before it is stored: a store that fails gives all of it back.
+    [Test]
+    public void AMeretBudgetRaise_NotStored_IsGivenBack() {
         (GameSession session, _) = StartInHome();
         Home home = session.Player.Value.Home;
         session.Player.Value.Currency.Meret = 500;
+        long whilePaid = -1;
         test.FailSave = context => {
-            if (!context.ChangeTracker.Entries<Maple2.Database.Model.Home>().Any()) {
-                return false;
+            if (whilePaid < 0) {
+                whilePaid = home.BuildMerat;
             }
-            home.BuildMerat -= 100; // a helper's place between the raise and its store
-            return true;
+            return context.ChangeTracker.Entries<Maple2.Database.Model.Home>().Any();
         };
-        test.TakeSent();
 
         session.Housing.SetBuildBudget(0, 300);
         test.FailSave = null;
 
         Assert.Multiple(() => {
-            Assert.That(home.BuildMerat, Is.EqualTo(0));
-            Assert.That(session.Player.Value.Currency.Meret, Is.EqualTo(400));
-            Assert.That(test.TakeSent().Select(Convert.ToHexString),
-                Does.Contain(Convert.ToHexString(CurrencyPacket.UpdateMeret(session.Player.Value.Currency, -100).ToArray())));
+            Assert.That(whilePaid, Is.Zero, "not to spend before it is stored");
+            Assert.That(home.BuildMerat, Is.Zero);
+            Assert.That(session.Player.Value.Currency.Meret, Is.EqualTo(500));
         });
     }
 

@@ -124,6 +124,20 @@ public class Currency {
     public long StarPoint;
     public long MesoToken;
 
+    // Mesos that left Meso for an offer that is not final (an open trade): still the player's until the offer is paid,
+    // so a stored wallet has them (Stored). Never sent; the client's balance is Meso.
+    public long OfferedMeso;
+
+    // The wallets as a store writes them: the offered mesos are in the balance. paid: the part of the offer that this
+    // store pays; gain: mesos it brings. Held at maxMeso, the room counted first, since the sum itself could overflow.
+    public Currency Stored(long maxMeso, long gain = 0, long paid = 0) {
+        Currency wallets = Snapshot();
+        foreach (long add in new[] { Math.Max(0, wallets.OfferedMeso - paid), gain }) {
+            wallets.Meso += Math.Min(add, maxMeso - wallets.Meso);
+        }
+        return wallets;
+    }
+
     // A copy of every balance, taken under Lock.
     public Currency Snapshot() {
         lock (Lock) {
@@ -141,6 +155,7 @@ public class Currency {
                 MenteeToken = MenteeToken,
                 StarPoint = StarPoint,
                 MesoToken = MesoToken,
+                OfferedMeso = OfferedMeso,
             };
         }
     }

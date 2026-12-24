@@ -13,20 +13,21 @@ public static class ItemChange {
     // changed: a copy of item (Item.Clone) as the change leaves it. waiting: also writes this window's result
     // (PendingItemManager), null for none. give: new items stored with it (a refund). committed and taken: the packets
     // that go out before and after the stacks' (no store may start in them). undo: puts back what the caller took in
-    // memory. False when nothing was stored; everything is as before then. Not under the bag lock (StoredGift).
+    // memory. withBag: the price was used up in memory before, so the bag's other changes go in too. False when nothing
+    // was stored; everything is as before then. Not under the bag lock (StoredGift).
     public static bool Store(GameSession session, Item item, Item? changed, IReadOnlyList<(long Uid, int Amount)>? take = null,
             (PendingItemKind Kind, PendingItemResult? Result)? waiting = null, IReadOnlyList<Item>? give = null,
-            Action? committed = null, Action? taken = null, Action? undo = null) =>
-        Store(session, changed == null ? [] : [(item, changed)], take, waiting, give, committed, taken, undo);
+            Action? committed = null, Action? taken = null, Action? undo = null, bool withBag = false) =>
+        Store(session, changed == null ? [] : [(item, changed)], take, waiting, give, committed, taken, undo, withBag: withBag);
 
     // The same for several items changed at once (the two outfits of a socket transfer), or for none (a try that failed
     // and takes its price only). given: called with each given item as the bag or a mail holds it.
     public static bool Store(GameSession session, IReadOnlyList<(Item Item, Item Changed)> changes, IReadOnlyList<(long Uid, int Amount)>? take = null,
             (PendingItemKind Kind, PendingItemResult? Result)? waiting = null, IReadOnlyList<Item>? give = null,
-            Action? committed = null, Action? taken = null, Action? undo = null, Action<Item>? given = null) {
+            Action? committed = null, Action? taken = null, Action? undo = null, Action<Item>? given = null, bool withBag = false) {
         StoredGift? gift = StoredGift.Store(session, give ?? [], take,
             alsoSave: db => {
-                if (!Save(session, db, changes, take ?? [])
+                if (!Save(session, db, changes, take ?? [], withBag)
                     || waiting is { } row && !session.PendingItem.Save(db, row.Kind, row.Result)) {
                     return false;
                 }
@@ -54,12 +55,13 @@ public static class ItemChange {
     // longer held. The row is written whole. An item that has a change of its own not stored yet (a binding, a lock:
     // they wait for the session save) takes the rest of the bag with it into the transaction, so that change too is
     // stored with what it used up.
-    private static bool Save(GameSession session, GameStorage.Request db, IReadOnlyList<(Item Item, Item Changed)> changes, IReadOnlyList<(long Uid, int Amount)> take) {
+    private static bool Save(GameSession session, GameStorage.Request db, IReadOnlyList<(Item Item, Item Changed)> changes,
+            IReadOnlyList<(long Uid, int Amount)> take, bool withBag) {
         lock (session.Item) {
             if (changes.Any(change => !Holds(session, change.Item))) {
                 return false;
             }
-            if (changes.Any(change => !db.IsStored(session.CharacterId, change.Item))
+            if ((withBag || changes.Any(change => !db.IsStored(session.CharacterId, change.Item)))
                 && !session.Item.Inventory.SaveBeside(db, take.Select(part => part.Uid).Concat(changes.Select(change => change.Item.Uid)).ToHashSet())) {
                 return false;
             }

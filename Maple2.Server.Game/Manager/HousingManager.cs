@@ -956,27 +956,23 @@ public class HousingManager {
 
         ICollection<Item> items = session.Field.ItemDrop.GetIndividualDropItems(session, session.Player.Value.Character.Level, reward.IndividualDropBoxId);
 
-        // The check-in (its time and the exp it adds) is stored before the box is given: the box went first and a
-        // mailed item's row is written at once, so a crash before the next session save left the home not checked in
-        // and the box could be taken again after a relog. A refused store gives nothing and leaves the check-in open.
+        // The check-in (its time and the exp it adds) and the box's items are one store. A refused one gives nothing and
+        // leaves the check-in open.
         long levelBefore = Home.DecorationLevel;
         long expBefore = Home.DecorationExp;
         Home.GainExp(decorationScore, tableMetadata.MasteryUgcHousingTable.Entries);
         Home.DecorationRewardTimestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        if (!session.TrySavePurchase(db => db.SaveHome(Home), () => {
-                Home.DecorationLevel = levelBefore;
-                Home.DecorationExp = expBefore;
-                Home.DecorationRewardTimestamp = 0;
-            })) {
+        StoredGift? gift = StoredGift.Store(session, items.ToArray(), alsoSave: db => db.SaveHome(Home), undo: () => {
+            Home.DecorationLevel = levelBefore;
+            Home.DecorationExp = expBefore;
+            Home.DecorationRewardTimestamp = 0;
+        }, writeBack: db => db.SaveHome(Home));
+        if (gift == null) {
             logger.Warning("Interior check-in not stored, nothing given AccountId={AccountId}", session.AccountId);
             session.Send(CubePacket.InteriorCheckInError(UgcMapError.s_ugcmap_take_interior_gift_fail_from_db));
             return;
         }
-        foreach (Item item in items) {
-            if (!session.Item.Inventory.Add(item, true)) {
-                session.Item.MailOrKeep(item);
-            }
-        }
+        gift.Hand();
         session.Send(CubePacket.DesignRankReward(Home));
 
         // interior_exp_offset (trophy 23500023) adds the decoration exp of the check-in; interior_level (trophies
@@ -1002,16 +998,16 @@ public class HousingManager {
             return;
         }
 
-        // The claimed grade is stored before the item is given, as the check-in (InteriorCheckIn).
+        // The claimed grade and its item are one store, as the check-in (InteriorCheckIn).
         Home.InteriorRewardsClaimed.Add(rewardId);
-        if (!session.TrySavePurchase(db => db.SaveHome(Home), () => Home.InteriorRewardsClaimed.Remove(rewardId))) {
+        StoredGift? gift = StoredGift.Store(session, [rewardItem], alsoSave: db => db.SaveHome(Home),
+            undo: () => Home.InteriorRewardsClaimed.Remove(rewardId), writeBack: db => db.SaveHome(Home));
+        if (gift == null) {
             logger.Warning("Interior grade {Grade} claim not stored, nothing given AccountId={AccountId}", rewardId, session.AccountId);
             session.Send(CubePacket.InteriorGradeRewardError(UgcMapError.s_ugcmap_take_interior_gift_fail_from_db));
             return;
         }
-        if (!session.Item.Inventory.Add(rewardItem, true)) {
-            session.Item.MailOrKeep(rewardItem);
-        }
+        gift.Hand();
         session.Send(CubePacket.DesignRankReward(Home));
     }
 
@@ -1133,35 +1129,21 @@ public class HousingManager {
         });
     }
 
+    // Not to be called under the plot's edit lock: a cube bought here is stored under the account lock, and the store
+    // takes the plot's lock inside it.
     public bool TryPlaceCube(HeldCube cube, Plot plot, ItemMetadata itemMetadata, in Vector3B position, float rotation,
                              [NotNullWhen(true)] out PlotCube? result, bool isReplace = false, GameSession? helper = null, bool byPlayer = false) {
-        try {
-            lock (plot.EditLock) {
-                return PlaceCube(cube, plot, itemMetadata, position, rotation, out result, isReplace, helper, byPlayer);
+        PlaceCheck check;
+        FunctionCubeMetadata? function;
+        lock (plot.EditLock) {
+            if (!PlaceCube(cube, plot, itemMetadata, position, rotation, out result, isReplace, helper, byPlayer, out check, out function, out bool buy)) {
+                return false;
             }
-        } finally {
-            // Stored after the plot's lock is let go, so the store's account lock and commit do not hold other edits
-            // of the plot. A layout apply places many cubes and stores their prices once, after the last.
-            if (byPlayer) {
-                StoreCubePrices();
+            if (!buy) {
+                return result is not null;
             }
         }
-    }
-
-    // A cube bought in PlaceCube has its plot row (CreateCube) and its storage row (AddCube) written at once, but its
-    // price was taken in memory only (PurchaseCube), stored by the next session save: a crash before it kept the cube
-    // and gave the price back. The currency is stored once the place (or a layout apply's last place) is done
-    // (SavePurchase: the currency alone); a failed store is left to the next save.
-    private bool pricesTaken;
-
-    private void StoreCubePrices() {
-        if (!pricesTaken) {
-            return;
-        }
-        pricesTaken = false;
-        if (!session.SavePurchase()) {
-            logger.Error("Cube prices not stored now, left to the next save CharacterId={CharacterId}", session.CharacterId);
-        }
+        return BuyCube(cube, plot, itemMetadata, function, position, rotation, check, isReplace ? CubePacket.Edit.Replace : CubePacket.Edit.Place, out result);
     }
 
     // The cube's shop row with the price the running SaleHousing events leave, the price the build palette shows:
@@ -1405,19 +1387,23 @@ public class HousingManager {
         return true;
     }
 
+    // buy: nothing is placed yet (result is null), the cube is to be bought from the owner's wallet (BuyCube).
     private bool PlaceCube(HeldCube cube, Plot plot, ItemMetadata itemMetadata, in Vector3B position, float rotation,
-                           [NotNullWhen(true)] out PlotCube? result, bool isReplace, GameSession? helper, bool byPlayer = false) {
+                           out PlotCube? result, bool isReplace, GameSession? helper, bool byPlayer,
+                           out PlaceCheck check, out FunctionCubeMetadata? functionCubeMetadata, out bool buy) {
         result = null;
+        functionCubeMetadata = null;
+        buy = false;
         GameSession notify = helper ?? session;
         // A planner takes nothing from storage, so CheckPlace does not compare the design there: it is the one of the
         // builder's own piece, as in the hand (FurnishingManager.Held). A layout's cubes bring their own.
         if (byPlayer && plot.IsPlanner) {
             cube.Template = notify.Item.Furnishing.OwnDesign(cube.Id, cube.ItemId);
         }
-        if (!CheckPlace(cube, plot, itemMetadata, position, rotation, isReplace, helper, byPlayer, null, out PlaceCheck check)) {
+        if (!CheckPlace(cube, plot, itemMetadata, position, rotation, isReplace, helper, byPlayer, null, out check)) {
             return false;
         }
-        (FurnishingShopTable.Entry? shopEntry, long expiryTime, bool fromStorage, bool outdoor) = check;
+        (FurnishingShopTable.Entry? shopEntry, long expiryTime, bool fromStorage, _) = check;
         CubePacket.Edit edit = isReplace ? CubePacket.Edit.Replace : CubePacket.Edit.Place;
         void Refuse(UgcMapError error) => notify.Send(CubePacket.EditError(edit, error, notify.Player.ObjectId));
 
@@ -1440,7 +1426,7 @@ public class HousingManager {
             return false;
         }
 
-        session.FunctionCubeMetadata.TryGet(itemMetadata.Install!.ObjectCubeId, out FunctionCubeMetadata? functionCubeMetadata);
+        session.FunctionCubeMetadata.TryGet(itemMetadata.Install!.ObjectCubeId, out functionCubeMetadata);
 
         if (plot.IsPlanner) {
             result = new PlotCube(itemMetadata, FurnishingManager.NextCubeId(), cube.Template) {
@@ -1459,35 +1445,19 @@ public class HousingManager {
             return true;
         }
 
-        // The cube's source: a helper's buy from the budget, the owner's storage stack, or the owner's buy. The buy's
-        // price is taken first, outside the transaction below (a meso take updates quests, which may store).
-        bool buyHere = helper == null && !fromStorage;
-        if (buyHere) {
-            // A cube bought here goes to storage only once it is paid: a cube not for sale, or one the player cannot
-            // pay for, leaves no storage item. Room was asked above, so the paid cube is not refused by storage.
-            if (shopEntry is null) {
-                Refuse(UgcMapError.s_err_cannot_buy_limited_item_more);
-                return false;
-            }
-            if (!session.Item.Furnishing.PurchaseCube(shopEntry, out UgcMapError purchaseError)) {
-                if (purchaseError != UgcMapError.s_ugcmap_ok) {
-                    Refuse(purchaseError);
-                }
-                return false;
-            }
+        if (helper == null && !fromStorage) {
+            buy = true;
+            return true;
         }
 
-        // The cube's row and its storage stack's row (a bought cube's new stack too, and for a helper the home's row
-        // with the budget it charged) are written in one transaction, and the bag follows. Before, the cube's row was
-        // written at once and the stack (and budget) waited for the session's next save: a stop before it kept the cube
-        // on the plot and in storage both (or a bought cube twice). A buy's price is still stored after the place
-        // (StoreCubePrices).
+        // The cube's source is the owner's storage stack or a helper's buy from the budget. The cube's row and the
+        // stack's row (for a helper the home's row with the budget it charged) are written in one transaction, and the
+        // bag follows.
         long storedUid = 0; // the storage item the cube was placed from, when it was in storage already
-        bool bought = false;
         lock (session.Item) {
             using GameStorage.Request db = session.GameStorage.Context();
             db.BeginTransaction();
-            Action? undo = buyHere ? () => session.Item.Furnishing.RefundCube(shopEntry!) : null;
+            Action? undo = null;
             bool Fail(UgcMapError error) {
                 undo?.Invoke();
                 Refuse(error);
@@ -1510,7 +1480,7 @@ public class HousingManager {
                     undo?.Invoke();
                     return false;
                 }
-            } else if (fromStorage) {
+            } else {
                 long stackUid = cube.Id;
                 if (!session.Item.Furnishing.TryAddCube(stackUid, placed)) {
                     return Fail(UgcMapError.s_ugcmap_not_owned_item);
@@ -1520,30 +1490,6 @@ public class HousingManager {
                     return Fail(UgcMapError.s_ugcmap_db);
                 }
                 storedUid = stackUid;
-            } else {
-                long itemUid = session.Item.Furnishing.AddCube(cube, db, out bool created);
-                if (itemUid == 0) {
-                    logger.Error("Paid cube {ItemId} could not be added to storage, refunded", cube.ItemId);
-                    return Fail(UgcMapError.s_ugcmap_db);
-                }
-                Action refund = undo!;
-                undo = () => {
-                    session.Item.Furnishing.UndoBuy(itemUid, created);
-                    refund();
-                };
-                // Now that we have purchased the cube, it must be placeable.
-                if (!session.Item.Furnishing.TryAddCube(itemUid, placed)) {
-                    return Fail(UgcMapError.s_ugcmap_not_owned_item);
-                }
-                undo = () => {
-                    session.Item.Furnishing.UndoPlace(itemUid, placed.Id, created: false);
-                    session.Item.Furnishing.UndoBuy(itemUid, created);
-                    refund();
-                };
-                if (!session.Item.Furnishing.SaveStack(db, itemUid)) {
-                    return Fail(UgcMapError.s_ugcmap_db);
-                }
-                bought = true;
             }
 
             if (!CommitCubes(db, plot, placed.Id, true, out _)) {
@@ -1552,13 +1498,6 @@ public class HousingManager {
             }
         }
 
-        if (bought) {
-            pricesTaken = true;
-            // KMS2 sends the bought notice between the storage add and the place. Only for a cube that is stored: sent
-            // before the commit, a cube that was not stored was told as bought, and told again by the next try.
-            session.Send(CubePacket.PurchaseCube(session.Player.ObjectId));
-            session.Item.Furnishing.ReportPurchase(shopEntry!);
-        }
         if (helper != null) {
             helper.Send(CubePacket.PurchaseCube(helper.Player.ObjectId));
             if (shopEntry!.Price > 0) {
@@ -1566,13 +1505,94 @@ public class HousingManager {
             }
         }
 
+        plot.Cubes.Add(position, result);
+        plot.MarkCubesChanged();
+        return FinishPlace(plot, result, functionCubeMetadata, check.Outdoor, storedUid, Refuse);
+    }
+
+    // A cube bought here: the price, the cube's row and its new storage stack are one store, and the plot, the stack
+    // and the wallet follow it together. A refused store gives the price back and places nothing.
+    private bool BuyCube(HeldCube cube, Plot plot, ItemMetadata itemMetadata, FunctionCubeMetadata? function, Vector3B position, float rotation,
+                         PlaceCheck check, CubePacket.Edit edit, [NotNullWhen(true)] out PlotCube? result) {
+        result = null;
+        void Refuse(UgcMapError error) => session.Send(CubePacket.EditError(edit, error, session.Player.ObjectId));
+
+        // Only a cube that is for sale and paid for goes to storage. The price is taken before the store: a meso take
+        // updates quests, which may store.
+        FurnishingManager furnishing = session.Item.Furnishing;
+        if (check.ShopEntry is not { } shopEntry) {
+            Refuse(UgcMapError.s_err_cannot_buy_limited_item_more);
+            return false;
+        }
+        if (!furnishing.PurchaseCube(shopEntry, out UgcMapError purchaseError)) {
+            if (purchaseError != UgcMapError.s_ugcmap_ok) {
+                Refuse(purchaseError);
+            }
+            return false;
+        }
+
+        UgcMapError refusal = UgcMapError.s_ugcmap_ok;
+        PlotCube? placed = null;
+        var undo = new Stack<Action>();
+        undo.Push(() => furnishing.RefundCube(shopEntry));
+        bool stored = StoreBought(plot, db => {
+            // Asked again: a build helper, or another instance of the plot, may have built here since.
+            bool? free = plot.Cubes.ContainsKey(position) ? false : db.CellsFree(plot, [position], current: true);
+            if (free != true) {
+                refusal = free == null ? UgcMapError.s_ugcmap_db : UgcMapError.s_ugcmap_create_on_non_empty_area;
+                return false;
+            }
+            placed = CreateCube(plot, itemMetadata, function, cube, position, rotation, check.ExpiryTime, db);
+            if (placed is null) {
+                return false;
+            }
+            long itemUid = furnishing.AddCube(cube, db, out bool created);
+            if (itemUid == 0) {
+                logger.Error("Paid cube {ItemId} could not be added to storage, refunded", cube.ItemId);
+                return false;
+            }
+            undo.Push(() => furnishing.UndoBuy(itemUid, created));
+            if (!furnishing.TryAddCube(itemUid, placed)) {
+                refusal = UgcMapError.s_ugcmap_not_owned_item;
+                return false;
+            }
+            undo.Push(() => furnishing.UndoPlace(itemUid, placed.Id, created: false));
+            return furnishing.SaveStack(db, itemUid);
+        }, () => refusal == UgcMapError.s_ugcmap_create_on_non_empty_area, () => {
+            plot.Cubes.Add(position, placed!);
+            plot.MarkCubesChanged();
+        }, undo);
+        if (!stored) {
+            Refuse(refusal == UgcMapError.s_ugcmap_ok ? UgcMapError.s_ugcmap_db : refusal);
+            return false;
+        }
+
+        // KMS2 sends the bought notice between the storage add and the place. Only for a cube that is stored.
+        session.Send(CubePacket.PurchaseCube(session.Player.ObjectId));
+        furnishing.ReportPurchase(shopEntry);
+        lock (plot.EditLock) {
+            if (!plot.Cubes.TryGetValue(position, out PlotCube? standing) || standing != placed) {
+                // Taken off again by a build helper since: nothing left to show.
+                return false;
+            }
+            if (!FinishPlace(plot, standing, function, check.Outdoor, 0, Refuse)) {
+                return false;
+            }
+            result = standing;
+            return true;
+        }
+    }
+
+    // What follows a placed cube's store, under the plot's edit lock: its function, its portal and its maid. False when
+    // the cube went back to storage because its portal could not be made.
+    private bool FinishPlace(Plot plot, PlotCube result, FunctionCubeMetadata? functionCubeMetadata, bool outdoor, long storedUid, Action<UgcMapError> refuse) {
         // The cube's records follow the caller's place or replace (AnnounceFunctionCube): sent now, before it, the
         // client dropped them (it has no cube of that id yet).
         if (functionCubeMetadata is not null) {
             session.Field!.AddFieldFunctionInteract(result, plot, announce: false);
         }
 
-        if (outdoor && itemMetadata.Install.IndoorPortal) {
+        if (outdoor && result.Metadata.Install is { IndoorPortal: true }) {
             FieldPortal? fieldPortal = session.Field!.SpawnFieldToHomePortal(result, plot.OwnerId);
             if (fieldPortal is null) {
                 // The place is stored already: the cube goes back to storage as a pickup does (its row deleted and the
@@ -1582,19 +1602,17 @@ public class HousingManager {
                     if (result.Interact is not null) {
                         session.Field.RemoveFieldFunctionInteract(result.Interact.Id);
                     }
-                    Refuse(UgcMapError.s_ugcmap_not_owned_item);
+                    plot.Cubes.Remove(result.Position);
+                    plot.MarkCubesChanged();
+                    refuse(UgcMapError.s_ugcmap_not_owned_item);
                     return false;
                 }
-                plot.Cubes.Add(position, result);
-                plot.MarkCubesChanged();
                 session.Field.AddMaid(result, plot, announce: MoveMaidToCube(storedUid, result, plot));
                 return true;
             }
             session.Field.Broadcast(PortalPacket.Add(fieldPortal));
         }
 
-        plot.Cubes.Add(position, result);
-        plot.MarkCubesChanged();
         session.Field!.AddMaid(result, plot, announce: MoveMaidToCube(storedUid, result, plot));
         return true;
     }
@@ -1653,8 +1671,10 @@ public class HousingManager {
     private List<(PlotCube Source, PlotCube Placed)> PlaceTogether(Plot plot, HomeLayout layout, out List<PlotCube> rest) {
         rest = [];
         var plan = new LayoutPlan();
+        List<PlotCube>? placed = null;
+        bool unknown = false, bought;
+        int version;
         lock (plot.EditLock) {
-            // Checked and paid first, with no transaction open: a meso take updates quests, which may store.
             foreach (PlotCube cube in layout.Cubes) {
                 if (LayoutItem(cube, layout, plan) is not { } metadata) {
                     continue;
@@ -1670,98 +1690,83 @@ public class HousingManager {
                 if (!CheckPlace(cube, plot, metadata, cube.Position, cube.Rotation, false, null, false, plan, out PlaceCheck check)) {
                     continue;
                 }
-                if (!check.FromStorage && !session.Item.Furnishing.PurchaseCube(check.ShopEntry!, out UgcMapError error)) {
-                    if (error != UgcMapError.s_ugcmap_ok) {
-                        session.Send(CubePacket.EditError(CubePacket.Edit.Place, error, session.Player.ObjectId));
-                    }
-                    continue;
-                }
                 plan.Add(new LayoutPlan.Entry(cube, metadata, check, function));
             }
             if (plan.Entries.Count == 0) {
                 return [];
             }
 
-            if (StorePlaced(plot, plan, out bool unknown) is not { } placed) {
-                foreach (LayoutPlan.Entry entry in plan.Entries.Where(entry => !entry.Check.FromStorage)) {
-                    session.Item.Furnishing.RefundCube(entry.Check.ShopEntry!);
+            version = plot.CubeVersion;
+            bought = plan.Entries.Any(entry => !entry.Check.FromStorage);
+            if (!bought) {
+                placed = StorePlaced(plot, plan, out unknown);
+            }
+        }
+        if (bought) {
+            // Paid with neither a transaction nor the plot's lock open: a meso take updates quests, which may store.
+            plan.Entries.RemoveAll(entry => {
+                if (entry.Check.FromStorage || session.Item.Furnishing.PurchaseCube(entry.Check.ShopEntry!, out UgcMapError error)) {
+                    return false;
                 }
-                if (unknown) {
-                    // The session is answered and ended (CommitCubes): nothing more is placed.
-                    rest = [];
-                } else {
-                    rest.InsertRange(0, plan.Entries.Select(entry => entry.Cube));
+                if (error != UgcMapError.s_ugcmap_ok) {
+                    session.Send(CubePacket.EditError(CubePacket.Edit.Place, error, session.Player.ObjectId));
                 }
+                return true;
+            });
+            if (plan.Entries.Count == 0) {
                 return [];
             }
+            placed = BuyPlaced(plot, plan, version);
+            unknown = session.StoreUnknown;
+        }
+        if (placed == null) {
+            // Not stored together, and what was paid is given back: one by one. A store that ended unknown has answered
+            // and ended the session: nothing more is placed.
+            if (!unknown) {
+                rest.InsertRange(0, plan.Entries.Select(entry => entry.Cube));
+            } else {
+                rest = [];
+            }
+            return [];
+        }
 
+        for (int i = 0; i < placed.Count; i++) {
+            if (!plan.Entries[i].Check.FromStorage) {
+                session.Send(CubePacket.PurchaseCube(session.Player.ObjectId));
+                session.Item.Furnishing.ReportPurchase(plan.Entries[i].Check.ShopEntry!);
+            }
+        }
+        lock (plot.EditLock) {
             var result = new List<(PlotCube, PlotCube)>(placed.Count);
             for (int i = 0; i < placed.Count; i++) {
                 LayoutPlan.Entry entry = plan.Entries[i];
-                if (!entry.Check.FromStorage) {
-                    pricesTaken = true;
-                    session.Send(CubePacket.PurchaseCube(session.Player.ObjectId));
-                    session.Item.Furnishing.ReportPurchase(entry.Check.ShopEntry!);
+                if (!plot.Cubes.TryGetValue(placed[i].Position, out PlotCube? standing) || standing != placed[i]) {
+                    continue; // taken off again by a build helper since
                 }
                 if (entry.Function is not null) {
                     session.Field!.AddFieldFunctionInteract(placed[i], plot, announce: false);
                 }
-                plot.Cubes.Add(placed[i].Position, placed[i]);
                 result.Add((entry.Cube, placed[i]));
             }
-            plot.MarkCubesChanged();
             return result;
         }
     }
 
-    // Stores the planned cubes and the storage stacks they leave in one transaction; null when nothing was stored (the
-    // bag is then as before, and what was paid is still to be given back). unknown: the database did not say.
+    // Stores the planned cubes, all from storage, and the stacks they leave in one transaction, and puts them on the
+    // plot; null when nothing was stored (bag and plot are then as before). unknown: the database did not say.
     private List<PlotCube>? StorePlaced(Plot plot, LayoutPlan plan, out bool unknown) {
         unknown = false;
         lock (session.Item) {
             var undo = new Stack<Action>();
+            List<PlotCube>? placed = null;
             bool stored = false;
             try {
                 using GameStorage.Request db = session.GameStorage.Context();
                 db.BeginTransaction();
-                // With a cell taken by another instance of the plot the cubes go one by one, and only that one is refused.
-                if (db.CellsFree(plot, plan.Entries.Select(entry => entry.Cube.Position).ToList()) != true) {
-                    return null;
-                }
-                List<PlotCube>? placed = db.CreateCubes(plot, plan.Entries.Select(entry => new PlotCube(entry.Metadata, 0, entry.Cube.Template) {
-                    Type = PlotCube.CubeType.Construction,
-                    Position = entry.Cube.Position,
-                    Rotation = entry.Cube.Rotation,
-                    ExpiryTime = entry.Check.ExpiryTime,
-                    Interact = LayoutInteract(entry.Cube, entry.Function),
-                }).ToList());
-                if (placed is null) {
-                    return null;
-                }
-
-                FurnishingManager furnishing = session.Item.Furnishing;
-                var stacks = new HashSet<long>();
-                for (int i = 0; i < placed.Count; i++) {
-                    PlotCube cube = placed[i];
-                    long uid = plan.Entries[i].Cube.Id;
-                    if (!plan.Entries[i].Check.FromStorage) {
-                        uid = furnishing.AddCube(plan.Entries[i].Cube, db, out bool created);
-                        if (uid == 0) {
-                            return null;
-                        }
-                        undo.Push(() => furnishing.UndoBuy(uid, created));
-                    }
-                    if (!furnishing.TryAddCube(uid, cube)) {
-                        return null;
-                    }
-                    undo.Push(() => furnishing.UndoPlace(uid, cube.Id, created: false));
-                    stacks.Add(uid);
-                }
-                stored = furnishing.SaveStacks(db, stacks) && CommitCubes(db, plot, placed[0].Id, true, out unknown);
-                return stored ? placed : null;
+                placed = WritePlaced(db, plot, plan, undo, current: false);
+                stored = placed != null && CommitCubes(db, plot, placed[0].Id, true, out unknown);
             } catch (Exception ex) {
                 logger.Error(ex, "Storing {Count} cubes of plot {PlotId} failed", plan.Entries.Count, plot.Number);
-                return null;
             } finally {
                 if (!stored) {
                     logger.Error("{Count} cubes of plot {PlotId} not stored together", plan.Entries.Count, plot.Number);
@@ -1770,6 +1775,144 @@ public class HousingManager {
                     }
                 }
             }
+            if (!stored) {
+                return null;
+            }
+            ShowPlaced(plot, placed!);
+            return placed;
+        }
+    }
+
+    // StorePlaced for a plan with bought cubes: their prices are in the same store. version: the plot as it was planned
+    // on (Plot.CubeVersion); when it was edited since, nothing is stored. The prices are given back with a refused store.
+    private List<PlotCube>? BuyPlaced(Plot plot, LayoutPlan plan, int version) {
+        List<PlotCube>? placed = null;
+        var undo = new Stack<Action>();
+        undo.Push(() => {
+            foreach (LayoutPlan.Entry entry in plan.Entries.Where(entry => !entry.Check.FromStorage)) {
+                session.Item.Furnishing.RefundCube(entry.Check.ShopEntry!);
+            }
+        });
+        bool edited = false;
+        if (StoreBought(plot, db => {
+            edited = plot.CubeVersion != version;
+            return !edited && (placed = WritePlaced(db, plot, plan, undo, current: true)) != null;
+        }, () => edited, () => ShowPlaced(plot, placed!), undo)) {
+            return placed;
+        }
+        logger.Error("{Count} cubes of plot {PlotId} not stored together with their prices", plan.Entries.Count, plot.Number);
+        return null;
+    }
+
+    private static void ShowPlaced(Plot plot, List<PlotCube> placed) {
+        foreach (PlotCube cube in placed) {
+            plot.Cubes.Add(cube.Position, cube);
+        }
+        plot.MarkCubesChanged();
+    }
+
+    // The planned cubes' rows and those of the storage stacks they leave, in db's transaction, with the pieces taken in
+    // memory; null when a row was refused. undo: puts the pieces back. current: as in CellsFree.
+    private List<PlotCube>? WritePlaced(GameStorage.Request db, Plot plot, LayoutPlan plan, Stack<Action> undo, bool current) {
+        // With a cell taken by another instance of the plot the cubes go one by one, and only that one is refused.
+        if (db.CellsFree(plot, plan.Entries.Select(entry => entry.Cube.Position).ToList(), current) != true) {
+            return null;
+        }
+        List<PlotCube>? placed = db.CreateCubes(plot, plan.Entries.Select(entry => new PlotCube(entry.Metadata, 0, entry.Cube.Template) {
+            Type = PlotCube.CubeType.Construction,
+            Position = entry.Cube.Position,
+            Rotation = entry.Cube.Rotation,
+            ExpiryTime = entry.Check.ExpiryTime,
+            Interact = LayoutInteract(entry.Cube, entry.Function),
+        }).ToList());
+        if (placed is null) {
+            return null;
+        }
+
+        FurnishingManager furnishing = session.Item.Furnishing;
+        var stacks = new HashSet<long>();
+        for (int i = 0; i < placed.Count; i++) {
+            PlotCube cube = placed[i];
+            long uid = plan.Entries[i].Cube.Id;
+            if (!plan.Entries[i].Check.FromStorage) {
+                uid = furnishing.AddCube(plan.Entries[i].Cube, db, out bool created);
+                if (uid == 0) {
+                    return null;
+                }
+                undo.Push(() => furnishing.UndoBuy(uid, created));
+            }
+            if (!furnishing.TryAddCube(uid, cube)) {
+                return null;
+            }
+            undo.Push(() => furnishing.UndoPlace(uid, cube.Id, created: false));
+            stacks.Add(uid);
+        }
+        return furnishing.SaveStacks(db, stacks) ? placed : null;
+    }
+
+    // Stores cubes with their price, holding the plot's edit lock and the bag lock (StoreHolding): an edit of a build
+    // helper waits until the plot follows the commit (placed), and no other save writes the stacks in between.
+    private bool StoreBought(Plot plot, Func<GameStorage.Request, bool> write, Func<bool> refused, Action placed, Stack<Action> undo) {
+        // Unknown: the cubes may be stored, so an outdoor plot, which its map keeps, is read again before it is saved.
+        return StoreHolding(plot.EditLock, session.Item, write, refused, placed, undo,
+            unknown: () => plot.Unsettled = plot.MapId is not Constant.DefaultHomeMapId);
+    }
+
+    // A purchase save (TrySavePurchase) whose write changes what two locks guard. They are taken inside the store's
+    // account lock, outer first, and held until memory follows the commit (committed) or everything is put back (undo,
+    // the last step first), so nobody else reads or stores a change that is not kept. write, committed and undo may
+    // store nothing of their own. The caller holds neither lock.
+    private bool StoreHolding(object outer, object inner, Func<GameStorage.Request, bool> write, Func<bool> refused, Action committed,
+                              Stack<Action> undo, Action? unknown = null) {
+        bool outerLocked = false, innerLocked = false;
+        void Release() {
+            if (innerLocked) {
+                innerLocked = false;
+                Monitor.Exit(inner);
+            }
+            if (outerLocked) {
+                outerLocked = false;
+                Monitor.Exit(outer);
+            }
+        }
+
+        bool undone = false;
+        void Undo() {
+            undone = true;
+            try {
+                if (outerLocked && session.StoreUnknown) {
+                    unknown?.Invoke();
+                }
+                while (undo.TryPop(out Action? step)) {
+                    step();
+                }
+            } finally {
+                Release();
+            }
+        }
+
+        try {
+            bool stored = session.TrySavePurchase(db => {
+                Monitor.Enter(outer, ref outerLocked);
+                Monitor.Enter(inner, ref innerLocked);
+                if (!write(db)) {
+                    return false;
+                }
+                db.AfterCommit(() => {
+                    try {
+                        committed();
+                    } finally {
+                        Release();
+                    }
+                });
+                return true;
+            }, refused, Undo, out _);
+            if (!stored && !undone) {
+                Undo();
+            }
+            return stored;
+        } finally {
+            Release();
         }
     }
 
@@ -2201,10 +2344,9 @@ public class HousingManager {
             return;
         }
 
-        // A raise is held from the wallet and a fall is given to it inside the store: the wallet and the home's row
-        // with its budget are stored in one purchase save. Before, the home's row was stored at once and the wallet
-        // left to the next session save, so a stop before it gave back the mesos (and merets) of a raise with the
-        // budget kept, or took back those of a fall with the budget lowered.
+        // A raise is held from the wallet first. The budget changes, and the wallet gets a fall, inside the purchase
+        // save which stores the wallet and the home's row together: a helper cannot spend a raise before it is stored,
+        // and no other save of the home writes a budget whose store failed.
         long mesoCost, meratCost, sends;
         lock (session.Item) {
             lock (Home) {
@@ -2235,51 +2377,41 @@ public class HousingManager {
                     return;
                 }
 
-                Home.BuildMeso = meso;
-                Home.BuildMerat = merat;
             }
         }
 
         (long Meso, long Meret, long GameMeret) added = default;
-        bool stored = session.TrySavePurchase(db => {
+        bool spent = false;
+        var undo = new Stack<Action>();
+        undo.Push(() => {
+            if (mesoCost > 0) {
+                session.Currency.ReturnHeldMeso(mesoCost, sends);
+            }
+            if (meratCost > 0) {
+                session.Currency.ReturnMeret(meratCost);
+            }
+        });
+        // By the difference: a helper's buy may have charged the budget since the check above. A fall that is no longer
+        // in it is refused.
+        bool stored = StoreHolding(session.Item, Home, db => {
+            spent = Home.BuildMeso + mesoCost < 0 || Home.BuildMerat + meratCost < 0;
+            if (spent) {
+                return false;
+            }
+            Home.BuildMeso += mesoCost;
+            Home.BuildMerat += meratCost;
+            undo.Push(() => {
+                Home.BuildMeso -= mesoCost;
+                Home.BuildMerat -= meratCost;
+            });
             added = session.Currency.AddUnsent(Math.Max(0, -mesoCost), Math.Max(0, -meratCost), 0);
-            bool saved;
-            lock (Home) {
-                saved = db.SaveHome(Home);
-            }
-            return saved && (added == default || db.SaveCurrency(session.Player));
-        }, () => session.Currency.TakeBackAdded(added));
+            undo.Push(() => session.Currency.TakeBackAdded(added));
+            return db.SaveHome(Home) && (added == default || db.SaveCurrency(session.Player));
+        }, () => spent, () => { }, undo);
         if (!stored) {
-            // Put back by the difference, not to the old values: a helper's buy may have charged the budget since.
-            // A rise gives back what is still in the budget, and the wallet gets that much; what a helper spent of it
-            // meanwhile stays paid by the wallet. A fall gives its amount back to the budget (the wallet's gain was
-            // taken back by the store's undo).
-            long mesoBack, meratBack;
-            lock (Home) {
-                mesoBack = Math.Min(Math.Max(0, mesoCost), Home.BuildMeso);
-                meratBack = Math.Min(Math.Max(0, meratCost), Home.BuildMerat);
-                Home.BuildMeso += mesoCost > 0 ? -mesoBack : -mesoCost;
-                Home.BuildMerat += meratCost > 0 ? -meratBack : -meratCost;
+            if (!spent) {
+                logger.Error("Failed to save the build budget of home {AccountId}.", session.AccountId);
             }
-            if (mesoBack < mesoCost || meratBack < meratCost) {
-                logger.Warning("Build budget of home {AccountId} spent meanwhile: {Meso} mesos and {Merat} merets of the failed rise kept",
-                    session.AccountId, mesoCost - mesoBack, Math.Max(0, meratCost) - meratBack);
-            }
-            if (mesoBack > 0) {
-                session.Currency.ReturnHeldMeso(mesoBack, sends);
-            }
-            if (meratBack > 0) {
-                session.Currency.ReturnMeret(meratBack);
-            }
-            // The part a helper spent stays taken, but the take was silent (notify false): the balance goes out, as the
-            // client still shows the wallet before the rise. The merets spent are reported as the stored rise's are.
-            if (mesoBack < mesoCost) {
-                session.Currency.NotifyMeso();
-            }
-            if (meratBack < meratCost) {
-                session.Currency.NotifyMeretTaken(meratCost - meratBack);
-            }
-            logger.Error("Failed to save the build budget of home {AccountId}.", session.AccountId);
             session.Send(CubePacket.UpdateBuildBudget((byte) HomeBuildRules.Refused));
             return;
         }
@@ -2621,8 +2753,6 @@ public class HousingManager {
                 session.Send(CubePacket.BulkBuild(false));
             }
         }
-
-        StoreCubePrices();
 
         session.Field.RespawnCubePortals(plot);
 

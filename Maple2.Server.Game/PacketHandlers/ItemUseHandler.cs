@@ -878,8 +878,10 @@ public class ItemUseHandler : FieldPacketHandler {
             return;
         }
 
-        if (!session.Item.Inventory.Consume(item.Uid, 1)) {
-            throw new InvalidOperationException($"Failed to consume item: {item.Uid}");
+        // The item is stored as used before the portal opens: what its game gives is stored at once.
+        if (!session.Item.Inventory.ConsumeNow([(item.Uid, 1)])) {
+            StoredGift.SendNotStored(session, item);
+            return;
         }
         session.Send(PlayerHostPacket.StartMiniGame(session.PlayerName, fieldId));
         FieldPortal portal = session.Field.SpawnEventPortal(session.Player, fieldId, portalDurationTick, password, OpenMassive.MaxCount(parameters));
@@ -1011,8 +1013,10 @@ public class ItemUseHandler : FieldPacketHandler {
         if (!session.Field.TryAddReactor(metadata, session.Player.Position, session.CharacterId, out FieldReactor? reactor)) {
             return;
         }
-        if (!session.Item.Inventory.Consume(item.Uid, 1)) {
+        // Stored as used at once, as the rewards of the reactor are (ReactorEvent).
+        if (!session.Item.Inventory.ConsumeNow([(item.Uid, 1)])) {
             session.Field.RemoveReactor(reactor.ObjectId);
+            StoredGift.SendNotStored(session, item);
             return;
         }
 

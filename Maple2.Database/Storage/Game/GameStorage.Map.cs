@@ -799,19 +799,25 @@ public partial class GameStorage {
         // count, nor do those of unknown items (UnknownRows), which nobody sees there. Null when the database did not
         // answer. Call it first in the place's transaction: it locks the plot's row until the end of it, so two places
         // on one cell come one after the other, and the read sees the first.
-        public bool? CellsFree(Plot plot, IReadOnlyCollection<Vector3B> cells) {
+        // current: for a transaction that may have read before (a purchase save), as in TakenCells: the rows are locked
+        // and read as they are now.
+        public bool? CellsFree(Plot plot, IReadOnlyCollection<Vector3B> cells, bool current = false) {
             try {
                 if (Context.Database.IsRelational()) {
                     Context.Database.ExecuteSqlRaw("SELECT `Id` FROM `ugcmap` WHERE `Id` = {0} FOR UPDATE", plot.Id);
                 }
                 IQueryable<UgcMapCube> rows = Context.UgcMapCube.AsNoTracking().Where(cube => cube.UgcMapId == plot.Id);
-                if (cells.Count == 1) {
+                if (current && Context.Database.IsRelational()) {
+                    rows = cells.Count == 1
+                        ? Context.UgcMapCube.FromSqlRaw("SELECT * FROM `ugcmap-cube` WHERE `UgcMapId` = {0} AND `X` = {1} AND `Y` = {2} AND `Z` = {3} FOR UPDATE",
+                            plot.Id, cells.First().X, cells.First().Y, cells.First().Z).AsNoTracking()
+                        : Context.UgcMapCube.FromSqlRaw("SELECT * FROM `ugcmap-cube` WHERE `UgcMapId` = {0} FOR UPDATE", plot.Id).AsNoTracking();
+                } else if (cells.Count == 1) {
                     Vector3B cell = cells.First();
                     rows = rows.Where(cube => cube.X == cell.X && cube.Y == cell.Y && cube.Z == cell.Z);
                 }
                 HashSet<Vector3B> wanted = cells.ToHashSet();
-                return !rows.Select(cube => new { cube.Id, cube.X, cube.Y, cube.Z })
-                    .AsEnumerable()
+                return !(current ? rows.AsEnumerable() : rows.Select(cube => new UgcMapCube { Id = cube.Id, X = cube.X, Y = cube.Y, Z = cube.Z }).AsEnumerable())
                     .Any(cube => wanted.Contains(new Vector3B(cube.X, cube.Y, cube.Z)) && !plot.StrayRows.Contains(cube.Id) && !plot.UnknownRows.Contains(cube.Id));
             } catch (Exception e) {
                 Logger.LogError(e, "Failed to read the cubes of plot {PlotId}", plot.Id);
@@ -1157,8 +1163,9 @@ public partial class GameStorage {
                 .ToList();
         }
 
-        // Writes the mood, affinity, talk times, contract end and profile of a maid; false when its row is gone. The running craft
-        // is written only by SetMaidCraft, which tests the stored craft first.
+        // Writes the mood, affinity, talk times and profile of a maid; false when its row is gone. The running craft and
+        // the contract end are written only by SetMaidCraft and SetMaidExpiry, which test the stored value first: the
+        // copy of a maid another channel holds does not take back a contract that was paid for here.
         public bool SaveMaid(Maid maid) {
             Context.ChangeTracker.QueryTrackingBehavior = QueryTrackingBehavior.TrackAll;
             Model.Maid? model = Context.Maid.Find(maid.Uid);
@@ -1170,9 +1177,31 @@ public partial class GameStorage {
             model.Exp = maid.Exp;
             model.MoodTime = maid.MoodTime;
             model.AffinityTime = maid.AffinityTime;
-            model.ExpiryTime = maid.ExpiryTime.FromEpochSeconds();
             model.Profile = maid.Profile;
             return Context.TrySaveChanges();
+        }
+
+        // Writes the contract end (epoch seconds) of the maid keyed by uid only while the stored one is still expected,
+        // as SetMaidCraft does for the craft. False when no row changed.
+        public bool SetMaidExpiry(long uid, long expected, long until) {
+            try {
+                DateTime from = expected.FromEpochSeconds(), to = until.FromEpochSeconds();
+                if (Context.Database.IsRelational()) {
+                    return Context.Maid.Where(maid => maid.Id == uid && maid.ExpiryTime == from)
+                        .ExecuteUpdate(update => update.SetProperty(maid => maid.ExpiryTime, to)) == 1;
+                }
+                // The in-memory database of the tests has no bulk update.
+                Context.ChangeTracker.QueryTrackingBehavior = QueryTrackingBehavior.TrackAll;
+                Model.Maid? model = Context.Maid.Find(uid);
+                if (model == null || model.ExpiryTime != from) {
+                    return false;
+                }
+                model.ExpiryTime = to;
+                return Context.TrySaveChanges();
+            } catch (Exception ex) {
+                Logger.LogError(ex, "Failed to set the contract end of maid {MaidUid}", uid);
+                return false;
+            }
         }
 
         // Writes the running craft of the maid keyed by uid (recipe 0: none) only while the stored craft is still the

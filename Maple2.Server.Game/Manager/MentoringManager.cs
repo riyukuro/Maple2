@@ -485,14 +485,10 @@ public class MentoringManager : IDisposable {
     private void TellMentorOfCoins(long mentorId) {
         // After a store this coin may be given in: its account lock is let go first.
         session.AfterStore(() => {
-            try {
-                session.World.Mentoring(new MentoringRequest {
-                    ReceiverId = mentorId,
-                    Coins = new MentoringRequest.Types.Coins(),
-                });
-            } catch (Exception ex) {
-                logger.Warning(ex, "Mentor coins of {CharacterId} not announced to mentor {MentorId}", session.CharacterId, mentorId);
-            }
+            session.World.Tell(new MentoringRequest {
+                ReceiverId = mentorId,
+                Coins = new MentoringRequest.Types.Coins(),
+            });
         });
     }
 
@@ -647,14 +643,10 @@ public class MentoringManager : IDisposable {
         }
 
         session.Send(MentorPacket.MenteeInvite(targetId, target.Name));
-        try {
-            session.World.Mentoring(new MentoringRequest {
-                ReceiverId = targetId,
-                Requested = new MentoringRequest.Types.Requested { RequestId = request.Id },
-            });
-        } catch (Exception ex) {
-            logger.Warning(ex, "Mentoring request {Id} not delivered", request.Id);
-        }
+        session.World.Tell(new MentoringRequest {
+            ReceiverId = targetId,
+            Requested = new MentoringRequest.Types.Requested { RequestId = request.Id },
+        });
     }
 
     // A mentor's request stored for this player (from the world): shown when it still waits for this player.
@@ -734,14 +726,10 @@ public class MentoringManager : IDisposable {
                 logger.Warning(ex, "Mentor reward mail {MailId} not announced", mail.Id);
             }
         }
-        try {
-            session.World.Mentoring(new MentoringRequest {
-                ReceiverId = pair.MentorId,
-                Reload = new MentoringRequest.Types.Reload(),
-            });
-        } catch (Exception ex) {
-            logger.Warning(ex, "Mentoring pair {Id} not sent to the mentor", pair.Id);
-        }
+        session.World.Tell(new MentoringRequest {
+            ReceiverId = pair.MentorId,
+            Reload = new MentoringRequest.Types.Reload(),
+        });
     }
 
     // The new mentor's reward for a pair: the mail of s_mentoring_new_mentor_mail_* (stringcommon.xml: the mentee's

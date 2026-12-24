@@ -26,13 +26,20 @@ namespace Maple2.Server.Tests.Game;
 public class MiniGameExtraRewardTests {
     private const BindingFlags Any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
     private const string UserOpen = "UserOpenMiniGameExtraReward";
-    private const int UserOpenReward = 1008, MiniGameReward = 1005, Meso = 700;
+    private const int UserOpenReward = 1008, MiniGameReward = 1005;
+    internal const int Meso = 700;
 
     private TestGameSession test = null!;
     private GameSession session => test.Session;
 
     private void Start(bool rewardRow = true, int maxPerDay = 5) {
         test = new TestGameSession();
+        SetTables(test, rewardRow, maxPerDay);
+        test.Start();
+        test.TakeSent();
+    }
+
+    internal static void SetTables(TestGameSession test, bool rewardRow = true, int maxPerDay = 5) {
         test.SetServerTable(new ConstantsTable(
             bagSlotTabGameCount: [48, 48], bagSlotTabSkinCount: [48, 48], bagSlotTabSummonCount: [48, 48],
             bagSlotTabMaterialCount: [48, 48], bagSlotTabMasteryCount: [48, 48], bagSlotTabLifeCount: [48, 48],
@@ -48,11 +55,11 @@ public class MiniGameExtraRewardTests {
         }
         test.SetTable(new RewardContentTable(rows, new Dictionary<int, RewardContentTable.Item>(),
             new Dictionary<int, long> { [100001] = Meso }, new Dictionary<int, Dictionary<int, long>>(), new Dictionary<int, long>()));
-        test.Start();
-        test.TakeSent();
     }
 
-    private TriggerContext Context() {
+    private TriggerContext Context() => Context(session);
+
+    private static TriggerContext Context(GameSession session) {
         var owner = (FieldTrigger) RuntimeHelpers.GetUninitializedObject(typeof(FieldTrigger));
         GC.SuppressFinalize(owner);
         typeof(FieldEntity<TriggerModel>).GetField("<Field>k__BackingField", Any)!.SetValue(owner, session.Field);
@@ -66,12 +73,16 @@ public class MiniGameExtraRewardTests {
         return context;
     }
 
-    private void StartRecord() {
+    private void StartRecord() => StartRecord(session);
+
+    internal static void StartRecord(GameSession session) {
         session.MiniGameRecord = new MiniGameUserRecord(session.CharacterId) { TotalRounds = 1, ShowResult = true, MinRound = 1 };
     }
 
     // Winner box 0 is every player of the field.
     private void GiveReward(string contentType) => Context().MiniGameGiveReward(0, contentType, "");
+
+    internal static void GiveUserOpenReward(GameSession session) => Context(session).MiniGameGiveReward(0, UserOpen, "");
 
     private List<byte[]> Notices() => test.TakeSent()
         .Where(packet => TestGameSession.Op(packet) == SendOp.PlayerHost && packet[2] == 5).ToList();
@@ -174,10 +185,9 @@ public class MiniGameExtraRewardTests {
         return context.Character.AsNoTracking().Single(row => row.Id == session.CharacterId).Cooldown.MassiveExtraRewardCount;
     }
 
-    // The day's count is in the database before the reward is given, so a crash after the reward's item rows cannot
-    // give the count back. A count that could not be stored pays nothing and is not taken.
+    // The day's count and the reward are one store. A count that could not be stored pays nothing and is not taken.
     [Test]
-    public void UserOpen_CountStoredBeforeTheReward() {
+    public void UserOpen_CountStoredWithTheReward() {
         Start();
         long before = session.Currency.Meso;
         test.FailSave = context => context.ChangeTracker.Entries<Maple2.Database.Model.Character>().Any(entry => entry.State == EntityState.Modified);

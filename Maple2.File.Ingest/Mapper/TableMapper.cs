@@ -2916,17 +2916,16 @@ public class TableMapper : TypeMapper<TableMetadata> {
         Dictionary<int, DungeonExtraRewardTicket> playedTickets = [];
         Dictionary<int, int[]>? playedHelperBoxes = null;
         Dictionary<int, PlayedRoomRules> playedRules = [];
-        Maple2.File.IO.Crypto.Common.PackFileEntry? roomEntry = playedReader?.Files.FirstOrDefault(file => file.Name == PlayedClientRooms.RoomTable);
-        if (playedReader != null && roomEntry != null) {
+        System.Xml.XmlDocument? roomTable = ClientListedRows.PlayedTable(playedReader, FeatureLocaleFilter.Locale, PlayedClientRooms.RoomTable);
+        if (roomTable != null) {
             Func<System.Xml.XmlElement, bool> available = node => FeatureLocaleFilter.FeatureEnabled(node.GetAttribute("feature")) && FeatureLocaleFilter.HasLocale(node.GetAttribute("locale"));
-            System.Xml.XmlDocument roomTable = playedReader.GetXmlDocument(roomEntry);
             playedLimitEnter = PlayedClientRooms.LimitEnter(roomTable, available);
             playedHelperBoxes = PlayedClientRooms.HelperRewardDropBoxes(roomTable, available);
             playedRules = PlayedClientRooms.Rules(roomTable, available, (a, b) => Utils.PlayedNpcStats.SelectFeatureElement(a, b,
                 feature => FeatureLocaleFilter.Features.GetValueOrDefault(feature), FeatureLocaleFilter.Locale));
-            Maple2.File.IO.Crypto.Common.PackFileEntry? couponEntry = playedReader.Files.FirstOrDefault(file => file.Name == PlayedClientRooms.CouponTable);
-            if (couponEntry != null) {
-                playedTickets = PlayedClientRooms.ExtraRewardTickets(roomTable, PlayedClientRooms.Coupons(playedReader.GetXmlDocument(couponEntry), available), available);
+            System.Xml.XmlDocument? couponTable = ClientListedRows.PlayedTable(playedReader, FeatureLocaleFilter.Locale, PlayedClientRooms.CouponTable);
+            if (couponTable != null) {
+                playedTickets = PlayedClientRooms.ExtraRewardTickets(roomTable, PlayedClientRooms.Coupons(couponTable, available), available);
             }
         }
         var dungeons = new Dictionary<int, DungeonRoomMetadata>();
@@ -3340,20 +3339,17 @@ public class TableMapper : TypeMapper<TableMetadata> {
     // table/maidproperty.xml: a maid's npc and recipe group by maid id (CMaidInfoTable, commonfiles/maid.cpp). The
     // parser has no reader for it, so the rows are read from the played client's pack, else the data folder's.
     private MaidTable ParseMaidTable() {
-        M2dReader reader = playedReader ?? xmlReader;
         var results = new Dictionary<int, MaidTable.Entry>();
-        foreach (Maple2.File.IO.Crypto.Common.PackFileEntry entry in reader.Files.Where(entry => entry.Name.Equals("table/maidproperty.xml", StringComparison.OrdinalIgnoreCase))) {
-            foreach (XmlNode node in reader.GetXmlDocument(entry).SelectNodes("ms2/Property")!) {
-                if (node is not XmlElement row) continue;
-                MaidTable.Entry? parsed = MaidTable.Row(row.GetAttribute("MaidID"), row.GetAttribute("RecipeGroupID"), row.GetAttribute("NPCID"));
-                if (parsed != null) {
-                    results[parsed.MaidId] = parsed;
-                }
+        foreach (XmlElement row in ClientRows("maidproperty.xml", "ms2/Property")) {
+            MaidTable.Entry? parsed = MaidTable.Row(row.GetAttribute("MaidID"), row.GetAttribute("RecipeGroupID"), row.GetAttribute("NPCID"));
+            if (parsed != null) {
+                results[parsed.MaidId] = parsed;
             }
         }
 
-        // table/maidsalary.xml <key id SalaryType SalaryAmount/>: the maid's salary by maid id (CPriceTable::GetSalary).
-        foreach (XmlElement row in MaidRows(reader, "table/maidsalary.xml", "ms2/key")) {
+        // maidsalary.xml <key id SalaryType SalaryAmount/>: the maid's salary by maid id (CPriceTable::GetSalary). The
+        // packs have it only in the folders of their regions (table/kr/, table/na/).
+        foreach (XmlElement row in ClientRows("maidsalary.xml", "ms2/key")) {
             if (!int.TryParse(row.GetAttribute("id"), out int maidId) || !results.TryGetValue(maidId, out MaidTable.Entry? maid)) continue;
             int.TryParse(row.GetAttribute("SalaryType"), out int salaryType);
             int.TryParse(row.GetAttribute("SalaryAmount"), out int salary);
@@ -3362,7 +3358,7 @@ public class TableMapper : TypeMapper<TableMetadata> {
 
         // table/maidexp.xml <Exp Level Exp/>: the affinity exp of each level (CMaidExpTable).
         var exps = new Dictionary<int, int>();
-        foreach (XmlElement row in MaidRows(reader, "table/maidexp.xml", "ms2/Exp")) {
+        foreach (XmlElement row in ClientRows("maidexp.xml", "ms2/Exp")) {
             if (int.TryParse(row.GetAttribute("Level"), out int level) && level > 0 && int.TryParse(row.GetAttribute("Exp"), out int exp)) {
                 exps[level] = exp;
             }
@@ -3370,7 +3366,7 @@ public class TableMapper : TypeMapper<TableMetadata> {
 
         // table/maidrecipe.xml <recipe/>: the recipes a maid crafts (CMaidRecipeTable::Load).
         var recipes = new Dictionary<int, MaidTable.Recipe>();
-        foreach (XmlElement row in MaidRows(reader, "table/maidrecipe.xml", "ms2/recipe")) {
+        foreach (XmlElement row in ClientRows("maidrecipe.xml", "ms2/recipe")) {
             if (!MaidRowAvailable(row)) continue;
             MaidTable.Recipe? recipe = MaidTable.RecipeRow(row.GetAttribute);
             if (recipe == null) {
@@ -3384,7 +3380,7 @@ public class TableMapper : TypeMapper<TableMetadata> {
         // (CMaidRecipeGroupTable::Load). A row whose two lists differ in length fails the client's whole table, so no
         // group is kept then.
         var groups = new Dictionary<int, IReadOnlyList<MaidTable.RecipeLevel>>();
-        foreach (XmlElement row in MaidRows(reader, "table/maidrecipegroup.xml", "ms2/group")) {
+        foreach (XmlElement row in ClientRows("maidrecipegroup.xml", "ms2/group")) {
             if (!MaidRowAvailable(row)) continue;
             int.TryParse(row.GetAttribute("GroupID"), out int groupId);
             IReadOnlyList<MaidTable.RecipeLevel>? group = MaidTable.GroupRow(row.GetAttribute("RecipeIDs"), row.GetAttribute("RequireLevels"));
@@ -3758,6 +3754,17 @@ public class TableMapper : TypeMapper<TableMetadata> {
     // IsElementAvailable and the locale list, as the client's maid recipe tables check each row.
     private static bool MaidRowAvailable(XmlElement row) {
         return FeatureLocaleFilter.FeatureEnabled(row.GetAttribute("feature")) && FeatureLocaleFilter.HasLocale(row.GetAttribute("locale"));
+    }
+
+    // The rows of a client table: the played client's copy for LOCALE, else the data pack's for its region
+    // (table/<region>/<name> before table/<name> in both).
+    private IEnumerable<XmlElement> ClientRows(string name, string path) {
+        XmlDocument? document = ClientListedRows.PlayedTable(playedReader, FeatureLocaleFilter.Locale, name)
+                                ?? ClientListedRows.PlayedTable(xmlReader, PackTables.Locale, name);
+        if (document == null) {
+            Console.WriteLine($"{name}: in no pack, no row read");
+        }
+        return document?.SelectNodes(path)!.OfType<XmlElement>() ?? [];
     }
 
     private static IEnumerable<XmlElement> MaidRows(M2dReader reader, string file, string path) {

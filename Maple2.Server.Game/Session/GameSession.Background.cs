@@ -141,8 +141,10 @@ public partial class GameSession {
     }
 
     // Only on the thread of the player's own field, whose loop will run the end; not inside another store.
+    // Nor while an item waits for the save's own transaction (ItemManager.MailWithSave): a new mail and its row need
+    // the ids the database gives, which a copy written later cannot have.
     private bool CanSaveBehind([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out FieldManager? field) {
-        return OnOwnField(SavesBehind, out field);
+        return OnOwnField(SavesBehind, out field) && Item?.WaitsForSave != true;
     }
 
     private bool OnOwnField(bool? forced, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out FieldManager? field) {

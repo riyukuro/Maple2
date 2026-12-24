@@ -1051,25 +1051,48 @@ public class ConfigManager {
     // whose end quest it removed: QuestManager.CompleteChapter pays them again when that quest is completed again);
     // a chapter whose end quest is kept stays done and keeps its points. Chosen here: spent stat points beyond what
     // is left are all given back, as the client's reset does, without its notice.
-    public void TakeChapterPoints(IEnumerable<ChapterBookTable.Entry> entries) {
+    // Changes memory only, for a store that writes the settings (Save): PutBack undoes it when that store is refused,
+    // Notify tells the client once it is stored.
+    public (Action PutBack, Action Notify) TakeChapterPoints(IEnumerable<ChapterBookTable.Entry> entries) {
+        var ranks = new Dictionary<short, int>();
+        int statPoints = 0;
+        SkillPoint.PointRank chapter = skillPoints[SkillPointSource.Chapter];
         foreach (ChapterBookTable.Entry entry in entries) {
             foreach (ChapterBookTable.Entry.SkillPoint point in entry.SkillPoints) {
-                SkillPoint.PointRank chapter = skillPoints[SkillPointSource.Chapter];
-                chapter[point.Rank] = Math.Max(0, (chapter.Ranks.TryGetValue(point.Rank, out int held) ? held : 0) - point.Amount);
+                int held = chapter.Ranks.TryGetValue(point.Rank, out int points) ? points : 0;
+                int taken = Math.Min(held, point.Amount);
+                chapter[point.Rank] = held - taken;
+                ranks[point.Rank] = ranks.GetValueOrDefault(point.Rank) + taken;
             }
-            statAttributes.Sources[AttributePointSource.Quest] = Math.Max(0, statAttributes.Sources[AttributePointSource.Quest] - entry.StatPoints);
+            int stat = Math.Min(statAttributes.Sources[AttributePointSource.Quest], entry.StatPoints);
+            statAttributes.Sources[AttributePointSource.Quest] -= stat;
+            statPoints += stat;
         }
-        session.Send(SkillPointPacket.Sources(skillPoints));
-        session.Send(AttributePointPacket.Sources(statAttributes));
 
-        if (statAttributes.UsedPoints <= statAttributes.TotalPoints) {
-            return;
+        var spent = new Dictionary<BasicAttribute, int>();
+        if (statAttributes.UsedPoints > statAttributes.TotalPoints) {
+            foreach (BasicAttribute type in statAttributes.Allocation.Attributes) {
+                spent[type] = statAttributes.Allocation[type];
+                statAttributes.Allocation[type] = 0;
+            }
         }
-        foreach (BasicAttribute type in statAttributes.Allocation.Attributes) {
-            statAttributes.Allocation[type] = 0;
-        }
-        session.Send(AttributePointPacket.Allocation(statAttributes));
-        session.Stats.Refresh();
+
+        return (() => {
+            foreach ((short rank, int taken) in ranks) {
+                chapter[rank] += taken;
+            }
+            statAttributes.Sources[AttributePointSource.Quest] += statPoints;
+            foreach ((BasicAttribute type, int points) in spent) {
+                statAttributes.Allocation[type] = points;
+            }
+        }, () => {
+            session.Send(SkillPointPacket.Sources(skillPoints));
+            session.Send(AttributePointPacket.Sources(statAttributes));
+            if (spent.Count > 0) {
+                session.Send(AttributePointPacket.Allocation(statAttributes));
+                session.Stats.Refresh();
+            }
+        });
     }
 
     public void ResetStatPoints() {
@@ -1166,16 +1189,32 @@ public class ConfigManager {
         long price = constants.CharacterAbilityResetMeso;
         // KMS2 order: the meso, the load packet with the empty list and the reset time, the trophy, then one
         // buff removal per ability. It sends no mode 1 answer (the client's reader for it is empty). The meso
-        // is checked and taken in one step.
+        // is checked and taken in one step, and is stored with the empty list and the reset time: refused, the mesos,
+        // the abilities and the time are as before.
+        long mesoSends = session.Currency.MesoSends;
         if (CharacterAbilityRules.CanReset(character.Abilities.Count, wait, session.Currency.Meso, price) != CharacterAbilityRules.ResetStep.Reset
-            || !session.Currency.TryTakeMeso(price)) {
+            || !session.Currency.TryTakeMeso(price, notify: false)) {
             return false;
         }
-        int[] effectIds = character.Abilities
+        int[] learned = character.Abilities.ToArray();
+        long before = character.AbilityResetTime;
+        if (!session.TrySavePurchase(db => {
+                character.Abilities.Clear();
+                character.AbilityResetTime = now;
+                return db.SavePlayer(session.Player);
+            }, undo: () => {
+                character.Abilities.Clear();
+                character.Abilities.AddRange(learned);
+                character.AbilityResetTime = before;
+                session.Currency.ReturnHeldMeso(price, mesoSends);
+            })) {
+            session.Send(NoticePacket.Message(StringCode.s_common_error_unknown));
+            return false;
+        }
+        session.Currency.NotifyMeso();
+        int[] effectIds = learned
             .Select(abilityId => session.TableMetadata.CharacterAbilityTable.Entries.TryGetValue(abilityId, out CharacterAbilityTable.Entry? entry) ? entry.AdditionalEffectId : 0)
             .Where(effectId => effectId > 0).ToArray();
-        character.Abilities.Clear();
-        character.AbilityResetTime = now;
         LoadCharacterAbilities();
         // Trophy 23100221: character_ability_reset, no target.
         session.ConditionUpdate(ConditionType.character_ability_reset);

@@ -231,10 +231,17 @@ public sealed class SurvivalGameField {
         int own = 0;
         if (SurvivalItemRules.DropsOwnItems(survival)) {
             foreach (Item item in victim.Session.Item.Inventory.TakeSurvivalItems()) {
-                // Detach from the victim in the db as DropItem(IActor, Item) does, but drop with no owner.
+                // Detach from the victim in the db as DropItem(IActor, Item) does, but drop with no owner. An item whose
+                // row is not written stays the victim's: on the ground too, it was there twice after their next login.
+                bool detached;
                 lock (item) {
                     using GameStorage.Request db = field.GameStorage.Context();
-                    db.SaveItems(0, item);
+                    detached = db.SaveItems(0, item);
+                }
+                if (!detached) {
+                    logger.Error("Survival death drop: item {ItemId} uid {Uid} of {CharacterId} not detached, not dropped", item.Id, item.Uid, victim.Value.Character.Id);
+                    victim.Session.Item.TakeBackIn(item);
+                    continue;
                 }
                 field.DropItem(victim.Position, victim.Rotation, item, dropKind: ItemDropKind.PlayerDrop, msDuration: FieldItem.PlayerDropDurationMs);
                 own++;

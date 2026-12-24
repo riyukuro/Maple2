@@ -62,12 +62,10 @@ public partial class TriggerContext {
                 player.Session.Marriage.RemoveWeddingHall();
                 continue;
             }
-            try {
-                (Field.FieldFactory?.World ?? Field.Players.Values.Select(p => p.Session.World).FirstOrDefault())?.Marriage(new MarriageRequest {
-                    ReceiverId = characterId,
-                    RemoveWeddingHall = new MarriageRequest.Types.RemoveWeddingHall(),
-                });
-            } catch { /* not online */ }
+            (Field.FieldFactory?.World ?? Field.Players.Values.Select(p => p.Session.World).FirstOrDefault())?.Tell(new MarriageRequest {
+                ReceiverId = characterId,
+                RemoveWeddingHall = new MarriageRequest.Types.RemoveWeddingHall(),
+            });
         }
     }
 

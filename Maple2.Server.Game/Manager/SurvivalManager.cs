@@ -177,10 +177,36 @@ public sealed class SurvivalManager {
             return false;
         }
 
+        bool taken = true;
+        if (!Learn(item, id, type, expiryTime, byDuration, db => session.Item.Inventory.SaveConsumed(db, item.Uid, 1),
+                () => taken = session.Item.Inventory.ConsumeStored(item.Uid, 1))) {
+            return false;
+        }
+        if (!taken) {
+            logger.Error("Medal item {ItemUid} stored as used but not taken from the bag of {CharacterId}", item.Uid, session.CharacterId);
+        }
+        return true;
+    }
+
+    // A medal item with a row that never lies in the bag (a mail's, a stored reward's): the medal and the row used up are
+    // one store. False when it was refused: the row stays where it is. Not under the bag lock.
+    public bool LearnMedal(Item row) {
+        if (!TryParseMedal(row, out int id, out MedalType type, out long expiryTime, out bool byDuration)) {
+            // No medal in it: used up for nothing, as Add does it.
+            return session.Item.Inventory.Add(row, true, commit: true);
+        }
+        if (!Learn(row, id, type, expiryTime, byDuration, db => db.SaveItems(0, row), null)) {
+            return false;
+        }
+        session.Item.Inventory.CountDestroyed(row);
+        return true;
+    }
+
+    // use writes the used item in the medal's transaction, used takes it from memory once that committed.
+    private bool Learn(Item item, int id, MedalType type, long expiryTime, bool byDuration, Func<GameStorage.Request, bool> use, Action? used) {
         Medal? existing = Find(type, id);
         long end = existing == null ? expiryTime : Renewed(existing.ExpiryTime, expiryTime, byDuration);
         Medal? created = null;
-        bool taken = true;
         bool stored = session.TrySavePurchase(db => {
             if (existing != null) {
                 // The renewed end goes to the row; memory keeps the old one until the commit.
@@ -193,7 +219,7 @@ public sealed class SurvivalManager {
                     return false;
                 }
             }
-            if (!session.Item.Inventory.SaveConsumed(db, item.Uid, 1)) {
+            if (!use(db)) {
                 return false;
             }
             db.AfterCommit(() => {
@@ -202,16 +228,13 @@ public sealed class SurvivalManager {
                 } else if (created != null) {
                     inventory[type][id] = created;
                 }
-                taken = session.Item.Inventory.ConsumeStored(item.Uid, 1);
+                used?.Invoke();
             });
             return true;
         });
         if (!stored) {
             logger.Error("Medal item {ItemUid} ({Id}) of {CharacterId} not stored, the item is kept", item.Uid, id, session.CharacterId);
             return false;
-        }
-        if (!taken) {
-            logger.Error("Medal item {ItemUid} stored as used but not taken from the bag of {CharacterId}", item.Uid, session.CharacterId);
         }
 
         if (existing == null && created != null && MapleSurvivalRules.RestoredClient) {

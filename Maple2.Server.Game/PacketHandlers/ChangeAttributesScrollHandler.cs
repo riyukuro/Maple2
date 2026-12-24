@@ -196,8 +196,11 @@ public class ChangeAttributesScrollHandler : FieldPacketHandler {
             return;
         }
 
+        Item? item;
+        Item changed;
+        bool counts;
         lock (session.Item) {
-            Item? item = session.Item.Inventory.Get(itemUid, InventoryType.Gear) ?? session.Item.Inventory.Get(itemUid, InventoryType.Pets);
+            item = session.Item.Inventory.Get(itemUid, InventoryType.Gear) ?? session.Item.Inventory.Get(itemUid, InventoryType.Pets);
             if (item == null) {
                 session.Send(ChangeAttributesScrollPacket.Error(ChangeAttributesScrollError.s_itemremake_scroll_error_invalid_target_data));
                 return;
@@ -208,16 +211,21 @@ public class ChangeAttributesScrollHandler : FieldPacketHandler {
                 return;
             }
 
-            if (Keep(session, item, pending.Stats)) {
-                session.Stats.Refresh();
-            }
-            PetManager.SendItemUpdate(session, item);
-            session.ChangeAttributesScrollItem = null;
-            session.Send(ChangeAttributesScrollPacket.SelectItem(item));
+            changed = item.Clone();
+            counts = Keep(session, changed, pending.Stats);
         }
-        // The kept options, the scroll and the lock item used up are one store: they were written at different times
-        // before.
-        session.SavePurchase(session.Item.Inventory.Save);
+        // The kept options, the scroll and the lock item used up are one store. Refused, the item keeps its old options
+        // and the window goes on waiting for the choice.
+        if (!ItemChange.Store(session, item, changed, withBag: true)) {
+            session.Send(ChangeAttributesScrollPacket.Error(ChangeAttributesScrollError.s_itemremake_scroll_error_server_fail_apply_before_option));
+            return;
+        }
+        session.ChangeAttributesScrollItem = null;
+        if (counts) {
+            session.Stats.Refresh();
+        }
+        PetManager.SendItemUpdate(session, item);
+        session.Send(ChangeAttributesScrollPacket.SelectItem(item));
     }
 
     // Puts the kept options on the item and tells whether the owner's totals must be recounted: here the summoned

@@ -93,7 +93,7 @@ public class GuildLookup : IDisposable {
                 return GuildError.s_guild_err_name_exist;
             }
 
-            guild = db.CreateGuild(name, leaderId, GuildRules.DefaultRankNames(Target.LOCALE));
+            guild = db.CreateGuild(name, leaderId, GuildRules.DefaultRankNames(Target.LOCALE), paid: true);
         }
         if (guild == null) {
             return GuildError.s_guild_err_unknown;

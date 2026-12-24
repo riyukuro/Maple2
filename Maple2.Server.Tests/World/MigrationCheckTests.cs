@@ -57,7 +57,9 @@ public class MigrationCheckTests {
         if (connection == null) {
             Assert.Ignore("the history is a MySQL table: set MS2_TEST_GAME_DB");
         }
-        string own = new MySqlConnectionStringBuilder(connection) { Database = "maple2_migration_check_test" }.ConnectionString;
+        // A name of its own: two runs of the tests may use one server at the same time.
+        string name = $"maple2_migration_check_{Guid.NewGuid():N}";
+        string own = new MySqlConnectionStringBuilder(connection) { Database = name }.ConnectionString;
         using var context = new Ms2Context(new DbContextOptionsBuilder().UseMySql(own, ServerVersion.AutoDetect(connection)).Options);
         string[] known = MigrationCheck.Known().Order(StringComparer.Ordinal).ToArray();
         Assert.That(MigrationCheck.Of(context).Pending, Does.Contain($"lacks {known.Length}"), "no database");
@@ -68,17 +70,17 @@ public class MigrationCheckTests {
             command.CommandText = sql;
             command.ExecuteNonQuery();
         }
-        Run("CREATE DATABASE `maple2_migration_check_test`");
+        Run($"CREATE DATABASE `{name}`");
         try {
             Assert.That(MigrationCheck.Of(context).Pending, Does.Contain($"lacks {known.Length}"), "an empty database");
-            Run("CREATE TABLE `maple2_migration_check_test`.`__EFMigrationsHistory` (`MigrationId` varchar(150) PRIMARY KEY, `ProductVersion` varchar(32) NOT NULL)");
+            Run($"CREATE TABLE `{name}`.`__EFMigrationsHistory` (`MigrationId` varchar(150) PRIMARY KEY, `ProductVersion` varchar(32) NOT NULL)");
             string rows = string.Join(",", known.SkipLast(1).Append("20990101000000_Later").Select(id => $"('{id}','7.0.0')"));
-            Run($"INSERT INTO `maple2_migration_check_test`.`__EFMigrationsHistory` VALUES {rows}");
+            Run($"INSERT INTO `{name}`.`__EFMigrationsHistory` VALUES {rows}");
             MigrationCheck check = MigrationCheck.Of(context);
             Assert.That(check.Pending, Does.Contain($"lacks 1 migration(s) of this build: {known[^1]}."));
             Assert.That(check.Newer, Does.Contain("20990101000000_Later"));
         } finally {
-            Run("DROP DATABASE `maple2_migration_check_test`");
+            Run($"DROP DATABASE `{name}`");
         }
     }
 }

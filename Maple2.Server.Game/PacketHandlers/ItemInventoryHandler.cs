@@ -1,4 +1,5 @@
-﻿using Maple2.Model;
+﻿using Maple2.Database.Storage;
+using Maple2.Model;
 using Maple2.Model.Enum;
 using Maple2.Model.Error;
 using Maple2.Model.Game;
@@ -154,6 +155,17 @@ public class ItemInventoryHandler : FieldPacketHandler {
             return;
         }
 
+        // The row leaves the character before another player can take the item: one that is not written stays in the bag.
+        // A part of a stack has a row of its own that nobody owns since the split (Inventory.Remove). Written again here, a
+        // refusal put the part back into the bag in memory alone, and a stop before the next save lost it.
+        if (drop.Uid == uid) {
+            using GameStorage.Request db = session.GameStorage.Context();
+            if (!db.SaveItems(0, drop)) {
+                session.Item.TakeBackIn(drop);
+                session.Send(NoticePacket.Notice(NoticePacket.Flags.MessageBox, StringCode.s_item_err_drop));
+                return;
+            }
+        }
         session.Field.DropItem(session.Player, drop);
     }
 

@@ -268,7 +268,7 @@ public static class TriggerFunctionMapping {
         { "npc_is_dead_by_string_id", attrs => new Trigger.NpcIsDeadByStringId(attrs?["string_id"]?.Value ?? string.Empty) },
         { "object_interacted", attrs => new Trigger.ObjectInteracted(ParseIntArray(attrs?["interact_ids"]?.Value), ParseInt(attrs?["state"]?.Value)) },
         { "pvp_zone_ended", attrs => new Trigger.PvpZoneEnded(ParseInt(attrs?["box_id"]?.Value)) },
-        { "quest_user_detected", attrs => new Trigger.QuestUserDetected(ParseIntArray(attrs?["box_ids"]?.Value), ParseIntArray(attrs?["quest_ids"]?.Value), ParseIntArray(attrs?["quest_states"]?.Value), ParseInt(attrs?["job_code"]?.Value), ParseBool(attrs?["negate"]?.Value)) },
+        { "quest_user_detected", attrs => new Trigger.QuestUserDetected(ParseIntArray(attrs?["box_ids"]?.Value), ParseIntArray(attrs?["quest_ids"]?.Value), ParseIntArray(attrs?["quest_states"]?.Value), ParseInt(attrs?["job_code"]?.Value), ParseBool(attrs?["negate"]?.Value), ParseIntArray(attrs?["without_quest_ids"]?.Value)) },
         { "random", ParseRandom },
         { "random_condition", attrs => new Trigger.RandomCondition(ParseFloat(attrs?["weight"]?.Value), attrs?["desc"]?.Value ?? string.Empty) },
         { "score_board_score", attrs => new Trigger.ScoreBoardScore(ParseInt(attrs?["score"]?.Value), ParseOperatorType(attrs?["operator"]?.Value ?? attrs?["compare_op"]?.Value)) },

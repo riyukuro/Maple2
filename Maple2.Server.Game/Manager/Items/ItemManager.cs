@@ -14,7 +14,8 @@ public class ItemManager {
     private readonly ItemStatsCalculator itemStatsCalc;
     private readonly Serilog.ILogger logger = Serilog.Log.Logger.ForContext<ItemManager>();
 
-    // Items the player was given whose mail was not stored (MailOrKeep). Under the bag lock.
+    // Items the player was given whose mail was not stored (MailOrKeep) or waits for the next save (MailAtNextSave).
+    // Under the bag lock.
     private readonly List<OwedItem> unmailed = [];
     // The session's last mail run is over (MailKept): nothing kept from here on would be mailed. Under the bag lock.
     private bool lastMailed;
@@ -170,20 +171,86 @@ public class ItemManager {
         }
     }
 
+    // For a new item that belongs to a change of the character's whose own store was refused, so that the change waits
+    // for the next save of the session: the item waits with it and its mail is a row of that save (MailWithSave). Given
+    // at once, the item would be stored and the change not. False when the session's last save is over: the change is
+    // not stored any more, so nor is the item.
+    public bool MailAtNextSave(Item item) {
+        lock (session.Item) {
+            if (lastMailed) {
+                return false;
+            }
+            unmailed.Add(new OwedItem(item, null, withSave: true));
+            return true;
+        }
+    }
+
+    // Whether an item waits for the session's next save (MailAtNextSave).
+    internal bool WaitsForSave {
+        get {
+            lock (session.Item) {
+                return unmailed.Any(owed => owed.WithSave);
+            }
+        }
+    }
+
+    // The mails of the items that wait for the session's save (MailAtNextSave), in that save's transaction: they are
+    // stored with the change they belong to, or both wait for the next save. False when one is not written. One that is
+    // refused in two saves is given up: the session's other rows are not kept from being stored by it.
+    internal bool MailWithSave(GameStorage.Request db) {
+        OwedItem[] waiting;
+        lock (session.Item) {
+            waiting = unmailed.Where(owed => owed.WithSave).ToArray();
+        }
+        foreach (OwedItem owed in waiting) {
+            Mail? mail = db.CreateMail(new Mail {
+                Type = MailType.System,
+                ReceiverId = session.CharacterId,
+                Content = "50000000", // id from string/en/systemmailcontentna.xml
+            });
+            owed.Item.Slot = -1;
+            if (mail == null || db.CreateItem(mail.Id, owed.Item) == null) {
+                bool again = ++owed.FailedSaves < 2;
+                if (!again) {
+                    lock (session.Item) {
+                        unmailed.Remove(owed);
+                    }
+                }
+                LogNotMailed(owed.Item, again ? "waits for the next save" : "given up, two saves could not write it");
+                return false;
+            }
+            db.AfterCommit(() => {
+                lock (session.Item) {
+                    unmailed.Remove(owed);
+                }
+                logger.Information("Item {ItemId} rarity {Rarity} x{Amount} mailed to {CharacterId} with the save it waited for",
+                    owed.Item.Id, owed.Item.Rarity, owed.Item.Amount, session.CharacterId);
+                session.AfterStore(() => {
+                    try {
+                        session.World.NotifyMail(session.CharacterId, mail.Id);
+                    } catch { /* ignored: the mail is there at the next login */ }
+                });
+            });
+        }
+        return true;
+    }
+
     // Before a save of the session (not under its account lock). last: the session ends, an item that is still not
     // mailed is lost with it. Under the bag lock as a whole, so the last run waits for one that is still mailing and
-    // tries what that one could not mail.
+    // tries what that one could not mail. An item that waits for the save itself is not mailed here (MailWithSave).
     internal void MailKept(bool last = false) {
         if (!last && unmailed.Count == 0) {
             return;
         }
         lock (session.Item) {
             lastMailed |= last;
-            OwedItem[] kept = unmailed.ToArray();
-            unmailed.Clear();
+            OwedItem[] kept = unmailed.Where(owed => last || !owed.WithSave).ToArray();
+            unmailed.RemoveAll(kept.Contains);
             foreach (OwedItem owed in kept) {
                 Item item = owed.Item;
-                if (TryMailItem(owed)) {
+                if (owed.WithSave) {
+                    LogNotMailed(item, "not given, what it belongs to was not stored");
+                } else if (TryMailItem(owed)) {
                     logger.Information("Kept item {ItemId} rarity {Rarity} x{Amount} mailed to {CharacterId}", item.Id, item.Rarity, item.Amount, session.CharacterId);
                 } else if (lastMailed) {
                     LogNotMailed(item, "lost, the session ends");
@@ -200,9 +267,12 @@ public class ItemManager {
     }
 
     // A new item to mail. MailId: the mail of a try that failed and could not be deleted.
-    private sealed class OwedItem(Item item, Action<Item>? onAdded) {
+    // withSave: it waits for the session's save and is stored by it (MailAtNextSave).
+    private sealed class OwedItem(Item item, Action<Item>? onAdded, bool withSave = false) {
         public readonly Item Item = item;
         public readonly Action<Item>? OnAdded = onAdded;
+        public readonly bool WithSave = withSave;
+        public int FailedSaves;
         public long MailId;
     }
 
@@ -268,6 +338,19 @@ public class ItemManager {
         }
     }
 
+    // An item taken out of the bag (InventoryManager.Remove, a part of a stack with the character as splitOwner) for a
+    // store that was refused goes back into it. Its row is still the character's, so nothing is written: a part joins
+    // its stack again in memory, and the two rows are stored together (InventoryManager.SaveRows). In a bag filled
+    // meanwhile it goes by mail; without that either, the next login loads it from its row.
+    public void TakeBackIn(Item item) {
+        lock (session.Item) {
+            item.Slot = -1;
+            if (!Inventory.Add(item, commit: false, returned: true) && !MailHeldItem(item, returned: true)) {
+                logger.Error("Item {ItemUid} ({ItemId} x{Amount}) of {CharacterId} not back in the bag, the next login loads it", item.Uid, item.Id, item.Amount, session.CharacterId);
+            }
+        }
+    }
+
     // AddOrMail for a new item its caller cannot take back or pay back: when the mail is not stored either, the item is
     // kept and mailed again (MailOrKeep). False when the player does not have it yet.
     public bool AddOrKeep(Item item, bool notifyNew = false, bool commit = false) {
@@ -278,8 +361,14 @@ public class ItemManager {
 
     // Mails an item row that another owner holds (a mannequin's item): the row moves to the mail as it is.
     // returned: the player's own item on its way back; the mark on its transfer keeps it unbound when it is collected.
+    // Refused once a store of the session ended unknown: that store may have given the row a new owner (a buyer, a
+    // listing), and a move to the mail would take it back from there. The next login loads what the database holds.
     public bool MailHeldItem(Item item, bool returned = false) {
         lock (session.Item) {
+            if (session.StoreEndUnknown) {
+                LogNotMailed(item, "left as the database holds it, an earlier store ended unknown");
+                return false;
+            }
             using GameStorage.Request db = session.GameStorage.Context();
             Mail? mail = db.CreateMail(new Mail {
                 Type = MailType.System,

@@ -1379,6 +1379,10 @@ public sealed partial class GameSession : Core.Network.Session {
         AttendAgainAtFieldEntry();
         // The mentor coins the mentor's mentees earned while it was away (MentoringManager.TakeMentorCoins).
         Mentoring.TakeMentorCoins();
+        // The cards of paid picks a stop of the server left open.
+        CardReverseGameHandler.GiveStoredPicks(this);
+        // A guild's price that a stop left without its guild.
+        GuildPrice.GiveBack(this);
         if (firstVisit) {
             FirstVisitConditions();
         }
@@ -1872,7 +1876,8 @@ public sealed partial class GameSession : Core.Network.Session {
     /// The amounts and items of a reward content row, and the action that gives them (meso, exp, items, the order
     /// KMS2 sends a dungeon's weekly reward in), for a caller that reports the reward before it is given.
     /// </summary>
-    /// <param name="pay">The meso and the exp become part of this pay, which the caller stores before it runs Give.</param>
+    /// <param name="pay">The meso, the exp and the items become part of this pay, which the caller stores (StoredPay.Store)
+    /// before it runs Give.</param>
     /// <param name="message">The message code of the exp and the meso.</param>
     /// <param name="level">The level the row's tables are read at (RewardContentsTable::GetReward takes it,
     /// rewardcontentstable.cpp:213); 0 for the character's level.</param>
@@ -1924,9 +1929,11 @@ public sealed partial class GameSession : Core.Network.Session {
         // rewardcontentstable.cpp:222; the client's lookup gives 0).
         ExpType? prestigeType = prestigeExp > 0 ? ExpType.none : null;
         Action? tellMeso = null, tellExp = null;
+        List<Action> handItems = [];
         if (pay != null && Field?.NoRewards != true) {
             tellMeso = pay.Mesos(meso, message);
             tellExp = pay.Exp(exp, message, prestigeType);
+            handItems = items.Select(pay.Item).ToList();
         }
         return (new RewardRecord(items, exp, prestigeExp, meso), Give);
 
@@ -1939,6 +1946,7 @@ public sealed partial class GameSession : Core.Network.Session {
                 var unstored = new StoredPay(this);
                 tellMeso = unstored.Mesos(meso, message);
                 tellExp = unstored.Exp(exp, message, prestigeType);
+                handItems = items.Select(unstored.Item).ToList();
                 unstored.AddUnstored();
             }
             tellMeso?.Invoke();
@@ -1946,10 +1954,8 @@ public sealed partial class GameSession : Core.Network.Session {
             if (prestigeExp > 0) {
                 Exp.AddPrestigeExp(prestigeExp);
             }
-            foreach (Item item in items) {
-                if (!Item.Inventory.Add(item, true)) {
-                    Item.MailOrKeep(item);
-                }
+            foreach (Action hand in handItems) {
+                hand();
             }
         }
     }
@@ -2957,7 +2963,7 @@ public sealed partial class GameSession : Core.Network.Session {
         // only. Before, the save stored the wallet (or the bag) with the fee taken, and neither the design nor the fee
         // was there at the next login or on the next server.
         UgcFeeRefund.GiveBackAtLeave(this);
-        // And the paid card picks not clicked yet, which are in this session's memory only.
+        // And the cards of the paid picks not clicked yet; those that cannot be stored now are given at the next login.
         CardReverseGameHandler.PayPicksLeft(this);
         // An open storage and the summoned pet are stored by the save below (SaveRows), with the bag. Once the move's
         // save stored, they write nothing more (MoveStored).
@@ -3439,9 +3445,9 @@ public sealed partial class GameSession : Core.Network.Session {
     }
 
     // TrySavePurchase with both: a refusal that is no failure (refused), and the caller's memory put back (undo) before
-    // the account lock is given back.
-    public bool TrySavePurchase(Func<GameStorage.Request, bool> alsoSave, Func<bool> refused, Action undo, out bool resetRunning) {
-        SaveResult result = PurchaseSave(alsoSave, refused, undo);
+    // the account lock is given back. resetWait: how long the store waits for a reset being stored.
+    public bool TrySavePurchase(Func<GameStorage.Request, bool> alsoSave, Func<bool> refused, Action undo, out bool resetRunning, TimeSpan resetWait = default) {
+        SaveResult result = PurchaseSave(alsoSave, refused, undo, resetWait);
         resetRunning = ComesBack(result);
         return result == SaveResult.Stored;
     }
@@ -3536,13 +3542,14 @@ public sealed partial class GameSession : Core.Network.Session {
     /// Stores what two sessions exchange (a finished trade) in one transaction: both wallets, each with the mesos it
     /// gains, and the given rows. The gains are added to the memory wallets once stored and before the account locks
     /// are given back, so no session save can write a wallet without them; nothing is sent (gained: what each wallet
-    /// took, for CurrencyManager.NotifyAdded). Unknown when the commit's end cannot be read: neither session stores
+    /// took, for CurrencyManager.NotifyAdded). Offer: the mesos a session offered and pays with this store; they are in
+    /// its stored wallet until then (CurrencyManager.TryOfferMeso). Unknown when the commit's end cannot be read: neither session stores
     /// anything more and both are ended, so each next login loads the whole exchange or nothing of it.
     /// </summary>
     // Both account locks are held, the lower account id's first whoever calls: two exchanges of the same players
     // cannot hold one lock each and wait for the other's. undo: puts the caller's memory back when alsoSave ran and
     // nothing is stored, before the locks are given back.
-    public static ExchangeResult TryStoreExchange((GameSession Session, long Mesos) first, (GameSession Session, long Mesos) second,
+    public static ExchangeResult TryStoreExchange((GameSession Session, long Mesos, long Offer) first, (GameSession Session, long Mesos, long Offer) second,
             Func<GameStorage.Request, bool> alsoSave, out Dictionary<GameSession, (long Meso, long Meret, long GameMeret)> gained, Action? undo = null) {
         Dictionary<GameSession, (long Meso, long Meret, long GameMeret)> added = gained = [];
         if (first.Session.AccountId == second.Session.AccountId) {
@@ -3554,11 +3561,13 @@ public sealed partial class GameSession : Core.Network.Session {
         }
         SaveResult result = first.Session.HoldForPartner(() => second.Session.PurchaseSave(db => {
             db.AfterCommit(() => {
+                first.Session.Currency.OfferPaid(first.Offer);
+                second.Session.Currency.OfferPaid(second.Offer);
                 added[first.Session] = first.Session.Currency.AddUnsent(first.Mesos, 0, 0);
                 added[second.Session] = second.Session.Currency.AddUnsent(second.Mesos, 0, 0);
             });
             return alsoSave(db);
-        }, undo: undo, partner: first, gain: second.Mesos));
+        }, undo: undo, partner: first, gain: second.Mesos, offer: second.Offer));
         return result switch {
             SaveResult.Stored => ExchangeResult.Stored,
             SaveResult.Unknown => ExchangeResult.Unknown,
@@ -3620,9 +3629,10 @@ public sealed partial class GameSession : Core.Network.Session {
     }
 
     // partner: a session whose lock the caller holds (HoldForPartner), its wallet written in the same transaction with
-    // the mesos it gains; gain: the mesos this session's wallet gains. The caller adds both to memory after the commit.
+    // the mesos it gains and without the offer it pays; gain, offer: the same of this session's wallet. The caller
+    // changes both in memory after the commit.
     private SaveResult PurchaseSave(Func<GameStorage.Request, bool> alsoSave, Func<bool>? refused = null, Action? undo = null,
-            TimeSpan resetWait = default, (GameSession Session, long Mesos)? partner = null, long gain = 0) {
+            TimeSpan resetWait = default, (GameSession Session, long Mesos, long Offer)? partner = null, long gain = 0, long offer = 0) {
         bool outer = BeginStoreScope();
         SaveResult result = SaveResult.Failed;
         bool locked = false;
@@ -3655,7 +3665,7 @@ public sealed partial class GameSession : Core.Network.Session {
                 return result;
             }
             using RowTokens? partnerTokens = partner == null ? null : new RowTokens(partner.Value.Session.Player);
-            result = PurchaseRows(alsoSave, refused, resetWait, partner, gain);
+            result = PurchaseRows(alsoSave, refused, resetWait, partner, gain, offer);
             if (partnerTokens != null) {
                 partnerTokens.Kept = result == SaveResult.Stored;
             }
@@ -3687,7 +3697,7 @@ public sealed partial class GameSession : Core.Network.Session {
 
     // PurchaseSave's rows, under the account lock.
     private SaveResult PurchaseRows(Func<GameStorage.Request, bool> alsoSave, Func<bool>? refused, TimeSpan resetWait,
-            (GameSession Session, long Mesos)? partner, long gain) {
+            (GameSession Session, long Mesos, long Offer)? partner, long gain, long offer) {
         try {
             using GameStorage.Request db = gameStorage.Context();
             using var tokens = new RowTokens(Player);
@@ -3699,7 +3709,7 @@ public sealed partial class GameSession : Core.Network.Session {
             }
             // The currency and the purchase's rows are stored together or not at all (the request rolls back what it
             // did not commit); the session keeps both, and its next save stores them.
-            if (partner is { } other && !db.SaveCurrency(other.Session.Player, other.Mesos) || !db.SaveCurrency(Player, gain)) {
+            if (partner is { } other && !db.SaveCurrency(other.Session.Player, other.Mesos, other.Offer) || !db.SaveCurrency(Player, gain, offer)) {
                 Logger.Error("SavePurchase: currency not saved AccountId={AccountId} CharacterId={CharacterId}", AccountId, CharacterId);
                 return SaveResult.Failed;
             }
@@ -3861,7 +3871,8 @@ public sealed partial class GameSession : Core.Network.Session {
         // SavePlayer may fail a save on a concurrency conflict it then retries; count from after it.
         int failedSaves = db.FailedSaves;
         bool threw = !SaveComponents(db, out long[] ugcRemovals, out ClubManager[] countedJoins, out GuildManager.GuildJoin? guildJoin);
-        if (threw || !db.SaveChanges() || db.FailedSaves != failedSaves) {
+        // The items that belong to what this save stores (a level, a hair put back) come with it.
+        if (threw || Item?.MailWithSave(db) == false || !db.SaveChanges() || db.FailedSaves != failedSaves) {
             Logger.Error("Save: a component was not saved, nothing stored AccountId={AccountId} CharacterId={CharacterId}", AccountId, CharacterId);
             return false;
         }

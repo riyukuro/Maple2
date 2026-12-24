@@ -7,6 +7,7 @@ using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.PacketHandlers;
@@ -25,6 +26,7 @@ public class SmartPushAutoFishingTests {
     private const int EffectDurationMs = 10800000;
     private const int MissingPushId = 2;
     private const int InstrumentPushId = 4;
+    private const int DirectPushId = 6; // a push of the effect itself, without a package
     private const int MissingEffectId = 100000012; // not in the field's skill data: AddBuff fails
 
     private TestGameSession test = null!;
@@ -36,6 +38,7 @@ public class SmartPushAutoFishingTests {
         test.SetTable(new SmartPushTable(new Dictionary<int, SmartPushMetadata> {
             [PushId] = new(PushId, "AutoFishing", SmartPushType.additionalEffect, EffectId, 300, default),
             [InstrumentPushId] = new(InstrumentPushId, "AutoPlayInstrument", SmartPushType.additionalEffect, 100000016, 300, default),
+            [DirectPushId] = new(DirectPushId, "Direct", SmartPushType.additionalEffect, EffectId, 40, default),
             [MissingPushId] = new(MissingPushId, "SafeRiding", SmartPushType.additionalEffect, MissingEffectId, 120, default),
         }));
         test.SetTable(new AutoActionTable(new Dictionary<string, IReadOnlyDictionary<int, AutoActionMetaData>> {
@@ -125,6 +128,47 @@ public class SmartPushAutoFishingTests {
             Assert.That(session.Player.Buffs.EnumerateBuffs(100000017), Is.Empty);
             Assert.That(test.TakeSent().Select(TestGameSession.Op), Has.None.EqualTo(SendOp.SmartPush).And.None.EqualTo(SendOp.Buff));
         });
+    }
+
+    // A push without a package starts a held buff again; when its price is not stored, the buff held before stays.
+    [Test]
+    public void PriceNotStored_KeepsTheBuffHeldBefore() {
+        session.Fishing = new FishingManager(session, test.TableMetadata, test.ServerTableMetadata);
+        Assume.That(session.SavePurchase(), Is.True);
+        Buy(0, DirectPushId);
+        Assume.That((session.Player.Buffs.EnumerateBuffs(EffectId).Count, session.Currency.Meret), Is.EqualTo((1, 177L)));
+        FieldManager field = session.Field!;
+        typeof(FieldManager).GetField("<FieldTick>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(field, field.FieldTick + 1000);
+        bool tried = false;
+        test.FailSave = _ => tried = true;
+
+        Buy(0, DirectPushId);
+
+        test.FailSave = null;
+        Assert.That(tried, Is.True, "the held buff was started again and its price tried");
+        Assert.That((session.Player.Buffs.EnumerateBuffs(EffectId).Count, session.Currency.Meret, test.StoredMeret()), Is.EqualTo((1, 177L, 177L)));
+    }
+
+    // The price is stored as the buff begins: not stored, there is no buff and the merets are back.
+    [Test]
+    public void PriceNotStored_NoBuff_MeretsBack() {
+        session.Fishing = new FishingManager(session, test.TableMetadata, test.ServerTableMetadata);
+        Assume.That(session.SavePurchase(), Is.True);
+        test.FailSave = _ => true;
+
+        Buy(0);
+
+        test.FailSave = null;
+        Assert.Multiple(() => {
+            Assert.That((session.Currency.Meret, test.StoredMeret()), Is.EqualTo((217L, 217L)));
+            Assert.That(session.Player.Buffs.EnumerateBuffs(100000017), Is.Empty);
+            Assert.That(test.TakeSent().Select(TestGameSession.Op), Has.None.EqualTo(SendOp.SmartPush));
+        });
+
+        Buy(0);
+
+        Assert.That((session.Currency.Meret, test.StoredMeret()), Is.EqualTo((177L, 177L)));
+        Assert.That(session.Player.Buffs.EnumerateBuffs(100000017), Has.Count.EqualTo(1));
     }
 
     // A buff not given costs nothing and has no notice.
