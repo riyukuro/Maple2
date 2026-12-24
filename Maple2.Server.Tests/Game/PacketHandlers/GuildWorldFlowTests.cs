@@ -600,8 +600,12 @@ public class GuildWorldFlowTests {
 
         Send(91, writer => writer.WriteInt(20001));
 
+        List<byte[]> sent = test.TakeSent();
         Assert.Multiple(() => {
-            Assert.That(Answers(), Is.EqualTo(new[] { Hex(GuildPacket.UsePersonalBuff(20001)) }));
+            Assert.That(sent.Where(packet => TestGameSession.Op(packet) == SendOp.Guild).Select(Convert.ToHexString),
+                Is.EqualTo(new[] { Hex(GuildPacket.UsePersonalBuff(20001)) }));
+            // The client writes the skill's line when the effect comes, from what the answer told it: the answer is first.
+            Assert.That(sent.Select(TestGameSession.Op).Where(op => op is SendOp.Guild or SendOp.Buff).Take(2), Is.EqualTo(new[] { SendOp.Guild, SendOp.Buff }));
             Assert.That((session.Currency.Meso, test.StoredMeso()), Is.EqualTo((4300L, 4300L)));
         });
         // Its effect still runs: refused, not paid again.

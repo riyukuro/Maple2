@@ -928,6 +928,13 @@ public static class SkillCastRules {
     public static bool IsHoldAttackCast(int skillId, short castLevel, int holdAttackSkillId, bool inHold, bool thief, bool attached, int attachId) =>
         inHold && thief && attached && attachId != 0 && holdAttackSkillId > 0 && skillId == holdAttackSkillId && castLevel == 1;
 
+    // The basic attack of the weapon held is a skill the client casts by id at level 1 on the attack key, learnt or not
+    // (PC::GetNormalAttackSkillId, pc.cpp:2877; StateWaitingSelect, statewaitingselect.cpp:117), and in a jump that skill's
+    // jump skill (CSkillSystem::GetCastSkillId). The GMS2 trees of the Rune Blade and the Soul Binder list theirs (1000001 and
+    // 1200001, in a jump 1000011 and 1200011), so one whose tree is empty could not attack. The KMS2 trees have none.
+    public static bool IsNormalAttackCast(int skillId, short castLevel, int normalAttackSkillId, int normalAttackJumpSkillId) =>
+        castLevel == 1 && skillId > 0 && (skillId == normalAttackSkillId || normalAttackSkillId > 0 && skillId == normalAttackJumpSkillId);
+
     // TreeRefuses with the hold attack's exception (IsHoldAttackCast).
     public static bool TreeRefuses(bool inAnyTree, short? learnedLevel, short castLevel, short setLevel, bool holdAttack) =>
         !holdAttack && TreeRefuses(inAnyTree, learnedLevel, castLevel, setLevel);

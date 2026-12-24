@@ -69,19 +69,12 @@ public class GlobalPortalManager : IDisposable {
             }
         }
 
-        // Each channel on its own: one that is down does not keep the announce from the channels after it.
-        foreach ((int channelId, ChannelClient channelClient) in ChannelClients) {
-            try {
-                channelClient.TimeEvent(new TimeEventRequest {
-                    AnnounceGlobalPortal = new TimeEventRequest.Types.AnnounceGlobalPortal {
-                        MetadataId = Portal.MetadataId,
-                        EventId = Portal.Id,
-                    },
-                });
-            } catch (Exception e) {
-                Log.Error(e, "Global portal {PortalId}: announce not sent to channel {Channel}", Portal.MetadataId, channelId);
-            }
-        }
+        TellChannels("announce", new TimeEventRequest {
+            AnnounceGlobalPortal = new TimeEventRequest.Types.AnnounceGlobalPortal {
+                MetadataId = Portal.MetadataId,
+                EventId = Portal.Id,
+            },
+        });
     }
 
     // The room of entry index a player joins, 0 when there is none. The entry's room takes players up to its map's
@@ -132,16 +125,18 @@ public class GlobalPortalManager : IDisposable {
     }
 
     public void Dispose() {
-        // Each channel on its own, as the announce.
-        foreach ((int channelId, ChannelClient channelClient) in ChannelClients) {
-            try {
-                channelClient.TimeEvent(new TimeEventRequest {
-                    CloseGlobalPortal = new TimeEventRequest.Types.CloseGlobalPortal {
-                        EventId = Portal.MetadataId,
-                    },
-                });
-            } catch (Exception e) {
-                Log.Error(e, "Global portal {PortalId}: close not sent to channel {Channel}", Portal.MetadataId, channelId);
+        TellChannels("close", new TimeEventRequest {
+            CloseGlobalPortal = new TimeEventRequest.Types.CloseGlobalPortal {
+                EventId = Portal.MetadataId,
+            },
+        });
+    }
+
+    // Every channel at once: one that is down or hangs keeps it from no other.
+    private void TellChannels(string what, TimeEventRequest request) {
+        foreach ((int channelId, _, Exception? error) in ChannelClients.AskAll((_, client) => client.TimeEvent(request))) {
+            if (error != null) {
+                Log.Error(error, "Global portal {PortalId}: {What} not sent to channel {Channel}", Portal.MetadataId, what, channelId);
             }
         }
     }

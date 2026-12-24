@@ -1,8 +1,6 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
 using Maple2.Database.Storage;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
@@ -36,6 +34,7 @@ public class HomeBlockHandlerTests {
         otherTest = new TestGameSession(options);
         ownerTest.Start();
         otherTest.Start();
+        HomeVisitorsTests.SetHomes(owner);
         handler = new HomeBlockHandler { BanWordStorage = TestGameSession.BanWords("badword") };
         ownerTest.TakeSent();
     }
@@ -118,10 +117,7 @@ public class HomeBlockHandlerTests {
         otherTest.EnterMap(TestGameSession.Map(Constant.DefaultHomeMapId));
         other.Player.Value.Character.MapId = Constant.DefaultHomeMapId;
         other.Field = owner.Field;
-        var sessions = (ConcurrentDictionary<long, GameSession>) typeof(Maple2.Server.Game.GameServer)
-            .GetField("sessions", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .GetValue(typeof(GameSession).GetField("server", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(owner))!;
-        sessions[other.CharacterId] = other;
+        owner.Field!.Players[5000] = other.Player;
         otherTest.TakeSent();
 
         Add(owner, other.CharacterId, "");

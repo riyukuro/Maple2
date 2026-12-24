@@ -487,11 +487,45 @@ public class InventoryManager {
         }
     }
 
-    // A meso drop picked up: the balance goes with the pickup code (CurrencyPacket.MesoPickup).
-    public void AddPickedMeso(Item meso) {
+    // A currency drop picked up. A meso's balance goes with the pickup code (CurrencyPacket.MesoPickup). The amount is
+    // added first, so an exception (a packet, a quest's count) comes after it: the drop is picked up all the same, as one
+    // put back on the field would be paid twice.
+    public void AddPickedCurrency(Item currency) {
         lock (session.Item) {
-            Discard(meso);
-            session.Currency.ChangeMeso(meso.Amount, CurrencyPacket.MesoPickup);
+            try {
+                if (currency.IsMeso()) {
+                    Discard(currency);
+                    session.Currency.ChangeMeso(currency.Amount, CurrencyPacket.MesoPickup);
+                } else {
+                    Add(currency);
+                }
+            } catch (Exception ex) {
+                logger.Error(ex, "Currency {ItemId} x{Amount} picked up, its update failed", currency.Id, currency.Amount);
+            }
+        }
+    }
+
+    // Adds an item picked up from the field: false when the item still holds an amount the bag or furnishing storage did
+    // not take. An exception after pieces went in counts them as given, so the pickup gives none of them twice; one before
+    // goes on to the caller, with nothing given.
+    public bool AddPicked(Item item) {
+        lock (session.Item) {
+            int id = item.Id, amount = item.Amount;
+            long before = Held();
+            try {
+                return Add(item, true);
+            } catch (Exception ex) when (Held() > before) {
+                int left = (int) Math.Max(0, amount - (Held() - before));
+                logger.Error(ex, "Item {ItemId} x{Amount} picked up, its update failed; {Left} not added", id, amount, left);
+                if (left > 0) {
+                    item.Amount = left;
+                }
+                return left == 0;
+            }
+
+            long Held() => tabs.TryGetValue(item.Inventory, out ItemCollection? items) && !item.Type.IsFurnishing
+                ? items.Where(held => held.Id == id).Sum(held => (long) held.Amount)
+                : session.Item.Furnishing.StoredAmount(id);
         }
     }
 

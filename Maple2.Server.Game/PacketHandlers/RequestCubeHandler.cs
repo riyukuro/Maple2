@@ -517,7 +517,10 @@ public class RequestCubeHandler : FieldPacketHandler {
                 },
             });
         }
-        session.ConditionUpdate(ConditionType.install_item, codeLong: cubeItem.ItemId);
+        // As for a place: a planner's cube is only shown, so it counts for nothing.
+        if (!plot.IsPlanner) {
+            session.ConditionUpdate(ConditionType.install_item, codeLong: cubeItem.ItemId);
+        }
     }
 
     private void HandleLiftupObject(GameSession session, IByteReader packet) {
@@ -619,6 +622,12 @@ public class RequestCubeHandler : FieldPacketHandler {
 
     private void HandleSetHomeMessage(GameSession session, IByteReader packet) {
         string message = packet.ReadUnicodeString();
+        // Checked with the name's mask. The client's dialog checks only the name (uihomeinfoeditdialog.cpp:191), so the
+        // player gets the text that says why.
+        if (BanWordStorage?.ContainsBannedWord(message, BanTextChecks.Text) == true) {
+            session.Send(CubePacket.Error(UgcMapError.s_ugcmap_ban_word_included));
+            return;
+        }
         session.Housing.SetHomeMessage(message);
     }
 
@@ -656,9 +665,27 @@ public class RequestCubeHandler : FieldPacketHandler {
             return;
         }
 
-        if (session.Housing.RequestLayout(layout, out (Dictionary<FurnishingCurrencyType, long> cubeCosts, int cubeCount) result)) {
+        SendLayoutBill(session, layout);
+    }
+
+    private static void SendLayoutBill(GameSession session, HomeLayout layout) {
+        if (session.Housing.ShowBill(layout, out (Dictionary<FurnishingCurrencyType, long> cubeCosts, int cubeCount) result)) {
             session.Send(CubePacket.BuyCubes(result.cubeCosts, result.cubeCount));
         }
+    }
+
+    // An apply that would now take more than the bill the player confirmed is refused before anything changes; a
+    // planner's apply takes nothing. The caller sends the new bill, which the client opens again with the new price
+    // (FUN_140ee8190 and FUN_140ee83f0, uiugccubebilldialog.cpp:229, :283): newBill. A wallet that is too short gets only
+    // its error: the bill has not changed.
+    private static bool BillHolds(GameSession session, Plot plot, HomeLayout layout, out bool newBill) {
+        UgcMapError refusal = plot.IsPlanner ? UgcMapError.s_ugcmap_ok : session.Housing.ConfirmBill(layout);
+        newBill = refusal == UgcMapError.s_ugcmap_not_for_sale;
+        if (refusal == UgcMapError.s_ugcmap_ok) {
+            return true;
+        }
+        session.Send(CubePacket.Error(refusal));
+        return false;
     }
 
     private void HandleIncreaseArea(GameSession session) {
@@ -781,6 +808,12 @@ public class RequestCubeHandler : FieldPacketHandler {
         // Another player's home: the check-in's own answer (0x28) with the error the generic one carried.
         if (plot.OwnerId != session.AccountId) {
             session.Send(CubePacket.InteriorCheckInError(UgcMapError.s_ugcmap_dont_have_ownership));
+            return;
+        }
+
+        // The score is that of the plot's cubes, and a planner's cubes cost nothing.
+        if (plot.IsPlanner) {
+            session.Send(CubePacket.InteriorCheckInError(UgcMapError.s_err_cannot_use_in_design_home));
             return;
         }
 
@@ -986,6 +1019,13 @@ public class RequestCubeHandler : FieldPacketHandler {
             return;
         }
 
+        if (!BillHolds(session, plot, layout, out bool newBill)) {
+            if (newBill) {
+                SendLayoutBill(session, layout);
+            }
+            return;
+        }
+
         session.Housing.StagedItemBlueprint = null;
         session.Housing.StagedBlueprintItemUid = 0;
         // The slot's look is applied with its cubes (isBlueprint is the look's switch).
@@ -1029,6 +1069,14 @@ public class RequestCubeHandler : FieldPacketHandler {
             return;
         }
 
+        // The blueprint stays staged, so the new bill can be confirmed.
+        if (!BillHolds(session, plot, layout, out bool newBill)) {
+            if (newBill && session.Housing.ShowBill(layout, out (Dictionary<FurnishingCurrencyType, long> cubeCosts, int cubeCount) result)) {
+                session.Send(CubePacket.CalculateEstimate(result.cubeCosts, result.cubeCount, preview: false));
+            }
+            return;
+        }
+
         session.Housing.StagedItemBlueprint = null;
         session.Housing.StagedBlueprintItemUid = 0;
         session.Housing.ApplyLayout(plot, layout, isBlueprint: true);
@@ -1056,7 +1104,7 @@ public class RequestCubeHandler : FieldPacketHandler {
     // The send-everyone-out timer: only the field entries told to leave that are still in the home go.
     internal static void SendOutStillThere(FieldManager home, IReadOnlyDictionary<int, FieldPlayer> told) {
         foreach (FieldPlayer visitor in HomeVisitorRules.StillToSendOut(told, home.Players)) {
-            visitor.Session.ReturnField();
+            visitor.Session.SendBack();
         }
     }
 
@@ -1123,7 +1171,7 @@ public class RequestCubeHandler : FieldPacketHandler {
             // Taken here without a packet (another thread can take merets too: a wedding hall paid by the partner),
             // given back when a row cannot be made, and shown where the take was before.
             if (!session.Currency.TryTakeMeret(blueprintCost, notify: false)) {
-                session.Send(CubePacket.Error(UgcMapError.s_err_ugcmap_not_enough_meso_balance));
+                session.Send(CubePacket.Error(UgcMapError.s_err_ugcmap_not_enough_merat_balance));
                 return false;
             }
         }
@@ -1241,6 +1289,11 @@ public class RequestCubeHandler : FieldPacketHandler {
         HomeLayout? layout = home.Blueprints.FirstOrDefault(homeLayout => homeLayout.Id == slot);
         if (layout is null) {
             session.Send(CubePacket.Error(UgcMapError.s_ugcmap_db));
+            return;
+        }
+
+        // The client loads a slot only in the blueprint planner (SendRequestCubeMode65) and has no bill for it.
+        if (!BillHolds(session, plot, layout, out _)) {
             return;
         }
 

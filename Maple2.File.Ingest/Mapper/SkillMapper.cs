@@ -363,7 +363,8 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
                 MaxLevel: levels.Keys.Max(),
                 MainType: client?.MainType ?? 0,
                 DisableWater: data.basic.kinds.disableWater,
-                MagicControl: client is { } clientEntry ? clientEntry.MagicControl : PackMagicControl(data.level));
+                MagicControl: client is { } clientEntry ? clientEntry.MagicControl : PackMagicControl(data.level),
+                JumpSkillId: data.basic.kinds.jump);
             int rechargeOrigin = client?.RechargeOriginId ?? data.basic.stateAttr.rechargeOriginSkillID;
             if (rechargeOrigin == id) {
                 rechargeOrigin = 0;

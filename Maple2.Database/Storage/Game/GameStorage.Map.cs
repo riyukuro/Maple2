@@ -1,4 +1,6 @@
 ﻿using System.Data;
+using System.Data.Common;
+using System.Text;
 using Maple2.Database.Extensions;
 using Maple2.Database.Model;
 using Maple2.Model.Common;
@@ -8,6 +10,7 @@ using Maple2.Model.Metadata;
 using Maple2.Model.Validators;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
+using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Logging;
 using Z.EntityFramework.Plus;
@@ -870,8 +873,8 @@ public partial class GameStorage {
             }
         }
 
-        // CreateCube for many cubes in one save, in the given order; null when nothing was stored. The rows are let go
-        // from the change tracker, so the caller's next saves do not look through them again.
+        // CreateCube for many cubes in one save, in the given order; null when nothing was stored. The rows are not left
+        // in the change tracker, so the caller's next saves do not look through them again.
         public List<PlotCube>? CreateCubes(PlotInfo plotInfo, IReadOnlyCollection<PlotCube> cubes) {
             try {
                 Context.ChangeTracker.QueryTrackingBehavior = QueryTrackingBehavior.TrackAll;
@@ -882,8 +885,10 @@ public partial class GameStorage {
                     model.UgcMapId = plotInfo.Id;
                     models.Add(model);
                 }
-                Context.UgcMapCube.AddRange(models);
-                if (!Context.TrySaveChanges()) {
+                // Rows found again by their cell need a cell each, and an id the database gives.
+                bool together = Context.Database.IsRelational() && models.Count > 1 && models.All(model => model.Id == 0)
+                                && models.DistinctBy(model => (model.X, model.Y, model.Z)).Count() == models.Count;
+                if (!(together ? InsertCubes(plotInfo.Id, models) : AddCubes(models))) {
                     return null;
                 }
 
@@ -894,14 +899,100 @@ public partial class GameStorage {
                     }
                     created.Add(plotCube);
                 }
-                foreach (EntityEntry<UgcMapCube> entry in Context.ChangeTracker.Entries<UgcMapCube>().ToList()) {
-                    entry.State = EntityState.Detached;
-                }
                 return created;
             } catch (Exception e) {
                 Logger.LogError(e, "Failed to create {Count} cubes for plot {PlotId}", cubes.Count, plotInfo.Id);
                 return null;
             }
+        }
+
+        private bool AddCubes(List<UgcMapCube> models) {
+            Context.UgcMapCube.AddRange(models);
+            if (!Context.TrySaveChanges()) {
+                return false;
+            }
+            foreach (EntityEntry<UgcMapCube> entry in Context.ChangeTracker.Entries<UgcMapCube>().ToList()) {
+                entry.State = EntityState.Detached;
+            }
+            return true;
+        }
+
+        // The rows in one INSERT: a save sends an INSERT and a read of its id for each row, most of the
+        // time a full home's store held its field. The database gives the rows of one INSERT ids in a row, whatever
+        // others insert meanwhile; the plot's rows with these ids are read back, and each model takes the id of the row
+        // on its cell. When they are not the models' rows, one for one, no row stays.
+        private bool InsertCubes(long plotId, List<UgcMapCube> models) {
+            // What the save would have stored with the rows.
+            if (!Context.TrySaveChanges()) {
+                return false;
+            }
+            IDbContextTransaction? own = Context.Database.CurrentTransaction is null ? Context.Database.BeginTransaction() : null;
+            IDbContextTransaction transaction = own ?? Context.Database.CurrentTransaction!;
+            const string savepoint = "InsertCubes";
+            try {
+                transaction.CreateSavepoint(savepoint);
+                try {
+                    if (!InsertRows(transaction.GetDbTransaction(), plotId, models)) {
+                        Logger.LogError("The {Count} rows written for plot {PlotId} were not found again", models.Count, plotId);
+                        transaction.RollbackToSavepoint(savepoint);
+                        return false;
+                    }
+                } catch {
+                    transaction.RollbackToSavepoint(savepoint);
+                    throw;
+                }
+                transaction.ReleaseSavepoint(savepoint);
+                own?.Commit();
+                return true;
+            } finally {
+                own?.Dispose();
+            }
+        }
+
+        private bool InsertRows(DbTransaction transaction, long plotId, List<UgcMapCube> models) {
+            IEntityType type = Context.Model.FindEntityType(typeof(UgcMapCube))!;
+            StoreObjectIdentifier table = StoreObjectIdentifier.Create(type, StoreObjectType.Table)!.Value;
+            (string? Column, RelationalTypeMapping Mapping, bool Nullable, Func<UgcMapCube, object?> Value)[] columns = type.GetProperties()
+                .Where(property => !property.IsPrimaryKey())
+                .Select(property => (property.GetColumnName(table), property.GetRelationalTypeMapping(), property.IsNullable,
+                    (Func<UgcMapCube, object?>) (model => property.PropertyInfo!.GetValue(model))))
+                .ToArray();
+
+            using DbCommand insert = transaction.Connection!.CreateCommand();
+            insert.Transaction = transaction;
+            var sql = new StringBuilder($"INSERT INTO `{table.Name}` ({string.Join(", ", columns.Select(column => $"`{column.Column}`"))}) VALUES ");
+            foreach (UgcMapCube model in models) {
+                sql.Append(insert.Parameters.Count == 0 ? "(" : ", (");
+                for (int i = 0; i < columns.Length; i++) {
+                    string name = $"@p{insert.Parameters.Count}";
+                    sql.Append(i == 0 ? "" : ", ").Append(name);
+                    insert.Parameters.Add(columns[i].Mapping.CreateParameter(insert, name, columns[i].Value(model), columns[i].Nullable));
+                }
+                sql.Append(')');
+            }
+            // The first id of this connection's INSERT.
+            insert.CommandText = sql.Append("; SELECT CAST(LAST_INSERT_ID() AS SIGNED), CAST(@@auto_increment_increment AS SIGNED);").ToString();
+            long first, last;
+            using (DbDataReader ids = insert.ExecuteReader()) {
+                if (!ids.Read()) {
+                    return false;
+                }
+                first = ids.GetInt64(0);
+                last = first + (models.Count - 1) * ids.GetInt64(1);
+            }
+
+            var rows = Context.UgcMapCube.AsNoTracking()
+                .Where(row => row.UgcMapId == plotId && row.Id >= first && row.Id <= last)
+                .Select(row => new { row.Id, row.X, row.Y, row.Z })
+                .ToList();
+            Dictionary<(sbyte, sbyte, sbyte), UgcMapCube> cells = models.ToDictionary(model => (model.X, model.Y, model.Z));
+            foreach (var row in rows) {
+                if (!cells.Remove((row.X, row.Y, row.Z), out UgcMapCube? model)) {
+                    return false;
+                }
+                model.Id = row.Id;
+            }
+            return cells.Count == 0;
         }
 
         // Deletes the rows of these cubes; false when not every one of them was there (the caller rolls back). Maid

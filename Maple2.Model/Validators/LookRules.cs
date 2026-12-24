@@ -15,6 +15,8 @@ namespace Maple2.Model.Validators;
 public static class LookRules {
     // The palette of the colors trophies open (NaColorSystem): offered for every item beside its own.
     public const int TrophyPaletteId = 100000000;
+    // The item whose palette the skin page shows (uibeautyshopdialog.cpp:1052).
+    public const int SkinItemId = 10100001;
     public const string FreeColorFeature = "EnableCustomColor";
     public const string TrophyPaletteFeature = "NaColorSystem";
 
@@ -82,6 +84,35 @@ public static class LookRules {
             || item.SlotNames.FirstOrDefault(EquipSlot.Unknown) == EquipSlot.FA && entry.EyePrimary is { } primary
             && entry.EyeTertiary is { } tertiary && color.Primary == primary && color.Tertiary == tertiary;
     }
+
+    /// <summary>
+    /// Whether a skin color is a row of the skin item's palette: its first and second color. The skin page has no other
+    /// rows and mixes none (UIBeautyShopDialog, uibeautyshopdialog.cpp:1052-1078).
+    /// </summary>
+    /// <param name="item">The item <see cref="SkinItemId"/>; without it or its palette nothing is refused.</param>
+    /// <param name="row">The palette and row of the color, for its trophy; none for the worn color and one not checked.</param>
+    public static bool IsSkinOffered(SkinColor color, SkinColor worn, ItemMetadata? item, ColorPaletteTable palettes, out EquipColor row) {
+        row = EquipColor.None;
+        if (SameSkin(color.Primary, worn.Primary) && SameSkin(color.Secondary, worn.Secondary) || !palettes.ClientRows || item == null) {
+            return true;
+        }
+        int paletteId = item.Customize.Look?.ColorPalette is > 0 and int own ? own : item.Customize.ColorPalette;
+        if (!palettes.Entries.TryGetValue(paletteId, out IReadOnlyDictionary<int, ColorPaletteTable.Entry>? rows) || rows.Count == 0) {
+            return true;
+        }
+        foreach ((int index, ColorPaletteTable.Entry entry) in rows) {
+            if (SameSkin(color.Primary, entry.Primary) && SameSkin(color.Secondary, entry.Secondary)) {
+                row = new EquipColor(entry.Primary, entry.Secondary, entry.Tertiary, paletteId, index);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // The client sends a skin color from floats with a full alpha (Customize::Equipment::SendColors, customize.cpp:1420):
+    // the alpha is not compared and a channel may come back one off.
+    private static bool SameSkin(Color sent, Color own) =>
+        Math.Abs(sent.Red - own.Red) <= 1 && Math.Abs(sent.Green - own.Green) <= 1 && Math.Abs(sent.Blue - own.Blue) <= 1;
 
     /// <summary>The sizes, positions and angles of a hair, makeup or hat.</summary>
     public static bool IsPlaceOffered(ItemAppearance look, ItemAppearance? worn, ItemMetadata item) {

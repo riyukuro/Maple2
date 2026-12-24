@@ -113,7 +113,7 @@ public sealed class RankDuelField {
         if (state.Phase is RankDuelPhase.Ended or RankDuelPhase.Closed) {
             field.Scheduler.Schedule(() => {
                 if (field.TryGetPlayerById(characterId, out FieldPlayer? late)) {
-                    late.Session.ReturnField();
+                    late.Session.SendBack();
                 }
             });
             return;
@@ -522,7 +522,7 @@ public sealed class RankDuelField {
         Send(characterId, PvpPacket.RankDuelUnregistered());
         field.Scheduler.Schedule(() => {
             if (field.TryGetPlayerById(characterId, out FieldPlayer? player)) {
-                player.Session.ReturnField();
+                player.Session.SendBack();
             }
         });
     }
@@ -531,7 +531,7 @@ public sealed class RankDuelField {
     private void SendOut() {
         foreach (long characterId in new[] { state.First, state.Second }.Where(id => !dismissed.Contains(id)).Concat(observers.ToList())) {
             if (field.TryGetPlayerById(characterId, out FieldPlayer? player)) {
-                player.Session.ReturnField();
+                player.Session.SendBack();
             }
         }
     }

@@ -26,30 +26,22 @@ public partial class WorldService {
         }
     }
 
-    // Sent to every channel: an alert, a shutdown notice, a string board or the ban-word list to all players, an account
-    // restriction to whichever channel has the account.
+    // Sent to every channel, the instanced-content one too (players in homes and dungeons): an alert, a shutdown notice, a
+    // string board, the notice banner or the ban-word list to all players, an account restriction to whichever channel has
+    // the account. All are asked at once: a channel that is down, stopping or hangs fails its own call only.
     private AdminResponse Alert(AdminRequest request) {
         string responseMessage = string.Empty;
-        foreach (int channel in channelClients.Keys) {
-            if (!channelClients.TryGetClient(channel, out Channel.Service.Channel.ChannelClient? channelClient)) {
-                responseMessage += $"Channel {channel} could not be found. \n";
-                continue;
-            }
-
-            // A channel that is down or stopping fails its own call; the other channels still get the request.
-            AdminResponse? channelResponse;
-            try {
-                channelResponse = channelClient.Admin(request);
-            } catch (RpcException ex) {
-                responseMessage += $"Channel {channel} failed: {ex.Status.StatusCode}\n";
-                continue;
-            }
-            if (channelResponse == null) {
-                responseMessage += $"Channel {channel} failed: null response\n";
-                continue;
-            }
-            if (channelResponse.Error > 0 || !string.IsNullOrEmpty(channelResponse.Message)) {
-                responseMessage += $"Channel {channel} failed: {channelResponse.Error} - {channelResponse.Message}\n";
+        foreach ((int channel, AdminResponse? answer, Exception? error) in channelClients.AskAll((_, client) => client.Admin(request))) {
+            string name = channelClients.IsInstanced(channel) ? "Instanced channel" : $"Channel {channel}";
+            if (error != null) {
+                if (error is not RpcException) {
+                    logger.Error(error, "{Request} not sent to channel {Channel}", request.RequestCase, channel);
+                }
+                responseMessage += $"{name} failed: {(error as RpcException)?.StatusCode ?? StatusCode.Unknown}\n";
+            } else if (answer == null) {
+                responseMessage += $"{name} failed: null response\n";
+            } else if (answer.Error > 0 || !string.IsNullOrEmpty(answer.Message)) {
+                responseMessage += $"{name} failed: {answer.Error} - {answer.Message}\n";
             }
         }
 

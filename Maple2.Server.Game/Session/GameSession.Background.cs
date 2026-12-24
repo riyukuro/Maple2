@@ -106,6 +106,11 @@ public partial class GameSession {
             dropped();
             return;
         }
+        // Known not to answer: no copy is made and the player's packets do not wait for a write.
+        if (StoresWait) {
+            then(SaveResult.NoAnswer);
+            return;
+        }
         if (oldCopies >= MaxOldCopies || !CanSaveBehind(out FieldManager? field)) {
             then(LockedSave(tries, resetWait, cutUnknown: cutUnknown));
             return;
@@ -234,7 +239,10 @@ public partial class GameSession {
             save.NoSecondTry = true;
             return SaveResult.Failed;
         }
-        LockTake take = AcquireLock(AccountId, out long lockToken, 5);
+        LockTake take = StoreLock(out long lockToken, 5);
+        if (take == LockTake.NoAnswer) {
+            return SaveResult.NoAnswer;
+        }
         if (take == LockTake.Held) {
             save.NoSecondTry = true;
             Logger.Error("SessionSave: the account lock is held elsewhere, nothing stored AccountId={AccountId} CharacterId={CharacterId}", AccountId, CharacterId);
@@ -423,7 +431,7 @@ public partial class GameSession {
             firstSaveLogged = true;
             Logger.Information("First save took {Ms} ms, {ItemRows} item rows written AccountId={AccountId} CharacterId={CharacterId}", ms, save.ItemRows, AccountId, CharacterId);
         }
-        if (save.Result != SaveResult.Stored && !save.Old) {
+        if (save.Result is not (SaveResult.Stored or SaveResult.NoAnswer) && !save.Old) {
             Logger.Error("Save: not stored AccountId={AccountId} CharacterId={CharacterId}", AccountId, CharacterId);
         }
     }
@@ -447,6 +455,10 @@ public partial class GameSession {
         }
         SaveThen(tries: 2, ResetWait, cutUnknown: true, result => {
             if (result == SaveResult.Stored) {
+                return;
+            }
+            if (result == SaveResult.NoAnswer) {
+                SaveLater();
                 return;
             }
             Logger.Fatal("SessionSave: not stored after a second try, the session is ended; the stored state is the last full save AccountId={AccountId} CharacterId={CharacterId}",
@@ -499,6 +511,11 @@ public partial class GameSession {
             } else {
                 refused();
             }
+            return;
+        }
+        if (MoveUnanswered) {
+            MoveStoredOrEnded(SaveResult.NoAnswer, Undo);
+            refused();
             return;
         }
         BeginLeaving(InlineGateWait);

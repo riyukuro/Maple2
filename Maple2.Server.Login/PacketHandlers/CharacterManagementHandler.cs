@@ -192,7 +192,8 @@ public class CharacterManagementHandler : PacketHandler<LoginSession> {
             }
             session.Send(MigrationPacket.LoginToGame(endpoint, response.Token, character.MapId));
             session.Disconnect();
-        } catch (RpcException ex) when (ex.StatusCode == StatusCode.Unavailable) {
+        } catch (RpcException ex) when (ex.StatusCode is StatusCode.Unavailable or StatusCode.DeadlineExceeded) {
+            // The client shows the error and stays on the list: the player can pick again.
             Logger.Warning("Login to game of character {CharacterId}: no world or no channel to enter ({Detail})", characterId, ex.Status.Detail);
             session.Send(MigrationPacket.LoginToGameError(s_move_err_no_server, string.Empty));
         } catch (RpcException ex) when (ex.StatusCode == StatusCode.ResourceExhausted) {
@@ -382,7 +383,8 @@ public class CharacterManagementHandler : PacketHandler<LoginSession> {
             }
             outfit.Appearance.ReadFrom(packet);
             // The creation window picks from the item's own palette and its model's sizes and places, as the beauty shop.
-            if (!LookRules.IsOffered(outfit.Appearance, null, metadata, TableMetadata.ColorPaletteTable, ServerTableMetadata.FeatureTable)) {
+            if (!LookRules.IsOffered(outfit.Appearance, null, metadata, TableMetadata.ColorPaletteTable, ServerTableMetadata.FeatureTable)
+                && LookCheckSetting.Refuses(outfit.Appearance, id, session.AccountId)) {
                 session.Send(CharacterListPacket.CreateError(s_char_err_invalid_def_item));
                 return;
             }

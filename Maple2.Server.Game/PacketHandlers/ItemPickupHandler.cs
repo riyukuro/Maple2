@@ -54,13 +54,8 @@ public class ItemPickupHandler : FieldPacketHandler {
             // Remove objectId from Field, make sure item still exists (multiple looters). A score orb is no item: its
             // amount goes to the open score board.
             session.Field.PickupItem(session.Player, objectId, out _, deliver: picked => {
-                if (session.Field.TakeScoreOrb(picked)) {
-                    return;
-                }
-                if (picked.IsMeso()) {
-                    session.Item.Inventory.AddPickedMeso(picked);
-                } else {
-                    session.Item.Inventory.Add(picked);
+                if (!session.Field.TakeScoreOrb(picked)) {
+                    session.Item.Inventory.AddPickedCurrency(picked);
                 }
             });
             return;
@@ -82,7 +77,7 @@ public class ItemPickupHandler : FieldPacketHandler {
             if (!session.Field.PickupItem(session.Player, objectId, out Item? item, deliver: picked => {
                     if (!pickUpEffect) {
                         picked.Slot = -1;
-                        added = session.Item.Inventory.Add(picked, true);
+                        added = session.Item.Inventory.AddPicked(picked);
                     }
                 })) {
                 return;

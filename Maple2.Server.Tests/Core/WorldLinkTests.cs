@@ -152,6 +152,22 @@ public class WorldLinkTests {
         Assert.That(second.Announces, Is.EqualTo(1));
     }
 
+    // A World server that hung and goes on is told of the sessions too: what was sent to it meanwhile may be lost.
+    [Test]
+    public void AWorldThatAnswersAgainGetsTheSessionsOnce() {
+        var world = new FakeWorld();
+        FakeGame game = FakeGame.Start(world);
+        game.Sessions[100] = 0;
+        world.Up = false;
+        game.Link.Check();
+        game.Link.Check();
+        world.Up = true;
+        Assert.That(game.Link.Check(), Is.EqualTo(WorldLink.Step.Known));
+        Assert.That((game.Announces, world.Online.GetValueOrDefault(100)), Is.EqualTo((1, game.Channel)));
+        game.Link.Check();
+        Assert.That(game.Announces, Is.EqualTo(1));
+    }
+
     [Test]
     public void TheInstancedContentChannelKeepsIdZero() {
         var world = new FakeWorld();

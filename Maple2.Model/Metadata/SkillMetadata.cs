@@ -51,7 +51,10 @@ public record SkillMetadataProperty(
     bool DisableWater = false,
     // <magicControl> (SkillMetadataMagicControl): null when the skill has none or its enable is 0, and in metadata
     // ingested before it was added.
-    SkillMetadataMagicControl? MagicControl = null);
+    SkillMetadataMagicControl? MagicControl = null,
+    // kinds jump: the skill the client casts in place of this one in a jump (CSkillSystem::GetCastSkillId). 0 for none,
+    // and in metadata ingested before it was added.
+    int JumpSkillId = 0);
 
 // A skill's <magicControl>, as the client takes it (Unk_SkillBlock150::Load, commonfiles/skillleveldata.cpp:653): a cast
 // with enable not 0 holds the caster (StateSkill, stateskill.cpp:496) while its magic follows a guide the server makes

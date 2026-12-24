@@ -5,6 +5,7 @@ using Maple2.Database.Context;
 using Maple2.Database.Storage;
 using Maple2.Model.Enum;
 using Maple2.Model.Metadata;
+using Maple2.Server.Core.Helpers;
 using Maple2.Server.Core.Packets;
 using Maple2.Server.Login.PacketHandlers;
 using Maple2.Server.Login.Session;
@@ -106,9 +107,11 @@ public class CharacterCreateOutfitTests {
     }
 
     // A create with a hair the client's creation window does not offer (LookRules): the lengths are the ones Create sends.
-    [TestCase(1.5f, true)]
-    [TestCase(1.4f, false)]
-    public void AHair_IsOneTheWindowOffers(float longest, bool offered) {
+    // MS2_LOOK_CHECKS=log takes it.
+    [TestCase(1.5f, true, true)]
+    [TestCase(1.4f, true, false)]
+    [TestCase(1.4f, false, true)]
+    public void AHair_IsOneTheWindowOffers(float longest, bool refuse, bool offered) {
         ItemMetadata hair = TestGameSession.Metadata(Hair, EquipSlot.HR);
         test.Rows.Register(hair with {
             Customize = hair.Customize with {
@@ -117,7 +120,13 @@ public class CharacterCreateOutfitTests {
         });
 
         colorIndex = -1; // a mixed color
-        Create(JobCode.Knight, "Fresh", Gender.Male, (Hair, EquipSlot.HR));
+        bool before = LookCheckSetting.Refuse;
+        try {
+            LookCheckSetting.Refuse = refuse;
+            Create(JobCode.Knight, "Fresh", Gender.Male, (Hair, EquipSlot.HR));
+        } finally {
+            LookCheckSetting.Refuse = before;
+        }
 
         Assert.That(Count("Fresh"), Is.EqualTo(offered ? 1 : 0));
         Assert.That(test.TakeSent().Any(packet => Convert.ToHexString(packet) == Error(s_char_err_invalid_def_item)), Is.EqualTo(!offered));

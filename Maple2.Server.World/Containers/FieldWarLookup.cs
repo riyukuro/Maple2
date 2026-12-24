@@ -88,16 +88,19 @@ public class FieldWarLookup {
     }
 
     private void Announce(FieldWarMetadata war, long uid) {
-        foreach ((int channelId, ChannelClient client) in channelClients) {
-            try {
-                client.TimeEvent(new TimeEventRequest {
-                    AnnounceFieldWar = new TimeEventRequest.Types.AnnounceFieldWar {
-                        FieldWarId = war.Id,
-                        EventId = uid,
-                    },
-                });
-            } catch (RpcException ex) {
-                logger.Error("Channel {Channel} did not take the field war announce: {Message}", channelId, ex.Message);
+        TellChannels("announce", new TimeEventRequest {
+            AnnounceFieldWar = new TimeEventRequest.Types.AnnounceFieldWar {
+                FieldWarId = war.Id,
+                EventId = uid,
+            },
+        });
+    }
+
+    // Every channel at once: one that is down or hangs keeps it from no other.
+    private void TellChannels(string what, TimeEventRequest request) {
+        foreach ((int channelId, _, Exception? error) in channelClients.AskAll((_, client) => client.TimeEvent(request))) {
+            if (error != null) {
+                logger.Error("Channel {Channel} did not take the field war {What}: {Message}", channelId, what, error.Message);
             }
         }
     }
@@ -109,17 +112,11 @@ public class FieldWarLookup {
             }
             open = null;
         }
-        foreach ((int channelId, ChannelClient client) in channelClients) {
-            try {
-                client.TimeEvent(new TimeEventRequest {
-                    CloseFieldWar = new TimeEventRequest.Types.CloseFieldWar {
-                        EventId = uid,
-                    },
-                });
-            } catch (RpcException ex) {
-                logger.Error("Channel {Channel} did not take the field war close: {Message}", channelId, ex.Message);
-            }
-        }
+        TellChannels("close", new TimeEventRequest {
+            CloseFieldWar = new TimeEventRequest.Types.CloseFieldWar {
+                EventId = uid,
+            },
+        });
     }
 
     // A character that arrives at a game server for this field: one of the open war's rooms makes it joined.

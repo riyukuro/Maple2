@@ -132,6 +132,17 @@ public sealed class TestGameSession {
     private ItemStatsCalculator stats = null!;
     private FieldPlayer fieldPlayer = null!;
 
+    // A scratch database made from the model alone (EnsureCreated) counts accounts and characters both from 1, the
+    // server's migrations from two ranges that never meet. A mail to an account goes to the first character that loads on
+    // it (BindAccountMailsToCharacter), so a new account with the number of an earlier test's character took over that
+    // one's mails. Set once for each database; one that counts from there already is left as it is.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> idsApart = new();
+    private static void AccountIdsApart(Ms2Context context) {
+        if (context.Database.IsMySql() && idsApart.TryAdd(context.Database.GetConnectionString() ?? string.Empty, true)) {
+            context.Database.ExecuteSqlRaw("ALTER TABLE `account` AUTO_INCREMENT = 10000000000");
+        }
+    }
+
     // accountId: a character of that account (made by an earlier session on the same options) instead of a new account.
     public TestGameSession(DbContextOptions? options = null, Gender gender = Gender.Male, long accountId = 0) {
         sendQueue = NewSendQueue();
@@ -219,6 +230,9 @@ public sealed class TestGameSession {
             AccountId = accountId;
         } else {
             using var context = new Ms2Context(Options);
+            if (options != null) {
+                AccountIdsApart(context);
+            }
             Maple2.Database.Model.Account account = new Account { Username = name };
             // In the in-memory store the account's id differs from the character's (both would be 1), so the rows
             // an account owns (its storage) are not mixed up with the character's.
@@ -924,8 +938,12 @@ public sealed class TestGameSession {
 
         // The answer to a login's MigrateIn (the game ResponseKeyHandler): this character, the given map.
         public MigrateInResponse? MigrateInAnswer;
+        public RpcException? MigrateInFault;
 
         public override MigrateInResponse MigrateIn(MigrateInRequest request, CallOptions options) {
+            if (MigrateInFault != null) {
+                throw MigrateInFault;
+            }
             return MigrateInAnswer ?? throw new RpcException(new Status(StatusCode.NotFound, "no MigrateInAnswer set"));
         }
 
@@ -984,10 +1002,25 @@ public sealed class TestGameSession {
         public Action? OnAcquire;
         // Set: the account lock is held by another holder, and each take is refused with this error.
         public string? LockError;
+        // Set: the ask for the account lock fails so (a World that hangs: DeadlineExceeded).
+        public RpcException? LockFault;
+        // The tokens the asks named, and the ones given back after an ask or a release that got no answer.
+        public readonly List<long> AskedTokens = [];
+        public readonly System.Collections.Concurrent.ConcurrentQueue<long> GivenBack = [];
+
+        public override AsyncUnaryCall<LockResponse> ReleaseLockAsync(LockRequest request, CallOptions options) {
+            GivenBack.Enqueue(request.Token);
+            return new AsyncUnaryCall<LockResponse>(System.Threading.Tasks.Task.FromResult(new LockResponse()),
+                System.Threading.Tasks.Task.FromResult(new Grpc.Core.Metadata()), () => Status.DefaultSuccess, () => new Grpc.Core.Metadata(), () => { });
+        }
 
         public override LockResponse AcquireLock(LockRequest request, CallOptions options) {
             Acquired++;
+            AskedTokens.Add(request.Token);
             OnAcquire?.Invoke();
+            if (LockFault != null) {
+                throw LockFault;
+            }
             if (LockError != null) {
                 return new LockResponse { Error = LockError };
             }

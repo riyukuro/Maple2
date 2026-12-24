@@ -1,4 +1,5 @@
-﻿using Maple2.Database.Storage;
+﻿using Grpc.Core;
+using Maple2.Database.Storage;
 using Maple2.Model.Enum;
 using Maple2.Model.Error;
 using Maple2.Model.Game;
@@ -131,27 +132,34 @@ public class BlackMarketHandler : FieldPacketHandler {
             }
         }
 
-        BlackMarketResponse response = World.BlackMarket(new BlackMarketRequest {
-            Search = new BlackMarketRequest.Types.Search {
-                Categories = {
-                    categories,
+        BlackMarketResponse response;
+        try {
+            response = World.BlackMarket(new BlackMarketRequest {
+                Search = new BlackMarketRequest.Types.Search {
+                    Categories = {
+                        categories,
+                    },
+                    JobFlag = job,
+                    MinEnchantLevel = minEnchantLevel,
+                    MaxEnchantLevel = maxEnchantLevel,
+                    MinLevel = minLevel,
+                    MaxLevel = maxLevel,
+                    MinSocketCount = minSockets,
+                    MaxSocketCount = maxSockets,
+                    Name = name,
+                    Rarity = rarity,
+                    StartPage = startPage,
+                    SortBy = sort,
+                    StatOptions = {
+                        statOptions,
+                    },
                 },
-                JobFlag = job,
-                MinEnchantLevel = minEnchantLevel,
-                MaxEnchantLevel = maxEnchantLevel,
-                MinLevel = minLevel,
-                MaxLevel = maxLevel,
-                MinSocketCount = minSockets,
-                MaxSocketCount = maxSockets,
-                Name = name,
-                Rarity = rarity,
-                StartPage = startPage,
-                SortBy = sort,
-                StatOptions = {
-                    statOptions,
-                },
-            },
-        });
+            });
+        } catch (RpcException ex) {
+            Logger.Warning("Black market search of {CharacterId}: the World server did not answer: {Status}", session.CharacterId, ex.StatusCode);
+            session.Send(BlackMarketPacket.Error(BlackMarketError.s_blackmarket_error_not_useable, 4));
+            return;
+        }
 
         var error = (BlackMarketError) response.Error;
         if (error != BlackMarketError.none) {

@@ -50,6 +50,8 @@ public class ChannelClientLookup : IEnumerable<(int, ChannelClient)> {
 
     private readonly ILogger logger = Log.ForContext<ChannelClientLookup>();
 
+    // Count and Keys: the channels of the server list. What every player gets goes over the lookup itself (its enumerator,
+    // TellAll, AskAll), which has the instanced-content channel too: players in homes and dungeons are on that one.
     public int Count => channels.Values.Count(ch => ch is { InstancedContent: false, Status: ChannelStatus.Active });
 
     public IEnumerable<int> Keys {
@@ -346,6 +348,24 @@ public class ChannelClientLookup : IEnumerable<(int, ChannelClient)> {
                 logger.Error(ex, "Channel {Channel} not told of {What}", channelId, what);
             }
         }
+    }
+
+    // Asks every active channel at once and gives their answers in channel order: one that hangs until its deadline holds
+    // up its own answer only, the others have the request by then. An answer is missing where the call failed (Error).
+    // It returns when all have answered or failed, so what a caller asks next comes after this on every channel. The
+    // calls run at the same time on threads of their own: ask changes nothing they share.
+    public IReadOnlyList<(int Channel, T? Answer, Exception? Error)> AskAll<T>(Func<int, ChannelClient, T> ask) where T : class {
+        List<Task<(int Channel, T? Answer, Exception? Error)>> asked = [];
+        foreach ((int channelId, ChannelClient client) in this) {
+            asked.Add(Task.Run<(int, T?, Exception?)>(() => {
+                try {
+                    return (channelId, ask(channelId, client), null);
+                } catch (Exception ex) {
+                    return (channelId, null, ex);
+                }
+            }));
+        }
+        return Task.WhenAll(asked).GetAwaiter().GetResult().OrderBy(answer => answer.Channel).ToList();
     }
 
     // A channel that became inactive (its game server is gone).

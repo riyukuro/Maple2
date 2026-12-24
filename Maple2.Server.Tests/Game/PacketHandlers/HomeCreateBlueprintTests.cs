@@ -56,7 +56,7 @@ public class HomeCreateBlueprintTests {
         test.TakeSent();
 
         Assert.That(Create(), Is.EqualTo(new[] {
-            Hex(CubePacket.Error(UgcMapError.s_err_ugcmap_not_enough_meso_balance)),
+            Hex(CubePacket.Error(UgcMapError.s_err_ugcmap_not_enough_merat_balance)),
             Hex(CubePacket.CreateBlueprintFailed()),
         }));
         Assert.That(session.Currency.Meret, Is.EqualTo(Price - 1));

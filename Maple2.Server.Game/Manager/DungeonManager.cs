@@ -1689,14 +1689,16 @@ public class DungeonManager {
         // The room is on the instanced Game server when the server has one (World RoomChannel); the way back is
         // to this channel. Saved with the move.
         Character character = session.Player.Value.Character;
+        short returnBefore = character.ReturnChannel;
+        void Undo() => character.ReturnChannel = returnBefore;
         character.ReturnChannel = InstancedGameRules.ReturnChannelOnEntry(GameServer.InstancedContent, character.Channel, character.ReturnChannel);
         // A save that did not store refuses the move (GameSession.MigrationSave).
         (int lobbyFieldId, int lobbyRoomId) = (Metadata.LobbyFieldId, LobbyRoomId);
-        session.SaveForMove(undo: null, stored: () => MoveToLobby(lobbyFieldId, lobbyRoomId),
-            refused: () => session.Send(MigrationPacket.GameToGameError(MigrationError.s_move_err_default)));
+        session.SaveForMove(Undo, stored: () => MoveToLobby(lobbyFieldId, lobbyRoomId, Undo),
+            refused: () => session.Send(MigrationPacket.GameToGameError(session.MoveSaveError)));
     }
 
-    private void MoveToLobby(int lobbyFieldId, int lobbyRoomId) {
+    private void MoveToLobby(int lobbyFieldId, int lobbyRoomId, Action undo) {
         try {
             var request = new MigrateOutRequest {
                 AccountId = session.AccountId,
@@ -1715,6 +1717,7 @@ public class DungeonManager {
             MigrateOutResponse response = session.World.MigrateOut(request);
             if (!PlayerWarpUtil.TryEndpoint(response.IpAddress, response.Port, out IPEndPoint? endpoint)) {
                 logger.Error("{Where}: the World server answered with the address '{Address}' port {Port} for character {CharacterId}", "Dungeon lobby", response.IpAddress, response.Port, session.CharacterId);
+                undo();
                 session.MigrationRefused();
                 session.Send(MigrationPacket.GameToGameError(MigrationError.s_move_err_default));
                 return;
@@ -1726,6 +1729,7 @@ public class DungeonManager {
             // A refused move (the client shows its move error box, CNetworkService::OnGameToGame) leaves the player
             // where they stand, as GameSession.Migrate does; it used to end the connection.
             logger.Warning("Move of character {CharacterId} to the dungeon lobby {MapId} refused by the World server: {Status}", session.CharacterId, lobbyFieldId, ex.StatusCode);
+            undo();
             session.MigrationRefused();
             session.Send(MigrationPacket.GameToGameError(GameSession.MoveRefusedError(ex.StatusCode)));
         }

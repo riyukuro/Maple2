@@ -74,6 +74,7 @@ public class MigrateRefusalTests {
         GameSession session = test.Start();
         SessionState state = session.State;
         test.World.MoveError = new RpcException(new Status(StatusCode.Unavailable, "refused"));
+        session.Player.Value.Character.Channel = 3;
         test.TakeSent();
 
         session.MigrateToPlanner(PlotMode.DecorPlanner);
@@ -83,6 +84,7 @@ public class MigrateRefusalTests {
             Assert.That(Sent(test), Is.EqualTo(new[] { Hex(MigrationPacket.GameToGameError(MigrationError.s_move_err_no_server)) }));
             Assert.That(ended, Is.False, "the session ended");
             Assert.That(session.State, Is.EqualTo(state));
+            Assert.That(session.Player.Value.Character.ReturnChannel, Is.Zero, "the way back of a move that did not go");
         });
     }
 

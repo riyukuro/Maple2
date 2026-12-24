@@ -45,6 +45,7 @@ public class HoldAttackCastTests : TriggerTestBase {
                 [SkillRank.Awakening] = [],
             }, [LearnedMain]),
         }));
+        test.SetTable(new WeaponActionTable([], new Dictionary<int, int[]>())); // no basic attack
         typeof(ConfigManager).GetField(nameof(ConfigManager.Skill), Any)!.SetValue(test.Session.Config, new SkillManager(test.Session, new SkillBook()));
         test.Session.Player.Stats.Values[BasicAttribute.Health].Current = 100;
         test.TakeSent();

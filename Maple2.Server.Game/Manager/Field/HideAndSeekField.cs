@@ -423,7 +423,7 @@ public sealed class HideAndSeekField {
                 long characterId = player.Value.Character.Id;
                 field.Scheduler.Schedule(() => {
                     if (field.TryGetPlayerById(characterId, out FieldPlayer? late)) {
-                        late.Session.ReturnField();
+                        late.Session.SendBack();
                     }
                 });
                 return;

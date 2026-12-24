@@ -92,4 +92,57 @@ public class PickupOrderTests {
             Assert.That(test.Errors, Is.Empty);
         });
     }
+
+    private void Pick(GameSession session, FieldItem drop) =>
+        new ItemPickupHandler().Handle(session, TestGameSession.Packet(writer => {
+            writer.WriteInt(drop.ObjectId);
+            writer.WriteBool(false);
+        }));
+
+    // A pickup that throws before the looter has anything leaves the drop on the field, for the next try.
+    [Test]
+    public void APickupThatGivesNothing_LeavesTheDrop() {
+        GameSession session = Start();
+        FieldItem drop = Drop(session, Stackable);
+
+        Assert.Throws<InvalidOperationException>(() =>
+            session.Field!.PickupItem(session.Player, drop.ObjectId, out _, deliver: _ => throw new InvalidOperationException()));
+
+        Assert.That(Sent(SendOp.FieldPickupItem, SendOp.FieldRemoveItem), Is.Empty);
+        Assert.That(session.Field!.TryGetItem(drop.ObjectId, out FieldItem? left) && ReferenceEquals(left, drop), Is.True);
+        Pick(session, drop);
+        Assert.Multiple(() => {
+            Assert.That(session.Item.Inventory.Find(Stackable).Sum(item => item.Amount), Is.EqualTo(50));
+            Assert.That(session.Field.TryGetItem(drop.ObjectId, out _), Is.False);
+        });
+    }
+
+    // One that throws after the bag or the wallet has the amount is a pickup: put back, the drop would give it twice.
+    [TestCase(Stackable, SendOp.ItemInventory)]
+    [TestCase(Meso, SendOp.Meso)]
+    public void APickupThatFailsAfterTheGive_IsNotGivenTwice(int itemId, SendOp update) {
+        GameSession session = Start();
+        FieldItem drop = Drop(session, itemId);
+        long meso = session.Currency.Meso;
+        bool thrown = false;
+        test.OnSend = packet => {
+            if (!thrown && TestGameSession.Op(packet) == update) {
+                thrown = true;
+                throw new InvalidOperationException("The test made this packet fail");
+            }
+        };
+
+        Pick(session, drop);
+        test.OnSend = null;
+
+        Assert.That(thrown, Is.True);
+        Assert.That(Sent(SendOp.FieldPickupItem, SendOp.FieldRemoveItem).Select(TestGameSession.Op),
+            Is.EqualTo(new[] { SendOp.FieldPickupItem, SendOp.FieldRemoveItem }));
+        Pick(session, drop);
+        Assert.Multiple(() => {
+            Assert.That(session.Field!.TryGetItem(drop.ObjectId, out _), Is.False);
+            Assert.That(session.Item.Inventory.Find(Stackable).Sum(item => item.Amount), Is.EqualTo(itemId == Stackable ? 50 : 0));
+            Assert.That(session.Currency.Meso - meso, Is.EqualTo(itemId == Meso ? 50 : 0));
+        });
+    }
 }
