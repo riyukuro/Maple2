@@ -6,6 +6,7 @@ using Maple2.Model.Enum;
 using Maple2.Model.Game.Dungeon;
 using Maple2.Model.Metadata;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Game.Util;
 
 namespace Maple2.Server.Tests.Game.Manager;
 
@@ -34,7 +35,7 @@ public class DungeonHelperRewardTests {
     private List<Action> Give() {
         var grants = new List<Action>();
         typeof(Maple2.Server.Game.Manager.DungeonManager).GetMethod("GiveHelperReward", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .Invoke(test.Session.Dungeon, [Clear, grants]);
+            .Invoke(test.Session.Dungeon, [Clear, grants, new StoredPay(test.Session)]);
         return grants;
     }
 
