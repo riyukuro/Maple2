@@ -9,6 +9,7 @@ using Autofac;
 using Autofac.Extensions.DependencyInjection;
 using Maple2.Database.Context;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Core.Helpers;
 using Maple2.Server.Core.Modules;
 using Maple2.Server.Core.Network;
 using Maple2.Server.Login.Service;
@@ -114,4 +115,5 @@ foreach (ActionDescriptor route in routes) {
     Log.Logger.Debug("{Route}", route.AttributeRouteInfo?.Template);
 }
 
+using IDisposable? windowClose = ConsoleWindow.StopOnClose(app.Lifetime);
 await app.RunAsync();

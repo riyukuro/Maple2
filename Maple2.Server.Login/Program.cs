@@ -13,6 +13,7 @@ using Serilog;
 using System.Reflection;
 using Maple2.Database.Storage;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Core.Helpers;
 using Maple2.Server.Core.Modules;
 using Maple2.Server.Core.Network;
 using Maple2.Server.Core.PacketHandlers;
@@ -105,4 +106,5 @@ app.UseRouting();
 app.MapGet("/", () => "Communication with gRPC endpoints must be made through a gRPC client.");
 app.MapGrpcService<LoginService>();
 
+using IDisposable? windowClose = ConsoleWindow.StopOnClose(app.Lifetime);
 await app.RunAsync();

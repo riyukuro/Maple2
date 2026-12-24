@@ -276,4 +276,5 @@ app.MapGet("/", () => "Communication with gRPC endpoints must be made through a 
 app.MapGrpcService<ChannelService>();
 app.MapGrpcHealthChecksService();
 
+using IDisposable? windowClose = ConsoleWindow.StopOnClose(app.Lifetime);
 await app.RunAsync();

@@ -6,6 +6,7 @@ using Autofac.Extensions.DependencyInjection;
 using Maple2.Database.Context;
 using Maple2.Database.Storage;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Core.Helpers;
 using Maple2.Server.Core.Modules;
 using Maple2.Server.Core.Network;
 using Maple2.Server.Global.Service;
@@ -213,6 +214,7 @@ using (GameStorage.Request db = gameStorage.Context()) {
     }
 }
 
+using IDisposable? windowClose = ConsoleWindow.StopOnClose(app.Lifetime);
 await app.RunAsync();
 // Last: the next World may start once nothing of this one writes any more. A process that ends any other way frees the
 // lock with its connection.
