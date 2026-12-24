@@ -163,11 +163,12 @@ public class TriggerAgentDataTests {
                 bare += polys.Length == 0 ? 1 : 0;
                 closed.UnionWith(polys);
             }
-            // Across the wall: its long side runs along x or y; the sides are probed out from its middle.
+            // Across the wall: its long side runs along x or y; the sides are probed out from its middle, then along its length.
             float minX = at.Min(p => p.X), maxX = at.Max(p => p.X), minY = at.Min(p => p.Y), maxY = at.Max(p => p.Y);
             Vector3 middle = new((minX + maxX) / 2, (minY + maxY) / 2, at.Min(p => p.Z));
             Vector3 across = maxX - minX >= maxY - minY ? Vector3.UnitY : Vector3.UnitX;
-            ((Vector3 At, long Ref) a, (Vector3 At, long Ref) b)? sides = Sides(navigation, closed, middle, across);
+            ((Vector3 At, long Ref) a, (Vector3 At, long Ref) b)? sides =
+                Sides(navigation, closed, middle, across, Math.Max(maxX - minX, maxY - minY) / 2);
             foreach (Ms2TriggerAgent agent in wall) {
                 navigation.SetAgent(agent.TriggerId, agent.Position, agent.Scale, true);
             }
@@ -203,13 +204,24 @@ public class TriggerAgentDataTests {
         return walls;
     }
 
-    // The nearest ground on each side of a wall's middle, out along the given way, on a poly the wall does not close.
-    private static ((Vector3, long), (Vector3, long))? Sides(Navigation navigation, HashSet<long> closed, Vector3 middle, Vector3 across) {
+    // The nearest ground on each side of a wall, out along the given way, on a poly the wall does not close: from its middle,
+    // else from the places along it, out to a block past its ends. A closed poly can take all the ground beside the middle:
+    // west of the walls 8001-8006 of 02000401_bf one poly reaches 750 out, and only the strips at the wall's ends stay open.
+    private static ((Vector3, long), (Vector3, long))? Sides(Navigation navigation, HashSet<long> closed, Vector3 middle, Vector3 across, float halfLength) {
         var query = new DtNavMeshQuery(navigation.NavMesh!);
         IDtQueryFilter filter = Navigation.WalkFilter();
+        var along = new Vector3(across.Y, across.X, 0);
         (Vector3, long)? Side(float sign) {
+            for (float shift = 0; shift <= halfLength + Constant.BlockSize; shift += Constant.BlockSize / 4f) {
+                if ((From(middle + shift * along, sign) ?? From(middle - shift * along, sign)) is { } found) {
+                    return found;
+                }
+            }
+            return null;
+        }
+        (Vector3, long)? From(Vector3 start, float sign) {
             for (float reach = 2 * Constant.BlockSize; reach <= 12 * Constant.BlockSize; reach += Constant.BlockSize / 2) {
-                Vector3 probe = middle + sign * reach * across;
+                Vector3 probe = start + sign * reach * across;
                 if (query.FindNearestPoly(navigation.MeshPoint(probe), AgentNavigation.NearestPolyExtents, filter, out long polyRef, out RcVec3f nearest, out _).Succeeded()
                     && polyRef != 0 && !closed.Contains(polyRef)) {
                     Vector3 ground = DotRecastHelper.FromNavMeshSpace(nearest);
