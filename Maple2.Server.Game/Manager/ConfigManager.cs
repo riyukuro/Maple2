@@ -1166,16 +1166,32 @@ public class ConfigManager {
         long price = constants.CharacterAbilityResetMeso;
         // KMS2 order: the meso, the load packet with the empty list and the reset time, the trophy, then one
         // buff removal per ability. It sends no mode 1 answer (the client's reader for it is empty). The meso
-        // is checked and taken in one step.
+        // is checked and taken in one step, and is stored with the empty list and the reset time: refused, the mesos,
+        // the abilities and the time are as before.
+        long mesoSends = session.Currency.MesoSends;
         if (CharacterAbilityRules.CanReset(character.Abilities.Count, wait, session.Currency.Meso, price) != CharacterAbilityRules.ResetStep.Reset
-            || !session.Currency.TryTakeMeso(price)) {
+            || !session.Currency.TryTakeMeso(price, notify: false)) {
             return false;
         }
-        int[] effectIds = character.Abilities
+        int[] learned = character.Abilities.ToArray();
+        long before = character.AbilityResetTime;
+        if (!session.TrySavePurchase(db => {
+                character.Abilities.Clear();
+                character.AbilityResetTime = now;
+                return db.SavePlayer(session.Player);
+            }, undo: () => {
+                character.Abilities.Clear();
+                character.Abilities.AddRange(learned);
+                character.AbilityResetTime = before;
+                session.Currency.ReturnHeldMeso(price, mesoSends);
+            })) {
+            session.Send(NoticePacket.Message(StringCode.s_common_error_unknown));
+            return false;
+        }
+        session.Currency.NotifyMeso();
+        int[] effectIds = learned
             .Select(abilityId => session.TableMetadata.CharacterAbilityTable.Entries.TryGetValue(abilityId, out CharacterAbilityTable.Entry? entry) ? entry.AdditionalEffectId : 0)
             .Where(effectId => effectId > 0).ToArray();
-        character.Abilities.Clear();
-        character.AbilityResetTime = now;
         LoadCharacterAbilities();
         // Trophy 23100221: character_ability_reset, no target.
         session.ConditionUpdate(ConditionType.character_ability_reset);
