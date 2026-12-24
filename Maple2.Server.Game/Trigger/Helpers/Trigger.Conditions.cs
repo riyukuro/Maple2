@@ -249,11 +249,11 @@ public partial class Trigger {
         public bool Evaluate(TriggerContext context) => context.PvpZoneEnded(boxId);
     }
 
-    public class QuestUserDetected(int[] boxIds, int[] questIds, int[] questStates, int jobCode, bool negate) : ICondition {
+    public class QuestUserDetected(int[] boxIds, int[] questIds, int[] questStates, int jobCode, bool negate, int[] withoutQuestIds) : ICondition {
         public string Name => "quest_user_detected";
         public string? NextState { get; set; }
         public LinkedList<IAction> Actions { get; set; } = [];
-        public bool Evaluate(TriggerContext context) => context.QuestUserDetected(boxIds, questIds, questStates, jobCode, negate);
+        public bool Evaluate(TriggerContext context) => context.QuestUserDetected(boxIds, questIds, questStates, jobCode, negate, withoutQuestIds);
     }
 
     public class RandomCondition(float weight, string desc) : ICondition {

@@ -391,12 +391,17 @@ public partial class TriggerContext {
         return first != null;
     }
 
-    public bool QuestUserDetected(int[] boxIds, int[] questIds, int[] questStates, int jobCode, bool negate) {
+    // withoutQuestIds is not in the client's scripts: only the ingest's own exits (TriggerScriptFixes) write it. A player
+    // who holds one of these quests, in any state, does not count.
+    public bool QuestUserDetected(int[] boxIds, int[] questIds, int[] questStates, int jobCode, bool negate, int[] withoutQuestIds) {
         DebugLog("[QuestUserDetected] boxIds:{BoxIds}, questIds:{QuestIds}, questStates:{QuestStates}, jobCode:{JobCode}",
             string.Join(", ", boxIds), string.Join(", ", questIds), string.Join(", ", questStates), (JobCode) jobCode);
 
         foreach (FieldPlayer player in PlayersInBox(boxIds)) {
             if (!TriggerJobCode.Matches(player.Value.Character.Job.Code(), jobCode)) {
+                continue;
+            }
+            if (withoutQuestIds.Any(questId => player.Session.Quest.TryGetQuest(questId, out _))) {
                 continue;
             }
 
