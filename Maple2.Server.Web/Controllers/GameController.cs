@@ -18,7 +18,7 @@ public class GameController : ControllerBase {
     public IResult GetBanner() {
         string fullPath = Path.Combine(Paths.WEB_DATA_DIR, "game", "banner.html");
         if (System.IO.File.Exists(fullPath)) {
-            return Results.File(System.IO.File.OpenRead(fullPath), contentType: "text/html; charset=utf-8");
+            return Results.File(WebFiles.OpenShared(fullPath), contentType: "text/html; charset=utf-8");
         }
         return Results.Content(DefaultBanner, "text/html; charset=utf-8");
     }

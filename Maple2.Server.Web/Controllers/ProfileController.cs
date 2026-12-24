@@ -31,7 +31,7 @@ public partial class ProfileController : ControllerBase {
         if (path == null || !System.IO.File.Exists(path)) {
             return Results.NotFound();
         }
-        return Results.File(System.IO.File.OpenRead(path), contentType: "image/png");
+        return Results.File(WebFiles.OpenShared(path), contentType: "image/png");
     }
 
     // The stored file of a key's character and name; null for a name that is not a plain upload name (no paths).

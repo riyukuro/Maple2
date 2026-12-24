@@ -87,4 +87,15 @@ public class UploadFileTypeTests {
         Assert.That(WebController.FileTypeRefusal(type, Png.AsSpan(0, 7)), Is.Not.Null);
         Assert.That(WebController.FileTypeRefusal(type, [0xFF, 0xD8, 0xFF, 0xE0]), Is.Not.Null);
     }
+
+    // An upload deletes or replaces a picture while a client downloads it. On Windows this fails with File.OpenRead; other
+    // systems allow it either way.
+    [Test]
+    public void AFileThatIsServed_CanBeDeleted() {
+        string path = Path.Combine(Path.GetTempPath(), $"web-files-{System.Guid.NewGuid():N}.png");
+        System.IO.File.WriteAllBytes(path, [1, 2, 3]);
+        using FileStream served = WebFiles.OpenShared(path);
+        System.IO.File.Delete(path);
+        Assert.That(served.ReadByte(), Is.EqualTo(1));
+    }
 }

@@ -42,6 +42,10 @@ public static partial class WebFiles {
         if (path == null || !File.Exists(path)) {
             return Results.NotFound();
         }
-        return Results.File(File.OpenRead(path), contentType: contentType);
+        return Results.File(OpenShared(path), contentType: contentType);
     }
+
+    // Opened so that an upload may delete or replace the file while a client still downloads it. File.OpenRead does not
+    // share that: Windows then refuses the upload's delete. Linux allows it either way.
+    public static FileStream OpenShared(string path) => new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
 }
