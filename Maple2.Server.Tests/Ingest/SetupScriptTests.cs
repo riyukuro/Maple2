@@ -1,4 +1,6 @@
+using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
@@ -31,9 +33,32 @@ public class SetupScriptTests {
 
     [TestCase("setup.ps1")]
     [TestCase("tools/windows/wait-world.ps1")]
+    [TestCase("Maple2.Server.Tests/Ingest/setup-tests.ps1")]
     public void TheScripts_AreAscii(string file) {
         // Windows PowerShell 5.1 reads a file without a byte order mark in the system's old code page.
         Assert.That(System.IO.File.ReadAllBytes(Path.Combine(Paths.SOLUTION_DIR, file)), Has.All.LessThan((byte) 0x80));
+    }
+
+    // setup-tests.ps1, in the PowerShell of the PATH (or of MS2_TEST_PWSH); on Windows in the 5.1 that setup.bat starts.
+    [Test]
+    public void TheFunctions_OfTheScript() {
+        string shell = Environment.GetEnvironmentVariable("MS2_TEST_PWSH") ?? (OperatingSystem.IsWindows() ? "powershell.exe" : "pwsh");
+        string scratch = Directory.CreateTempSubdirectory("setup tests ").FullName;
+        try {
+            var start = new ProcessStartInfo(shell) { RedirectStandardOutput = true };
+            string tests = Path.Combine(Paths.SOLUTION_DIR, "Maple2.Server.Tests", "Ingest", "setup-tests.ps1");
+            foreach (string argument in new[] { "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", tests, "-Script", Path.Combine(Paths.SOLUTION_DIR, "setup.ps1"), "-Scratch", scratch }) {
+                start.ArgumentList.Add(argument);
+            }
+            using Process process = Process.Start(start)!;
+            string output = process.StandardOutput.ReadToEnd();
+            process.WaitForExit();
+            Assert.That(process.ExitCode, Is.Zero, output);
+        } catch (System.ComponentModel.Win32Exception) {
+            Assert.Ignore($"{shell} is not installed");
+        } finally {
+            Directory.Delete(scratch, true);
+        }
     }
 
     [TestCase("8.0.46", true)]

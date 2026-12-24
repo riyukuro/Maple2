@@ -79,9 +79,9 @@ if (!FeatureLevels.TryReadEnv(Environment.GetEnvironmentVariable(FeatureLevels.E
     Environment.Exit(1);
 }
 
-// Before any pack is read: the ingest drops DATA_DB_NAME when its layout changed, so it may never be the game database.
-if (DatabaseSettings.Problem() is { } databaseProblem) {
-    Console.Error.WriteLine(databaseProblem);
+// Before any pack is read: the ingest drops DATA_DB_NAME when its layout changed, so it may never be the game database,
+// by its name or by what is in it.
+if (!SetupCheck.MayIngest(Console.Error)) {
     Environment.Exit(1);
 }
 

@@ -281,16 +281,33 @@ function Read-Password([bool] $HasOne) {
     }
 }
 
+# Tries the database settings; the result is in $LASTEXITCODE. One name for both databases, or a game database under the
+# other name, is mended with a question here: the ingest would drop that database when its layout changes.
+function Invoke-DatabaseCheck {
+    Invoke-Ingest 'check-setup', 'database'
+    if ($LASTEXITCODE -ne 5) { return }
+    $names = [ordered] @{}
+    Invoke-Ingest 'check-setup', 'names' | ForEach-Object {
+        if ($_ -match '^(DATA_DB_NAME|GAME_DB_NAME)=(.+)$') { $names[$Matches[1]] = $Matches[2] } else { Write-Host $_ }
+    }
+    if ($LASTEXITCODE -ne 0 -or $names.Count -ne 2) { Stop-Setup 'The database names in .env are not right (see above). Change them there and run setup again.' }
+    Write-Host 'These names keep every account and character:'
+    foreach ($name in $names.Keys) { Write-Host "  $name=$($names[$name])  (now: $(Get-EnvValue $name))" }
+    if ((Read-Answer 'Write them into .env? No database is deleted or renamed. (y/n)' 'y') -notmatch '^[yY]') {
+        Stop-Setup 'The database names in .env were kept, and the server does not run with them. Change them there and run setup again.'
+    }
+    foreach ($name in $names.Keys) { Set-EnvValue $name $names[$name] }
+    Invoke-Ingest 'check-setup', 'database'
+}
+
 function Step-Database([bool] $FirstRun) {
     Write-Step '4 of 7: MySQL'
     if ($DbHost) { Set-EnvValue 'DB_IP' $DbHost }
     if ($DbPort) { Set-EnvValue 'DB_PORT' $DbPort }
     if ($DbUser) { Set-EnvValue 'DB_USER' $DbUser }
     if (-not $FirstRun) {
-        Invoke-Ingest 'check-setup', 'database'
+        Invoke-DatabaseCheck
         if ($LASTEXITCODE -eq 0) { return }
-        # A setting no answer below would change, such as one name for both databases.
-        if ($LASTEXITCODE -eq 2) { Stop-Setup 'The database settings in .env are not right (see above). Change them there and run setup again.' }
     }
     Write-Host 'The server needs MySQL 8 (https://dev.mysql.com/downloads/installer/). Enter takes the value in [ ].'
     $hasPassword = -not $FirstRun
@@ -306,7 +323,7 @@ function Step-Database([bool] $FirstRun) {
             Write-Host 'The server needs a MySQL user with a password.' -ForegroundColor Yellow
             continue
         }
-        Invoke-Ingest 'check-setup', 'database'
+        Invoke-DatabaseCheck
         if ($LASTEXITCODE -eq 0) { return }
         if ($LASTEXITCODE -eq 3) {
             Write-Host 'Is MySQL installed and its service started (services.msc, MySQL80)?' -ForegroundColor Yellow

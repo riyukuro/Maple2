@@ -22,19 +22,28 @@ public static class DatabaseSettings {
     public static string? Problem() => Problem(DataVariable, GameVariable);
 
     // The same when only the named databases are needed. An empty value counts as missing (.NET removes such a variable).
-    public static string? Problem(params string[] databaseVariables) {
-        List<string> missing = Server.Concat(databaseVariables).Where(name => Read(name) == null).ToList();
-        if (missing.Count > 0) {
-            return $"Database connection information was not set: {string.Join(", ", missing)} {(missing.Count == 1 ? "has" : "have")} no value in .env (.env.example shows every line). {TwoDatabases}";
-        }
-        if (!ushort.TryParse(Read("DB_PORT"), NumberStyles.None, CultureInfo.InvariantCulture, out _)) {
-            return $"DB_PORT '{Read("DB_PORT")}' in .env is not a port number (MySQL listens on 3306 unless it was set up otherwise).";
-        }
-        // MySQL on Windows keeps database names in lower case: two names that differ in case only are one database there.
-        return Read(DataVariable) is { } data && string.Equals(data, Read(GameVariable), StringComparison.OrdinalIgnoreCase)
-            ? $"DATA_DB_NAME and GAME_DB_NAME are both '{data}' in .env. {TwoDatabases}"
-            : null;
+    public static string? Problem(params string[] databaseVariables) => Missing(Server.Concat(databaseVariables)) ?? PortProblem() ?? SameName();
+
+    // What is wrong with the settings of the MySQL server alone, and with the names of the two databases alone.
+    public static string? ServerProblem() => Missing(Server) ?? PortProblem();
+    public static string? NamesProblem() => Missing([DataVariable, GameVariable]) ?? SameName();
+
+    // A database's name; null without one.
+    public static string? Name(string databaseVariable) => Read(databaseVariable);
+
+    private static string? Missing(IEnumerable<string> names) {
+        List<string> missing = names.Where(name => Read(name) == null).ToList();
+        return missing.Count == 0 ? null
+            : $"Database connection information was not set: {string.Join(", ", missing)} {(missing.Count == 1 ? "has" : "have")} no value in .env (.env.example shows every line). {TwoDatabases}";
     }
+
+    private static string? PortProblem() => ushort.TryParse(Read("DB_PORT"), NumberStyles.None, CultureInfo.InvariantCulture, out _) ? null
+        : $"DB_PORT '{Read("DB_PORT")}' in .env is not a port number (MySQL listens on 3306 unless it was set up otherwise).";
+
+    // MySQL on Windows keeps database names in lower case: two names that differ in case only are one database there.
+    private static string? SameName() => Read(DataVariable) is { } data && string.Equals(data, Read(GameVariable), StringComparison.OrdinalIgnoreCase)
+        ? $"DATA_DB_NAME and GAME_DB_NAME are both '{data}' in .env. {TwoDatabases}"
+        : null;
 
     // The connection string of the database the variable names.
     public static string Connection(string databaseVariable) {
@@ -46,7 +55,7 @@ public static class DatabaseSettings {
 
     // The connection string of the MySQL server without a database, for a check before the databases exist.
     public static string ServerConnection() {
-        if (Problem() is { } problem) {
+        if (ServerProblem() is { } problem) {
             throw new ArgumentException(problem);
         }
         return ConnectionTo(null);

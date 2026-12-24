@@ -7,23 +7,25 @@ using MySqlConnector;
 namespace Maple2.File.Ingest.Helpers;
 
 // "check-setup database" and "check-setup data": what .env says, tried out in seconds and without a change to anything.
+// "check-setup names" writes the two database names that lose nothing, as lines of .env, when the ones there are wrong.
 // "check-setup tools" installs dotnet-ef when it is missing. setup.ps1 asks again or stops by the exit code; an operator can
 // run them by hand. One line per finding.
 public static class SetupCheck {
     public const string CommandName = "check-setup";
 
     // 1 is what "dotnet run" ends with when the build fails, so no check uses it.
-    public const int Good = 0, Wrong = 2, NoAnswer = 3, LoginRefused = 4;
+    public const int Good = 0, Wrong = 2, NoAnswer = 3, LoginRefused = 4, Names = 5;
 
     public static int Run(string[] args, TextWriter log) => args switch {
         ["database"] => Database(log),
+        ["names"] => SuggestNames(log),
         ["data"] => Data(log),
         ["tools"] => Tools(log),
         _ => Usage(log),
     };
 
     private static int Usage(TextWriter log) {
-        log.WriteLine($"usage: {CommandName} database | data | tools");
+        log.WriteLine($"usage: {CommandName} database | names | data | tools");
         return Wrong;
     }
 
@@ -37,20 +39,51 @@ public static class SetupCheck {
         }
     }
 
-    private static int Database(TextWriter log) {
+    private static int Database(TextWriter log) => WithServer(log, connection => {
+        if (VersionProblem(connection.ServerVersion) is { } version) {
+            log.WriteLine(version);
+            return Wrong;
+        }
+        log.WriteLine($"MySQL {connection.ServerVersion} answers and takes the login.");
+        if ((DatabaseSettings.NamesProblem() ?? GameDatabaseGuard.Problem(connection, DatabaseSettings.Name(DatabaseSettings.DataVariable)!)) is { } names) {
+            log.WriteLine(names);
+            return Names;
+        }
+        return Good;
+    });
+
+    private static int SuggestNames(TextWriter log) => WithServer(log, connection => {
+        (string data, string game) = GameDatabaseGuard.Suggest(DatabaseSettings.Name(DatabaseSettings.DataVariable), DatabaseSettings.Name(DatabaseSettings.GameVariable),
+            name => GameDatabaseGuard.HasPlayers(connection, name));
+        log.WriteLine($"{DatabaseSettings.DataVariable}={data}");
+        log.WriteLine($"{DatabaseSettings.GameVariable}={game}");
+        return Good;
+    });
+
+    // The ingest's own check, before it reads a pack or changes a database; true when it may go on.
+    public static bool MayIngest(TextWriter log) {
         if (DatabaseSettings.Problem() is { } problem) {
+            log.WriteLine(problem);
+            return false;
+        }
+        return Good == WithServer(log, connection => {
+            if (GameDatabaseGuard.Problem(connection, DatabaseSettings.Name(DatabaseSettings.DataVariable)!) is not { } players) {
+                return Good;
+            }
+            log.WriteLine(players);
+            return Names;
+        });
+    }
+
+    private static int WithServer(TextWriter log, Func<MySqlConnection, int> check) {
+        if (DatabaseSettings.ServerProblem() is { } problem) {
             log.WriteLine(problem);
             return Wrong;
         }
         try {
             using var connection = new MySqlConnection(new MySqlConnectionStringBuilder(DatabaseSettings.ServerConnection()) { ConnectionTimeout = 10, Pooling = false }.ConnectionString);
             connection.Open();
-            if (VersionProblem(connection.ServerVersion) is { } version) {
-                log.WriteLine(version);
-                return Wrong;
-            }
-            log.WriteLine($"MySQL {connection.ServerVersion} answers and takes the login.");
-            return Good;
+            return check(connection);
         } catch (MySqlException ex) {
             (int code, string reason) = Reason(ex.ErrorCode, ex.Message);
             log.WriteLine(reason);
