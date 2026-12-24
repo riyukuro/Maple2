@@ -99,10 +99,15 @@ public class MovedItemMySqlTests : MySqlSessionTests {
     }));
 
     [Test]
-    public void ADropThatIsNotStored_StaysInTheBag([Values(5, 2)] int amount) {
+    public void ADropThatIsNotStored_StaysInTheBag([Values(5, 2)] int amount, [Values(1, 2)] int write) {
         Setup(inPet: 0);
-        FailItemWrites(1);
+        FailItemWrites(write);
         Drop(amount);
+        if (write == 2) { // a drop has one write, so it is done: none is left that could be refused after the first
+            test.FailSave = null;
+            Assert.That((BagCount(Potion), StoredCount(Potion)), Is.EqualTo((5 - amount, 5 - amount)));
+            return;
+        }
         test.FailSave = null;
         Assert.That(((System.Collections.ICollection) typeof(FieldManager).GetField("fieldItems", BindingFlags.Instance | BindingFlags.NonPublic)!
             .GetValue(session.Field)!).Count, Is.Zero);
