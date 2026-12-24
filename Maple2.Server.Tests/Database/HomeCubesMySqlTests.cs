@@ -437,6 +437,126 @@ public class HomeCubesMySqlTests {
         });
     }
 
+    // Many cubes in one store while others store theirs: each cube comes back in its place with the id of its own row,
+    // and its row holds what a cube stored alone has.
+    [Test]
+    public void StoredTogether_EachCubeHasTheIdOfItsRow() {
+        const int homes = 4, rounds = 3;
+        const int functionCube = 50420006;
+        var function = new FunctionCubeMetadata(functionCube, 0, ConfigurableCubeType.UGCPortal, InteractCubeState.Available, InteractCubeControlType.None, [], 0, null);
+        ((IDictionary<int, FunctionCubeMetadata>) typeof(FunctionCubeMetadataStorage).GetField("FunctionCubeMetadata", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .GetValue(session.FunctionCubeMetadata)!)[functionCube] = function;
+        typeof(GameStorage).GetField("functionCubeMetadata", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(test.Storage, session.FunctionCubeMetadata);
+        long[] plots = MakePlots(homes + 1);
+        List<PlotCube> cubes = FullHome().Cubes.Select((cube, i) => new PlotCube(furniture[i % Kinds], 0,
+            i % 3 == 0 ? new UgcItemLook { Id = i + 1, FileName = $"file{i}", Name = $"it's \"{i}\" @p1; \\", AccountId = 5, Author = "author", Url = "a/b" } : null) {
+            Position = cube.Position,
+            Type = PlotCube.CubeType.Construction,
+            Rotation = i % 4 * 90 + 0.1f,
+            ExpiryTime = i % 5 == 0 ? 4_000_000_000 + i : 0,
+            Interact = i % 7 == 0 ? new InteractCube($"4_{i}", function, null, null) : null,
+        }).ToList();
+        try {
+            using var stop = new System.Threading.CancellationTokenSource();
+            // One cube at a time beside them, by turns on a plot of its own and on the first home's, so single ids are
+            // taken all along.
+            Task<int> single = Task.Run(() => {
+                int made = 0;
+                using GameStorage.Request db = test.Storage.Context();
+                while (!stop.IsCancellationRequested) {
+                    made += db.CreateCube(new PlotInfo(plot.Metadata) { Id = plots[made % 2 == 0 ? homes : 0] }, new PlotCube(furniture[0]) { Type = PlotCube.CubeType.Construction }) != null ? 1 : 0;
+                }
+                return made;
+            });
+            Task<List<PlotCube>?[]>[] stores = Enumerable.Range(0, homes).Select(home => Task.Run(() => Enumerable.Range(0, rounds).Select(_ => {
+                using GameStorage.Request db = test.Storage.Context();
+                return db.CreateCubes(new PlotInfo(plot.Metadata) { Id = plots[home] }, cubes);
+            }).ToArray())).ToArray();
+            Assert.That(Task.WaitAll(stores, 60_000), Is.True);
+            stop.Cancel();
+            Assert.That(single.Result, Is.GreaterThan(1));
+
+            PlotCube[] alone;
+            using (GameStorage.Request db = test.Storage.Context()) {
+                alone = cubes.Take(Kinds).Select(cube => db.CreateCube(new PlotInfo(plot.Metadata) { Id = plots[homes] }, cube)!).ToArray();
+            }
+            using var context = new Ms2Context(options);
+            for (int home = 0; home < homes; home++) {
+                long id = plots[home];
+                Dictionary<long, string> rows = RowTexts(context, id);
+                Assert.That(rows, Has.Count.EqualTo(rounds * cubes.Count + (home == 0 ? single.Result / 2 : 0)));
+                foreach (List<PlotCube>? stored in stores[home].Result) {
+                    Assert.That(stored, Is.Not.Null);
+                    Assert.That(stored!.Select(cube => (cube.Position, cube.ItemId, cube.Rotation, cube.ExpiryTime, cube.Template?.Id, cube.Interact?.Id)),
+                        Is.EqualTo(cubes.Select(cube => (cube.Position, cube.ItemId, cube.Rotation, cube.ExpiryTime, cube.Template?.Id, cube.Interact?.Id))));
+                    Assert.That(stored.All(cube => rows[cube.Id].StartsWith($"{cube.Position.X},{cube.Position.Y},{cube.Position.Z},{cube.ItemId},")), Is.True);
+                }
+                Dictionary<long, string> aloneRows = RowTexts(context, plots[homes]);
+                Assert.That(stores[home].Result[0]!.Take(Kinds).Select(cube => rows[cube.Id]), Is.EqualTo(alone.Select(cube => aloneRows[cube.Id])));
+            }
+        } finally {
+            DeletePlots(plots);
+        }
+    }
+
+    // The database refuses the rows (no such plot): none is stored, and what the transaction held before stays.
+    [Test]
+    public void NotStoredTogether_KeepsTheTransactionsRest() {
+        long[] plots = MakePlots(1);
+        try {
+            List<PlotCube> cubes = FullHome().Cubes.Take(10).ToList();
+            using (GameStorage.Request db = test.Storage.Context()) {
+                db.BeginTransaction();
+                Assert.That(db.CreateCubes(new PlotInfo(plot.Metadata) { Id = plots[0] }, cubes), Has.Count.EqualTo(10));
+                Assert.That(db.CreateCubes(new PlotInfo(plot.Metadata) { Id = long.MaxValue }, cubes), Is.Null);
+                Assert.That(db.Commit(), Is.True);
+            }
+            using var context = new Ms2Context(options);
+            Assert.That(RowTexts(context, plots[0]), Has.Count.EqualTo(10));
+        } finally {
+            DeletePlots(plots);
+        }
+    }
+
+    // A cell named twice: the rows cannot be told apart by their cell, and both are stored as before.
+    [Test]
+    public void StoredTogether_TwoOnOneCell() {
+        long[] plots = MakePlots(1);
+        try {
+            List<PlotCube> cubes = FullHome().Cubes.Take(10).ToList();
+            cubes[3].Position = cubes[7].Position;
+            List<PlotCube>? stored;
+            using (GameStorage.Request db = test.Storage.Context()) {
+                stored = db.CreateCubes(new PlotInfo(plot.Metadata) { Id = plots[0] }, cubes);
+            }
+            using var context = new Ms2Context(options);
+            Assert.That(stored!.Select(cube => cube.Id), Is.EquivalentTo(RowTexts(context, plots[0]).Keys));
+            Assert.That(stored!.Select(cube => cube.ItemId), Is.EqualTo(cubes.Select(cube => cube.ItemId)));
+        } finally {
+            DeletePlots(plots);
+        }
+    }
+
+    private long[] MakePlots(int count) {
+        using var context = new Ms2Context(options);
+        var rows = Enumerable.Range(0, count).Select(i => new Maple2.Database.Model.UgcMap { OwnerId = test.AccountId, MapId = 1, Number = 100 + i }).ToArray();
+        context.UgcMap.AddRange(rows);
+        context.SaveChanges();
+        return rows.Select(row => row.Id).ToArray();
+    }
+
+    private void DeletePlots(long[] plots) {
+        using var context = new Ms2Context(options);
+        context.UgcMapCube.Where(row => plots.Contains(row.UgcMapId)).ExecuteDelete();
+        context.UgcMap.Where(row => plots.Contains(row.Id)).ExecuteDelete();
+    }
+
+    // Each cube row of a plot as the database holds it, the look and the function as their stored text.
+    private static Dictionary<long, string> RowTexts(Ms2Context context, long plotId) {
+        return context.Database.SqlQuery<string>($"SELECT CONCAT(`Id`, ':', CONCAT_WS(',', `X`, `Y`, `Z`, `ItemId`, `Rotation`, `ExpiryTime`, IFNULL(`Template`, 'none'), IFNULL(`Interact`, 'none'))) AS `Value` FROM `ugcmap-cube` WHERE `UgcMapId` = {plotId}")
+            .ToList().ToDictionary(row => long.Parse(row[..row.IndexOf(':')]), row => row[(row.IndexOf(':') + 1)..]);
+    }
+
     // No commit reaches the database, together or one by one: nothing is bought, so no notice says it was.
     [Test]
     public void ACubeNotStored_IsNotToldAsBought() {
