@@ -1,6 +1,5 @@
 ﻿using System.Diagnostics;
 using System.Globalization;
-using System.Runtime.InteropServices;
 using M2dXmlGenerator;
 using Maple2.Database.Context;
 using Maple2.Database.Extensions;
@@ -21,6 +20,7 @@ using Microsoft.EntityFrameworkCore;
 string language = "en";
 
 Console.OutputEncoding = System.Text.Encoding.UTF8;
+ConsoleColors.Enable();
 
 bool runNavmesh = false;
 bool dropData = false;
@@ -56,6 +56,11 @@ if (args.Length > 0 && args[0] == Maple2.File.Ingest.TrophyPoints.TrophyPointsCo
     Environment.Exit(Maple2.File.Ingest.TrophyPoints.TrophyPointsCommand.Run(args[1..], Console.Out));
 }
 
+// Checks of the settings (.env) without an ingest: setup.ps1 runs them before the long steps (SetupCheck).
+if (args.Length > 0 && args[0] == SetupCheck.CommandName) {
+    Environment.Exit(SetupCheck.Run(args[1..], Console.Out));
+}
+
 string? languageEnv = Environment.GetEnvironmentVariable("LANGUAGE");
 if (languageEnv == null) {
     throw new ArgumentException("LANGUAGE environment variable was not set");
@@ -74,13 +79,19 @@ if (!FeatureLevels.TryReadEnv(Environment.GetEnvironmentVariable(FeatureLevels.E
     Environment.Exit(1);
 }
 
+// Before any pack is read: the ingest drops DATA_DB_NAME when its layout changed, so it may never be the game database.
+if (DatabaseSettings.Problem() is { } databaseProblem) {
+    Console.Error.WriteLine(databaseProblem);
+    Environment.Exit(1);
+}
+
 string? ms2Root = Environment.GetEnvironmentVariable("MS2_DATA_FOLDER");
 if (ms2Root == null) {
     throw new ArgumentException("MS2_DATA_FOLDER environment variable was not set");
 }
 
 string xmlPath = Path.Combine(ms2Root, "Xml.m2d");
-string exportedPath = Path.Combine(ms2Root, "Resource/Exported.m2d");
+string exportedPath = Path.Combine(ms2Root, DataPack.Exported);
 string serverPath = Path.Combine(ms2Root, "Server.m2d");
 
 if (!File.Exists(xmlPath)) {
@@ -161,79 +172,10 @@ if (serverDataDir != null) {
     throw new FileNotFoundException($"Could not find Server.m2d file at path: {serverPath}\n" + DataPack.Hint);
 }
 
-string? server = Environment.GetEnvironmentVariable("DB_IP");
-string? port = Environment.GetEnvironmentVariable("DB_PORT");
-string? database = Environment.GetEnvironmentVariable("DATA_DB_NAME");
-string? user = Environment.GetEnvironmentVariable("DB_USER");
-string? password = Environment.GetEnvironmentVariable("DB_PASSWORD");
-
-if (server == null || port == null || database == null || user == null || password == null) {
-    throw new ArgumentException("Database connection information was not set");
-}
-
-string worldServerDir = Path.Combine(Paths.SOLUTION_DIR, "Maple2.Server.World");
-
-bool isWindows = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
-bool isLinux = RuntimeInformation.IsOSPlatform(OSPlatform.Linux);
-bool isMac = RuntimeInformation.IsOSPlatform(OSPlatform.OSX);
-
-// check if dotnet ef is installed
-Process processCheck;
-if (isWindows) {
-    processCheck = Process.Start("CMD.exe", "/C dotnet ef");
-} else if (isLinux || isMac) {
-    processCheck = Process.Start("bash", "-c \"dotnet ef\"");
-} else {
-    throw new PlatformNotSupportedException("Unsupported OS platform");
-}
-processCheck.WaitForExit();
-
-if (processCheck.ExitCode != 0) {
-
-    Process installEf;
-    if (isWindows) {
-        installEf = Process.Start("CMD.exe", "/C dotnet tool install --global dotnet-ef");
-    } else if (isLinux || isMac) {
-        installEf = Process.Start("bash", "-c \"dotnet tool install --global dotnet-ef\"");
-    } else {
-        throw new PlatformNotSupportedException("Unsupported OS platform");
-    }
-    installEf.WaitForExit();
-    if (installEf.ExitCode != 0) {
-        throw new Exception("Failed to install dotnet-ef. Please install it manually by running 'dotnet tool install --global dotnet-ef'");
-    }
-
-    if (isWindows) {
-        string dotnetToolsPath = Environment.GetEnvironmentVariable("USERPROFILE") + "/.dotnet/tools";
-        string currentPath = Environment.GetEnvironmentVariable("PATH") ?? "";
-        Environment.SetEnvironmentVariable("PATH", currentPath + ";" + dotnetToolsPath);
-        Console.WriteLine($"Updated PATH to include {dotnetToolsPath}");
-    } else if (isLinux || isMac) {
-        string dotnetToolsPath = Environment.GetEnvironmentVariable("HOME") + "/.dotnet/tools";
-        string currentPath = Environment.GetEnvironmentVariable("PATH") ?? "";
-        Environment.SetEnvironmentVariable("PATH", currentPath + ":" + dotnetToolsPath);
-        Console.WriteLine($"Updated PATH to include {dotnetToolsPath}");
-    } else {
-        throw new PlatformNotSupportedException("Unsupported OS platform");
-    }
-}
-
-string cmdCommand = "cd " + worldServerDir + " && dotnet ef database update";
-
+// The migrations of the game database (GAME_DB_NAME) run in the World server's project.
+DotnetTool.EnsureEf();
 Console.WriteLine("Migrating game database...");
-
-Process process;
-if (isWindows) {
-    process = Process.Start("CMD.exe", "/C " + cmdCommand);
-} else if (isLinux || isMac) {
-    process = Process.Start("bash", "-c \"" + cmdCommand + "\"");
-} else {
-    throw new PlatformNotSupportedException("Unsupported OS platform");
-}
-
-process.WaitForExit();
-
-if (process.ExitCode != 0) {
+if (DotnetTool.Run(Path.Combine(Paths.SOLUTION_DIR, "Maple2.Server.World"), "ef", "database", "update") != 0) {
     throw new Exception("Failed to migrate game database.");
 }
 
@@ -266,7 +208,7 @@ using var serverReader = new M2dReader(serverPath);
 using M2dReader? playedReader = playedXmlPath == null ? null
     : PlayedClientOverlay.SameFile(playedXmlPath, xmlPath) ? xmlReader : new M2dReader(playedXmlPath);
 
-string dataDbConnection = $"Server={server};Port={port};Database={database};User={user};Password={password};oldguids=true";
+string dataDbConnection = DatabaseSettings.Connection(DatabaseSettings.DataVariable);
 
 DbContextOptions options = new DbContextOptionsBuilder()
     .UseMySql(dataDbConnection, ServerVersion.AutoDetect(dataDbConnection)).Options;
@@ -317,18 +259,7 @@ if (playedReader != null && PackTables.PlayedLocaleWarning(PackTables.RegionFold
 
 // new TriggerGenerator(xmlReader).Generate();
 
-var modelReaders = new List<PrefixedM2dReader> {
-    new PrefixedM2dReader("/library/", Path.Combine(ms2Root, "Resource/Library.m2d")),
-    new PrefixedM2dReader("/model/map/", Path.Combine(ms2Root, "Resource/Model/Map.m2d")),
-    new PrefixedM2dReader("/model/effect/", Path.Combine(ms2Root, "Resource/Model/Effect.m2d")),
-    new PrefixedM2dReader("/model/camera/", Path.Combine(ms2Root, "Resource/Model/Camera.m2d")),
-    new PrefixedM2dReader("/model/tool/", Path.Combine(ms2Root, "Resource/Model/Tool.m2d")),
-    new PrefixedM2dReader("/model/item/", Path.Combine(ms2Root, "Resource/Model/Item.m2d")),
-    new PrefixedM2dReader("/model/npc/", Path.Combine(ms2Root, "Resource/Model/Npc.m2d")),
-    new PrefixedM2dReader("/model/path/", Path.Combine(ms2Root, "Resource/Model/Path.m2d")),
-    new PrefixedM2dReader("/model/character/", Path.Combine(ms2Root, "Resource/Model/Character.m2d")),
-    new PrefixedM2dReader("/model/textures/", Path.Combine(ms2Root, "Resource/Model/Textures.m2d")),
-};
+List<PrefixedM2dReader> modelReaders = DataPack.Models.Select(model => new PrefixedM2dReader(model.Prefix, Path.Combine(ms2Root, model.Pack))).ToList();
 
 UpdateDatabase(metadataContext, new TriggerMapper(xmlReader, playedReader));
 
