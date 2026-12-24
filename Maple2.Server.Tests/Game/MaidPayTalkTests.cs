@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Threading;
+using System.Threading.Tasks;
 using Maple2.Database.Extensions;
 using Maple2.Database.Storage;
 using Maple2.Model.Enum;
@@ -13,6 +15,7 @@ using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Microsoft.EntityFrameworkCore;
 
 namespace Maple2.Server.Tests.Game;
 
@@ -20,8 +23,12 @@ namespace Maple2.Server.Tests.Game;
 // (table maidsalary.xml), extends the contract and gives mood and closeness; its gotoFail is the script for an owner
 // short of money. An owner who cannot pay gets that one and nothing changes. The ids are made up but for the scripts'
 // numbers, which are the data's (8000 thanks, 8900 is short of money).
+// Run a second time on MySQL when MS2_TEST_GAME_DB holds the connection string of a scratch game database: the contract
+// end is stored by a statement of its own there (SetMaidExpiry), which the in-memory database has not.
+[TestFixture(false)]
+[TestFixture(true)]
 [NonParallelizable]
-public class MaidPayTalkTests {
+public class MaidPayTalkTests(bool mySql) {
     private const int MaidCube = 50400001;
     private const int MaidId = 3;
     private const int NpcId = 11900031;
@@ -38,6 +45,24 @@ public class MaidPayTalkTests {
     private Maid maid = null!;
     private FieldNpc npc = null!;
     private long expiry;
+    private IDisposable? held;
+
+    private DbContextOptions? Options() {
+        if (!mySql) {
+            return null;
+        }
+        string? connection = Environment.GetEnvironmentVariable("MS2_TEST_GAME_DB");
+        if (connection == null) {
+            Assert.Ignore("the contract end's own statement needs a real database: set MS2_TEST_GAME_DB");
+        }
+        return new DbContextOptionsBuilder().UseMySql(connection, ServerVersion.AutoDetect(connection)).Options;
+    }
+
+    [TearDown]
+    public void TearDown() {
+        held?.Dispose();
+        held = null;
+    }
 
     private static ScriptFunctionMetadata Function(int scriptId, int functionId, bool pay) =>
         new(NpcId, scriptId, ScriptType.Npc, functionId, false, 0, "", "", "", 0, 0, "", "", [], [], 0, "", "", "", 0, 0, MoodUp, ExpUp, pay);
@@ -53,7 +78,8 @@ public class MaidPayTalkTests {
 
     // The owner of a maid whose contract ends in five days, in their home, talking to it on the page that asks for the salary.
     private void Talk(int salaryType, long meso, long meret) {
-        test = new TestGameSession();
+        test = new TestGameSession(Options());
+        held = GameStorage.HoldOwners(test.AccountId, test.CharacterId);
         test.Register(TestGameSession.Metadata(MaidCube));
         test.SetServerTable(test.ServerTableMetadata.ConstantsTable with { MaidAffinityMax = 3, PeriodOfMaidEmployment = Days, MaidReadyToPay = 7 });
         test.SetServerTable(new ScriptConditionTable(new Dictionary<int, Dictionary<int, ScriptConditionMetadata>> {
@@ -222,6 +248,28 @@ public class MaidPayTalkTests {
             Assert.That((maid.ExpiryTime, maid.Mood), Is.EqualTo((paid, Mood)), "the maid in the field");
             Assert.That((Stored().ExpiryTime, Stored().Mood), Is.EqualTo((paid, Mood)), "the stored maid");
         });
+    }
+
+    // Two channels store the end of the same contract at the same moment: one of them does, however often it is tried.
+    [Test]
+    public void TwoChannelsAtOnce_StoreOneEnd() {
+        Assume.That(mySql, "only a real database runs the two at once");
+        Talk(1, 0, 0);
+        const int tries = 20;
+        int stored = 0;
+        for (int i = 0; i < tries; i++) {
+            long from = expiry + i * 60;
+            using var start = new Barrier(2);
+            Task<bool>[] channels = Enumerable.Range(0, 2).Select(_ => Task.Run(() => {
+                using GameStorage.Request db = test.Storage.Context();
+                start.SignalAndWait();
+                return db.SetMaidExpiry(maid.Uid, from, from + 60);
+            })).ToArray();
+            Task.WaitAll(channels);
+            stored += channels.Count(channel => channel.Result);
+        }
+
+        Assert.That((stored, Stored().ExpiryTime), Is.EqualTo((tries, expiry + tries * 60)));
     }
 
     // A script that takes no salary is as before for an owner without any money: its mood and closeness are given.
