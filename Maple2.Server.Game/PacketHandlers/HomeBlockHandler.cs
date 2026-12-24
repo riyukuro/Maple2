@@ -5,7 +5,6 @@ using Maple2.Model.Validators;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Packets;
-using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Game.Packets;
@@ -58,6 +57,16 @@ public class HomeBlockHandler : FieldPacketHandler {
             return;
         }
 
+        if (AddBlock(session, characterId, memo) is not { } entry) {
+            return;
+        }
+        session.Send(HomeBlockPacket.Add(entry));
+        // A blocked visitor who is in this account's home right now is sent out, wherever the owner is.
+        HomeVisitors.MoveOutEverywhere(session, entry.AccountId);
+    }
+
+    // The stored entry, or null when it was refused and the player told.
+    private static HomeBlockEntry? AddBlock(GameSession session, long characterId, string memo) {
         using GameStorage.Request db = session.GameStorage.Context();
         long? targetAccountId = db.GetHomeBlockAccountId(characterId);
         bool alreadyBlocked = targetAccountId != null && db.IsHomeBlocked(session.AccountId, targetAccountId.Value);
@@ -65,25 +74,14 @@ public class HomeBlockHandler : FieldPacketHandler {
             HomeBlockRules.MaxBlocks(session.ServerTableMetadata.ConstantsTable.MaxBlockCount));
         if (error != null) {
             session.Send(HomeBlockPacket.Result(error.Value));
-            return;
+            return null;
         }
 
         HomeBlockEntry? entry = db.CreateHomeBlock(session.AccountId, characterId, memo);
         if (entry == null) {
             session.Send(HomeBlockPacket.Result(HomeBlockPacket.Error.Unknown));
-            return;
         }
-
-        session.Send(HomeBlockPacket.Add(entry));
-
-        // A blocked visitor who is in this account's home right now is sent out, wherever the owner is.
-        GameSession? visitor = session.FindSessionByAccountId(entry.AccountId);
-        if (visitor?.Field is HomeFieldManager home && home.OwnerId == session.AccountId) {
-            visitor.Send(HomeBlockPacket.Result(HomeBlockPacket.Error.Kicked));
-            visitor.ReturnField();
-            return;
-        }
-        HomeVisitors.MoveOutElsewhere(session, entry.AccountId);
+        return entry;
     }
 
     private static void HandleRemove(GameSession session, IByteReader packet) {

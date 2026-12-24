@@ -106,6 +106,59 @@ public class HomeVisitorsTests {
         Assert.That(owner.Player.Value.Home.Passcode, Is.EqualTo(HomeOpenRules.PrivatePasscode));
     }
 
+    // Any failure of the call, not only one with a gRPC status.
+    [Test]
+    public void SetPasscode_WorldCallFails_IsStored() {
+        ownerTest.World.PlotUpdateError = new InvalidOperationException("no address");
+
+        Assert.That(() => owner.Housing.SetPasscode(HomeOpenRules.PrivatePasscode), Throws.Nothing);
+
+        Assert.That(owner.Player.Value.Home.Passcode, Is.EqualTo(HomeOpenRules.PrivatePasscode));
+    }
+
+    // The owner in the own home: the visitors leave at once, and the other servers are told as well, since without a
+    // server for instances each channel has a copy of the home.
+    [TestCase(true)]
+    [TestCase(false)]
+    public void WithTheOwnerInTheHome_VisitorsLeaveAndTheOtherServersAreTold(bool block) {
+        Visited();
+
+        if (block) {
+            Block(visitor.CharacterId);
+        } else {
+            owner.Housing.SetPasscode(HomeOpenRules.PrivatePasscode);
+        }
+
+        Assert.Multiple(() => {
+            Assert.That(Kicked(visitorTest), Is.True);
+            Assert.That(Kicked(secondTest), Is.EqualTo(!block));
+            Assert.That(ownerTest.World.PlotUpdates.Count(request => request.HomeVisitorsOut?.VisitorId == (block ? visitor.AccountId : 0)), Is.EqualTo(1));
+        });
+    }
+
+    // The home on this server and the owner on another map: the visitors leave on the home's own thread.
+    [TestCase(true)]
+    [TestCase(false)]
+    public void WithTheOwnerElsewhere_VisitorsLeaveOnTheHomesThread(bool block) {
+        HomeFieldManager home = Visited();
+        ownerTest.EnterMap(TestGameSession.Map(2000062));
+        typeof(GameSession).GetField("<FieldFactory>k__BackingField", Any)!.SetValue(owner, Factory(home));
+
+        if (block) {
+            Block(visitor.CharacterId);
+        } else {
+            owner.Housing.SetPasscode(HomeOpenRules.PrivatePasscode);
+        }
+
+        Assert.That((Kicked(visitorTest), Kicked(secondTest)), Is.EqualTo((false, false)), "not from the owner's thread");
+        home.RunFieldActions();
+        Assert.Multiple(() => {
+            Assert.That(Kicked(visitorTest), Is.True);
+            Assert.That(Kicked(secondTest), Is.EqualTo(!block));
+            Assert.That(ownerTest.World.PlotUpdates.Count(request => request.HomeVisitorsOut != null), Is.EqualTo(1));
+        });
+    }
+
     // The home with its owner and two visitors in it.
     private HomeFieldManager Visited() {
         ownerTest.EnterHome();
