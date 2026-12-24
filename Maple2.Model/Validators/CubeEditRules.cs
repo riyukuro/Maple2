@@ -29,6 +29,19 @@ public static class CubeEditRules {
         return z > height ? UgcMapError.s_ugcmap_height_limit : UgcMapError.s_ugcmap_ok;
     }
 
+    // Why this cube can never stand at this height inside a home: a home portal cube is for an outdoor plot, and a cube
+    // that is not solid does not replace the floor. The place check and the bill of a layout ask the same.
+    public static UgcMapError IndoorCube(ItemMetadataInstall install, int z) {
+        if (install.IndoorPortal) {
+            return UgcMapError.s_ugcmap_cant_be_created;
+        }
+        return z == 0 && !StandsOnGround(install) ? UgcMapError.s_ugcmap_cant_create_on_place : UgcMapError.s_ugcmap_ok;
+    }
+
+    // Whether the cube may take a ground cell.
+    public static bool StandsOnGround(ItemMetadataInstall install) =>
+        install.IsSolidCube || (install.MapAttribute is MapAttribute.water && Constant.AllowWaterOnGround);
+
     // An outdoor plot's height: a cell more than the plot's limit height above its ground tile gets
     // s_ugcmap_height_limit (43); it got s_ugcmap_area_limit (44).
     public static UgcMapError PlotHeight(float aboveGround, int limitHeight) =>

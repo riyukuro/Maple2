@@ -10,6 +10,7 @@ using Maple2.Model.Metadata;
 using Maple2.Model.Validators;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Core.Helpers;
 using Maple2.Server.Game.Manager.Items;
 using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Core.Packets;
@@ -266,6 +267,7 @@ public class BeautyHandler : FieldPacketHandler {
         // A random shop's dialog sends sub-type 7 for its rows, never 3 (uibeautyshopdialog.cpp:1840-1856), and the style
         // save dialog (type 4) sends only 16-21: a 3 there chose a row of the random pool at the row's own fee.
         if (session.BeautyShop == null || session.BeautyShop.Type is BeautyShopType.Random or BeautyShopType.Save) {
+            Refuse(session);
             return;
         }
 
@@ -320,6 +322,7 @@ public class BeautyHandler : FieldPacketHandler {
         long uid = packet.ReadLong();
 
         if (session.BeautyShop == null) {
+            Refuse(session);
             return;
         }
         BeautyShop shop = session.BeautyShop;
@@ -336,7 +339,10 @@ public class BeautyHandler : FieldPacketHandler {
         // Only for cap rotation/positioning. Used in mirror npc and also when changing hair while hat is equipped.
         if (cosmetic.Type.IsHat) {
             var appearance = packet.ReadClass<CapAppearance>();
-            if (!LookRules.IsPlaceOffered(appearance, cosmetic.Appearance, cosmetic.Metadata)) {
+            if (!LookRules.IsPlaceOffered(appearance, cosmetic.Appearance, cosmetic.Metadata)
+                && LookCheckSetting.Refuses(appearance, cosmetic.Id, session.CharacterId)) {
+                // The dialog shows the place it sent and takes no error: the player gets the hat as it is.
+                session.Send(ItemUpdatePacket.Update(session.Player, cosmetic));
                 return;
             }
             // Only the placement is the player's here: a hat's color is changed by a paid dye alone (mode 22).
@@ -350,11 +356,13 @@ public class BeautyHandler : FieldPacketHandler {
         // style fee (GetFee, :1313); refuse it rather than make the edit free. A style save shop's dialog (type 4)
         // never sends 5 either: refused, not free.
         if (shop.Type is BeautyShopType.Random or BeautyShopType.Save) {
+            Refuse(session);
             return;
         }
         // Chosen here: only a hair, face or makeup shop takes an edit, of its own kind of item; a skin, dye or mirror
         // shop's dialog has no hair, face or makeup page to send it from, and its recolor fee is not for these items.
         if (!Edits(shop.Metadata.Category, cosmetic.Type)) {
+            Refuse(session);
             return;
         }
         // The fee is stored with the changed item (WearPaid).
@@ -396,6 +404,7 @@ public class BeautyHandler : FieldPacketHandler {
 
         // The skin page is the skin shop's (kind skin, KR 501); another shop's recolor fee is not a skin color's.
         if (session.BeautyShop?.Metadata.Category != BeautyShopCategory.Skin) {
+            Refuse(session);
             return;
         }
 
@@ -426,6 +435,7 @@ public class BeautyHandler : FieldPacketHandler {
         // The client sends 7 only from a random shop's dialog (type 2, uibeautyshopdialog.cpp:1841): a style shop's
         // style fee (0 in the KR hair shop 504) paid for a random pick of its rows.
         if (session.BeautyShop == null || session.BeautyShop.Id != shopId || session.BeautyShop.Type != BeautyShopType.Random) {
+            Refuse(session);
             return;
         }
         BeautyShop shop = session.BeautyShop;
@@ -562,7 +572,8 @@ public class BeautyHandler : FieldPacketHandler {
         bool newHairSelected = slot == 1;
         int voucherItemId = 0;
         // The answer to a random pick (the client's keep or return box after sub-type 7): with no pick waiting it gave
-        // the shop's return coupon each time it was sent.
+        // the shop's return coupon each time it was sent. Not answered: the client does not wait after this request
+        // (UIBeautyShopDialog::SendBeautyMode12, uibeautyshopdialog.cpp:1472), and an error would close its window.
         if (session.BeautyShop == null || !session.Beauty.HasPreviousHair) {
             return;
         }
@@ -732,15 +743,25 @@ public class BeautyHandler : FieldPacketHandler {
     // takes none, which the shop's window shows nothing for (uibeautyshopdialog.cpp:1603).
     private static void Refuse(GameSession session, BeautyError error = BeautyError.s_beauty_msg_error_code) => session.Send(BeautyPacket.Error(error));
 
+    // The dye window waits for one answer for each entry it sent (uiitemcoloringdialog.cpp:1044) and does not start again
+    // before it has them all (:1248).
+    private static void RefuseDyes(GameSession session, int entries) {
+        for (int i = 0; i < entries; i++) {
+            Refuse(session, BeautyError.s_beauty_msg_error_color);
+        }
+    }
+
     private void HandleGearDye(GameSession session, IByteReader packet) {
         byte count = packet.ReadByte();
         // The dye window is the item color shop's (kind itemColor, KR 506); another shop's recolor fee is not a dye's.
         if (session.BeautyShop?.Metadata.Category != BeautyShopCategory.Dye) {
+            RefuseDyes(session, count);
             return;
         }
         for (byte i = 0; i < count; i++) {
             (bool UseVoucher, long Uid, int ItemId)? head = BeautyRules.ReadDyeHead(packet);
             if (head == null) {
+                RefuseDyes(session, 1);
                 continue;
             }
             (bool useVoucher, long itemUid, int itemId) = head.Value;
@@ -752,15 +773,16 @@ public class BeautyHandler : FieldPacketHandler {
                 // Only this entry is refused. The client counts one answer per entry and takes an error
                 // as the answer of one (uiitemcoloringdialog.cpp:939-955, 1044). Its colors are read by the
                 // slot of the item it names, so the next entry starts at its own first byte.
-                session.Send(BeautyPacket.Error(BeautyError.s_beauty_msg_error_color));
                 bool cap;
                 if (item != null) {
                     cap = item.EquipSlot() == EquipSlot.CP;
                 } else if (ItemMetadata.TryGet(itemId, out ItemMetadata? named)) {
                     cap = named.SlotNames.Contains(EquipSlot.CP);
                 } else {
-                    return; // the length of the entry is not known
+                    RefuseDyes(session, count - i); // the length of the entry is not known, so the ones after it cannot be read
+                    return;
                 }
+                RefuseDyes(session, 1);
                 BeautyRules.ReadDyeColors(packet, cap);
                 continue;
             }
@@ -1086,7 +1108,8 @@ public class BeautyHandler : FieldPacketHandler {
     }
 
     private static bool IsOfferedLook(GameSession session, ItemAppearance look, ItemAppearance? worn, ItemMetadata item, ItemMetadata? wornItem = null) =>
-        LookRules.IsOffered(look, worn, item, session.TableMetadata.ColorPaletteTable, session.ServerTableMetadata.FeatureTable, wornItem);
+        LookRules.IsOffered(look, worn, item, session.TableMetadata.ColorPaletteTable, session.ServerTableMetadata.FeatureTable, wornItem)
+        || !LookCheckSetting.Refuses(look, item.Id, session.CharacterId);
 
     internal static bool PaletteLocked(GameSession session, EquipColor color) {
         if (color.PaletteId <= 0 || color.Index < 0

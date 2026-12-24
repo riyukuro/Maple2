@@ -241,6 +241,95 @@ public class BeautyRefusalAnswerTests {
         Assert.That(Answers(), Is.EqualTo(Lack));
     }
 
+    // A request of another window than the open shop's.
+    [TestCase(BeautyShopType.Random)]
+    [TestCase(BeautyShopType.Save)]
+    public void ANewItemOrAnEditInAShopOfAnotherType(BeautyShopType type) {
+        Start(type: type);
+        Buy();
+        Assert.That(Answers(), Is.EqualTo(Code), "new item");
+        Edit(worn.Uid, new HairAppearance(EquipColor.None, 0.5f));
+        Assert.That((session.Currency.Meso, Answers()), Is.EqualTo((5000L, Code)), "edit");
+    }
+
+    [Test]
+    public void AnEditOfAnItemOfAnotherKindOfShop() {
+        Start(BeautyShopCategory.Face, BeautyShopType.Modify);
+        Edit(worn.Uid, new HairAppearance(EquipColor.None, 0.5f));
+        Assert.That(Answers(), Is.EqualTo(Code));
+    }
+
+    [Test]
+    public void ASkinColorInAnotherShop() {
+        Start();
+        ChangeSkin();
+        Assert.That((session.Currency.Meso, Answers()), Is.EqualTo((5000L, Code)));
+    }
+
+    [Test]
+    public void ARandomHairInAStyleShop() {
+        Start();
+        Pick();
+        Assert.That((session.Currency.Meso, Answers()), Is.EqualTo((5000L, Code)));
+    }
+
+    [Test]
+    public void ARequestWithNoShopOpen() {
+        Start();
+        session.BeautyShop = null;
+        Buy();
+        Assert.That(Answers(), Is.EqualTo(Code), "new item");
+        Edit(worn.Uid, new HairAppearance(EquipColor.None, 0.5f));
+        Assert.That(Answers(), Is.EqualTo(Code), "edit");
+        ChangeSkin();
+        Assert.That(Answers(), Is.EqualTo(Code), "skin color");
+        Pick();
+        Assert.That(Answers(), Is.EqualTo(Code), "random hair");
+    }
+
+    // The keep or return box does not wait for an answer.
+    [TestCase((byte) 0)]
+    [TestCase((byte) 2)]
+    public void AKeepOrReturnWithNoPickWaiting_HasNoAnswer(byte slot) {
+        Start(type: BeautyShopType.Random);
+        Send(writer => {
+            writer.WriteByte(12);
+            writer.WriteByte(slot);
+        });
+        Assert.That(test.TakeSent(), Is.Empty);
+    }
+
+    private static readonly BeautyError[] TwoColors = [BeautyError.s_beauty_msg_error_color, BeautyError.s_beauty_msg_error_color];
+
+    [Test]
+    public void DyesInAnotherShop_HaveOneAnswerEach() {
+        Start();
+        var look = new CapAppearance(new EquipColor(new Color(9, 9, 9, 255)));
+        Dye(false, (hat, look), (hat, look));
+        Assert.That((session.Currency.Meso, Answers()), Is.EqualTo((5000L, TwoColors)));
+    }
+
+    // An item the server does not know has no known length: the entry after it is not read, but answered.
+    [Test]
+    public void DyesAfterAnUnknownItem_HaveOneAnswerEach() {
+        Start(BeautyShopCategory.Dye, BeautyShopType.Modify);
+        var look = new CapAppearance(new EquipColor(new Color(9, 9, 9, 255)));
+        Dye(false, (new Item(TestGameSession.Metadata(Hat + 1, EquipSlot.CP)), look), (hat, look));
+        Assert.That((session.Currency.Meso, Answers()), Is.EqualTo((5000L, TwoColors)));
+    }
+
+    [Test]
+    public void EmptyDyes_HaveOneAnswerEach() {
+        Start(BeautyShopCategory.Dye, BeautyShopType.Modify);
+        Send(writer => {
+            writer.WriteByte(22);
+            writer.WriteByte(2);
+            writer.WriteBool(false);
+            writer.WriteBool(false);
+        });
+        Assert.That(Answers(), Is.EqualTo(TwoColors));
+    }
+
     // A dye gave a worn hair a plain color in place of its look, without its lengths and places. The entry after it is read
     // from its own first byte.
     [Test]

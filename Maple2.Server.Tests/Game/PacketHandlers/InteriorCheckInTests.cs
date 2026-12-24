@@ -108,6 +108,24 @@ public class InteriorCheckInTests {
         });
     }
 
+    // The planner's cubes cost nothing, so they give no score: the check-in is refused there and stays open.
+    [TestCase(PlotMode.DecorPlanner)]
+    [TestCase(PlotMode.BlueprintPlanner)]
+    public void CheckIn_InThePlanner_IsRefused(PlotMode mode) {
+        (GameSession session, Plot plot) = StartFurnished();
+        plot.SetPlannerMode(mode);
+
+        Send(session, 0x28);
+
+        byte[] refusal = CubePacket.InteriorCheckInError(UgcMapError.s_err_cannot_use_in_design_home).ToArray();
+        Assert.Multiple(() => {
+            Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(new[] { Convert.ToHexString(refusal) }));
+            Assert.That(session.Player.Value.Home.DecorationRewardTimestamp, Is.Zero);
+            Assert.That(Held(session, BoxItem), Is.Zero);
+            Assert.That(test.Errors, Is.Empty);
+        });
+    }
+
     // A check-in whose store fails gives nothing, puts the exp back and leaves the day's check-in open (0x28 85).
     [Test]
     public void CheckIn_NotStored_GivesNothing() {

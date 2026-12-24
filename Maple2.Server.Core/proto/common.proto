@@ -618,10 +618,18 @@ message FieldPlotRequest {
     int32 total = 3;
   }
 
+  // Visitors who have to leave a home (it was set to private, or its owner blocked one): the account visitor_id, 0
+  // for everyone but the owner. The server that runs the home moves them out; map_id is a home's map.
+  message HomeVisitorsOut {
+    int64 owner_id = 1;
+    int64 visitor_id = 2;
+  }
+
   oneof request {
     UpdatePlot update_plot = 4;
     UpdateBlock update_block = 5;
     ArchitectScore architect_score = 6;
+    HomeVisitorsOut home_visitors_out = 7;
   }
 }
 

@@ -63,7 +63,7 @@ public class BeautyFiniteAppearanceTests {
         Edit(new CapAppearance(default, position3: finite ? Vector3.One : Bad));
 
         Assert.That(ReferenceEquals(worn.Appearance, before), Is.EqualTo(!finite));
-        Assert.That(test.TakeSent(), Has.Count.EqualTo(finite ? 1 : 0));
+        Assert.That(test.TakeSent(), Has.Count.EqualTo(1), "the hat as it is now");
     }
 
     [TestCase(true)]

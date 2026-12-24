@@ -24,6 +24,7 @@ namespace Maple2.Server.Tests.Game.PacketHandlers;
 public class PlaceHeldCubeTests {
     private const int Cube = 50200911, OtherCube = 50200912, House = 50200913, TemplateCube = 50200914, TrophyCube = 50200915, CategoryCube = 50200916;
     private const int NotForSaleCube = 50400018; // KR/NA shop_ugcall.xml: ugcHousingBuy="0" (fitting doll)
+    private const int UnlistedCube = 50200917; // no row in the furnishing shop
     private const int QuestCube = 50400341; // the install_item code of KR 80000631
     private const int RedCushion = 50200108; // the install_item code of KR 90000661
     private const int Trophy = 23100098; // made up
@@ -57,7 +58,7 @@ public class PlaceHeldCubeTests {
             Furnishing(TemplateCube) with { Mesh = "ugc_mesh" }, Furnishing(QuestCube), Furnishing(RedCushion),
             Furnishing(TrophyCube) with { Housing = new ItemMetadataHousing(Trophy, 1, 0, HousingCategory.None, false) },
             Furnishing(CategoryCube) with { Housing = new ItemMetadataHousing(0, 0, 0, HousingCategory.None, false) { CategoryIndex = 3 } },
-            Furnishing(NotForSaleCube));
+            Furnishing(NotForSaleCube), Furnishing(UnlistedCube));
         test.AddAchievement(TestGameSession.Trophy(Trophy, ConditionType.home_goto, [1, 2]));
         GameSession session = test.Start();
         session.Housing.InitNewHome("home", null);
@@ -379,6 +380,64 @@ public class PlaceHeldCubeTests {
 
         Assert.That(test.Errors, Is.Empty);
         Assert.That(quest.Conditions[0].Counter, Is.EqualTo(1));
+    }
+
+    // In the planner a cube is only shown, so neither a place nor a replace of it counts.
+    [Test]
+    public void InstallItem_InThePlanner_DoesNotCount() {
+        (GameSession session, Plot plot) = StartInHome();
+        Quest quest = test.StartQuest(TestGameSession.QuestData(90000661) with {
+            Conditions = [new ConditionMetadata(ConditionType.install_item, 1, new ConditionMetadata.Parameters(Integers: [RedCushion]), null)],
+        });
+        plot.SetPlannerMode(PlotMode.DecorPlanner);
+
+        Place(session, RedCushion, RedCushion);
+        Replace(session, OtherCube, OtherCube);
+        Replace(session, RedCushion, RedCushion);
+
+        Assert.That(plot.Cubes.Values.Select(cube => cube.ItemId), Is.EqualTo(new[] { RedCushion }));
+        Assert.That(quest.Conditions[0].Counter, Is.EqualTo(0));
+        Assert.That(test.Errors, Is.Empty);
+    }
+
+    // A refused replace leaves the old cube: it was taken off first, and the clients went on showing it.
+    [Test]
+    public void AReplaceInThePlanner_Refused_KeepsTheOldCube() {
+        (GameSession session, Plot plot) = StartInHome();
+        plot.SetPlannerMode(PlotMode.DecorPlanner);
+        Place(session, Cube, Cube);
+        test.TakeSent();
+
+        Replace(session, UnlistedCube, UnlistedCube);
+
+        byte[] refusal = CubePacket.EditError(CubePacket.Edit.Replace, UgcMapError.s_ugcmap_cant_additionalbuy, session.Player.ObjectId).ToArray();
+        Assert.Multiple(() => {
+            Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(new[] { Convert.ToHexString(refusal) }));
+            Assert.That(plot.Cubes.Values.Select(cube => cube.ItemId), Is.EqualTo(new[] { Cube }));
+            Assert.That(test.Errors, Is.Empty);
+        });
+    }
+
+    // The design in the planner is the one of the player's own piece, not the one the packet carries.
+    [Test]
+    public void AStoredDesignInThePlanner_TakesTheStacksTemplate() {
+        (GameSession session, Plot plot) = StartInHome();
+        long uid = StackOf(session, Look(11, "ugc/a.png"));
+        plot.SetPlannerMode(PlotMode.DecorPlanner);
+
+        Place(session, TemplateCube, TemplateCube, uid: uid, look: Look(12, "ugc/b.png"));
+
+        Assert.That(plot.Cubes.Values.Select(cube => (cube.Template?.Id, cube.Template?.Url)), Is.EqualTo(new[] { ((long?) 11L, "ugc/a.png") }));
+    }
+
+    [Test]
+    public void ADesignInThePlanner_WithoutAnOwnPiece_IsNotShown() {
+        (GameSession session, Plot plot) = StartInHome();
+        plot.SetPlannerMode(PlotMode.DecorPlanner);
+
+        Place(session, TemplateCube, TemplateCube, look: Look(12, "ugc/b.png"));
+
+        Assert.That(plot.Cubes.Values.Where(cube => cube.Template != null), Is.Empty);
     }
 
     // The client sends a whole angle (cubecraft_2.cpp:991-995): a NaN or infinite one is refused with

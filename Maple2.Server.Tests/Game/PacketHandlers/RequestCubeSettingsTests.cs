@@ -98,6 +98,29 @@ public class RequestCubeSettingsTests {
         });
     }
 
+    // The home's message is checked as its name is; the client's dialog does not check it, so the answer says why.
+    [TestCase("a BADWORD home", false)]
+    [TestCase("tit", false)]
+    [TestCase("Little Title", true)]
+    public void SetHomeMessage_BannedWord_Refused(string message, bool saved) {
+        var words = new MetadataContext(new DbContextOptionsBuilder().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
+        words.BanWordMetadata.Add(new BanWordMetadata(0, "badword"));
+        words.BanWordMetadata.Add(new BanWordMetadata(0, "tit", BanWordKind.BanWordAll));
+        words.SaveChanges();
+        var checking = new RequestCubeHandler { TableMetadata = test.TableMetadata, BanWordStorage = new BanWordStorage(words) };
+        string before = session.Player.Value.Home.Message;
+
+        checking.Handle(session, TestGameSession.Packet(writer => {
+            writer.WriteByte(29);
+            writer.WriteUnicodeString(message);
+        }));
+
+        Assert.Multiple(() => {
+            Assert.That(session.Player.Value.Home.Message, Is.EqualTo(saved ? message : before));
+            Assert.That(Sent().Contains(Hex(CubePacket.Error(UgcMapError.s_ugcmap_ban_word_included))), Is.EqualTo(!saved));
+        });
+    }
+
     [Test]
     public void SetHomeMessage_TooLong_Refused() {
         Send(29, writer => writer.WriteUnicodeString(new string('m', Constant.HomeMessageMaxLength + 1)));

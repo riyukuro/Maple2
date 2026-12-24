@@ -37,6 +37,8 @@ public class HousingManager {
     public ItemBlueprint? StagedItemBlueprint = null;
     // Uid of the blueprint item the staged blueprint came from; the client names it when it confirms the bill.
     public long StagedBlueprintItemUid;
+    // The last bill the player was shown to confirm, by the layout's uid.
+    private (long LayoutUid, Dictionary<FurnishingCurrencyType, long> Costs)? shownBill;
 
     public HousingManager(GameSession session, TableMetadataStorage tableMetadata) {
         this.session = session;
@@ -123,20 +125,12 @@ public class HousingManager {
         // the owner gets it again with the new type.
         session.Send(CubePacket.UpdateProfile(session.Player));
 
-        // A home set to private keeps no visitors: they leave the way a kicked visitor does. The owner can
-        // change the setting from any map, so the home is looked up when the owner is not standing in it.
-        HomeFieldManager? home = session.Field is HomeFieldManager here && here.OwnerId == session.AccountId
-            ? here
-            : session.FieldFactory.FindHome(session.AccountId);
-        if (home != null) {
-            foreach (FieldPlayer visitor in home.Players.Values) {
-                if (!HomeOpenRules.MovesOut(passcode, session.AccountId, visitor.Session.AccountId)) {
-                    continue;
-                }
-                visitor.Session.Send(HomeBlockPacket.Result(HomeBlockPacket.Error.Kicked));
-                visitor.Session.ReturnField();
-            }
+        if (!HomeOpenRules.IsPrivate(passcode)) {
+            return;
         }
+        // A home set to private keeps no visitors: they leave the way a kicked visitor does. The owner can
+        // change the setting from any map.
+        HomeVisitors.MoveOutEverywhere(session, 0);
     }
 
     public bool SaveHome() {
@@ -1052,8 +1046,9 @@ public class HousingManager {
             groundHeight = groundTile.Position.Z / Constant.BlockSize;
         }
 
-        if (!outdoor && itemMetadata.Install.IndoorPortal) {
-            Refuse(UgcMapError.s_ugcmap_cant_be_created);
+        UgcMapError indoorCube = outdoor ? UgcMapError.s_ugcmap_ok : CubeEditRules.IndoorCube(itemMetadata.Install, position.Z);
+        if (indoorCube != UgcMapError.s_ugcmap_ok) {
+            Refuse(indoorCube);
             return false;
         }
 
@@ -1063,12 +1058,8 @@ public class HousingManager {
             return false;
         }
 
-        bool isSolidCube = itemMetadata.Install!.IsSolidCube;
-        bool isOnGround = Math.Abs(position.Z - groundHeight) < 0.1;
-        bool allowWaterOnGround = itemMetadata.Install.MapAttribute is MapAttribute.water && Constant.AllowWaterOnGround;
-
         // If the cube is not a solid cube and it's replacing ground, it's not allowed.
-        if ((!isSolidCube && isOnGround) && !allowWaterOnGround) {
+        if (Math.Abs(position.Z - groundHeight) < 0.1 && !CubeEditRules.StandsOnGround(itemMetadata.Install)) {
             Refuse(UgcMapError.s_ugcmap_cant_create_on_place);
             return false;
         }
@@ -1204,20 +1195,21 @@ public class HousingManager {
     private bool PlaceCube(HeldCube cube, Plot plot, ItemMetadata itemMetadata, in Vector3B position, float rotation,
                            [NotNullWhen(true)] out PlotCube? result, bool isReplace, GameSession? helper, bool byPlayer = false) {
         result = null;
+        GameSession notify = helper ?? session;
+        // A planner takes nothing from storage, so CheckPlace does not compare the design there: it is the one of the
+        // builder's own piece, as in the hand (FurnishingManager.Held). A layout's cubes bring their own.
+        if (byPlayer && plot.IsPlanner) {
+            cube.Template = notify.Item.Furnishing.OwnDesign(cube.Id, cube.ItemId);
+        }
         if (!CheckPlace(cube, plot, itemMetadata, position, rotation, isReplace, helper, byPlayer, null, out PlaceCheck check)) {
             return false;
         }
         (FurnishingShopTable.Entry? shopEntry, long expiryTime, bool fromStorage, bool outdoor) = check;
-        GameSession notify = helper ?? session;
         CubePacket.Edit edit = isReplace ? CubePacket.Edit.Replace : CubePacket.Edit.Place;
         void Refuse(UgcMapError error) => notify.Send(CubePacket.EditError(edit, error, notify.Player.ObjectId));
 
-        if (isReplace && plot.Cubes.ContainsKey(position) && !RemoveCube(plot, position, out _, helper)) {
-            return false;
-        }
-
-        session.FunctionCubeMetadata.TryGet(itemMetadata.Install!.ObjectCubeId, out FunctionCubeMetadata? functionCubeMetadata);
-
+        // Asked before the old cube of a replace is taken off: a refusal after that would leave the cell empty here while
+        // the clients still show the old cube.
         if (plot.IsPlanner) {
             if (shopEntry is null && cube.Id == 0) {
                 Refuse(UgcMapError.s_ugcmap_cant_additionalbuy);
@@ -1229,7 +1221,15 @@ public class HousingManager {
                 Refuse(UgcMapError.s_err_cannot_buy_limited_item_more);
                 return false;
             }
+        }
 
+        if (isReplace && plot.Cubes.ContainsKey(position) && !RemoveCube(plot, position, out _, helper)) {
+            return false;
+        }
+
+        session.FunctionCubeMetadata.TryGet(itemMetadata.Install!.ObjectCubeId, out FunctionCubeMetadata? functionCubeMetadata);
+
+        if (plot.IsPlanner) {
             result = new PlotCube(itemMetadata, FurnishingManager.NextCubeId(), cube.Template) {
                 Position = position,
                 Rotation = rotation,
@@ -2223,41 +2223,60 @@ public class HousingManager {
             : CubeEditRules.HomeBounds(position.X, position.Y, position.Z, Home.Area, Home.Height);
     }
 
+    // What a layout's cubes would cost now, chosen as the apply chooses them (LayoutItem, CheckPlace): each cube comes
+    // from the stack of its own design while that has pieces the cubes before it left, else it is bought, if it has no
+    // design and its shop row sells it. A cube that can be neither is not placed, so it is not on the bill, nor is one
+    // the apply refuses for its cell: outside the layout's own area and height (the apply sets them first), on the cell
+    // of a cube before it, or a cube that cannot stand there (CubeEditRules.IndoorCube).
     public bool RequestLayout(HomeLayout layout, out (Dictionary<FurnishingCurrencyType, long> cubeCosts, int cubeCount) result) {
-        Dictionary<int, int> groupedCubes = layout.Cubes.GroupBy(plotCube => plotCube.ItemId)
-            .ToDictionary(grouping => grouping.Key, grouping => grouping.Count()); // Dictionary<item id, count>
         int cubeCount = 0;
         Dictionary<FurnishingCurrencyType, long> cubeCosts = new() {
             { FurnishingCurrencyType.Meso, 0 },
             { FurnishingCurrencyType.Meret, 0 },
         };
+        var taken = new Dictionary<long, int>(); // pieces by stack uid
+        var cells = new HashSet<Vector3B>();
+        int area = Math.Clamp((int) layout.Area, Constant.MinHomeArea, Constant.MaxHomeArea);
+        int height = Math.Clamp((int) layout.Height, Constant.MinHomeHeight, Constant.MaxHomeHeight);
+        // On the own outdoor plot the ground tiles decide, which only the apply reads.
+        bool indoor = GetOwnFieldPlot() is not { MapId: not Constant.DefaultHomeMapId };
+        var rows = new Dictionary<int, (ItemMetadata? Metadata, bool Together, FurnishingShopTable.Entry? ShopEntry)>();
 
-        foreach ((int id, int amount) in groupedCubes) {
-            tableMetadata.FurnishingShopTable.Entries.TryGetValue(id, out FurnishingShopTable.Entry? shopEntry);
-            session.ItemMetadata.TryGet(id, out ItemMetadata? saleItem);
-            shopEntry = SalePrice(shopEntry, saleItem);
+        (ItemMetadata? Metadata, bool Together, FurnishingShopTable.Entry? ShopEntry) Row(int itemId) {
+            if (rows.TryGetValue(itemId, out (ItemMetadata?, bool, FurnishingShopTable.Entry?) known)) {
+                return known;
+            }
+            if (!session.ItemMetadata.TryGet(itemId, out ItemMetadata? metadata) || metadata.Install == null) {
+                return rows[itemId] = (null, false, null);
+            }
+            session.FunctionCubeMetadata.TryGet(metadata.Install.ObjectCubeId, out FunctionCubeMetadata? function);
+            tableMetadata.FurnishingShopTable.Entries.TryGetValue(itemId, out FurnishingShopTable.Entry? shopEntry);
+            return rows[itemId] = (metadata, PlacesTogether(metadata, function), SalePrice(shopEntry, metadata));
+        }
 
-            Item? item = session.Item.Furnishing.GetItem(id);
-            if (item is null) {
-                if (shopEntry is null) {
-                    continue;
-                }
-                cubeCosts[shopEntry.FurnishingTokenType] += (long) shopEntry.Price * amount;
-                cubeCount += amount;
+        // The apply places the cubes that go together first (PlaceTogether): of two on one cell, that one stands.
+        foreach (PlotCube cube in layout.Cubes.OrderBy(cube => Row(cube.ItemId).Together ? 0 : 1)) {
+            (ItemMetadata? metadata, _, FurnishingShopTable.Entry? shopEntry) = Row(cube.ItemId);
+            if (metadata == null || !float.IsFinite(cube.Rotation) || cells.Contains(cube.Position)) {
                 continue;
             }
-
-            if (item.Amount >= amount) {
+            Vector3B cell = cube.Position;
+            if (indoor && (CubeEditRules.IndoorCube(metadata.Install!, cell.Z) != UgcMapError.s_ugcmap_ok
+                    || CubeEditRules.HomeBounds(cell.X, cell.Y, cell.Z, area, height) != UgcMapError.s_ugcmap_ok)) {
                 continue;
             }
-
-            if (shopEntry is null) {
+            Item? item = session.Item.Furnishing.GetItem(cube.ItemId, cube.Template?.Url, taken);
+            if (item != null && item.Amount - taken.GetValueOrDefault(item.Uid) > 0) {
+                taken[item.Uid] = taken.GetValueOrDefault(item.Uid) + 1;
+                cells.Add(cell);
                 continue;
             }
-
-            int missingCubes = amount - item.Amount;
-            cubeCosts[shopEntry.FurnishingTokenType] += (long) shopEntry.Price * missingCubes;
-            cubeCount += missingCubes;
+            if (!CubeEditRules.SameDesign(null, cube.Template) || shopEntry is not { Buyable: true }) {
+                continue;
+            }
+            cells.Add(cell);
+            cubeCosts[shopEntry.FurnishingTokenType] += Math.Max(shopEntry.Price, 0);
+            cubeCount++;
         }
 
         // Only the money types with a cost: the client's bill opens only for a bill with entries, and a bill of none
@@ -2265,6 +2284,35 @@ public class HousingManager {
         // uiugccubebilldialog.cpp:248, :297). A layout whose cubes are all in storage showed a bill of 0 meso.
         result = (cubeCosts.Where(entry => entry.Value > 0).ToDictionary(entry => entry.Key, entry => entry.Value), cubeCount);
         return true;
+    }
+
+    // The bill of a layout, sent to the player to confirm: the apply that follows takes no more than this.
+    public bool ShowBill(HomeLayout layout, out (Dictionary<FurnishingCurrencyType, long> cubeCosts, int cubeCount) result) {
+        if (!RequestLayout(layout, out result)) {
+            return false;
+        }
+        shownBill = (layout.Uid, result.cubeCosts);
+        return true;
+    }
+
+    // Whether applying the layout now costs no more than the bill shown for it. Storage and prices can change while the
+    // bill is open. With no bill shown for this layout only an apply that costs nothing passes. A bill is good for one apply.
+    // A cost the wallet does not hold is refused as a whole (s_err_ugcmap_not_enough_*): before, the cubes it could pay
+    // were placed and each other one was answered with its own error.
+    public UgcMapError ConfirmBill(HomeLayout layout) {
+        Dictionary<FurnishingCurrencyType, long>? shown = shownBill is { } bill && bill.LayoutUid == layout.Uid ? bill.Costs : null;
+        shownBill = null;
+        if (!RequestLayout(layout, out (Dictionary<FurnishingCurrencyType, long> cubeCosts, int cubeCount) now)
+            || now.cubeCosts.Any(cost => cost.Value > (shown?.GetValueOrDefault(cost.Key) ?? 0))) {
+            return UgcMapError.s_ugcmap_not_for_sale; // "You cannot purchase at this time."
+        }
+        foreach ((FurnishingCurrencyType type, long cost) in now.cubeCosts) {
+            UgcMapError payError = session.Item.Furnishing.CanPay(type, cost);
+            if (payError != UgcMapError.s_ugcmap_ok) {
+                return payError;
+            }
+        }
+        return UgcMapError.s_ugcmap_ok;
     }
 
     // The function of a layout's cube on the plot, with a copy of the layout's portal and notice settings.
