@@ -15,6 +15,9 @@ rem and the server could not save its characters.
 rem Windows Terminal when it is there, else a window per server. cmd /k keeps the window open, so a reason to stop stays readable.
 where wt >nul 2>&1
 if errorlevel 1 (set "TERMINAL=") else (set "TERMINAL=wt")
+rem Windows Terminal takes a ; in the folder's name for the end of a command.
+set "HERE=%~dp0"
+if not "%HERE:;=%"=="%HERE%" set "TERMINAL="
 
 if defined TERMINAL (
     wt -w maple2 -d "%~dp0Maple2.Server.World" --title "World Server" cmd /k dotnet bin\Release\net8.0\Maple2.Server.World.dll
