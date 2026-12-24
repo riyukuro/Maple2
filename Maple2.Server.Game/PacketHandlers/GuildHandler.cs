@@ -249,6 +249,12 @@ public class GuildHandler : FieldPacketHandler {
             session.Send(GuildPacket.Error(GuildError.s_guild_err_no_money));
             return;
         }
+        // The price is stored before the World is asked, as a donation's: the World stores the guild, so no stop after
+        // that leaves a guild without its price. A refusal gives it back and stores that.
+        if (!session.TrySavePurchase(_ => true, undo: () => session.Currency.ReturnMeso(Constants.GuildCreatePrice, notify: false))) {
+            session.Send(GuildPacket.Error(GuildError.s_guild_err_unknown));
+            return;
+        }
 
         bool paid = false;
         try {
@@ -261,12 +267,12 @@ public class GuildHandler : FieldPacketHandler {
             GuildResponse response = World.Guild(request);
             var error = (GuildError) response.Error;
             if (error != GuildError.none) {
-                session.Currency.ReturnMeso(Constants.GuildCreatePrice, notify: false);
+                ReturnCreatePrice(session);
                 session.Send(GuildPacket.Error(error));
                 return;
             }
             if (response.InfoCase != GuildResponse.InfoOneofCase.Guild) {
-                session.Currency.ReturnMeso(Constants.GuildCreatePrice, notify: false);
+                ReturnCreatePrice(session);
                 session.Send(GuildPacket.Error(GuildError.s_guild_err_null_guild));
                 return;
             }
@@ -277,15 +283,12 @@ public class GuildHandler : FieldPacketHandler {
             // (CGuildManager::OnPacketMemberJoined) updates the member the load brought and redraws the
             // guild window.
             if (!session.Guild.SetGuild(response.Guild)) {
-                session.Currency.ReturnMeso(Constants.GuildCreatePrice, notify: false);
+                ReturnCreatePrice(session);
                 return;
             }
             session.Send(GuildPacket.Created(guildName));
             session.Currency.NotifyMeso();
             paid = true;
-            // The World stored the guild: the price is stored now too. Before, it waited for the next session save, and
-            // a crash in between gave it back with the guild kept.
-            session.SavePurchase();
 
             session.Guild.Load();
             GuildMember? founder = session.Guild.GetMember(session.CharacterId);
@@ -311,10 +314,16 @@ public class GuildHandler : FieldPacketHandler {
                 session.Send(GuildPacket.Error(GuildError.s_guild_err_unknown));
                 return;
             }
-            session.Currency.ReturnMeso(Constants.GuildCreatePrice, notify: false);
+            ReturnCreatePrice(session);
             Logger.Error(ex, "Failed to create guild: {Name}", guildName);
             session.Send(GuildPacket.Error(GuildError.s_guild_err_unknown));
         }
+    }
+
+    // The stored price of a guild that was not founded.
+    private void ReturnCreatePrice(GameSession session) {
+        session.Currency.ReturnMeso(Constants.GuildCreatePrice, notify: false);
+        session.SaveRefund();
     }
 
     private void HandleDisband(GameSession session) {

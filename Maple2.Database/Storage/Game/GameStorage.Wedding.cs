@@ -539,33 +539,34 @@ public partial class GameStorage {
         // with an error when the stored list does not take them (WeddingInviteRules.Merge), with error none
         // when the hall is gone or the save failed. The two partners can send from different channel
         // processes, so the hall's row is locked in the database for the read, the merge and the save: the
-        // second of two senders waits and then merges into the first one's list.
+        // second of two senders waits and then merges into the first one's list. Inside an open transaction (the
+        // purchase save that pays the invitations) it writes in that one; else in its own.
         public Dictionary<long, long>? AddWeddingGuests(long hallId, IReadOnlyDictionary<long, long> guests, int max, out WeddingError error) {
             error = WeddingError.none;
             try {
-                using IDbContextTransaction transaction = Context.Database.BeginTransaction();
-                Context.Database.ExecuteSqlRaw("SELECT `Id` FROM `wedding-hall` WHERE `Id` = {0} FOR UPDATE", hallId);
-                Model.WeddingHall? hall = Context.WeddingHall.Find(hallId);
-                if (hall == null) {
-                    return null;
+                using IDbContextTransaction? own = Context.Database.CurrentTransaction == null ? Context.Database.BeginTransaction() : null;
+                // The context may hold the row from before the lock: it is read again. The lock and the read are one
+                // locking select, as a plain read after the lock reads the open transaction's older snapshot. No row:
+                // it was deleted (a cancelled or changed reservation).
+                if (Context.WeddingHall.Local.FirstOrDefault(entry => entry.Id == hallId) is { } read) {
+                    Context.Entry(read).State = EntityState.Detached;
                 }
-                // The context may hold the row from before the lock. A row that was deleted while this
-                // request waited for the lock (a cancelled or changed reservation) is detached by the reload.
-                Context.Entry(hall).Reload();
-                if (Context.Entry(hall).State == EntityState.Detached) {
+                Model.WeddingHall? hall = Context.WeddingHall.FromSqlRaw("SELECT * FROM `wedding-hall` WHERE `Id` = {0} FOR UPDATE", hallId)
+                    .AsTracking().AsEnumerable().FirstOrDefault();
+                if (hall == null) {
                     return null;
                 }
 
                 Dictionary<long, long>? list = WeddingInviteRules.Merge(hall.GuestList, guests, max, out error);
                 if (list == null) {
-                    return null; // the transaction is rolled back when it is disposed
+                    return null; // its own transaction is rolled back when it is disposed
                 }
                 hall.GuestList = list;
                 if (!Context.TrySaveChanges()) {
                     return null;
                 }
 
-                transaction.Commit();
+                own?.Commit();
                 return list;
             } catch (Exception ex) {
                 Logger.LogError(ex, "Failed to add guests to wedding hall {HallId}", hallId);

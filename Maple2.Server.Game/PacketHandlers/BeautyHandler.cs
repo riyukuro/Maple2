@@ -576,7 +576,8 @@ public class BeautyHandler : FieldPacketHandler {
                 // went by mail; 0 says no coupon. The coupon added to the bag used to be answered as none.
                 // The coupon's row and the worn hair are stored in one transaction. Before, the coupon was stored at once
                 // and the hair put back waited for the next session save, so a crash in between kept the new hair with
-                // the coupon. Refused, the coupon is given alone, as before.
+                // the coupon. Refused, the coupon waits with the hair for the next save of the session, about a second
+                // later, and comes by mail.
                 StoredGift? gift = StoredGift.Store(session, [voucher], alsoSave: db => {
                     session.Item.Equips.Save(db);
                     return true;
@@ -588,11 +589,10 @@ public class BeautyHandler : FieldPacketHandler {
                     // The commit's end could not be read, so the coupon may be stored already; the session is ended and
                     // the next login loads it. Given again here, it was there twice.
                     Logger.Warning("Beauty: whether the return coupon of {CharacterId} is stored is not known, not given again", session.CharacterId);
-                } else if (session.Item.Inventory.Add(voucher, true)) {
-                    voucherItemId = voucher.Id;
-                } else if (session.Item.MailOrKeep(voucher)) {
+                } else if (session.Item.MailAtNextSave(voucher)) {
                     voucherItemId = voucher.Id;
                     mailed = true;
+                    session.SaveSoon();
                 }
             }
         }

@@ -454,17 +454,18 @@ public sealed class ExperienceManager {
         session.AfterStore(() => {
             // The level and its items' rows are stored together, so a crash neither gives a level's item again when the
             // exp is earned a second time nor loses it. A refused store does not take back a level already earned and
-            // shown: its items are given on their own, and the next save stores the level.
+            // shown: its items wait with it for the next save of the session, about a second later, and come by mail.
             StoredGift? gift = StoredGift.Store(session, LevelItems(amount), alsoSave: db => db.SavePrestigeProgress(session.Player));
             if (gift == null) {
                 Log.Logger.Warning("Prestige level {Level} not stored with its items, the next save stores it", PrestigeLevel);
                 foreach (Item item in LevelItems(amount)) {
                     // A store whose end is unknown may hold the items already: the next login loads them, or the level is
                     // reached again.
-                    if (session.StoreEndUnknown || !session.Item.AddOrKeep(item, true, commit: true)) {
+                    if (session.StoreEndUnknown || !session.Item.MailAtNextSave(item)) {
                         Log.Logger.Error("Prestige level {Level} item {ItemId} x{Amount} not given", PrestigeLevel, item.Id, item.Amount);
                     }
                 }
+                session.SaveSoon();
             }
             gift?.Hand();
 

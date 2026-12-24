@@ -77,7 +77,7 @@ public static class UgcFeeRefund {
                 session.Currency.ChangeGameMeret(fee.Amount);
                 break;
         }
-        // The refund is stored now, as the fee is (StoreFee): a session save between the upload and here may have
+        // The refund is stored at once: a session save between the upload and here may have
         // stored the charge, and a crash before the next save kept it. A failed store is tried once more 2 s later
         // (SaveRefund), then left to the next save.
         if (!leaving && !session.SaveRefund()) {

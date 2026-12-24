@@ -311,7 +311,7 @@ public class BeautyRandomHairTests {
         });
     }
 
-    // The coupon's store is refused: it is given alone, once, and is a row.
+    // The coupon's store is refused: it comes once, by mail, with the save that stores the hair.
     [Test]
     public void AReturnCouponWhoseStoreIsRefused_IsGivenOnce() {
         const int coupon = 20300200;
@@ -324,8 +324,11 @@ public class BeautyRandomHairTests {
 
         Assert.Multiple(() => {
             Assert.That(refused, Is.True);
-            Assert.That(session.Item.Inventory.Find(coupon).Sum(item => item.Amount), Is.EqualTo(1));
-            Assert.That(Rows(coupon), Has.Length.EqualTo(1));
+            Assert.That(session.Item.Inventory.Find(coupon), Is.Empty);
+            Assert.That(test.Mailed(coupon), Is.Zero, "the hair is not stored yet");
         });
+        session.Item.MailKept();
+        session.Item.MailKept();
+        Assert.That((test.Mailed(coupon), session.Item.Inventory.Find(coupon).Count()), Is.EqualTo((1, 0)));
     }
 }

@@ -268,4 +268,29 @@ public class MarriageDivorceMySqlTests {
             Assert.That(db.GetWeddingHall(test.Session.Marriage.Marriage)!.GuestList.Keys, Is.EquivalentTo(new[] { first, second }));
         });
     }
+
+    // The guests and the price are one store: stopped at its last write, no guest is stored or mailed and nothing is
+    // taken, and the same invitations can be sent again.
+    [Test]
+    public void Invitations_NotStored_InviteNobodyAndCostNothing() {
+        Start(marriedDaysAgo: 40);
+        ReserveHall();
+        long guest = NewCharacter("guest");
+        using GameStorage.Request db = test.Storage.Context();
+        faults.Statement = "store-mark";
+
+        WeddingError refused = test.Session.Marriage.SendInvitations([guest]);
+        faults.Statement = null;
+
+        Assert.Multiple(() => {
+            Assert.That(refused, Is.Not.EqualTo(WeddingError.none));
+            Assert.That((test.Session.Currency.Meso, test.StoredMeso()), Is.EqualTo((5000L, 5000L)));
+            Assert.That(test.Session.Marriage.WeddingHall.GuestList, Is.Empty);
+            Assert.That(db.GetWeddingHall(test.Session.Marriage.Marriage)!.GuestList, Is.Empty);
+            Assert.That(db.GetAllMail(guest), Is.Empty);
+        });
+
+        Assert.That(test.Session.Marriage.SendInvitations([guest]), Is.EqualTo(WeddingError.none));
+        Assert.That((test.Session.Currency.Meso, test.StoredMeso()), Is.EqualTo((4000L, 4000L)));
+    }
 }

@@ -14,7 +14,8 @@ public class ItemManager {
     private readonly ItemStatsCalculator itemStatsCalc;
     private readonly Serilog.ILogger logger = Serilog.Log.Logger.ForContext<ItemManager>();
 
-    // Items the player was given whose mail was not stored (MailOrKeep). Under the bag lock.
+    // Items the player was given whose mail was not stored (MailOrKeep) or waits for the next save (MailAtNextSave).
+    // Under the bag lock.
     private readonly List<OwedItem> unmailed = [];
     // The session's last mail run is over (MailKept): nothing kept from here on would be mailed. Under the bag lock.
     private bool lastMailed;
@@ -167,6 +168,21 @@ public class ItemManager {
             LogNotMailed(item, "kept, mailed again at the next save");
             unmailed.Add(owed);
             return false;
+        }
+    }
+
+    // For a new item that belongs to a change of the character's whose own store was refused, so that the change waits
+    // for the next save of the session: the item waits with it and is mailed by that save. Given at once, the item
+    // would be stored and the change not. False when the session's last save already mailed what waited and the mail is
+    // not stored now.
+    public bool MailAtNextSave(Item item) {
+        lock (session.Item) {
+            var owed = new OwedItem(item, null);
+            if (lastMailed) {
+                return TryMailItem(owed);
+            }
+            unmailed.Add(owed);
+            return true;
         }
     }
 

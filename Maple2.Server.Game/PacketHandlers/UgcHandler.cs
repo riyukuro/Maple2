@@ -105,25 +105,8 @@ public class UgcHandler : FieldPacketHandler {
         return UgcError.Refused;
     }
 
-    // Stores the fee of an upload whose design was just written (the item or cube row, the banner slots): the fee was
-    // taken in memory only at the upload (the wallet, or the design voucher in the bag), and the design's rows are
-    // written at once, so a crash before the next session save kept the design and gave the fee back. The currency is
-    // stored now (SavePurchase), with the bag when a voucher paid. A failed store is logged; the next save stores it.
-    // A meret fee counts as spent (use_merat) here, once the design is made: counted at the upload, a failed upload
-    // (mode 0) gave the merets back and the count stayed, so upload and fail in a loop raised it for nothing.
-    // The coupon taken is put on the bag's delete list and stored with the bag: a whole stack taken still had the
-    // character's row, which no bag save writes once it left the bag.
-    private void StoreFee(GameSession session, UgcPendingFee fee) {
-        if (fee.TakenVoucher != null) {
-            session.Item.Inventory.Discard(fee.TakenVoucher);
-        }
-        bool stored = fee.VoucherItemId != 0 ? session.SavePurchase(save => session.Item.Inventory.Save(save)) : session.SavePurchase();
-        if (!stored) {
-            Logger.Error("UGC fee of {UgcUid} for {CharacterId} not stored now, left to the next save", fee.UgcUid, session.CharacterId);
-        }
-        CountMeretFee(session, fee);
-    }
-
+    // The fee of an upload is taken in memory only (the wallet, or the design voucher in the bag) and stored with the
+    // design's rows at the confirmation (the item or cube row, the banner slots), in one purchase save.
     // The voucher that paid a design, written with the design's row: the coupon's own row given up and the bag with the
     // stack it came from lowered. A fee in currency is stored by the purchase save itself.
     private static bool SaveVoucher(GameSession session, GameStorage.Request db, UgcPendingFee fee) {
@@ -137,6 +120,8 @@ public class UgcHandler : FieldPacketHandler {
         return true;
     }
 
+    // A meret fee counts as spent (use_merat) once the design is made: counted at the upload, a failed upload (mode 0)
+    // gave the merets back and the count stayed.
     private static void CountMeretFee(GameSession session, UgcPendingFee fee) {
         if (fee.VoucherItemId == 0 && fee.Currency is MeretMarketCurrencyType.Meret or MeretMarketCurrencyType.RedMeret) {
             session.Currency.ReportMeretSpent(-fee.Amount);
@@ -222,7 +207,7 @@ public class UgcHandler : FieldPacketHandler {
                     UgcUploadPayment.Currency.RedMeret => MeretCost.Wallet.Red,
                     _ => MeretCost.Wallet.RedElseMeret,
                 };
-                // Counted as spent (use_merat) once the design is made (StoreFee).
+                // Counted as spent (use_merat) once the design is made (CountMeretFee).
                 if (!session.Currency.TryTakeMerets(wallet, price, out bool red, notify: false)) {
                     session.Send(NoticePacket.MessageBox(LackText(currency)));
                     return UgcError.Refused;
@@ -332,7 +317,7 @@ public class UgcHandler : FieldPacketHandler {
             Logger.Fatal("Failed to create UGC resource for banner {BannerId}", bannerId);
             throw new InvalidOperationException($"Fatal: Creating UGC resource: {bannerId}");
         }
-        // Counted as spent (use_merat) once the banner design is made (StoreFee).
+        // Counted as spent (use_merat) once the banner design is made (CountMeretFee).
         session.Currency.NotifyMeretTaken(fee, report: false);
         session.UgcFees.Paid(new UgcPendingFee(session.CharacterId, resource.Id, MeretMarketCurrencyType.Meret, fee, 0));
 
@@ -612,14 +597,26 @@ public class UgcHandler : FieldPacketHandler {
                 return;
             }
 
-            using (GameStorage.Request db = session.GameStorage.Context()) {
-                foreach (BannerSlot slot in staged) {
-                    slot.Template!.Url = resource.Path;
-                    db.UpdateBannerSlot(slot);
-                }
+            // The slots with the picture and the fee are one store.
+            string[] before = staged.Select(slot => slot.Template!.Url).ToArray();
+            if (!session.TrySavePurchase(db => {
+                    foreach (BannerSlot slot in staged) {
+                        slot.Template!.Url = resource.Path;
+                        db.UpdateBannerSlot(slot);
+                    }
+                    return paidFee == null || SaveVoucher(session, db, paidFee);
+                }, undo: () => {
+                    for (int i = 0; i < staged.Count; i++) {
+                        staged[i].Template!.Url = before[i];
+                    }
+                })) {
+                Logger.Error("Banner design {UgcUid} of {CharacterId} not stored; its fee is given back", ugcUid, session.CharacterId);
+                session.StagedBanner = banner; // GiveBack takes the design off its slots
+                UgcFeeRefund.GiveBack(session, paidFee);
+                return;
             }
             if (paidFee != null) {
-                StoreFee(session, paidFee);
+                CountMeretFee(session, paidFee);
             }
             // A slot already live shows the picture now, to everyone on the banner's field; else the field kept the
             // default image until the hour ended (the live slot is sent only when it changes).
