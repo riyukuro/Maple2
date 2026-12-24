@@ -296,11 +296,11 @@ UpdateDatabase(metadataContext, new NxsMeshMapper());
 
 var index = new FlatTypeIndex(exportedReader);
 
-var xBlockParser = new XBlockParser(exportedReader, index);
+var xBlockParser = new XBlockParser(exportedReader, index).StopWhenUnreadable();
 if (playedExportedPath != null && !PlayedClientOverlay.SameFile(playedExportedPath, exportedPath)) {
     // What the played client's xblocks change against the data folder's, per entity kind (PlayedXBlocks.Diff).
     using var packExportedReader = new M2dReader(exportedPath);
-    var packXBlockParser = new XBlockParser(packExportedReader, new FlatTypeIndex(packExportedReader));
+    var packXBlockParser = new XBlockParser(packExportedReader, new FlatTypeIndex(packExportedReader)).StopWhenUnreadable();
     Maple2.File.Ingest.Helpers.PlayedXBlocks.Census census = Maple2.File.Ingest.Helpers.PlayedXBlocks.Diff(
         packExportedReader, packXBlockParser, exportedReader, xBlockParser, mapMapper.Results.Select(map => map.XBlock));
     Maple2.File.Ingest.Helpers.PlayedXBlocks.Report(census);
