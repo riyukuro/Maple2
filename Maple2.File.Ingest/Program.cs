@@ -154,17 +154,10 @@ if (!File.Exists(exportedPath)) {
 
 // Optional: the fork's server data set read instead of Server.m2d (ServerDataSet), packed into a scratch pack.
 string? serverDataDir = Maple2.File.Ingest.Helpers.ServerDataSet.Dir(Environment.GetEnvironmentVariable(Maple2.File.Ingest.Helpers.ServerDataSet.Option), locale);
+Maple2.File.Ingest.Helpers.ScratchFolder? serverDataPack = null;
 if (serverDataDir != null) {
-    string serverDataPackDir = Directory.CreateTempSubdirectory("ms2-server-").FullName;
-    // The scratch pack is removed on exit, a failed run included.
-    void RemoveServerDataPack() {
-        try {
-            Directory.Delete(serverDataPackDir, true);
-        } catch (IOException) { } catch (UnauthorizedAccessException) { }
-    }
-    AppDomain.CurrentDomain.ProcessExit += (_, _) => RemoveServerDataPack();
-    AppDomain.CurrentDomain.UnhandledException += (_, _) => RemoveServerDataPack();
-    serverPath = Path.Combine(serverDataPackDir, "Server.m2d");
+    serverDataPack = new Maple2.File.Ingest.Helpers.ScratchFolder("ms2-server-");
+    serverPath = Path.Combine(serverDataPack.Path, "Server.m2d");
     int serverDataFiles = Maple2.File.Ingest.Helpers.ServerDataSet.Pack(serverDataDir,
         Maple2.File.Ingest.Helpers.ServerDataSet.ReadManifest(Maple2.File.Ingest.Helpers.ServerDataSet.ManifestPath), serverPath);
     Console.WriteLine($"{Maple2.File.Ingest.Helpers.ServerDataSet.Option}: {serverDataFiles} files of the manifest's set read instead of Server.m2d");
@@ -181,19 +174,11 @@ if (DotnetTool.Run(Path.Combine(Paths.SOLUTION_DIR, "Maple2.Server.World"), "ef"
 
 Console.WriteLine("Game Migration complete!");
 
-string? playedMergedDir = null;
+Maple2.File.Ingest.Helpers.ScratchFolder? playedMerged = null;
 if (playedXmlPath != null && playedOverlayDirs.Count > 0) {
-    playedMergedDir = Directory.CreateTempSubdirectory("ms2-played-").FullName;
-    // The merged pack is a full copy of the played pack: removed on exit, a failed run included.
-    string mergedDir = playedMergedDir;
-    void RemoveMerged() {
-        try {
-            Directory.Delete(mergedDir, true);
-        } catch (IOException) { } catch (UnauthorizedAccessException) { }
-    }
-    AppDomain.CurrentDomain.ProcessExit += (_, _) => RemoveMerged();
-    AppDomain.CurrentDomain.UnhandledException += (_, _) => RemoveMerged();
-    string merged = Path.Combine(playedMergedDir, "Xml.m2d");
+    // The merged pack is a full copy of the played pack.
+    playedMerged = new Maple2.File.Ingest.Helpers.ScratchFolder("ms2-played-");
+    string merged = Path.Combine(playedMerged.Path, "Xml.m2d");
     PlayedClientOverlay.Counts counts = PlayedClientOverlay.Merge(playedXmlPath, PlayedClientOverlay.Files(playedOverlayDirs), merged);
     Console.WriteLine($"{PlayedClientOverlay.Option}: {string.Join(';', playedOverlayDirs)} over {playedXmlPath} " +
                       $"({counts.Replaced} replaced, {counts.Added.Count} added)");
@@ -207,6 +192,10 @@ using var exportedReader = new M2dReader(Maple2.File.Ingest.Helpers.PlayedXBlock
 using var serverReader = new M2dReader(serverPath);
 using M2dReader? playedReader = playedXmlPath == null ? null
     : PlayedClientOverlay.SameFile(playedXmlPath, xmlPath) ? xmlReader : new M2dReader(playedXmlPath);
+serverDataPack?.ReadBy(serverReader);
+if (playedReader != null) {
+    playedMerged?.ReadBy(playedReader);
+}
 
 string dataDbConnection = DatabaseSettings.Connection(DatabaseSettings.DataVariable);
 
