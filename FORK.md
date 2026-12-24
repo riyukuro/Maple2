@@ -274,6 +274,7 @@ The four server-to-client warnings are kept on purpose; in each the client reads
   - A refused divorce, beauty slot or bought attendance day gives its price back before the next store of the same account can start.
   - An item is not mailed back once a store of the session ended without a known result: that store may have given its row to a buyer. The next login loads what the database holds.
   - The items a fallen player of the survival game drops: one whose row cannot be written stays the player's. Before, it was on the ground and, after the next login, in the bag too.
+  - A push effect whose price is not stored: a buff the player held before stays.
   - Still open: the mesos a player offers in a trade are out of the wallet while the trade is open; a server that stops then, after a save of the session, has the lowered wallet. The items offered keep their rows.
 - **Ride:**
   - RideSync reads one trailing int per record.

@@ -160,6 +160,8 @@ public class SmartPushHandler : FieldPacketHandler {
         // without one. The client sends the package index and sets no time itself.
         int effectId = package != null ? SmartPushRules.PackageEffectId(package.Content, package.Duration, (int) metadata.Value) : (int) metadata.Value;
         int durationMs = package != null ? package.Duration * 60 * 1000 : -1;
+        // Only a package is refused while its buff is held: another push starts a held buff again.
+        bool heldBefore = session.Buffs.EnumerateBuffs(effectId).Count > 0;
         // A buff that is not given (no effect data, an immunity, nothing changed) costs nothing and has no notice:
         // the price comes back and no item is taken.
         if (!session.Buffs.AddBuff(session.Player, session.Player, effectId, 1, session.Field.FieldTick, durationMs: durationMs)) {
@@ -169,9 +171,11 @@ public class SmartPushHandler : FieldPacketHandler {
         }
 
         // The price and the item are stored together, as the buff begins: what it gives (an automatic catch) is stored at
-        // once too. Not stored, the buff ends and the price comes back.
+        // once too. Not stored, the buff ends and the price comes back. A buff held before stays.
         if (!StorePrice(session, plan, meretCost, mesoCost)) {
-            session.Buffs.Remove(effectId, session.Player.ObjectId);
+            if (!heldBefore) {
+                session.Buffs.Remove(effectId, session.Player.ObjectId);
+            }
             SendNotStored(session, plan);
             return;
         }
