@@ -1,4 +1,5 @@
 using Maple2.Database.Storage;
+using Maple2.Model.Game;
 using Maple2.Model.Metadata;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Tools;
@@ -33,9 +34,10 @@ public sealed class CardReverseGame {
     // item and, when the client has no item data for its id, still asks the item's name, which reads the missing data
     // and crashes the client (uicardreversegamedialog.cpp:202-216; CItem name, commonfiles/item.cpp:2271).
     public static CardReverseGame? Of(InteractObjectMetadataUi? ui, BonusGameTable table, FieldManager? field = null, Func<int, bool>? readable = null) {
-        if (ui?.Swf != Swf || !int.TryParse(ui.Value, out int gameId)) {
-            return null;
-        }
+        return ui?.Swf == Swf && int.TryParse(ui.Value, out int gameId) ? Of(gameId, table, field, readable) : null;
+    }
+
+    private static CardReverseGame? Of(int gameId, BonusGameTable table, FieldManager? field, Func<int, bool>? readable) {
         if (!table.Games.TryGetValue(gameId, out BonusGameTable.Game? game) || !table.Drops.TryGetValue(gameId, out BonusGameTable.Drop? drop) ||
             game.Type != GameType) {
             return null;
@@ -47,6 +49,24 @@ public sealed class CardReverseGame {
             return null;
         }
         return new CardReverseGame(game, drop) { Field = field };
+    }
+
+    // The game of stored picks (OpenPicks), in no field: its page is closed, only its cards are still to give. Null when
+    // the table has no such game any more.
+    public static CardReverseGame? OfPicks(PendingItemResult picks, BonusGameTable table, Func<int, bool>? readable = null) {
+        CardReverseGame? game = Of(picks.ItemId, table, null, readable);
+        if (game != null) {
+            game.Picks = picks.Rarity;
+            game.opened.UnionWith(Enumerable.Range(0, game.Drop.Items.Length).Where(picks.Opened));
+        }
+        return game;
+    }
+
+    // What is stored of the picks: after a shuffle, and once the card at index is opened too. Null with none left.
+    public PendingItemResult Shuffled() => PendingItemResult.Picks(Game.Id, PicksPerShuffle, []);
+
+    public PendingItemResult? OpenPicks(int index) {
+        return Picks <= 1 || opened.Count + 1 >= Drop.Items.Length ? null : PendingItemResult.Picks(Game.Id, Picks - 1, opened.Append(index));
     }
 
     // The client has item data for the id: the server knows the item and the played client's pack has it

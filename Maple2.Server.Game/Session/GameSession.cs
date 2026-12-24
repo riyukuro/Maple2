@@ -1379,6 +1379,8 @@ public sealed partial class GameSession : Core.Network.Session {
         AttendAgainAtFieldEntry();
         // The mentor coins the mentor's mentees earned while it was away (MentoringManager.TakeMentorCoins).
         Mentoring.TakeMentorCoins();
+        // The cards of paid picks a stop of the server left open.
+        CardReverseGameHandler.GiveStoredPicks(this);
         if (firstVisit) {
             FirstVisitConditions();
         }
@@ -2959,7 +2961,7 @@ public sealed partial class GameSession : Core.Network.Session {
         // only. Before, the save stored the wallet (or the bag) with the fee taken, and neither the design nor the fee
         // was there at the next login or on the next server.
         UgcFeeRefund.GiveBackAtLeave(this);
-        // And the paid card picks not clicked yet, which are in this session's memory only.
+        // And the cards of the paid picks not clicked yet; those that cannot be stored now are given at the next login.
         CardReverseGameHandler.PayPicksLeft(this);
         // An open storage and the summoned pet are stored by the save below (SaveRows), with the bag. Once the move's
         // save stored, they write nothing more (MoveStored).

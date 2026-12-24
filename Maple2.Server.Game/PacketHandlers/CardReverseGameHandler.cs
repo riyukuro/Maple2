@@ -60,13 +60,18 @@ public class CardReverseGameHandler : FieldPacketHandler {
             session.Send(CardReverseGamePacket.LackCost());
             return;
         }
-        // The coin is stored taken at once (ConsumeNow): the picks after the shuffle give their cards as rows at once,
-        // so a coin taken in memory came back on a crash before the session save, with the cards kept.
-        if (!session.Item.Inventory.ConsumeNow(session.Item.Inventory.PlanItemComponents([game.Game.ConsumeItem]))) {
+        // The coin and the three picks it pays are one store: a stop of the server keeps both or neither, and the picks
+        // still open then are given at the next login (GiveStoredPicks).
+        IReadOnlyList<(long Uid, int Amount)>? coin = session.Item.Inventory.PlanItemComponents([game.Game.ConsumeItem]);
+        PendingItemResult picks = game.Shuffled();
+        if (coin is not { Count: > 0 } || StoredGift.Store(session, [], take: coin, alsoSave: db => session.PendingItem.Save(db, picks.Kind, picks),
+                afterCommit: () => {
+                    session.PendingItem.Set(picks.Kind, picks);
+                    game.Shuffle();
+                }, writeBack: db => session.PendingItem.Save(db, picks.Kind, session.PendingItem.Get(picks.Kind))) == null) {
             session.Send(CardReverseGamePacket.LackCost());
             return;
         }
-        game.Shuffle();
         session.Send(CardReverseGamePacket.Shuffle());
     }
 
@@ -100,11 +105,38 @@ public class CardReverseGameHandler : FieldPacketHandler {
         BonusGameHandler.SendDropNotices(session, [(card, won)]);
     }
 
-    // The card's item and its pick, used up as the item is stored. Null when nothing was: the pick is still open, or it
-    // was used up by another call meanwhile (game.CanOpen is false then).
-    private static StoredGift? Store(GameSession session, CardReverseGame game, int index, Item item) =>
-        StoredGift.Store(session, [item], alsoSave: _ => game.CanOpen(index), afterCommit: () => game.Open(index),
-            refused: () => !game.CanOpen(index));
+    // The card's item (none: a card that names no item) and its pick, used up and stored together. Null when nothing
+    // was: the pick is still open, or it was used up by another call meanwhile (game.CanOpen is false then).
+    private static StoredGift? Store(GameSession session, CardReverseGame game, int index, params Item[] items) {
+        PendingItemResult? left = null;
+        return StoredGift.Store(session, items, alsoSave: db => {
+            if (!game.CanOpen(index)) {
+                return false;
+            }
+            left = game.OpenPicks(index);
+            return session.PendingItem.Save(db, PendingItemKind.CardPicks, left);
+        }, afterCommit: () => {
+            game.Open(index);
+            session.PendingItem.Set(PendingItemKind.CardPicks, left);
+        }, refused: () => !game.CanOpen(index));
+    }
+
+    // The picks a login finds stored: the last session ended without giving their cards (a stop of the server, or a
+    // store that failed at its end). Their game is over, so the cards are given here, into the bag or by mail.
+    internal static void GiveStoredPicks(GameSession session) {
+        if (session.CardReverseGame != null || session.PendingItem.Get(PendingItemKind.CardPicks) is not { } picks) {
+            return;
+        }
+        session.CardReverseGame = CardReverseGame.OfPicks(picks, session.ServerTableMetadata.BonusGameTable,
+            itemId => CardReverseGame.Readable(session.ItemMetadata, itemId));
+        if (session.CardReverseGame == null) {
+            // The row stays: the table may have the game again, and the next shuffle takes its place.
+            Serilog.Log.Warning("CardReverseGame: {Picks} stored picks of {CharacterId} are of game {GameId}, which the table does not have",
+                picks.Rarity, session.CharacterId, picks.ItemId);
+        } else if (PayPicksLeft(session)) {
+            session.CardReverseGame = null;
+        }
+    }
 
     // The shuffle paid for three picks. Those not clicked when the game ends (the page opened anew, another object
     // used, the field left, the session's end) are drawn here and their cards given; before, they were dropped. False
@@ -119,8 +151,8 @@ public class CardReverseGameHandler : FieldPacketHandler {
             Item? item = session.Item.CreateItem(component.ItemId, component.Rarity, component.Amount);
             if (item == null) {
                 Serilog.Log.Warning("CardReverseGame: no item {ItemId} for card {Index} of game {GameId}", component.ItemId, index, game.Game.Id);
-                game.Open(index);
-            } else if (Store(session, game, index, item) is { } gift) {
+            }
+            if (Store(session, game, index, item == null ? [] : [item]) is { } gift) {
                 gift.Hand();
             } else if (game.CanOpen(index)) {
                 Serilog.Log.Error("CardReverseGame: {Picks} paid picks of {CharacterId} not stored", game.Picks, session.CharacterId);
