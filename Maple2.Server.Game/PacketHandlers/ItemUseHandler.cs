@@ -362,7 +362,8 @@ public class ItemUseHandler : FieldPacketHandler {
 
     // An interior package (UgcMapPackageRules): the text is "false" or "true". The client's checks are made again, with
     // its messages: the owner's indoor home, a package the server has, and for "false" a home of the package's size
-    // with no cubes. Storage room is checked, then the package is used up and built (HousingManager.InstallPackage).
+    // with no cubes. Storage room is checked, then the used package and the built home are one store
+    // (HousingManager.InstallPackage).
     private static void HandleUgcMapPackage(GameSession session, Item item, IByteReader packet) {
         if (UgcMapPackageRules.Confirmed(packet.ReadUnicodeString()) is not { } confirmed) {
             return;
@@ -392,14 +393,9 @@ public class ItemUseHandler : FieldPacketHandler {
             Refuse(refusal);
             return;
         }
-        if (session.Housing.InstallPackage(plot, package, () => session.Item.Inventory.Consume(item.Uid, 1), out _) is { } failed) {
+        if (session.Housing.InstallPackage(plot, package, item.Uid, out _) is { } failed) {
             Refuse(failed);
-            return;
         }
-        // The package's cubes are stored as they are placed, so the used package is stored too (outside the plot's
-        // edit lock, which a store must not be taken under): left to the session save, a crash gave it back next to
-        // the built home.
-        StoreBag(session, "home package", item);
     }
 
     private static void HandleStoryBook(GameSession session, Item item) {
@@ -1696,16 +1692,6 @@ public class ItemUseHandler : FieldPacketHandler {
         QuestError error = session.Quest.Start(questId, take: [(item.Uid, 1)]);
         if (error != QuestError.none) {
             session.Send(QuestPacket.Error(error));
-        }
-    }
-
-    // Stores the bag at once after an item use whose outcome is stored at once. Not under the bag lock.
-    private static void StoreBag(GameSession session, string use, Item item) {
-        if (!session.TrySavePurchase(db => {
-                session.Item.Inventory.Save(db);
-                return true;
-            })) {
-            Serilog.Log.Error("Item use ({Use}) {ItemUid} of {CharacterId}: done, the bag not stored with it", use, item.Uid, session.CharacterId);
         }
     }
 

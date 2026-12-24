@@ -25,7 +25,7 @@ namespace Maple2.Server.Tests.Database;
 // Runs only when MS2_TEST_GAME_DB holds the connection string of a scratch MySQL game database. The items are made up.
 public class HomeCubesMySqlTests {
     private static readonly string? Connection = Environment.GetEnvironmentVariable("MS2_TEST_GAME_DB");
-    private const int FirstItem = 50410000, Kinds = 100, Top = 11400001, Bottom = 11500001, Area = 12, Layers = 8, Total = Area * Area * Layers;
+    private const int FirstItem = 50410000, Kinds = 100, PackageId = 59300902, Top = 11400001, Bottom = 11500001, Area = 12, Layers = 8, Total = Area * Area * Layers;
 
     private TestGameSession test = null!;
     private GameSession session => test.Session;
@@ -82,7 +82,7 @@ public class HomeCubesMySqlTests {
             context.HomeLayout.Where(row => slots.Contains(row.Uid)).ExecuteDelete();
             context.UgcMapCube.Where(row => row.ItemId >= FirstItem && row.ItemId < FirstItem + Kinds).ExecuteDelete();
             context.UgcMap.Where(row => row.Id == plotRow).ExecuteDelete();
-            context.Item.Where(row => row.ItemId >= FirstItem && row.ItemId < FirstItem + Kinds || row.ItemId == Top || row.ItemId == Bottom).ExecuteDelete();
+            context.Item.Where(row => row.ItemId >= FirstItem && row.ItemId < FirstItem + Kinds || row.ItemId == Top || row.ItemId == Bottom || row.ItemId == PackageId).ExecuteDelete();
         }
         held?.Dispose();
         held = null;
@@ -137,6 +137,100 @@ public class HomeCubesMySqlTests {
             Assert.That(afterApply, Is.EqualTo((Total, 0)));
             Assert.That(plot.Cubes, Is.Empty);
             Assert.That(afterClear, Is.EqualTo((0, Total)));
+        });
+    }
+
+    // Two interior packages in the bag, each a set of the given cubes.
+    private Item AddPackage(IEnumerable<PlotCube> cubes, byte height) {
+        var cache = (Dictionary<string, ExportedUgcMapMetadata>) typeof(MapMetadataStorage)
+            .GetField("ExportedUgcCache", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(test.MapMetadata)!;
+        cache[$"{PackageId}"] = new ExportedUgcMapMetadata($"{PackageId}", default, [Area, Area, height], cubes.Select(cube =>
+            new ExportedUgcMapMetadata.Cube(cube.ItemId, new Vector3B(cube.Position.X + Area - 1, cube.Position.Y + Area - 1, cube.Position.Z), 0, 0)).ToList());
+        ItemMetadata metadata = TestGameSession.Metadata(PackageId,
+            function: new ItemMetadataFunction(ItemFunction.UGCMapPackage, "UGCMapPackage", $"{PackageId}", false), type: 10);
+        test.Register(metadata);
+        var item = new Item(metadata, 1, 2);
+        Assume.That(session.Item.Inventory.Add(item, commit: true), Is.True);
+        return item;
+    }
+
+    private void UsePackage(Item item) =>
+        new ItemUseHandler { GameStorage = test.Storage, TableMetadata = test.TableMetadata, BanWordStorage = null! }
+            .Handle(session, TestGameSession.Packet(writer => {
+                writer.WriteLong(item.Uid);
+                writer.WriteUnicodeString("true");
+            }));
+
+    private int PackageRow(Item item) {
+        using var context = new Ms2Context(options);
+        return context.Item.Where(row => row.Id == item.Uid).Select(row => row.Amount).AsEnumerable().Sum();
+    }
+
+    private (byte Area, byte Height) HomeRow() {
+        using var context = new Ms2Context(options);
+        Maple2.Database.Model.Home row = context.Home.AsNoTracking().Single(home => home.AccountId == test.AccountId);
+        return (row.Area, row.Height);
+    }
+
+    // An interior package over a full home: every cube goes back and as many are placed, in one store.
+    [Test]
+    public void FullHome_ReplacedByAPackage() {
+        session.Housing.ApplyLayout(plot, FullHome(), isBlueprint: true);
+        Assume.That(plot.Cubes, Has.Count.EqualTo(Total));
+        HashSet<long> old = plot.Cubes.Values.Select(cube => cube.Id).ToHashSet();
+        Item package = AddPackage(FullHome().Cubes, Layers);
+        test.TakeSent();
+
+        double install = Time(() => UsePackage(package));
+
+        TestContext.Progress.WriteLine($"interior package of {Total} cubes over a full home: {install:F0} ms");
+        Assert.Multiple(() => {
+            Assert.That(plot.Cubes, Has.Count.EqualTo(Total));
+            Assert.That(plot.Cubes.Values.Any(cube => old.Contains(cube.Id)), Is.False);
+            Assert.That(Rows(), Is.EqualTo((Total, Total)));
+            Assert.That(PackageRow(package), Is.EqualTo(1));
+        });
+    }
+
+    // The commit of an interior package throws. Not landed: package, cubes, storage and size are as before, in memory
+    // and in the rows, and the next use builds the set. Landed: it is built, once.
+    [Test]
+    public void APackagesCommitThrows_AllOrNothing([Values] bool afterItLanded) {
+        const int count = 60, placed = 25;
+        const byte height = Layers + 1;
+        session.Housing.ApplyLayout(plot, new HomeLayout(1, "layout", Area, Layers, DateTimeOffset.UtcNow, FullHome().Cubes.Take(placed).ToList()), isBlueprint: true);
+        Assume.That(plot.Cubes, Has.Count.EqualTo(placed));
+        using (GameStorage.Request db = test.Storage.Context()) {
+            Assume.That(db.SaveHome(session.Player.Value.Home), Is.True);
+        }
+        PlotCube[] old = plot.Cubes.Values.ToArray();
+        Item package = AddPackage(FullHome().Cubes.Take(count), height);
+
+        ThrowOnCommit(afterItLanded);
+        UsePackage(package);
+        bool threw = DatabaseRequest<Ms2Context>.CommitFault == null;
+        PlotCube[] after = plot.Cubes.Values.ToArray();
+        (int Cubes, int Stored) rows = Rows();
+        (int Bag, int Row) packages = (package.Amount, PackageRow(package));
+        (byte Area, byte Height) home = (session.Player.Value.Home.Area, session.Player.Value.Home.Height), homeRow = HomeRow();
+        if (!afterItLanded) {
+            UsePackage(package);
+        }
+
+        Assert.Multiple(() => {
+            Assert.That(threw, Is.True);
+            Assert.That(session.StoreUnknown, Is.False);
+            Assert.That(rows, Is.EqualTo(afterItLanded ? (count, placed) : (placed, 0)));
+            Assert.That(packages, Is.EqualTo(afterItLanded ? (1, 1) : (2, 2)));
+            Assert.That(home, Is.EqualTo((Convert.ToByte(Area), afterItLanded ? height : Convert.ToByte(Layers))));
+            Assert.That(homeRow, Is.EqualTo(home));
+            if (!afterItLanded) {
+                Assert.That(after, Is.EquivalentTo(old));
+            }
+            Assert.That(plot.Cubes, Has.Count.EqualTo(count));
+            Assert.That(Rows(), Is.EqualTo((count, placed)));
+            Assert.That((package.Amount, PackageRow(package)), Is.EqualTo((1, 1)));
+            Assert.That(HomeRow().Height, Is.EqualTo(height));
         });
     }
 

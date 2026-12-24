@@ -816,6 +816,29 @@ public partial class GameStorage {
             }
         }
 
+        // The cells of the plot that hold a cube row besides those of the cubes leaving, which the caller deletes next in
+        // the same transaction (StrayRows and UnknownRows as in CellsFree). Null when the database did not answer. For a
+        // transaction that may have read before (a purchase save): a plain read would then show the rows as they were at
+        // its first read, so this one locks the rows and reads them as they are now.
+        public HashSet<Vector3B>? TakenCells(Plot plot, IReadOnlyCollection<long> leaving) {
+            try {
+                IQueryable<UgcMapCube> rows = Context.UgcMapCube.Where(cube => cube.UgcMapId == plot.Id);
+                if (Context.Database.IsRelational()) {
+                    Context.Database.ExecuteSqlRaw("SELECT `Id` FROM `ugcmap` WHERE `Id` = {0} FOR UPDATE", plot.Id);
+                    rows = Context.UgcMapCube.FromSqlRaw("SELECT * FROM `ugcmap-cube` WHERE `UgcMapId` = {0} FOR UPDATE", plot.Id);
+                }
+                HashSet<long> ignored = [.. leaving, .. plot.StrayRows, .. plot.UnknownRows];
+                return rows.AsNoTracking()
+                    .AsEnumerable()
+                    .Where(cube => !ignored.Contains(cube.Id))
+                    .Select(cube => new Vector3B(cube.X, cube.Y, cube.Z))
+                    .ToHashSet();
+            } catch (Exception e) {
+                Logger.LogError(e, "Failed to read the cubes of plot {PlotId}", plot.Id);
+                return null;
+            }
+        }
+
         public PlotCube? CreateCube(PlotInfo plotInfo, PlotCube cube) {
             try {
                 Context.ChangeTracker.QueryTrackingBehavior = QueryTrackingBehavior.TrackAll;
