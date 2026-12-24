@@ -63,21 +63,41 @@ function Read-Answer([string] $Question, [string] $Default) {
 
 # ---- .env ----
 
-function Get-EnvLines {
+function Get-EnvLines([string] $Path = $EnvFile) {
     # .NET and not Get-Content/Set-Content: 5.1 would read and write the file in the system's old code page.
-    return , [IO.File]::ReadAllLines($EnvFile)
+    return , [IO.File]::ReadAllLines($Path)
 }
 
+# Written beside it and then put in its place; who may read the file stays as it was (on Windows Replace keeps that, on
+# Linux the copy).
 function Save-EnvLines([string[]] $Lines) {
     $new = "$EnvFile.new"
+    Copy-Item -LiteralPath $EnvFile -Destination $new -Force
     [IO.File]::WriteAllLines($new, $Lines, (New-Object Text.UTF8Encoding $false))
-    Move-Item -LiteralPath $new -Destination $EnvFile -Force
+    try {
+        [IO.File]::Replace($new, $EnvFile, [NullString]::Value)
+    } catch [IO.IOException], [UnauthorizedAccessException] {
+        Move-Item -LiteralPath $new -Destination $EnvFile -Force   # a drive that cannot replace a file
+        Protect-EnvFile
+    }
+}
+
+# .env holds the MySQL password: only this user, the administrators and the system may read it. A drive without such
+# rights (FAT, some network folders) leaves it as it is.
+function Protect-EnvFile {
+    $ErrorActionPreference = 'Continue'   # 5.1 would stop at a line icacls writes to its error output
+    if ($env:OS -eq 'Windows_NT') {
+        $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        $null = & icacls.exe $EnvFile /inheritance:r /grant:r "*${me}:F" '*S-1-5-32-544:F' '*S-1-5-18:F' 2>&1
+    } else {
+        $null = & chmod go-rwx $EnvFile 2>&1
+    }
 }
 
 # The value as the servers read it (Dotenv.cs): the last line counts, without the spaces and one pair of quotes around it.
-function Get-EnvValue([string] $Name) {
+function Get-EnvValue([string] $Name, [string] $Path = $EnvFile) {
     $value = ''
-    foreach ($line in (Get-EnvLines)) {
+    foreach ($line in (Get-EnvLines $Path)) {
         if ($line -match "^\s*$Name\s*=(.*)$") { $value = $Matches[1].Trim() }
     }
     if ($value.Length -ge 2 -and ($value[0] -eq "'" -or $value[0] -eq '"') -and $value[$value.Length - 1] -eq $value[0]) {
@@ -231,6 +251,7 @@ function Step-EnvFile {
     $example = Join-Path $Root '.env.example'
     if (-not (Test-Path -LiteralPath $EnvFile)) {
         Copy-Item -LiteralPath $example -Destination $EnvFile
+        Protect-EnvFile
         Write-Host 'Made from .env.example.' -ForegroundColor Green
         return
     }
@@ -241,7 +262,7 @@ function Step-EnvFile {
             $value = $Matches[2]
             if (-not ((Get-EnvLines) -match "^\s*$name\s*=")) {
                 Set-EnvValue $name $value
-                Write-Host "Added $name=$value"
+                Write-Host "Added $name (the value of .env.example)."
             }
         }
     }
@@ -310,13 +331,16 @@ function Step-Database([bool] $FirstRun) {
         if ($LASTEXITCODE -eq 0) { return }
     }
     Write-Host 'The server needs MySQL 8 (https://dev.mysql.com/downloads/installer/). Enter takes the value in [ ].'
-    $hasPassword = -not $FirstRun
+    # Until a password was typed in, .env has the one of .env.example, which is nobody's.
+    $password = Get-EnvValue 'DB_PASSWORD'
+    $hasPassword = $password -and $password -cne (Get-EnvValue 'DB_PASSWORD' (Join-Path $Root '.env.example'))
     for ($try = 1; $try -le 5; $try++) {
         Set-EnvValue 'DB_IP' (Read-Answer 'MySQL host' (Get-EnvValue 'DB_IP'))
         Set-EnvValue 'DB_PORT' (Read-Answer 'MySQL port' (Get-EnvValue 'DB_PORT'))
         Set-EnvValue 'DB_USER' (Read-Answer 'MySQL user' (Get-EnvValue 'DB_USER'))
         $password = Read-Password $hasPassword
         if ($password) {
+            Protect-EnvFile
             Set-EnvValue 'DB_PASSWORD' $password
             $hasPassword = $true
         } elseif (-not $hasPassword) {
