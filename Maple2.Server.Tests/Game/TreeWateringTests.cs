@@ -235,6 +235,10 @@ public class TreeWateringSessionTests {
     [Test]
     public void Water_RewardByMail_DoesNotWaitForAHungWorld() {
         Start(bagSlots: 1);
+        // Item rows are keyed by owner id alone (a character's or a mail's): mail ids past the character's id.
+        using (GameStorage.Request other = test.Storage.Context()) {
+            while (other.CreateMail(new Mail { Type = MailType.System, ReceiverId = -1 }) is { } made && made.Id <= test.CharacterId) { }
+        }
         (byte Mode, byte Result, int[] Values)? reply = null;
 
         bool ended = test.World.EndsWhileMailNoticesHang(() => reply = Send(TreeWateringEvent.Action.Water));
