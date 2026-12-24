@@ -9,6 +9,7 @@ using Maple2.Model.Game;
 using Maple2.Model.Game.Shop;
 using Maple2.Model.Metadata;
 using Maple2.PacketLib.Tools;
+using Maple2.Server.Core.Helpers;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
@@ -185,7 +186,39 @@ public class BeautyOfferedLookTests {
         Edit(new CapAppearance(Offered, position4: new Vector3(30, 0, 0), unknown: 1f));
 
         Assert.That(worn.Appearance, Is.SameAs(before));
-        Assert.That(test.TakeSent(), Is.Empty);
+        // The dialog shows what it sent, so the player gets the hat as it is.
+        Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(new[] { Convert.ToHexString(ItemUpdatePacket.Update(session.Player, worn).ToArray()) }));
+    }
+
+    // MS2_LOOK_CHECKS=log: a look that is not offered is taken and paid as any other, one that is no number never.
+    private static void OnlyLogging(Action run) {
+        bool before = LookCheckSetting.Refuse;
+        try {
+            LookCheckSetting.Refuse = false;
+            run();
+        } finally {
+            LookCheckSetting.Refuse = before;
+        }
+    }
+
+    [TestCaseSource(nameof(Hairs))]
+    public void ANewHair_OnlyLogged(HairAppearance look, bool _) {
+        Start(Hair, BeautyShopCategory.Hair, new HairAppearance(Offered, 1f, frontLength: 1f));
+
+        OnlyLogging(() => Buy(look));
+
+        Assert.That((session.Item.Equips.Get(EquipSlot.HR)?.Appearance?.Color, session.Currency.Meso, SentColorError()), Is.EqualTo(((EquipColor?) look.Color, 4000L, false)));
+    }
+
+    [TestCase(30f, true)]
+    [TestCase(float.NaN, false)]
+    public void AHatPlacedInTheMirror_OnlyLogged(float turn, bool taken) {
+        Start(Hat, BeautyShopCategory.Mirror, new CapAppearance(Offered, unknown: 1f));
+
+        OnlyLogging(() => Edit(new CapAppearance(Second, position4: new Vector3(turn, 0, 0), unknown: 1f)));
+
+        var hat = (CapAppearance) worn.Appearance!;
+        Assert.That((hat.Color, hat.Position4.X), Is.EqualTo((Offered, taken ? turn : 0f)));
     }
 
     [TestCase(true)]

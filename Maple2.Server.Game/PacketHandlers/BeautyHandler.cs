@@ -10,6 +10,7 @@ using Maple2.Model.Metadata;
 using Maple2.Model.Validators;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Core.Helpers;
 using Maple2.Server.Game.Manager.Items;
 using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Core.Packets;
@@ -336,7 +337,10 @@ public class BeautyHandler : FieldPacketHandler {
         // Only for cap rotation/positioning. Used in mirror npc and also when changing hair while hat is equipped.
         if (cosmetic.Type.IsHat) {
             var appearance = packet.ReadClass<CapAppearance>();
-            if (!LookRules.IsPlaceOffered(appearance, cosmetic.Appearance, cosmetic.Metadata)) {
+            if (!LookRules.IsPlaceOffered(appearance, cosmetic.Appearance, cosmetic.Metadata)
+                && LookCheckSetting.Refuses(appearance, cosmetic.Id, session.CharacterId)) {
+                // The dialog shows the place it sent and takes no error: the player gets the hat as it is.
+                session.Send(ItemUpdatePacket.Update(session.Player, cosmetic));
                 return;
             }
             // Only the placement is the player's here: a hat's color is changed by a paid dye alone (mode 22).
@@ -1086,7 +1090,8 @@ public class BeautyHandler : FieldPacketHandler {
     }
 
     private static bool IsOfferedLook(GameSession session, ItemAppearance look, ItemAppearance? worn, ItemMetadata item, ItemMetadata? wornItem = null) =>
-        LookRules.IsOffered(look, worn, item, session.TableMetadata.ColorPaletteTable, session.ServerTableMetadata.FeatureTable, wornItem);
+        LookRules.IsOffered(look, worn, item, session.TableMetadata.ColorPaletteTable, session.ServerTableMetadata.FeatureTable, wornItem)
+        || !LookCheckSetting.Refuses(look, item.Id, session.CharacterId);
 
     internal static bool PaletteLocked(GameSession session, EquipColor color) {
         if (color.PaletteId <= 0 || color.Index < 0
