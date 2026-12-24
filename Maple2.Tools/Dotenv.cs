@@ -15,14 +15,17 @@ public static class DotEnv {
             return;
         }
 
+        int number = 0;
         foreach (string line in File.ReadAllLines(dotenv)) {
+            number++;
             if (string.IsNullOrWhiteSpace(line) || line.StartsWith("#")) {
                 continue;
             }
 
             int index = line.IndexOf('=');
             if (index == -1) {
-                Console.WriteLine($"Invalid .env line: {line}");
+                // Not the line itself: a password on a line of its own would be in the log.
+                Console.WriteLine($"Line {number} of .env has no '=' and is left out.");
                 continue;
             }
 

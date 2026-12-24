@@ -28,4 +28,21 @@ public class DotEnvTests {
             Environment.SetEnvironmentVariable(name, null);
         }
     }
+
+    // A password that got onto a line of its own must not be in the log.
+    [Test]
+    public void ALineWithoutAnEquals_IsNamedByItsNumber() {
+        string file = Path.Combine(Path.GetTempPath(), $"DOTENV_TEST_{Guid.NewGuid():N}.env");
+        TextWriter before = Console.Out;
+        var said = new StringWriter();
+        try {
+            System.IO.File.WriteAllLines(file, ["# comment", "", "s3cret"]);
+            Console.SetOut(said);
+            DotEnv.Load(file);
+        } finally {
+            Console.SetOut(before);
+            System.IO.File.Delete(file);
+        }
+        Assert.That(said.ToString(), Does.Contain("Line 3").And.Not.Contain("s3cret"));
+    }
 }
