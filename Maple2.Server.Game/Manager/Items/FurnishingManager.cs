@@ -76,15 +76,18 @@ public class FurnishingManager {
         if (!session.ItemMetadata.TryGet(sent.ItemId, out ItemMetadata? metadata) || metadata.Install is null) {
             return null;
         }
-        UgcItemLook? look = null;
-        if (sent.Id != 0) {
-            if (GetCube(sent.Id) is { } item && item.Id == sent.ItemId) {
-                look = item.Template;
-            } else if (GetPlacedCube(sent.Id) is { } placed && placed.ItemId == sent.ItemId) {
-                look = placed.Template;
-            }
+        return new PlotCube(metadata, sent.Id, OwnDesign(sent.Id, sent.ItemId)) { Type = PlotCube.CubeType.Construction };
+    }
+
+    // The design of the player's own piece of that uid, in storage or placed; null when it is of another item, or none.
+    public UgcItemLook? OwnDesign(long uid, int itemId) {
+        if (uid == 0) {
+            return null;
         }
-        return new PlotCube(metadata, sent.Id, look?.Clone()) { Type = PlotCube.CubeType.Construction };
+        if (GetCube(uid) is { } item && item.Id == itemId) {
+            return item.Template?.Clone();
+        }
+        return GetPlacedCube(uid) is { } placed && placed.ItemId == itemId ? placed.Template?.Clone() : null;
     }
 
     // A cube of this account placed on one of its plots (the furnishing inventory, the client's cube stock).

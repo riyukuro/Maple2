@@ -1198,20 +1198,21 @@ public class HousingManager {
     private bool PlaceCube(HeldCube cube, Plot plot, ItemMetadata itemMetadata, in Vector3B position, float rotation,
                            [NotNullWhen(true)] out PlotCube? result, bool isReplace, GameSession? helper, bool byPlayer = false) {
         result = null;
+        GameSession notify = helper ?? session;
+        // A planner takes nothing from storage, so CheckPlace does not compare the design there: it is the one of the
+        // builder's own piece, as in the hand (FurnishingManager.Held). A layout's cubes bring their own.
+        if (byPlayer && plot.IsPlanner) {
+            cube.Template = notify.Item.Furnishing.OwnDesign(cube.Id, cube.ItemId);
+        }
         if (!CheckPlace(cube, plot, itemMetadata, position, rotation, isReplace, helper, byPlayer, null, out PlaceCheck check)) {
             return false;
         }
         (FurnishingShopTable.Entry? shopEntry, long expiryTime, bool fromStorage, bool outdoor) = check;
-        GameSession notify = helper ?? session;
         CubePacket.Edit edit = isReplace ? CubePacket.Edit.Replace : CubePacket.Edit.Place;
         void Refuse(UgcMapError error) => notify.Send(CubePacket.EditError(edit, error, notify.Player.ObjectId));
 
-        if (isReplace && plot.Cubes.ContainsKey(position) && !RemoveCube(plot, position, out _, helper)) {
-            return false;
-        }
-
-        session.FunctionCubeMetadata.TryGet(itemMetadata.Install!.ObjectCubeId, out FunctionCubeMetadata? functionCubeMetadata);
-
+        // Asked before the old cube of a replace is taken off: a refusal after that would leave the cell empty here while
+        // the clients still show the old cube.
         if (plot.IsPlanner) {
             if (shopEntry is null && cube.Id == 0) {
                 Refuse(UgcMapError.s_ugcmap_cant_additionalbuy);
@@ -1223,7 +1224,15 @@ public class HousingManager {
                 Refuse(UgcMapError.s_err_cannot_buy_limited_item_more);
                 return false;
             }
+        }
 
+        if (isReplace && plot.Cubes.ContainsKey(position) && !RemoveCube(plot, position, out _, helper)) {
+            return false;
+        }
+
+        session.FunctionCubeMetadata.TryGet(itemMetadata.Install!.ObjectCubeId, out FunctionCubeMetadata? functionCubeMetadata);
+
+        if (plot.IsPlanner) {
             result = new PlotCube(itemMetadata, FurnishingManager.NextCubeId(), cube.Template) {
                 Position = position,
                 Rotation = rotation,
