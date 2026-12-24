@@ -373,7 +373,7 @@ public sealed class StoredGift {
     // For a caller's writeBack: the bag item as memory has it. One no longer in the bag is stored by where it went.
     public static bool WriteItemBack(GameSession session, GameStorage.Request db, Item item) {
         lock (session.Item) {
-            return session.Item.Inventory.Get(item.Uid) != item || db.SaveItems(session.CharacterId, item);
+            return session.Item.Inventory.Get(item.Uid) != item || session.Item.Inventory.SaveHeld(db, item);
         }
     }
 
