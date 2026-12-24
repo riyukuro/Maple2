@@ -1691,6 +1691,18 @@ public partial class FieldManager : IField {
                 return false;
         }
         if (enter == UgcOxEnter.New) {
+            // Stored before the move (outside the event's lock), so a pot never holds a fee that the entrant's stored
+            // wallet still has. A refused store takes the entry out again; the fee goes back unless the event ended
+            // meanwhile, whose settlement gave it back.
+            if (!session.TrySavePurchase(_ => true, undo: () => {
+                    if (ox.Unenter(session.CharacterId) is var unpaid and > 0) {
+                        session.Currency.ReturnMeso(unpaid);
+                    }
+                }, out _)) {
+                logger.Warning("OX quiz of {HostCharacterId}: the entry fee of {CharacterId} was not stored, no entry", ox.HostCharacterId, session.CharacterId);
+                session.Send(NoticePacket.Message(StringCode.s_common_error_unknown));
+                return false;
+            }
             logger.Information("OX quiz of {HostCharacterId}: {CharacterId} paid the entry fee of {Fee} mesos",
                 ox.HostCharacterId, session.CharacterId, ox.Settings.Fee);
         }
@@ -1704,6 +1716,7 @@ public partial class FieldManager : IField {
         // The move failed: a new entrant did not get in, so its entry and its fee go back (UgcOxEvent.Unenter).
         if (enter == UgcOxEnter.New && ox.Unenter(session.CharacterId) is var fee and > 0) {
             session.Currency.ReturnMeso(fee);
+            session.SaveRefund();
             logger.Information("OX quiz of {HostCharacterId}: {CharacterId} could not move in; the entry fee of {Fee} mesos was given back",
                 ox.HostCharacterId, session.CharacterId, fee);
         }

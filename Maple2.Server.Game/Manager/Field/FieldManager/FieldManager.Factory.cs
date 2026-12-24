@@ -465,8 +465,8 @@ public partial class FieldManager {
                     payee = other;
                 }
             }
-            if (payee != null) {
-                payee.Currency.ChangeMeso(payment.Amount);
+            bool unknown = false;
+            if (payee != null && PayUgcOxNow(payee, payment.Amount, out unknown)) {
                 // The result window of the stadium's end_mini_game lists the mesos the player earned: a prize or a commission
                 // counts, a refunded fee is the player's own money.
                 if (payment.Kind != UgcOxPaymentKind.Refund && payee.MiniGameRecord is { } record) {
@@ -474,6 +474,12 @@ public partial class FieldManager {
                 }
                 payee.Send(NoticePacket.Message(new InterfaceText(UgcOxRules.PaymentText(payment.Kind), $"{payment.Amount}")));
                 logger.Information("OX quiz event of {HostCharacterId}: {Kind} of {Amount} mesos paid to {CharacterId}",
+                    ox.HostCharacterId, payment.Kind, payment.Amount, payment.CharacterId);
+                return;
+            }
+            if (unknown) {
+                // The database did not say whether the mesos are in the payee's row: a mail could pay them twice.
+                logger.Error("OX quiz event of {HostCharacterId}: {Kind} of {Amount} mesos for {CharacterId}: the store's outcome is not known, not mailed",
                     ox.HostCharacterId, payment.Kind, payment.Amount, payment.CharacterId);
                 return;
             }
@@ -494,6 +500,23 @@ public partial class FieldManager {
                 logger.Error(ex, "OX quiz event of {HostCharacterId}: {Kind} of {Amount} mesos for {CharacterId} could not be mailed",
                     ox.HostCharacterId, payment.Kind, payment.Amount, payment.CharacterId);
             }
+        }
+
+        // The mesos into an online payee's wallet, stored at once: the entrants' fees are stored already and nothing else
+        // keeps the event. False when they are not stored; the mail then brings them, unless unknown is set.
+        private static bool PayUgcOxNow(GameSession payee, long amount, out bool unknown) {
+            var pay = new StoredPay(payee);
+            Action tell = pay.Mesos(amount);
+            bool lost = false;
+            bool paid = payee.TrySavePurchase(pay.Write, undo: () => {
+                lost = payee.StoreUnknown;
+                pay.TakeBack();
+            }, out _);
+            unknown = lost;
+            if (paid) {
+                tell();
+            }
+            return paid;
         }
 
         // A field for a guild vs game match (World GuildVsGameLookup): a new room of the guild vs game map (the
