@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Grpc.Core;
 using Grpc.Core.Interceptors;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util.Sync;
@@ -359,6 +360,21 @@ public class WorldCallDeadlineTests {
         Assert.Multiple(() => {
             Assert.That(invoker.Async, Is.EqualTo(1));
             Assert.That(invoker.AsyncDeadline, Is.GreaterThan(DateTime.UtcNow.AddMinutes(30)));
+        });
+    }
+
+    // The mails of a plot save (a mannequin's items given back), many at once: none is waited for, each is noticed.
+    [Test]
+    public void ThePlotSavesMailNotices_ToAHungWorld_DoNotHoldTheSave() {
+        var test = new TestGameSession();
+        test.Start();
+        (long CharacterId, long MailId)[] mailed = [(11, 21), (12, 22), (11, 23)];
+
+        bool ended = test.World.EndsWhileMailNoticesHang(() => FieldManager.NotifyMailed(test.Session, mailed));
+
+        Assert.Multiple(() => {
+            Assert.That(ended, Is.True, "the save waited for the World's answer to a notice");
+            Assert.That(test.World.MailNotifications.Select(notice => (notice.CharacterId, notice.MailId)), Is.EqualTo(mailed));
         });
     }
 

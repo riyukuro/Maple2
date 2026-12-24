@@ -117,7 +117,7 @@ public class MaidStorageTests {
     }
 
     [Test]
-    public void Save_WritesMoodAffinityExpiryAndProfile_AndGetMaidsListsTheOwners() {
+    public void Save_WritesMoodAffinityAndProfile_AndGetMaidsListsTheOwners() {
         PlotCube cube = PlaceCube();
         using (GameStorage.Request db = storage.Context()) {
             Assert.That(db.CreateMaid(new Maid { Uid = cube.Id, OwnerId = 5, ItemId = CubeItemId, MaidId = 3, CreationTime = 1700000000, ExpiryTime = 1702592000 }), Is.Not.Null);
@@ -127,7 +127,6 @@ public class MaidStorageTests {
             maid.Mood = 40;
             maid.Level = 3;
             maid.Exp = 12;
-            maid.ExpiryTime = 1705184000;
             maid.Profile = new MaidProfile { Name = "m", Hobby = "h" };
             Assert.That(db.SaveMaid(maid), Is.True);
         }
@@ -139,7 +138,6 @@ public class MaidStorageTests {
             Assert.That(maids[0].Mood, Is.EqualTo(40));
             Assert.That(maids[0].Level, Is.EqualTo(3));
             Assert.That(maids[0].Exp, Is.EqualTo(12));
-            Assert.That(maids[0].ExpiryTime, Is.EqualTo(1705184000));
             Assert.That(maids[0].Profile.Name, Is.EqualTo("m"));
             Assert.That(maids[0].Profile.Hobby, Is.EqualTo("h"));
             Assert.That(check.GetMaids(6), Is.Empty);
@@ -281,6 +279,37 @@ public class MaidStorageTests {
             Assert.That(check.GetMaid(cube.Id)?.Mood, Is.EqualTo(55));
             Assert.That(check.GetMaidCraft(cube.Id), Is.EqualTo((4101, 1700000500L, 3600)));
         });
+    }
+
+    // A home open in two channels has a copy of the maid in each: a talk with the one read before the salary was paid
+    // in the other channel does not take the paid time back.
+    [Test]
+    public void Save_LeavesTheContractEnd() {
+        PlotCube cube = PlaceCube();
+        Hire(cube.Id);
+        using GameStorage.Request db = storage.Context();
+        Maid stale = db.GetMaid(cube.Id)!;
+        stale.ExpiryTime -= 86400;
+        stale.Mood = 55;
+        Assert.That(db.SaveMaid(stale), Is.True);
+
+        using GameStorage.Request check = storage.Context();
+        Assert.That((check.GetMaid(cube.Id)!.Mood, check.GetMaid(cube.Id)!.ExpiryTime), Is.EqualTo((55, 1702592000L)));
+    }
+
+    [Test]
+    public void SetMaidExpiry_ChangesOnlyTheExpectedEnd() {
+        PlotCube cube = PlaceCube();
+        Hire(cube.Id);
+        using (GameStorage.Request db = storage.Context()) {
+            Assert.That(db.SetMaidExpiry(cube.Id, 1702592000, 1705184000), Is.True);
+        }
+        using (GameStorage.Request db = storage.Context()) {
+            Assert.That(db.SetMaidExpiry(cube.Id, 1702592000, 1709999999), Is.False);
+            Assert.That(db.SetMaidExpiry(99, 1702592000, 1709999999), Is.False);
+        }
+        using GameStorage.Request check = storage.Context();
+        Assert.That(check.GetMaid(cube.Id)!.ExpiryTime, Is.EqualTo(1705184000));
     }
 
     [Test]

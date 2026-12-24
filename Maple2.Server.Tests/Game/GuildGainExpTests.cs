@@ -34,6 +34,9 @@ public class GuildGainExpTests {
             Requests.Add(request);
             return new GuildResponse();
         }
+
+        public override AsyncUnaryCall<GuildResponse> GuildAsync(GuildRequest request, CallOptions options) =>
+            TestGameSession.LockWorld.Unwaited(() => Guild(request, options));
     }
 
     private static T Bare<T>() {

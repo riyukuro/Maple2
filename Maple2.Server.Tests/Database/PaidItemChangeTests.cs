@@ -206,7 +206,7 @@ public class PaidItemChangeTests {
     private void ChangeOptions() => Send(Attributes, 0, earring.Uid, 0L, (byte) 0);
 
     private bool PaySalary(int type) => (bool) typeof(NpcScriptManager).GetMethod("PaySalary", Any)!.Invoke(Script(),
-        [session.Field, maid, new MaidTable.Entry(1, 1, 1, SalaryType: type, Salary: 300), DateTimeOffset.UtcNow.ToUnixTimeSeconds(), 30])!;
+        [session.Field, maid, new MaidTable.Entry(1, 1, 1, SalaryType: type, Salary: 300), DateTimeOffset.UtcNow.ToUnixTimeSeconds(), 30, () => { }])!;
 
     private NpcScriptManager Script() {
         var script = (NpcScriptManager) RuntimeHelpers.GetUninitializedObject(typeof(NpcScriptManager));

@@ -707,18 +707,14 @@ public class GuildManager : IDisposable {
             return;
         }
 
-        try {
-            session.World.Guild(new GuildRequest {
-                RequestorId = session.CharacterId,
-                AddExpFund = new GuildRequest.Types.AddExpFund {
-                    GuildId = Guild.Id,
-                    Exp = (int) Math.Clamp(exp, 0, int.MaxValue),
-                    Fund = (int) Math.Clamp(fund, 0, int.MaxValue),
-                },
-            });
-        } catch (Grpc.Core.RpcException ex) {
-            logger.Error(ex, "Guild exp and fund of {CharacterId} failed", session.CharacterId);
-        }
+        session.World.Tell(new GuildRequest {
+            RequestorId = session.CharacterId,
+            AddExpFund = new GuildRequest.Types.AddExpFund {
+                GuildId = Guild.Id,
+                Exp = (int) Math.Clamp(exp, 0, int.MaxValue),
+                Fund = (int) Math.Clamp(fund, 0, int.MaxValue),
+            },
+        });
     }
 
     // The same off the caller's thread (a field's trigger): the exp and the fund the World added, null when it

@@ -20,6 +20,7 @@ using Maple2.Server.Core.Packets;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
+using Maple2.Server.Game.Util.Sync;
 using Maple2.Tools;
 using Maple2.Tools.Collision;
 using Maple2.Tools.DotRecast;
@@ -1337,17 +1338,13 @@ public partial class FieldManager {
         if (eventId == 0) {
             return; // the debug command's boss: the World does not list it
         }
-        try {
-            FieldFactory.World.TimeEvent(new WorldTimeEventRequest {
-                WorldBossGone = new WorldTimeEventRequest.Types.WorldBossGone {
-                    MetadataId = metadataId,
-                    EventId = eventId,
-                    Channel = GameServer.GetChannel(),
-                },
-            });
-        } catch (Exception ex) {
-            logger.Error(ex, "[WorldBoss] Failed to tell the World that boss {MetadataId} is gone on channel {Channel}", metadataId, GameServer.GetChannel());
-        }
+        FieldFactory.World.Tell(new WorldTimeEventRequest {
+            WorldBossGone = new WorldTimeEventRequest.Types.WorldBossGone {
+                MetadataId = metadataId,
+                EventId = eventId,
+                Channel = GameServer.GetChannel(),
+            },
+        });
     }
 
     // Whether the field stays open without players: a player's ad balloon that still runs, or the living boss of a run.
@@ -2316,6 +2313,25 @@ public partial class FieldManager {
         }
         ShowMaid(maid);
         return true;
+    }
+
+    // Stores the contract end this field's copy of a placed maid was given, from the end it had. False when another
+    // channel's copy changed it first (or the row is gone): the copy then has the stored end.
+    public bool SaveMaidExpiry(Maid maid, long from) {
+        using (GameStorage.Request db = GameStorage.Context()) {
+            if (db.SetMaidExpiry(maid.Uid, from, maid.ExpiryTime)) {
+                return true;
+            }
+        }
+        maid.ExpiryTime = from;
+        ReloadMaidExpiry(maid);
+        return false;
+    }
+
+    // Reads the stored contract end into this field's copy of a placed maid, as ReloadMaidCraft does the craft.
+    public void ReloadMaidExpiry(Maid maid) {
+        using GameStorage.Request db = GameStorage.Context();
+        maid.ExpiryTime = db.GetMaid(maid.Uid)?.ExpiryTime ?? maid.ExpiryTime;
     }
 
     // Sends a placed maid whose stored change the field and the owner do not know yet (SaveMaid).

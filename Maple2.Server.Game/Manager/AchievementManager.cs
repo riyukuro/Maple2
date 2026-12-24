@@ -10,6 +10,7 @@ using Maple2.Model.Validators;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
+using Maple2.Server.Game.Util.Sync;
 using Maple2.Server.World.Service;
 using Maple2.Tools.Extensions;
 using Serilog;
@@ -271,19 +272,15 @@ public sealed class AchievementManager {
             return;
         }
 
-        try {
-            session.World.Guild(new GuildRequest {
-                RequestorId = session.CharacterId,
-                TrophyNotice = new GuildRequest.Types.TrophyNotice {
-                    GuildId = guildId,
-                    TrophyId = trophyId,
-                    Grade = grade,
-                    LastGrade = lastGrade,
-                },
-            });
-        } catch (Exception ex) {
-            logger.Warning(ex, "Guild trophy notice failed: {TrophyId}", trophyId);
-        }
+        session.World.Tell(new GuildRequest {
+            RequestorId = session.CharacterId,
+            TrophyNotice = new GuildRequest.Types.TrophyNotice {
+                GuildId = guildId,
+                TrophyId = trophyId,
+                Grade = grade,
+                LastGrade = lastGrade,
+            },
+        });
     }
 
     private bool RankUp(ConditionType conditionType, Achievement achievement, long count = 1) {

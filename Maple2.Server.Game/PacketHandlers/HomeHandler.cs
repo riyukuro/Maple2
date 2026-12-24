@@ -12,6 +12,7 @@ using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
+using Maple2.Server.Game.Util.Sync;
 using WorldClient = Maple2.Server.World.Service.World.WorldClient;
 
 
@@ -79,18 +80,14 @@ public class HomeHandler : FieldPacketHandler {
 
         // The inviter is on another server (homes run on their own server): the answer goes through the World
         // server, and the inviter's server checks the invite.
-        try {
-            World.PlayerWarp(new PlayerWarpRequest {
-                RequesterId = session.CharacterId,
-                HomeInviteResult = new PlayerWarpRequest.Types.HomeInviteResult {
-                    InviterId = inviterId,
-                    InviteeName = session.Player.Value.Character.Name,
-                    Result = answer,
-                },
-            });
-        } catch (RpcException) {
-            // The inviter is gone; nobody to tell.
-        }
+        World.Tell(new PlayerWarpRequest {
+            RequesterId = session.CharacterId,
+            HomeInviteResult = new PlayerWarpRequest.Types.HomeInviteResult {
+                InviterId = inviterId,
+                InviteeName = session.Player.Value.Character.Name,
+                Result = answer,
+            },
+        });
     }
 
     private void HandleInvite(GameSession session, IByteReader packet) {
@@ -240,7 +237,7 @@ public class HomeHandler : FieldPacketHandler {
             if (owner.CharacterId <= 0) { // the account is offline
                 return;
             }
-            world.PlayerWarp(new PlayerWarpRequest {
+            world.Tell(new PlayerWarpRequest {
                 RequesterId = guestId,
                 HomeInviteResult = new PlayerWarpRequest.Types.HomeInviteResult {
                     InviterId = owner.CharacterId,

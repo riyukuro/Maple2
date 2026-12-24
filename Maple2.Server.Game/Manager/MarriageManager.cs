@@ -520,13 +520,10 @@ public sealed class MarriageManager {
         }
 
 
-        try {
-            session.World.Marriage(new MarriageRequest {
-                ReceiverId = Marriage.Partner1.CharacterId,
-                RemoveMarriage = new MarriageRequest.Types.RemoveMarriage(),
-            });
-        } catch { /* ignored */
-        }
+        session.World.Tell(new MarriageRequest {
+            ReceiverId = Marriage.Partner1.CharacterId,
+            RemoveMarriage = new MarriageRequest.Types.RemoveMarriage(),
+        });
 
         RemoveMarriage(false);
     }
@@ -588,12 +585,10 @@ public sealed class MarriageManager {
             return;
         }
 
-        try {
-            session.World.Marriage(new MarriageRequest {
-                ReceiverId = Partner.CharacterId,
-                RemoveWeddingHall = new MarriageRequest.Types.RemoveWeddingHall(),
-            });
-        } catch { /* ignored */ }
+        session.World.Tell(new MarriageRequest {
+            ReceiverId = Partner.CharacterId,
+            RemoveWeddingHall = new MarriageRequest.Types.RemoveWeddingHall(),
+        });
 
         (Marriage, WeddingHall) = WeddingCeremony.AfterHallExpiry(Marriage);
     }
@@ -717,12 +712,10 @@ public sealed class MarriageManager {
             return;
         }
 
-        try {
-            session.World.Marriage(new MarriageRequest {
-                ReceiverId = partnerId,
-                Reload = new MarriageRequest.Types.Reload(),
-            });
-        } catch { /* ignored */ }
+        session.World.Tell(new MarriageRequest {
+            ReceiverId = partnerId,
+            Reload = new MarriageRequest.Types.Reload(),
+        });
     }
 
     private void SendDivorceMail(GameStorage.Request db, long receiverId, int mailId, long meso = 0, params string[] args) {
@@ -1525,12 +1518,10 @@ public sealed class MarriageManager {
             fieldPartner.Session.Marriage.WeddingHall = WeddingHall.Default;
             fieldPartner.Session.ConditionUpdate(ConditionType.wedding_hall_cancel);
         } else {
-            try {
-                session.World.Marriage(new MarriageRequest {
-                    ReceiverId = Partner.CharacterId,
-                    RemoveWeddingHall = new MarriageRequest.Types.RemoveWeddingHall(),
-                });
-            } catch { /* not online */ }
+            session.World.Tell(new MarriageRequest {
+                ReceiverId = Partner.CharacterId,
+                RemoveWeddingHall = new MarriageRequest.Types.RemoveWeddingHall(),
+            });
         }
 
         return WeddingError.none;

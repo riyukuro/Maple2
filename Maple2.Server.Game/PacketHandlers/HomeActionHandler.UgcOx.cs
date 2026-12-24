@@ -1,5 +1,4 @@
 ﻿using System.Numerics;
-using Grpc.Core;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
@@ -12,6 +11,7 @@ using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Trigger;
 using Maple2.Server.Game.Util;
+using Maple2.Server.Game.Util.Sync;
 using Maple2.Server.World.Service;
 
 namespace Maple2.Server.Game.PacketHandlers;
@@ -222,18 +222,13 @@ public partial class HomeActionHandler {
             ByteWriter line = ChatPacket.Message(session.AccountId, session.CharacterId, session.PlayerName, ChatType.UgcEvent, text);
             if (InstancedGameRules.ChannelLineTarget(GameServer.InstancedContent, session.Player.Value.Character.ReturnChannel) is { } channel) {
                 session.BroadcastReturnChannel(channel, line);
-                try {
-                    session.World.Chat(new ChatRequest {
-                        AccountId = session.AccountId,
-                        CharacterId = session.CharacterId,
-                        Name = session.PlayerName,
-                        Message = text,
-                        UgcEvent = new ChatRequest.Types.UgcEvent { TargetChannel = channel },
-                    }, deadline: DateTime.UtcNow + UserChatHandler.ChatDeadline);
-                } catch (RpcException ex) {
-                    Serilog.Log.Logger.Warning("OX promote line of {CharacterId} not handed to channel {Channel}: {Status}",
-                        session.CharacterId, channel, ex.StatusCode);
-                }
+                session.World.Tell(new ChatRequest {
+                    AccountId = session.AccountId,
+                    CharacterId = session.CharacterId,
+                    Name = session.PlayerName,
+                    Message = text,
+                    UgcEvent = new ChatRequest.Types.UgcEvent { TargetChannel = channel },
+                });
             } else {
                 session.BroadcastChannel(line);
             }

@@ -13,6 +13,7 @@ using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
+using Maple2.Server.Game.Util.Sync;
 
 namespace Maple2.Server.Game.PacketHandlers;
 
@@ -473,13 +474,10 @@ public class FunctionCubeHandler : FieldPacketHandler {
             return;
         }
 
-        try {
-            session.World.MailNotification(new MailNotificationRequest {
-                AccountId = plot.OwnerId,
-                MailId = mail.Id,
-            });
-        } catch { /* ignored */
-        }
+        session.World.NotifyMail(new MailNotificationRequest {
+            AccountId = plot.OwnerId,
+            MailId = mail.Id,
+        });
     }
 
     // The client replaces its whole daily record with each reply (MyPC::ReadDailyRecords, mypc.cpp:4060-4070,

@@ -30,6 +30,9 @@ public class GuildQuestContributionTests {
         public readonly ConcurrentQueue<GuildRequest> Requests = new();
         public readonly SemaphoreSlim Received = new(0);
 
+        public override AsyncUnaryCall<GuildResponse> GuildAsync(GuildRequest request, CallOptions options) =>
+            TestGameSession.LockWorld.Unwaited(() => Guild(request, options));
+
         public override GuildResponse Guild(GuildRequest request, CallOptions options) {
             Requests.Enqueue(request);
             Received.Release();

@@ -312,6 +312,9 @@ public class TriggerFieldDropTests {
     private sealed class GuildWorld : WorldClient {
         public readonly List<GuildRequest> Requests = [];
 
+        public override AsyncUnaryCall<GuildResponse> GuildAsync(GuildRequest request, CallOptions options) =>
+            TestGameSession.LockWorld.Unwaited(() => Guild(request, options));
+
         public override GuildResponse Guild(GuildRequest request, CallOptions options) {
             Requests.Add(request);
             return new GuildResponse();

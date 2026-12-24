@@ -293,7 +293,7 @@ public class MaidTests {
 
     [Test]
     public void ScheduledPay_TakesNoSalaryForAGoneMaid() {
-        // The scheduled step of maidPay: StillPlaced first, then Pay; the charge is never asked for a gone maid.
+        // StillPlaced first, then Pay: the charge is never asked for a gone maid.
         Maid maid = PlacedMaid();
         int charged = 0;
         bool Step(Maid? current) => MaidRules.StillPlaced(current, maid) && MaidRules.Pay(maid, () => { charged++; return true; }, 1500, 7);
