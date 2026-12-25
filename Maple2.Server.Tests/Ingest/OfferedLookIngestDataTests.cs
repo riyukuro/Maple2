@@ -270,6 +270,119 @@ public class OfferedLookIngestDataTests {
         Report(wrong);
     }
 
+    // The creation window (table/defaultitems.xml): an item is made as the client makes a new one, a place of its list and a
+    // value of each of its size lists whether or not the player may change them (CDecalExtraData::vfunc_4 and
+    // CHairExtraData::vfunc_4, itemextradata.cpp:471 and 588), and a palette row or no color. The player then sets what the
+    // item's flags let him. Each of these looks passes for every default item of every job, of both genders.
+    [Test]
+    public void EveryDefaultItem_IsTakenAsTheCreationWindowMakesIt() {
+        Dictionary<int, List<(XmlElement Slot, XmlElement? Customize)>> hairs = Slots("HR"), makeups = Slots("FD");
+        var wrong = new List<string>();
+        var tried = new Dictionary<int, int>();
+        var genders = new HashSet<(int Job, string Slot, Gender Gender)>();
+        int looks = 0, fixedPlaces = 0;
+        M2dReader reader = played ?? pack;
+        XmlElement root = reader.GetXmlDocument(reader.Files.Single(file => file.Name.Equals("table/defaultitems.xml", StringComparison.OrdinalIgnoreCase))).DocumentElement!;
+        foreach (XmlElement row in root.SelectNodes("key/slot/item")!.OfType<XmlElement>()) {
+            if (!items.TryGetValue(int.Parse(row.GetAttribute("id")), out ItemMetadata? item)) {
+                continue;
+            }
+            var list = (XmlElement) row.ParentNode!;
+            genders.Add((int.Parse(((XmlElement) list.ParentNode!).GetAttribute("jobCode")), list.GetAttribute("name"), item.Limit.Gender));
+            if (!tried.TryAdd(item.Id, looks)) {
+                continue;
+            }
+            EquipColor[] colors = Colors(item).ToArray();
+            ItemAppearance[] places = Places(item).ToArray();
+            foreach (EquipColor color in colors) Try(item, places[0], color);
+            foreach (ItemAppearance place in places) Try(item, place, colors[0]);
+        }
+        TestContext.Out.WriteLine($"{locale}: {looks} looks of {tried.Count} default items tried, {fixedPlaces} makeups whose place and size are fixed");
+        Assert.That(tried, Has.Count.GreaterThan(100));
+        Assert.That(fixedPlaces, Is.GreaterThan(0));
+        foreach (Gender gender in (Gender[]) [Gender.Male, Gender.Female]) {
+            foreach (string slot in (string[]) ["HR", "FA", "FD", "CL", "PA", "SH"]) {
+                Assert.That(genders.Any(entry => entry.Slot == slot && (entry.Gender == gender || entry.Gender == Gender.All)), Is.True, $"{slot} of {gender}");
+            }
+        }
+        Report(wrong);
+
+        void Try(ItemMetadata item, ItemAppearance look, EquipColor color) {
+            looks++;
+            look.Color = color;
+            if (!LookRules.IsOffered(look, null, item, palettes, enabled)) wrong.Add($"{item.Id}: {look.GetType().Name} {JsonSerializer.Serialize(look, look.GetType(), PropertyBuilderExtensions.Options)} refused");
+        }
+
+        // Every row of the item's palette; no color, in both forms it is written, for an item without one.
+        IEnumerable<EquipColor> Colors(ItemMetadata item) =>
+            palettes.Entries.TryGetValue(item.Customize.Look!.ColorPalette, out IReadOnlyDictionary<int, ColorPaletteTable.Entry>? rows) && rows.Count > 0
+                ? rows.Select(entry => new EquipColor(entry.Value.Primary, entry.Value.Secondary, entry.Value.Tertiary, item.Customize.Look.ColorPalette, entry.Key))
+                : [EquipColor.None, default];
+
+        IEnumerable<ItemAppearance> Places(ItemMetadata item) {
+            if (makeups.TryGetValue(item.Id, out var forms)) {
+                foreach ((XmlElement slot, XmlElement? customize) in forms) {
+                    foreach (ItemAppearance look in Makeup(slot, customize)) yield return look;
+                }
+            } else if (hairs.TryGetValue(item.Id, out forms)) {
+                foreach ((XmlElement slot, XmlElement? customize) in forms) {
+                    foreach (ItemAppearance look in Hair(slot, customize)) yield return look;
+                }
+            } else {
+                yield return new ItemAppearance(default);
+            }
+        }
+
+        IEnumerable<ItemAppearance> Makeup(XmlElement slot, XmlElement? customize) {
+            bool sized = Flag(customize, "scale", "FD", "scale"), movable = Flag(customize, "translation", "FD", "translation"), turnable = Flag(customize, "rotation", "FD", "rotation");
+            (Vector3 Position, Vector3 Rotation)[] places = Customs(slot, "decal/custom");
+            if (!sized && !movable && !turnable) fixedPlaces++;
+            foreach ((Vector3 position, Vector3 rotation) in places) {
+                foreach (float size in Sizes(slot["scale"], sized)) {
+                    yield return new DecalAppearance(default, position.X, position.Y, size, rotation.Z);
+                    if (movable) {
+                        yield return new DecalAppearance(default, -LookRules.FaceReach, LookRules.FaceReach, size, rotation.Z);
+                        yield return new DecalAppearance(default, 0.123f, -0.321f, size * LookRules.MakeupSqueeze, rotation.Z);
+                    }
+                    if (!turnable) continue;
+                    foreach (float degrees in (float[]) [0, 1, 180, 359, -90, 725]) {
+                        yield return new DecalAppearance(default, position.X, position.Y, size, degrees * MathF.PI / 180f);
+                    }
+                }
+            }
+        }
+
+        IEnumerable<ItemAppearance> Hair(XmlElement slot, XmlElement? customize) {
+            bool sized = Flag(customize, "scale", "HR", "scale"), movable = Flag(customize, "translation", "HR", "pony");
+            XmlElement[] sliders = slot.SelectNodes("scale")!.OfType<XmlElement>().ToArray();
+            (Vector3 Position, Vector3 Rotation)[][] parts = slot.SelectNodes("asset")!.OfType<XmlElement>().Where(asset => asset.GetAttribute("pony") == "1" && asset["custom"] != null)
+                .Select(asset => Customs(asset, "custom")).Take(2).ToArray();
+            for (int pick = 0; pick < Math.Max(1, parts.FirstOrDefault()?.Length ?? 0); pick++) {
+                (Vector3 Position, Vector3 Rotation) back = parts.Length > 0 ? parts[0][pick] : default, front = parts.Length > 1 ? parts[1][Math.Min(pick, parts[1].Length - 1)] : default;
+                foreach (float size in Sizes(sliders.ElementAtOrDefault(0), sized)) {
+                    foreach (float other in Sizes(sliders.ElementAtOrDefault(1), sized)) {
+                        yield return new HairAppearance(default, size, back.Position, back.Rotation, other, front.Position, front.Rotation);
+                    }
+                    if (movable) yield return new HairAppearance(default, size, new Vector3(1.5f, -20, 33), new Vector3(170, -80, 12), size, front.Position, front.Rotation);
+                }
+            }
+        }
+
+        static (Vector3 Position, Vector3 Rotation)[] Customs(XmlElement parent, string path) =>
+            parent.SelectNodes(path)!.OfType<XmlElement>().Select(custom => (Vector(custom, "position"), Vector(custom, "rotation"))).DefaultIfEmpty().ToArray();
+    }
+
+    // The values a new item starts with (ModelFloatList::GetRandomValue, itemdatastruct.cpp:456; 1 without a list) and, where the
+    // player may set the size, the ends and the middle of the slider.
+    private static float[] Sizes(XmlElement? slider, bool sized) {
+        float[] values = Floats(slider?.GetAttribute("value")) is { Length: > 0 } own ? own : [1f];
+        if (sized && slider != null) {
+            (float min, float max) = (Number(slider, "min", 0), Number(slider, "max", 1));
+            values = [.. values, min, (min + max) / 2, max];
+        }
+        return values.Select(value => Math.Max(value, 0f)).Distinct().ToArray();
+    }
+
     // The presets of a hat, the ends of its three angles, its size, and the place on the hair a hat of the kind takes.
     [Test]
     public void EveryHat_TakesItsAnglesAndPlaces() {
