@@ -85,6 +85,13 @@ public static class AiSummon {
     // step on hpLess 1. Health already at or under the floor takes no damage.
     public static bool LinksHealth(NodeSummonOption[] option) => Array.IndexOf(option, NodeSummonOption.LinkHp) >= 0;
 
+    // hitDamage: the summon takes over the damage each player dealt its summoner, so the kill of the last body counts for
+    // everyone who fought an earlier one. Inferred, no client or comment says it: all 42 nodes are the field boss
+    // Gigantika's change of body (always with masterHP, each followed by the old body's RemoveMe), whose bodies
+    // 23001001-23001005 are no_die and no_event_drop, so only 23001006 can pay anyone. The 29 nodes with masterHP alone
+    // are all dungeon bosses, whose rewards do not go by the damage dealt.
+    public static bool HandsOnDamage(NodeSummonOption[] option) => Array.IndexOf(option, NodeSummonOption.HitDamage) >= 0;
+
     public static long SharedHealth(long shared, long ownerTotal, IEnumerable<(long Current, long Seen)> members, long floor = 0) {
         long change = members.Sum(member => member.Current - member.Seen);
         if (floor > 0 && change < 0) {

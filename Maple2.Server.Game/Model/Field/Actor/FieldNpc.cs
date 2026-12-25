@@ -252,6 +252,9 @@ public class FieldNpc : Actor<Npc> {
                 summon.Stats.Values[BasicAttribute.Health].Current = health.Value;
                 summon.SummonedHealth = health.Value;
             }
+            if (!atDeath && AiSummon.HandsOnDamage(node.Option)) {
+                summon.TakeOverDamage(this);
+            }
             if (!atDeath && AiSummon.LinksHealth(node.Option)) {
                 HealthLink ??= new HealthLink(this);
                 HealthLink.Add(summon);
@@ -272,6 +275,19 @@ public class FieldNpc : Actor<Npc> {
             TimeSpan lifeTime = AiSummon.LifeTime(node.LifeTime);
             if (lifeTime > TimeSpan.Zero) {
                 Field.RemoveNpc(summon.ObjectId, lifeTime);
+            }
+        }
+    }
+
+    // The damage each caster dealt the summoner so far, a pet's owner with it, counts for this npc too
+    // (AiSummon.HandsOnDamage).
+    private void TakeOverDamage(FieldNpc summoner) {
+        lock (summoner.HealthLock) {
+            foreach ((int dealerId, long damage) in summoner.DamageByDealer) {
+                DamageDealers.GetOrAdd(dealerId, _ => new DamageRecordTarget(this)).AddDamage(DamageType.Normal, damage);
+            }
+            foreach ((int petId, int ownerId) in summoner.petOwnerIds) {
+                petOwnerIds[petId] = ownerId;
             }
         }
     }

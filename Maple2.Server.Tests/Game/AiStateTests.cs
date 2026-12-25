@@ -1779,6 +1779,43 @@ public class AiStateTests : TriggerTestBase {
         Assert.That(summon.Stats.Values[BasicAttribute.Health].Current, Is.EqualTo(40));
     }
 
+    // hitDamage: who hurt the summoner is credited at the summon's kill too, a pet's hits as its owner's.
+    [Test]
+    public void Summon_HitDamage_TakesOverTheDamageDealt() {
+        SpawnWithSummonable();
+        FieldPlayer first = AddPlayer(9001, 100);
+        FieldPlayer second = AddPlayer(9002, 100);
+        npc.RecordDamage(first, 30);
+        npc.RecordDamage(first, 10);
+        // A pet that second put away since: its hit is still second's.
+        FieldPlayer pet = AddPlayer(9100, 100);
+        npc.RecordDamage(pet, 20);
+        Field.Players.TryRemove(pet.ObjectId, out _);
+        ((ConcurrentDictionary<int, int>) typeof(FieldNpc).GetField("petOwnerIds", Any)!.GetValue(npc)!)[pet.ObjectId] = second.ObjectId;
+
+        npc.Summon(Summoned(), SummonOf(1, 1, 7, NodeSummonMaster.None, NodeSummonOption.MasterHp, NodeSummonOption.HitDamage));
+
+        FieldNpc summon = Field.Mobs.Values.Single(mob => mob.Value.Id == SummonedId);
+        Assert.That(summon.CreditedPlayers(), Is.EquivalentTo(new[] { first, second }));
+        summon.RecordDamage(first, 5);
+        Assert.Multiple(() => {
+            Assert.That(summon.CreditedDamage(), Is.EquivalentTo(new[] { (first.ObjectId, 45L), (second.ObjectId, 20L) }));
+            Assert.That(npc.DamageTaken, Is.EqualTo(60), "the summoner's own record stays");
+        });
+    }
+
+    // Without the option, and at the summoner's death (its kill was already rewarded), the summon starts with no dealer.
+    [TestCase(NodeSummonOption.MasterHp, false)]
+    [TestCase(NodeSummonOption.HitDamage, true)]
+    public void Summon_WithoutHitDamageOrAtDeath_StartsWithNoDealer(NodeSummonOption option, bool atDeath) {
+        SpawnWithSummonable();
+        npc.RecordDamage(AddPlayer(9001, 100), 30);
+
+        npc.Summon(Summoned(), SummonOf(1, 1, 7, NodeSummonMaster.None, option), atDeath);
+
+        Assert.That(Field.Mobs.Values.Single(mob => mob.Value.Id == SummonedId).DamageTaken, Is.EqualTo(0));
+    }
+
     // A dead summoner summons nothing.
     [Test]
     public void Summon_ByADeadSummoner_DoesNothing() {
