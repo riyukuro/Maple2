@@ -34,7 +34,18 @@ public class DataPackXmlTests {
             }
             Assert.That(problem, Does.Contain(DataPack.Url));
             Assert.That(problem, Does.Contain("MS2_PLAYED_CLIENT_XML"));
+            Assert.That(problem, Does.Contain("MS2_DOCKER_DATA_FOLDER"), "the setting of a docker owner");
         });
+    }
+
+    // Xml.m2d copied without its header file ended in the reader's exception.
+    [Test]
+    public void AMissingHeaderFile_IsNamed() {
+        string pack = TestPacks.Create(root, "pack", ("item/1/01/10100001.xml", "<ms2/>"));
+        string header = Path.ChangeExtension(pack, ".m2h");
+        System.IO.File.Delete(header);
+
+        Assert.That(DataPack.XmlProblem(pack), Does.Contain(header).And.Contain(DataPack.Url));
     }
 
     [Test]
