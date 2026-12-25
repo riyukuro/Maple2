@@ -97,9 +97,9 @@ public class HomeApplyBlueprintTests {
     }
 
     [Test]
-    public void WithNothingStaged_IsIgnored() {
+    public void WithNothingStaged_AnswersTheDatabaseError() {
         session.Housing.StagedItemBlueprint = null;
 
-        Assert.That(Apply(ItemUid), Is.Empty);
+        Assert.That(Apply(ItemUid), Is.EqualTo(new[] { Convert.ToHexString(CubePacket.Error(UgcMapError.s_ugcmap_db).ToArray()) }));
     }
 }

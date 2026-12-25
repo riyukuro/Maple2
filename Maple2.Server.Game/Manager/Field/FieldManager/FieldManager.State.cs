@@ -150,6 +150,10 @@ public partial class FieldManager {
     // Entities
     private readonly ConcurrentDictionary<string, FieldBreakable> fieldBreakables = new();
     private readonly ConcurrentDictionary<string, FieldLiftable> fieldLiftables = new();
+    // Held for every change of a put-down liftable (put down, taken, run out) and while a player is given them, so that
+    // each player gets each one once. The edit lock of plot 0 is taken inside it, never around it.
+    private object? liftLock;
+    internal object LiftLock => LazyInitializer.EnsureInitialized(ref liftLock);
     private readonly ConcurrentDictionary<string, FieldInteract> fieldInteracts = new();
     private readonly ConcurrentDictionary<string, FieldFunctionInteract> fieldFunctionInteracts = new();
     private readonly ConcurrentDictionary<string, FieldInteract> fieldAdBalloons = new();
@@ -2492,24 +2496,84 @@ public partial class FieldManager {
     }
 
     public bool RemoveLiftable(string entityId) {
-        if (!fieldLiftables.TryRemove(entityId, out FieldLiftable? fieldLiftable)) {
-            return false;
-        }
+        return fieldLiftables.TryGetValue(entityId, out FieldLiftable? fieldLiftable) && RemoveLiftable(fieldLiftable);
+    }
 
-        Plot plot = Plots[0];
-        bool removed;
-        lock (plot.EditLock) {
-            removed = plot.Cubes.Remove(fieldLiftable.Position);
+    // This liftable, not another one put down on its cell since (the id is the cell's).
+    internal bool RemoveLiftable(FieldLiftable fieldLiftable) {
+        lock (LiftLock) {
+            if (!fieldLiftables.TryRemove(new KeyValuePair<string, FieldLiftable>(fieldLiftable.EntityId, fieldLiftable))) {
+                return false;
+            }
+
+            Plot plot = Plots[0];
+            bool removed;
+            lock (plot.EditLock) {
+                removed = plot.Cubes.Remove(fieldLiftable.Position);
+                if (removed) {
+                    plot.MarkCubesChanged();
+                }
+            }
             if (removed) {
-                plot.MarkCubesChanged();
+                Broadcast(CubePacket.RemoveCube(fieldLiftable.ObjectId, fieldLiftable.Position));
+            }
+
+            Broadcast(LiftablePacket.Remove(fieldLiftable.EntityId));
+            return true;
+        }
+    }
+
+    // The id of a liftable put down on a cell, as the client makes it from the cube it loads ("%d_%d", 4 and the cell:
+    // CubeMapInformationService::FUN_1410cf5c0, cubemapinformationservice_3.cpp:5689).
+    private static string PutDownLiftId(in Vector3B position) => $"4_{position.ConvertToInt()}";
+
+    // The cubes of the field's plots for a player's map load, and the put-down liftables among them. The client ties a
+    // liftable to its cube only while it makes that cube, so the liftables go out before the cubes. A liftable's cube
+    // whose liftable is gone is left out. What is put down or taken from here on reaches the player in EnterLifts.
+    internal List<PlotCube> CubesToLoad(FieldPlayer player, out List<FieldLiftable> lifts) {
+        List<PlotCube> cubes = [];
+        lifts = [];
+        lock (LiftLock) {
+            foreach (Plot plot in Plots.Values) {
+                foreach (PlotCube cube in plot.Cubes.Values) {
+                    if (cube.Type == PlotCube.CubeType.Liftable) {
+                        if (!fieldLiftables.TryGetValue(PutDownLiftId(cube.Position), out FieldLiftable? lift)) {
+                            continue;
+                        }
+                        lifts.Add(lift);
+                    }
+                    cube.PlotId = plot.Number;
+                    cubes.Add(cube);
+                }
+            }
+            player.LoadedLifts = lifts;
+        }
+        return cubes;
+    }
+
+    // Puts the player among the field's players, who get every put-down liftable from now on, and sends what changed
+    // since its map load: the liftables taken meanwhile go, the new ones come as when they were put down.
+    private void EnterLifts(FieldPlayer added) {
+        lock (LiftLock) {
+            Players[added.ObjectId] = added;
+            HashSet<FieldLiftable> loaded = added.LoadedLifts?.ToHashSet() ?? [];
+            added.LoadedLifts = null;
+            FieldLiftable[] standing = fieldLiftables.Values.Where(liftable => liftable.FinishTick > 0).ToArray();
+            foreach (FieldLiftable gone in loaded.Except(standing)) {
+                added.Session.Send(CubePacket.RemoveCube(gone.ObjectId, gone.Position));
+                added.Session.Send(LiftablePacket.Remove(gone.EntityId));
+            }
+            foreach (FieldLiftable liftable in standing.Where(liftable => !loaded.Contains(liftable))) {
+                added.Session.Send(LiftablePacket.Add(liftable));
+                var cube = new LiftableCube(liftable.Value);
+                if (Plots[0].Cubes.TryGetValue(liftable.Position, out PlotCube? placed)) {
+                    cube.Id = placed.Id;
+                }
+                // No player's place (0): the client gives the cube no placer's sound and guide.
+                added.Session.Send(CubePacket.PlaceLiftable(0, cube, liftable.Position, liftable.Rotation.Z));
+                added.Session.Send(LiftablePacket.Update(liftable));
             }
         }
-        if (removed) {
-            Broadcast(CubePacket.RemoveCube(fieldLiftable.ObjectId, fieldLiftable.Position));
-        }
-
-        Broadcast(LiftablePacket.Remove(entityId));
-        return true;
     }
 
     public bool RemoveInteract(IInteractObject interactObject, TimeSpan removeDelay = default) {
@@ -2624,7 +2688,7 @@ public partial class FieldManager {
         if (FieldInstance.Type == InstanceType.GuildVsGame) {
             StartGuildVsGame().Arrive(added);
         }
-        Players[added.ObjectId] = added;
+        EnterLifts(added);
         // After the add: Players and arriving are never both without the player in between (TryRetire).
         arriving.TryRemove(added.ObjectId, out _);
         // A dungeon room's run and timer start with its first player; later players get the running one.
@@ -2637,9 +2701,6 @@ public partial class FieldManager {
         RoomTimer?.Load(added);
         StartFieldWarCountdown();
         // LOAD:
-        foreach (FieldLiftable liftable in fieldLiftables.Values.Where(liftable => liftable.FinishTick > 0)) {
-            added.Session.Send(LiftablePacket.Add(liftable));
-        }
         added.Session.Send(LiftablePacket.Update(fieldLiftables.Values.Where(liftable => liftable.FinishTick == 0).ToList()));
         added.Session.Send(BreakablePacket.Update(fieldBreakables.Values));
         List<(Vector3B, int)> away = LiftupRules.Away(liftedCubes, Environment.TickCount64);

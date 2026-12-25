@@ -356,6 +356,7 @@ public partial class FieldManager {
     public void PlaceCube(GameSession session, HeldCube cubeItem, in Vector3B position, float rotation) {
         if (!session.ItemMetadata.TryGet(cubeItem.ItemId, out ItemMetadata? itemMetadata)) {
             logger.Error("Failed to get item metadata for cube {cubeId}.", cubeItem.ItemId);
+            session.Send(CubePacket.EditError(CubePacket.Edit.Place, UgcMapError.s_ugcmap_null_cube_item_info, session.Player.ObjectId));
             return;
         }
         Plot? plot;
@@ -370,10 +371,13 @@ public partial class FieldManager {
             case PlotCube _:
                 if (itemMetadata.Install is null || itemMetadata.Housing is null) {
                     logger.Error("Item {CubeItemItemId} is not a housing item.", cubeItem.ItemId);
+                    session.Send(CubePacket.EditError(CubePacket.Edit.Place, UgcMapError.s_ugcmap_null_cube_item_info, session.Player.ObjectId));
                     return;
                 }
+                // No plot to build on here (given up or run out while the cube was held).
                 plot = session.Housing.GetBuildFieldPlot(out GameSession owner);
                 if (plot == null) {
+                    session.Send(CubePacket.EditError(CubePacket.Edit.Place, UgcMapError.s_ugcmap_dont_have_ownership, session.Player.ObjectId));
                     return;
                 }
 
@@ -406,46 +410,68 @@ public partial class FieldManager {
                 session.Exp.AddConstructExp();
                 break;
             case LiftableCube liftable:
-                plot = session.Field!.Plots[0];
-
-                FieldLiftable? fieldLiftable = session.Field.AddLiftable($"4_{position.ConvertToInt()}", liftable.Liftable);
-                if (fieldLiftable == null) {
+                if (PutDownLift(session, liftable, cubeItem, itemMetadata, position, rotation) is not UgcMapError.s_ugcmap_ok and var error) {
+                    // It stays in the player's hands. Whatever the code, the client shows a carrier the text of a taken cell
+                    // (0x6c9, scenestategame.cpp:10025).
+                    session.Send(CubePacket.EditError(CubePacket.Edit.Place, error, session.Player.ObjectId));
                     return;
                 }
-
-                session.HeldCube = null;
-                fieldLiftable.Count = 1;
-                fieldLiftable.State = LiftableState.Default;
-                fieldLiftable.Position = position;
-                fieldLiftable.Rotation = new Vector3(0, 0, rotation);
-                fieldLiftable.FinishTick = session.Field.FieldTick + fieldLiftable.Value.ItemLifetime + fieldLiftable.Value.FinishTime;
-
-                if (session.Field.Entities.LiftableTargetBoxes.TryGetValue(position, out LiftableTargetBox? liftableTarget)) {
-                    session.ConditionUpdate(ConditionType.item_move, codeLong: cubeItem.ItemId, targetLong: liftableTarget.LiftableTarget);
-                }
-
-                Broadcast(LiftablePacket.Add(fieldLiftable));
-                var cube = new PlotCube(itemMetadata, liftable.Id) {
-                    Type = PlotCube.CubeType.Liftable,
-                    Position = position,
-                    Rotation = rotation,
-                };
-                bool placed;
-                lock (plot.EditLock) {
-                    placed = plot.Cubes.TryAdd(position, cube);
-                    if (placed) {
-                        plot.MarkCubesChanged();
-                    }
-                }
-                if (placed) {
-                    Broadcast(CubePacket.PlaceLiftable(session.Player.ObjectId, liftable, position, rotation));
-                }
-                Broadcast(SetCraftModePacket.Stop(session.Player.ObjectId));
-                Broadcast(LiftablePacket.Update(fieldLiftable));
                 break;
         }
 
         session.ConditionUpdate(ConditionType.install_item, codeLong: cubeItem.ItemId);
+    }
+
+    // A carried liftable put down: a liftable of the field with a cube on plot 0, for its lifetime. Every player gets the
+    // liftable before its cube, which the client ties it to. Refused, and still carried: another item than the carried one
+    // (it counted for the quests of the item it named), a map that keeps no put-down liftables (a home), and a cell that a
+    // plot's cube or another liftable takes.
+    private UgcMapError PutDownLift(GameSession session, LiftableCube liftable, HeldCube cubeItem, ItemMetadata itemMetadata, in Vector3B position, float rotation) {
+        if (cubeItem.ItemId != liftable.ItemId) {
+            return UgcMapError.s_ugcmap_null_cube_item_info;
+        }
+        if (!float.IsFinite(rotation) || !Plots.TryGetValue(0, out Plot? plot)) {
+            return UgcMapError.s_ugcmap_cant_create_on_place;
+        }
+
+        lock (LiftLock) {
+            foreach (Plot other in Plots.Values) {
+                if (other.Cubes.ContainsKey(position)) {
+                    return UgcMapError.s_ugcmap_create_on_non_empty_area;
+                }
+            }
+            FieldLiftable? fieldLiftable = AddLiftable(PutDownLiftId(position), liftable.Liftable);
+            if (fieldLiftable == null) {
+                return UgcMapError.s_ugcmap_create_on_non_empty_area;
+            }
+
+            session.HeldCube = null;
+            fieldLiftable.Count = 1;
+            fieldLiftable.State = LiftableState.Default;
+            fieldLiftable.Position = position;
+            fieldLiftable.Rotation = new Vector3(0, 0, rotation);
+            fieldLiftable.FinishTick = FieldTick + fieldLiftable.Value.ItemLifetime + fieldLiftable.Value.FinishTime;
+
+            Broadcast(LiftablePacket.Add(fieldLiftable));
+            var cube = new PlotCube(itemMetadata, liftable.Id) {
+                Type = PlotCube.CubeType.Liftable,
+                Position = position,
+                Rotation = rotation,
+            };
+            // Only liftables stand on plot 0, and they come and go under LiftLock: the cell is still free.
+            lock (plot.EditLock) {
+                plot.Cubes[position] = cube;
+                plot.MarkCubesChanged();
+            }
+            Broadcast(CubePacket.PlaceLiftable(session.Player.ObjectId, liftable, position, rotation));
+            Broadcast(SetCraftModePacket.Stop(session.Player.ObjectId));
+            Broadcast(LiftablePacket.Update(fieldLiftable));
+        }
+
+        if (Entities.LiftableTargetBoxes.TryGetValue(position, out LiftableTargetBox? liftableTarget)) {
+            session.ConditionUpdate(ConditionType.item_move, codeLong: cubeItem.ItemId, targetLong: liftableTarget.LiftableTarget);
+        }
+        return UgcMapError.s_ugcmap_ok;
     }
 
     public void UpdateAllPlots(int plotNumber = 0) {

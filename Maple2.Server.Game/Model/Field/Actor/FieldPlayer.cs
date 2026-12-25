@@ -19,6 +19,9 @@ namespace Maple2.Server.Game.Model;
 
 public class FieldPlayer : Actor<Player> {
     public readonly GameSession Session;
+    // The put-down liftables this player's map load brought (FieldManager.CubesToLoad), until it stands in the field.
+    public List<FieldLiftable>? LoadedLifts;
+
     // The last portal that asks first (FieldPortal.AsksFirst) whose box held the player on this field; 0 for none.
     public int AskedPortalId;
     // A portal use that came while the last state sync had the player out of the portal's box (MoveFieldHandler): the

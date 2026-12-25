@@ -58,23 +58,26 @@ public class FieldUgcTests {
         Assert.That(Sent(), Has.Length.EqualTo(1));
     }
 
+    private string NoItemInfo => Convert.ToHexString(
+        CubePacket.EditError(CubePacket.Edit.Place, UgcMapError.s_ugcmap_null_cube_item_info, session.Player.ObjectId).ToArray());
+
     [Test]
-    public void Place_OfAnUnknownItem_IsDroppedSilently() {
+    public void Place_OfAnUnknownItem_IsRefusedWithAnAnswer() {
         PlotCube cube = Cube();
         typeof(HeldCube).GetProperty(nameof(HeldCube.ItemId))!.SetValue(cube, CubeItem + 99);
 
         session.Field!.PlaceCube(session, cube, new Vector3B(0, 0, 1), 0);
 
-        Assert.That(test.TakeSent(), Is.Empty);
+        Assert.That(Sent(), Is.EqualTo(new[] { NoItemInfo }));
     }
 
     [Test]
-    public void Place_OfAnItemWithoutHousingData_IsDroppedSilently() {
+    public void Place_OfAnItemWithoutHousingData_IsRefusedWithAnAnswer() {
         session.HeldCube = Cube();
 
         session.Field!.PlaceCube(session, Cube(), new Vector3B(0, 0, 1), 0);
 
-        Assert.That(test.TakeSent(), Is.Empty);
+        Assert.That(Sent(), Is.EqualTo(new[] { NoItemInfo }));
         Assert.That(session.Player.Value.Home.Indoor.Name, Is.Not.Null);
     }
 
