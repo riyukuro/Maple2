@@ -42,6 +42,15 @@ public class MapFilesCheckTests {
         }
     }
 
+    // A channel the World server gave out stays taken for its start grace, so a server that will not start asks for none.
+    [Test]
+    public void TheCheck_RunsBeforeTheWorldIsAskedForAChannel() {
+        string program = System.IO.File.ReadAllText(Path.Combine(Maple2.Tools.Paths.SOLUTION_DIR, "Maple2.Server.Game", "Program.cs"));
+        int check = program.IndexOf("MapFilesCheck.Run(", StringComparison.Ordinal);
+        Assert.That(check, Is.GreaterThan(0));
+        Assert.That(program.IndexOf(".AddChannel(", StringComparison.Ordinal), Is.GreaterThan(check));
+    }
+
     [Test]
     public void AllThere_SaysNothing() {
         Mesh("02000001_test", "02000062_test");
