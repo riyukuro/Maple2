@@ -1804,6 +1804,39 @@ public class AiStateTests : TriggerTestBase {
         });
     }
 
+    // Dots, GM kills and hits credit damage on their own threads while the AI ranks the attackers or a new body takes
+    // the record over: the list of a dealer's hits must not change under the reader.
+    [Test]
+    public void DamageRecord_IsReadWhileDamageIsCredited() {
+        SpawnWithSummonable();
+        FieldPlayer dealer = AddPlayer(9001, 100);
+        const int hits = 40_000;
+        System.Exception? failed = null;
+        var writer = new System.Threading.Thread(() => {
+            for (int i = 0; i < hits; i++) {
+                if (i % 2 == 0) {
+                    npc.RecordDotDamage(dealer, 1);
+                } else {
+                    npc.RecordDamage(dealer, 1);
+                }
+            }
+        });
+        writer.Start();
+        try {
+            while (writer.IsAlive) {
+                _ = npc.DamageTaken;
+                _ = npc.DamageByDealer.ToArray();
+            }
+        } catch (System.Exception ex) {
+            failed = ex;
+        }
+        writer.Join();
+        Assert.Multiple(() => {
+            Assert.That(failed, Is.Null);
+            Assert.That(npc.DamageTaken, Is.EqualTo(hits));
+        });
+    }
+
     // Without the option, and at the summoner's death (its kill was already rewarded), the summon starts with no dealer.
     [TestCase(NodeSummonOption.MasterHp, false)]
     [TestCase(NodeSummonOption.HitDamage, true)]

@@ -37,10 +37,16 @@ public abstract class Actor<T> : IActor<T>, IDisposable {
     internal object HealthLock => LazyInitializer.EnsureInitialized(ref healthLock);
     private object? healthLock;
     // The damage taken so far from every caster (trigger condition npc_damage).
-    public long DamageTaken => DamageDealers.Values.Sum(record => record.Damage.Sum(entry => entry.Amount));
-    // The damage each caster dealt so far, by its object id (AI target rankAssociate).
-    public IEnumerable<(int ObjectId, long Damage)> DamageByDealer =>
-        DamageDealers.Select(dealer => (dealer.Key, dealer.Value.Damage.Sum(entry => entry.Amount)));
+    public long DamageTaken => DamageByDealer.Sum(dealer => dealer.Damage);
+    // The damage each caster dealt so far, by its object id (AI target rankAssociate), summed under the lock every
+    // credit holds: hits, dots and GM kills come from other threads than the readers.
+    public IReadOnlyList<(int ObjectId, long Damage)> DamageByDealer {
+        get {
+            lock (HealthLock) {
+                return DamageDealers.Select(dealer => (dealer.Key, dealer.Value.Damage.Sum(entry => entry.Amount))).ToList();
+            }
+        }
+    }
 
     public int ObjectId { get; }
     public virtual Vector3 Position { get => Transform.Position; set => Transform.Position = value; }
@@ -267,8 +273,14 @@ public abstract class Actor<T> : IActor<T>, IDisposable {
     /// (drops, exp, quest conditions) sees the caster as a damage dealer.
     /// </summary>
     public void RecordDamage(IActor caster, long amount) {
-        DamageDealers.GetOrAdd(caster.ObjectId, _ => new DamageRecordTarget(this)).AddDamage(DamageType.Normal, amount);
+        CreditDealer(caster.ObjectId, amount);
         OnDamageReceived(caster, amount);
+    }
+
+    protected void CreditDealer(int dealerId, long amount) {
+        lock (HealthLock) {
+            DamageDealers.GetOrAdd(dealerId, _ => new DamageRecordTarget(this)).AddDamage(DamageType.Normal, amount);
+        }
     }
 
     protected virtual void OnDamageReceived(IActor caster, long amount) { }
@@ -277,7 +289,7 @@ public abstract class Actor<T> : IActor<T>, IDisposable {
     /// Credits a dot tick's damage to its caster (Buff.DealDotDamage), as a skill hit's damage is.
     /// </summary>
     public void RecordDotDamage(IActor caster, long amount) {
-        DamageDealers.GetOrAdd(caster.ObjectId, _ => new DamageRecordTarget(this)).AddDamage(DamageType.Normal, amount);
+        CreditDealer(caster.ObjectId, amount);
         OnDotDamageReceived(caster, amount);
     }
 

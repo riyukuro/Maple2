@@ -282,13 +282,11 @@ public class FieldNpc : Actor<Npc> {
     // The damage each caster dealt the summoner so far, a pet's owner with it, counts for this npc too
     // (AiSummon.HandsOnDamage).
     private void TakeOverDamage(FieldNpc summoner) {
-        lock (summoner.HealthLock) {
-            foreach ((int dealerId, long damage) in summoner.DamageByDealer) {
-                DamageDealers.GetOrAdd(dealerId, _ => new DamageRecordTarget(this)).AddDamage(DamageType.Normal, damage);
-            }
-            foreach ((int petId, int ownerId) in summoner.petOwnerIds) {
-                petOwnerIds[petId] = ownerId;
-            }
+        foreach ((int dealerId, long damage) in summoner.DamageByDealer) {
+            CreditDealer(dealerId, damage);
+        }
+        foreach ((int petId, int ownerId) in summoner.petOwnerIds) {
+            petOwnerIds[petId] = ownerId;
         }
     }
 
