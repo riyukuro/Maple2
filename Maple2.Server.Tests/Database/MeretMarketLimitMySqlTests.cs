@@ -67,6 +67,15 @@ public class MeretMarketLimitMySqlTests : MySqlSessionTests {
         Assert.That(Count(), Is.EqualTo(1));
     }
 
+    [Test]
+    public void AnOlderBuyStoredLater_DoesNotStartTheCountAgain() {
+        Assert.That(Buy(Take(2, Now), Now + 5), Is.True);
+        Assert.That(Buy(Take(2, Now - 86400), Now - 1), Is.True);
+
+        Assert.That(Buy(Take(2, Now), Now + 10), Is.False);
+        Assert.That(Count(), Is.EqualTo(2));
+    }
+
     // The first buy has taken the last one and has not committed yet; the second one waits for it and is refused. The
     // stock of a limited set is one count for all buyers.
     [TestCase(false)]

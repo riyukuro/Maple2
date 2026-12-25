@@ -594,7 +594,7 @@ public class MeretMarketHandler : FieldPacketHandler {
         MeretMarketTake? full = null;
         bool stored = session.TrySavePurchase(db => {
             // The counts of a limited product, again: another buy may have taken the last one since they were read.
-            if (buy.Takes.Count > 0 && !db.TakeMeretMarketBuys(buy.Takes, Clock().ToEpochSeconds(), out full)) {
+            if (buy.Takes.Count > 0 && !db.TakeMeretMarketBuys(buy.Takes, buy.CheckedAt, out full)) {
                 return false;
             }
             if (!buy.RecordSale(db) || (paybackCounted && !db.SavePayback(session.Player))) {
@@ -709,6 +709,9 @@ public class MeretMarketHandler : FieldPacketHandler {
         // A limited product and the counts one buy of it takes.
         public PremiumMarketItem? Product { get; init; }
         public IReadOnlyList<MeretMarketTake> Takes { get; init; } = [];
+        // The time the windows of Takes are from (unix seconds). The counts are stored with it too: with the store's own
+        // time a buy over midnight carried the old day's count into the new day.
+        public long CheckedAt { get; init; }
     }
 
     private static int LimitError(MeretMarketTake reached) =>
@@ -834,6 +837,7 @@ public class MeretMarketHandler : FieldPacketHandler {
         }, reserveStock, releaseStock) {
             Product = takes.Count > 0 ? product : null,
             Takes = takes,
+            CheckedAt = now.ToEpochSeconds(),
         };
     }
 

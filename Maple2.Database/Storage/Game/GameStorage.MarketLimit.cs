@@ -19,6 +19,8 @@ public partial class GameStorage {
         // Takes one from each count inside a purchase's store. False when one is at its limit (`full` names it): the
         // caller's store then keeps nothing. Each count is raised before it is compared, in one statement that holds
         // its row until the store ends, so of two buys at the same moment the second one waits and sees the first.
+        // now: the time the takes' windows are from. LastBuy never goes back: a buy checked before a reset and stored
+        // after one of the new window would start the new count again.
         public bool TakeMeretMarketBuys(IReadOnlyList<MeretMarketTake> takes, long now, out MeretMarketTake? full) {
             full = null;
             if (!Context.Database.IsRelational()) {
@@ -29,7 +31,7 @@ public partial class GameStorage {
                 // `Count` is set first: MySQL takes the assignments from left to right, so it still sees the old LastBuy.
                 Context.Database.ExecuteSqlRaw(
                     "INSERT INTO `meret-market-buy-count` (`Owner`, `OwnerId`, `MarketId`, `Count`, `LastBuy`) VALUES ({0}, {1}, {2}, 1, {3}) "
-                    + "ON DUPLICATE KEY UPDATE `Count` = IF(`LastBuy` < {4}, 1, `Count` + 1), `LastBuy` = {3}",
+                    + "ON DUPLICATE KEY UPDATE `Count` = IF(`LastBuy` < {4}, 1, `Count` + 1), `LastBuy` = GREATEST(`LastBuy`, {3})",
                     owner, take.OwnerId, take.MarketId, now, take.WindowStart);
                 int count = Context.MeretMarketBuyCount.AsNoTracking()
                     .Where(row => row.Owner == take.Owner && row.OwnerId == take.OwnerId && row.MarketId == take.MarketId)
@@ -59,7 +61,7 @@ public partial class GameStorage {
             }
             foreach ((MeretMarketBuyCount row, int count) in raise) {
                 row.Count = count;
-                row.LastBuy = now;
+                row.LastBuy = Math.Max(row.LastBuy, now);
                 if (Context.Entry(row).State == EntityState.Detached) {
                     Context.MeretMarketBuyCount.Add(row);
                 }

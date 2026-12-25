@@ -58,9 +58,20 @@ public class MeretMarketLimitTests {
             .SetValue(server, Maple2.Server.Game.GameServer.PremiumMarket(table, id => session.ItemMetadata.TryGet(id, out ItemMetadata? item) ? item : null));
     }
 
-    private MeretMarketHandler Handler() => new() {
-        TableMetadata = test.TableMetadata, ServerTableMetadata = test.ServerTableMetadata, BanWordStorage = null!, Clock = () => now.DateTime,
-    };
+    // The clock's later calls in one buy, when midnight passes while it is handled.
+    private DateTimeOffset? laterCalls;
+
+    private MeretMarketHandler Handler() {
+        bool called = false;
+        return new MeretMarketHandler {
+            TableMetadata = test.TableMetadata, ServerTableMetadata = test.ServerTableMetadata, BanWordStorage = null!,
+            Clock = () => {
+                DateTimeOffset time = called && laterCalls is { } later ? later : now;
+                called = true;
+                return time.DateTime;
+            },
+        };
+    }
 
     // Buys and returns the answer's command, the refusal's code, and the counts of a taken buy (its first two of four ints).
     private (byte Sub, int Code, int Bought, int Sold) Buy(int premiumId, int childId = 0) {
@@ -171,6 +182,38 @@ public class MeretMarketLimitTests {
         if (!refused) {
             Assert.That(Buy(Product), Is.EqualTo(LimitReached), "the new window has its own limit");
         }
+    }
+
+    // A buy checked before midnight and stored after it is one of the old day. It carried the old day's count into the
+    // new one, so the new day began with nothing left.
+    [Test]
+    public void ABuyOverMidnight_CountsForTheDayItWasCheckedIn() {
+        SetMarket(Limited(2, reset: ResetType.Day));
+        Assert.That(Buy(Product).Sub, Is.EqualTo(0x1E));
+        DateTimeOffset midnight = new(now.Date.AddDays(1));
+        now = midnight.AddSeconds(-1);
+        laterCalls = midnight.AddSeconds(1);
+        Assert.That(Buy(Product).Sub, Is.EqualTo(0x1E));
+
+        laterCalls = null;
+        now = midnight.AddMinutes(1);
+
+        Assert.That(Buy(Product), Is.EqualTo(((byte) 0x1E, 0, 1, 0)));
+        Assert.That(Buy(Product), Is.EqualTo(((byte) 0x1E, 0, 2, 0)));
+        Assert.That(Buy(Product), Is.EqualTo(LimitReached));
+    }
+
+    // A buy of the old day stored after one of the new day does not turn the count's time back: the next buy began the
+    // new day's count again.
+    [Test]
+    public void AnOlderBuyStoredLater_DoesNotStartTheCountAgain() {
+        long midnight = new DateTimeOffset(now.Date).ToUnixTimeSeconds();
+        var today = new MeretMarketTake(CashBuyLimitType.Account, test.AccountId, Product, 2, midnight);
+        using GameStorage.Request db = test.Storage.Context();
+
+        Assert.That(db.TakeMeretMarketBuys([today], midnight + 5, out _), Is.True);
+        Assert.That(db.TakeMeretMarketBuys([today with { WindowStart = midnight - 86400 }], midnight - 1, out _), Is.True);
+        Assert.That(db.TakeMeretMarketBuys([today], midnight + 10, out _), Is.False);
     }
 
     // The last one was taken by another buy after this one's checks: the purchase save compares again.
