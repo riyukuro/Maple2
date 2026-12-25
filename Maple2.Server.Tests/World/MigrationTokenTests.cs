@@ -14,8 +14,12 @@ namespace Maple2.Server.Tests.World;
 public class MigrationTokenTests {
     private static readonly Guid Machine = Guid.NewGuid();
 
-    private static WorldService World() {
-        return new WorldService(new MemoryCache(new MemoryCacheOptions()), null!, null!, null!, null!, null!, null!, null!,
+    private sealed class Clock : Microsoft.Extensions.Internal.ISystemClock {
+        public DateTimeOffset UtcNow { get; set; } = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+    }
+
+    private static WorldService World(Clock? clock = null) {
+        return new WorldService(new MemoryCache(new MemoryCacheOptions { Clock = clock }), null!, null!, null!, null!, null!, null!, null!,
             null!, null!, null!, null!, null!, null!, new FieldWarLookup(new ChannelClientLookup(), null!), null!, null!, null!);
     }
 
@@ -116,5 +120,19 @@ public class MigrationTokenTests {
             Assert.That(In(world, 2, other).CharacterId, Is.EqualTo(21));
             Assert.That(In(world, 1, Out(world, 1, 12)).CharacterId, Is.EqualTo(12));
         });
+    }
+
+    // The original client's tries of one move: five more after the first, 10 s apart, and after a move between game
+    // servers a second round at the address it left. The last of them is at 110 s, and none is refused as expired.
+    [TestCase(0)]
+    [TestCase(50)]
+    [TestCase(110)]
+    public void TheClientsLastTry_FindsItsTokenLive(int seconds) {
+        var clock = new Clock();
+        WorldService world = World(clock);
+        ulong token = Out(world, 1, 11);
+        clock.UtcNow += TimeSpan.FromSeconds(seconds);
+
+        Assert.That(In(world, 1, token).CharacterId, Is.EqualTo(11));
     }
 }

@@ -251,7 +251,7 @@ public class ItemSaveTests {
     }
 
     // A move to another game server: the session saves before it asks the World for the move, as the channel change
-    // does. The move's token lives 30 s, so a save after it that waited longer (on a reset being stored) outlived the
+    // does. The move's token has its end, so a save after it that waited longer (on a reset being stored) outlived the
     // token; a save after the move was sent could be refused by the claim of the client's entry on the other server.
     [Test]
     public void Migrate_SavesBeforeTheMoveIsAskedFor() {

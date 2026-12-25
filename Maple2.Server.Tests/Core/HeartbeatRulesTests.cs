@@ -54,6 +54,22 @@ public class HeartbeatRulesTests {
         Assert.That(HeartbeatRules.MarksOffline(1, 1, tracker.IsLeaving(7, 1, Start + Lifetime)), Is.True);
     }
 
+    // A move's token outlives the client's tries (110 s), an arrival does not need that long: the token was used, and
+    // only the login's own steps are left.
+    [Test]
+    public void AnArrival_HasALifetimeOfItsOwn() {
+        var tracker = new MigrationTracker(MigrationTracker.TokenLifetime, TimeSpan.FromSeconds(30));
+        tracker.Begin(7, 1, 2, Start);
+        tracker.Arrive(7, 2, Start);
+
+        Assert.Multiple(() => {
+            Assert.That(MigrationTracker.TokenLifetime, Is.GreaterThan(TimeSpan.FromSeconds(110)));
+            Assert.That(tracker.IsLeaving(7, 1, Start.AddSeconds(110)), Is.True);
+            Assert.That(tracker.IsArriving(7, Start.AddSeconds(29)), Is.True);
+            Assert.That(tracker.IsArriving(7, Start.AddSeconds(30)), Is.False);
+        });
+    }
+
     // The channel a player goes to, only for the channel they left and only while the token is valid.
     [Test]
     public void Tracker_KnowsTheTarget() {

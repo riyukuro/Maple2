@@ -2369,7 +2369,7 @@ public sealed partial class GameSession : Core.Network.Session {
             character.ReturnChannel = 0;
         }
 
-        // Saved before the World is asked for the move, as the channel change does. The move's token lives 30 s
+        // Saved before the World is asked for the move, as the channel change does. The move's token has its end
         // (MigrateOut): a save after it that waited longer (on a reset being stored, up to 60 s) outlived the token
         // and the move failed. Saved after the move was sent, the client could enter the other server while the
         // save still waited, and that entry's claim of the account refused the save.
