@@ -333,9 +333,9 @@ public class MeretMarketPremiumTests {
         Assert.That(item.ExpiryTime, Is.EqualTo(DateTime.Now.AddDays(7).ToEpochSeconds()).Within(5));
     }
 
-    // The client offers a gift only on a design: a premium product sent as a gift is refused and costs nothing.
+    // A product without the gift flag sent as a gift is refused and costs nothing (gifts: MeretMarketGiftTests).
     [Test]
-    public void APremiumGift_IsRefused() {
+    public void AGiftOfAProductWithoutTheGiftFlag_IsRefused() {
         SetMarket(Row(Package));
         Buy(Package, gift: true, receiver: "Someone");
         Assert.That(Answer().Code, Is.EqualTo(0xA4));
