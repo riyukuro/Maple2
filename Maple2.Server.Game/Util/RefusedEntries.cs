@@ -6,7 +6,8 @@ namespace Maple2.Server.Game.Util;
 // The entries this server refused after the World had let them in. Their token is used up, and the original client
 // connects again on its own with the same one (five times, 10 s apart: CSceneStateMulti::OnUpdate and
 // CSceneStateMove::OnUpdate): the later tries repeat the answer of the first one, instead of the World's word on a
-// used token. An entry names the token's account and machine, so nobody else is told, and it lets nobody in.
+// used token. An entry names the token's account and machine, so nobody else is told, and it lets nobody in. One per
+// account, its newest: an entry with one token ends the account's others (WorldService.MigrateIn).
 public class RefusedEntries {
     private readonly record struct Entry(long AccountId, Guid MachineId, byte[] Answer, string Reason, DateTime At);
 
@@ -22,7 +23,7 @@ public class RefusedEntries {
 
     public void Add(ulong token, long accountId, Guid machineId, ByteWriter answer, string reason, DateTime now) {
         foreach (KeyValuePair<ulong, Entry> entry in entries) {
-            if (now - entry.Value.At >= lifetime) {
+            if (entry.Value.AccountId == accountId || now - entry.Value.At >= lifetime) {
                 entries.TryRemove(entry);
             }
         }

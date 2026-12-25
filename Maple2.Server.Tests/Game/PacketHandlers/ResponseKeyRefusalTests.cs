@@ -134,9 +134,9 @@ public class ResponseKeyRefusalTests {
         });
     }
 
-    // No field at all (a server without its navmesh files): a player who picked the character reads whom to tell, in
-    // the one packet the character select shows as text; a move between servers, whose scene drops a notice, keeps
-    // the client's own box.
+    // No field at all (a server without its navmesh files): a player who picked the character reads whom to tell, once
+    // and back in the login screen (the notice that disconnects: after a plain one the client tries again, shows it each
+    // time and ends itself); a move between servers, whose scene drops a notice, keeps the client's own box.
     [TestCase(true)]
     [TestCase(false)]
     public void NoFieldToEnter_IsSaidInWords_InTheCharacterSelect(bool select) {
@@ -145,7 +145,7 @@ public class ResponseKeyRefusalTests {
             Maple2.Server.Game.Util.EntryNotices.NoField(52000065));
 
         string expected = select
-            ? Hex(Maple2.Server.Core.Packets.NoticePacket.MessageBox(new Maple2.Model.Game.InterfaceText(Maple2.Server.Game.Util.EntryNotices.NoField(52000065))))
+            ? Hex(Maple2.Server.Core.Packets.NoticePacket.Disconnect(new Maple2.Model.Game.InterfaceText(Maple2.Server.Game.Util.EntryNotices.NoField(52000065))))
             : Hex(Maple2.Server.Core.Packets.MigrationPacket.MoveResult(Maple2.Model.Error.MigrationError.s_move_err_default));
         Assert.Multiple(() => {
             Assert.That(entered, Is.False);
@@ -171,20 +171,74 @@ public class ResponseKeyRefusalTests {
         Assert.That(refused.Count, Is.EqualTo(1));
     }
 
-    // The World's no to a token is a normal refusal: one line with its case, no stack trace, no token.
-    [TestCase(StatusCode.Unauthenticated, true)]
-    [TestCase(StatusCode.PermissionDenied, false)]
-    [TestCase(StatusCode.FailedPrecondition, false)]
-    public void ARefusedToken_IsOneLineWithItsCase(StatusCode status, bool late) {
-        var lines = new List<Serilog.Events.LogEvent>();
+    // An account has one refused entry, its newest: a player who enters again and again does not fill the memory.
+    [Test]
+    public void ARefusedEntry_ReplacesTheAccountsOlderOne() {
+        var refused = new Maple2.Server.Game.Util.RefusedEntries(TimeSpan.FromSeconds(120));
+        Guid machine = Guid.NewGuid();
+        DateTime now = DateTime.UnixEpoch;
+        refused.Add(70, 2, machine, new Maple2.PacketLib.Tools.ByteWriter(), "another account", now);
+        for (ulong token = 100; token < 200; token++) {
+            refused.Add(token, 1, machine, new Maple2.PacketLib.Tools.ByteWriter(), $"token {token}", now);
+        }
+
+        Assert.Multiple(() => {
+            Assert.That(refused.Count, Is.EqualTo(2));
+            Assert.That(refused.TryGet(199, 1, machine, now, out _, out string reason), Is.True);
+            Assert.That(reason, Is.EqualTo("token 199"));
+            Assert.That(refused.TryGet(70, 2, machine, now, out _, out _), Is.True);
+        });
+    }
+
+    private ResponseKeyHandler LoggedHandler(List<Serilog.Events.LogEvent> lines) {
         Serilog.ILogger before = Serilog.Log.Logger;
-        ResponseKeyHandler handler;
         try {
             Serilog.Log.Logger = new Serilog.LoggerConfiguration().WriteTo.Sink(new Lines(lines)).CreateLogger(); // the handler takes it when made
-            handler = new ResponseKeyHandler { World = test.World };
+            return new ResponseKeyHandler { World = test.World };
         } finally {
             Serilog.Log.Logger = before;
         }
+    }
+
+    // Tokens are free to make up: a client that sends them in a loop does not fill the log.
+    [Test]
+    public void MadeUpTokens_DoNotFloodTheLog() {
+        var lines = new List<Serilog.Events.LogEvent>();
+        ResponseKeyHandler handler = LoggedHandler(lines);
+        test.World.MigrateInFault = new RpcException(new Status(StatusCode.Unauthenticated, "unknown token"));
+        for (ulong token = 1; token <= 100; token++) {
+            Key(handler, test.AccountId, token, Guid.NewGuid());
+        }
+
+        // A minute that ends inside the loop starts a second set of lines.
+        Assert.That(lines, Has.Count.InRange(1, 2 * Maple2.Server.Core.Network.RefusalLogLimiter.Lines));
+        Assert.That(lines.Select(line => line.RenderMessage()), Has.None.Contains("LOGIN USER"));
+    }
+
+    // An entry the session refuses is logged by the session, with its reason; the handler adds no second line.
+    [Test]
+    public void AnEntryTheSessionRefused_GetsNoSecondLineFromTheHandler() {
+        var lines = new List<Serilog.Events.LogEvent>();
+        ResponseKeyHandler handler = LoggedHandler(lines);
+        test.World.MigrateInAnswer = new MigrateInResponse { CharacterId = test.CharacterId + 1000, Channel = 1, MapId = 2000023 };
+        // The session's own lines go to the same list.
+        typeof(Maple2.Server.Core.Network.Session).GetField("Logger", BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance)!
+            .SetValue(session, new Serilog.LoggerConfiguration().WriteTo.Sink(new Lines(lines)).CreateLogger());
+        Key(handler, test.AccountId, 77, Guid.NewGuid());
+
+        string[] warnings = lines.Where(line => line.Level >= Serilog.Events.LogEventLevel.Warning).Select(line => line.RenderMessage()).ToArray();
+        Assert.That(warnings, Has.Length.EqualTo(1), string.Join("\n", warnings));
+        Assert.That(warnings[0], Does.StartWith("Failed to load player"));
+    }
+
+    // The World's no to a token is a normal refusal: one line with its case, no stack trace, no token. The client gets one
+    // answer for all: another one for a live token of someone else told whoever sent it that the token is live.
+    [TestCase(StatusCode.Unauthenticated)]
+    [TestCase(StatusCode.PermissionDenied)]
+    [TestCase(StatusCode.FailedPrecondition)]
+    public void ARefusedToken_IsOneLineWithItsCase(StatusCode status) {
+        var lines = new List<Serilog.Events.LogEvent>();
+        ResponseKeyHandler handler = LoggedHandler(lines);
         test.World.MigrateInFault = new RpcException(new Status(status, "the case"));
         test.TakeSent();
         Key(handler, test.AccountId, 7788990011, Guid.NewGuid());
@@ -196,8 +250,7 @@ public class ResponseKeyRefusalTests {
             Assert.That(warnings[0].RenderMessage(), Does.Contain("the case"));
             Assert.That(lines.Select(line => line.RenderMessage()), Has.None.Contains("7788990011"));
             Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(new[] {
-                Hex(Maple2.Server.Core.Packets.MigrationPacket.MoveResult(late
-                    ? Maple2.Model.Error.MigrationError.s_move_err_ExpireEnterTime : Maple2.Model.Error.MigrationError.s_move_err_default)),
+                Hex(Maple2.Server.Core.Packets.MigrationPacket.MoveResult(Maple2.Model.Error.MigrationError.s_move_err_ExpireEnterTime)),
             }));
         });
     }

@@ -3,6 +3,7 @@ using Maple2.Model.Error;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Helpers;
+using Maple2.Server.Core.Network;
 using Maple2.Server.Core.PacketHandlers;
 using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Core.Packets;
@@ -26,6 +27,7 @@ public class ResponseKeyHandler : PacketHandler<GameSession> {
     #endregion
 
     private readonly RefusedEntries refused = new(MigrationTracker.TokenLifetime);
+    private readonly RefusalLogLimiter refusals = new();
 
     public override void Handle(GameSession session, IByteReader packet) {
         // The client sends the key once per game server socket (CNetworkService::OnRequestKey, networkservice.cpp:865,
@@ -41,7 +43,9 @@ public class ResponseKeyHandler : PacketHandler<GameSession> {
 
         // The client's own next try after an entry this server refused: the same answer, not "used token".
         if (refused.TryGet(token, accountId, machineId, DateTime.UtcNow, out ByteWriter answer, out string reason)) {
-            Logger.Information("Entry of account {AccountId} refused as before: {Reason}", accountId, reason);
+            if (refusals.ShouldLog(DateTime.UtcNow, out int unsaid)) {
+                Logger.Information("Entry of account {AccountId} refused as before: {Reason} ({LeftOut} refusals without a line)", accountId, reason, unsaid);
+            }
             session.Send(answer);
             session.Disconnect();
             return;
@@ -50,8 +54,6 @@ public class ResponseKeyHandler : PacketHandler<GameSession> {
         // Set once the World let the entry in: its token is used then, and a refusal below is remembered.
         MigrateInResponse? response = null;
         try {
-            Logger.Information("LOGIN USER TO GAME: {AccountId}", accountId);
-
             var request = new MigrateInRequest {
                 AccountId = accountId,
                 Token = token,
@@ -61,10 +63,11 @@ public class ResponseKeyHandler : PacketHandler<GameSession> {
 
             // A World that hangs for less lets the player in once it goes on.
             response = World.MigrateIn(request, deadline: DateTime.UtcNow.AddSeconds(30));
+            // Once the World knows the token: before that, the account is what any client writes.
+            Logger.Information("LOGIN USER TO GAME: {AccountId}", accountId);
             if (!session.EnterServer(accountId, machineId, response)) {
-                // EnterServer sent its answer already: a second one showed the client's error box twice. No answer
-                // for a session whose close began: there is nothing to repeat.
-                Logger.Error("Failed to login to game for accountId:{AccountId}: character {CharacterId} was refused", accountId, response.CharacterId);
+                // EnterServer sent its answer and logged its reason already: a second answer showed the client's error
+                // box twice. No answer for a session whose close began: there is nothing to repeat.
                 if (session.EntryRefusal is { } refusal) {
                     refused.Add(token, accountId, machineId, refusal.Answer, refusal.Reason, DateTime.UtcNow);
                 }
@@ -83,9 +86,12 @@ public class ResponseKeyHandler : PacketHandler<GameSession> {
         } catch (RpcException ex) when (response == null
                 && ex.StatusCode is (StatusCode.Unauthenticated or StatusCode.PermissionDenied or StatusCode.FailedPrecondition)) {
             // The World's no to the token, and which of the cases it is (WorldService.MigrateIn): one line, no fault.
-            Logger.Warning("Entry of account {AccountId} refused: {Reason}", accountId, ex.Status.Detail);
-            // A token that is used, expired or unknown: the client's "The entry time has passed" (code 33).
-            Refuse(ex.StatusCode == StatusCode.Unauthenticated ? s_move_err_ExpireEnterTime : s_move_err_default, ex.Status.Detail);
+            if (refusals.ShouldLog(DateTime.UtcNow, out int leftOut)) {
+                Logger.Warning("Entry of account {AccountId} refused: {Reason} ({LeftOut} refusals without a line)", accountId, ex.Status.Detail, leftOut);
+            }
+            // The client's "The entry time has passed" (code 33) for every case: another answer for the live token of
+            // another account or machine told whoever sent it that the token is live.
+            Refuse(s_move_err_ExpireEnterTime, ex.Status.Detail);
         } catch (Exception ex) when (ex is RpcException or InvalidOperationException) {
             Logger.Error(ex, "Failed to login to game for accountId:{AccountId}", accountId);
             // The World hangs or is down (the token, the guild or the clubs could not be asked): the client's own text for

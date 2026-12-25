@@ -2,6 +2,7 @@
 using Grpc.Core;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Core.Network;
 using Maple2.Server.Core.PacketHandlers;
 using Maple2.Server.Core.Packets;
 using Maple2.Server.Login.Session;
@@ -19,6 +20,8 @@ public class ResponseKeyHandler : PacketHandler<LoginSession> {
     public required WorldClient World { private get; init; }
     // ReSharper restore All
     #endregion
+
+    private readonly RefusalLogLimiter refusals = new();
 
     public ResponseKeyHandler() { }
 
@@ -45,11 +48,15 @@ public class ResponseKeyHandler : PacketHandler<LoginSession> {
             // The client answers MoveResult on the login server with ServerEnter (CNetworkService::OnMoveResult),
             // and ServerEnterHandler lists the servers and characters, once, as KMS2 does.
         } catch (Exception ex) when (ex is RpcException or InvalidOperationException) {
-            Logger.Warning("Move of account {AccountId} to the login server refused: {Error}", accountId,
-                (ex as RpcException)?.Status.Detail ?? ex.Message);
-            // A token that is used, expired or unknown: the client's "The entry time has passed" (code 33).
-            session.Send(MigrationPacket.MoveResult(ex is RpcException { StatusCode: StatusCode.Unauthenticated }
-                ? s_move_err_ExpireEnterTime : s_move_err_default));
+            if (refusals.ShouldLog(DateTime.UtcNow, out int leftOut)) {
+                Logger.Warning("Move of account {AccountId} to the login server refused: {Error} ({LeftOut} refusals without a line)", accountId,
+                    (ex as RpcException)?.Status.Detail ?? ex.Message, leftOut);
+            }
+            // The World's no to the token: the client's "The entry time has passed" (code 33), the same for every case, so
+            // the answer does not tell whether somebody else's token is live.
+            session.Send(MigrationPacket.MoveResult(ex is RpcException {
+                StatusCode: StatusCode.Unauthenticated or StatusCode.PermissionDenied or StatusCode.FailedPrecondition,
+            } ? s_move_err_ExpireEnterTime : s_move_err_default));
             session.CutAfterSend();
         }
     }

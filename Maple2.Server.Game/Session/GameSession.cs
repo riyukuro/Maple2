@@ -371,9 +371,11 @@ public sealed partial class GameSession : Core.Network.Session {
     public (ByteWriter Answer, string Reason)? EntryRefusal { get; private set; }
 
     // One answer, one box: the client's text for the error code, or words of our own where it has none for the reason.
-    // Only a client in the character select shows a notice (CSceneStateMulti::OnNotice); the move scene drops it.
+    // Only a client in the character select shows a notice (CSceneStateMulti::OnNotice); the move scene drops it. The
+    // notice that disconnects: it shows its text once, in the login screen. After a plain one the client connects again,
+    // shows the same text at each try and ends itself after the last one (CSceneStateMulti::OnUpdate).
     internal bool RefuseEntry(MigrationError error, string reason, bool characterSelect = false, string? words = null) {
-        ByteWriter answer = !characterSelect || words == null ? MigrationPacket.MoveResult(error) : NoticePacket.MessageBox(new InterfaceText(words));
+        ByteWriter answer = !characterSelect || words == null ? MigrationPacket.MoveResult(error) : NoticePacket.Disconnect(new InterfaceText(words));
         EntryRefusal = (answer, reason);
         Send(answer);
         return false;
