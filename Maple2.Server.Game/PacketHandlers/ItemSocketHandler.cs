@@ -183,6 +183,12 @@ public class ItemSocketHandler : FieldPacketHandler {
             return;
         }
 
+        // The client's page stages only an item with a locked socket. The others get the refusal their unlock gets.
+        if (item.Socket == null || item.Socket.UnlockSlots >= item.Socket.MaxSlots) {
+            session.Send(ItemSocketPacket.Error(error: s_itemsocketsystem_error_socket_unlock_all));
+            return;
+        }
+
         session.Send(ItemSocketPacket.StageUnlockSocket(item, 100f));
     }
 

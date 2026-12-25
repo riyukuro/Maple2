@@ -259,4 +259,28 @@ public class GemstoneSocketUnlockTests {
             Assert.That(Chips(session), Is.EqualTo(20));
         });
     }
+
+    private void Stage(GameSession session) {
+        new ItemSocketHandler { ItemMetadata = session.ItemMetadata, TableMetadata = test.TableMetadata }.Handle(session, TestGameSession.Packet(writer => {
+            writer.WriteByte(2);
+            writer.WriteLong(0);
+            writer.WriteByte(0xFF);
+            writer.WriteLong(gear.Uid);
+        }));
+    }
+
+    // The page waits after a stage request (SelectSourceItem, FUN_140f6d620(0)) and any answer lifts it. An item with a
+    // locked socket is staged, one with none left or with no socket at all gets the refusal its unlock would get.
+    [TestCase(3, 1, null)]
+    [TestCase(3, 3, s_itemsocketsystem_error_socket_unlock_all)]
+    [TestCase(0, 0, s_itemsocketsystem_error_socket_unlock_all)]
+    public void Stage_IsAlwaysAnswered(int maxSlots, int openSlots, Maple2.Model.Error.ItemSocketError? refusal) {
+        GameSession session = Start(chipCount: 0, mesos: 0);
+        gear.Socket = new ItemSocket((byte) maxSlots, (byte) openSlots);
+
+        Stage(session);
+
+        string expected = refusal is { } error ? Error(error) : Convert.ToHexString(ItemSocketPacket.StageUnlockSocket(gear, 100f).ToArray());
+        Assert.That(Sent(), Is.EqualTo(new[] { expected }));
+    }
 }
