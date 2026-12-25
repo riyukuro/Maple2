@@ -719,7 +719,7 @@ public class MeretMarketHandler : FieldPacketHandler {
     private static int LimitError(MeretMarketTake reached) =>
         reached.Owner == CashBuyLimitType.None ? PurchaseErrorSoldOut : PurchaseErrorBuyLimit;
 
-    private PreparedBuy? PreparePremiumBuy(GameSession session, int premiumMarketId, int childMarketItemId, long shownPrice, out int error) {
+    private PreparedBuy? PreparePremiumBuy(GameSession session, int premiumMarketId, int childMarketItemId, long shownPrice, out int error, bool gift = false) {
         error = PurchaseErrorUnknown;
         PremiumMarketItem? entry = session.GetPremiumMarketItem(premiumMarketId, childMarketItemId);
         // A set's contents are not sold alone: its bill sends the set's id and no content (OpenBuyBill, 0x140ebf610).
@@ -819,7 +819,8 @@ public class MeretMarketHandler : FieldPacketHandler {
             error = PurchaseErrorPriceChanged;
             return null;
         }
-        bool payback = PaybackService.IsPaybackBuy(session, premiumMarketId, childMarketItemId, entry.Metadata.CurrencyType, now);
+        // A gift counts for no payback month.
+        bool payback = !gift && PaybackService.IsPaybackBuy(session, premiumMarketId, childMarketItemId, entry.Metadata.CurrencyType, now);
         // An earlier period is paid before this buy is: the buy is refused in the reset window and while that period
         // is still unpaid.
         if (payback && (PaybackService.BuyRefused(session, now) || !PaybackService.ReadyForBuy(session, now))) {
@@ -1016,7 +1017,7 @@ public class MeretMarketHandler : FieldPacketHandler {
         if (premium != null) {
             // What the buyer's own buy checks, for the buyer: the bill opens only for a product they can buy
             // (CanBuyProduct, uimeratmarketcommon.cpp:1180).
-            if (PreparePremiumBuy(session, premiumMarketId, childMarketItemId, shownPrice, out int buyError) is not { Items: [Item bought] } buy) {
+            if (PreparePremiumBuy(session, premiumMarketId, childMarketItemId, shownPrice, out int buyError, gift: true) is not { Items: [Item bought] } buy) {
                 return buyError;
             }
             (item, price, recordSale) = (bought, buy.Price, buy.RecordSale);
