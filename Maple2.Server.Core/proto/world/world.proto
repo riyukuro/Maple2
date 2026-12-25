@@ -164,6 +164,8 @@ message MigrateInResponse {
   bool pet_attack_off = 12;
   bool kept_field = 13;
   float kept_rotation = 14;
+  // The move is a character select of the login server: its client is still in the select scene, which shows a notice.
+  bool character_select = 15;
 }
 
 message ChannelsRequest {}

@@ -97,6 +97,80 @@ public class ResponseKeyRefusalTests {
 
     private static string Hex(Maple2.PacketLib.Tools.ByteWriter packet) => Convert.ToHexString(packet.ToArray());
 
+    // The original client connects again on its own with the same token (five times, 10 s apart). The first try used
+    // the token up, so the second one read "Invalid token" instead of the reason.
+    [Test]
+    public void TheClientsNextTry_GetsTheSameAnswer_AndOnlyItsOwn() {
+        Guid machine = Guid.NewGuid();
+        var handler = new ResponseKeyHandler { World = test.World };
+        test.World.MigrateInAnswer = new MigrateInResponse { CharacterId = test.CharacterId + 1000, Channel = 1, MapId = 2000023 };
+        test.TakeSent();
+        Key(handler, test.AccountId, 77, machine);
+        string[] first = test.TakeSent().Select(Convert.ToHexString).ToArray();
+
+        // The World's word on a used token from now on.
+        test.World.MigrateInFault = new RpcException(new Status(StatusCode.Unauthenticated, "used token"));
+        Key(handler, test.AccountId, 77, machine);
+        bool ended = Ended;
+        string[] second = test.TakeSent().Select(Convert.ToHexString).ToArray();
+        int asked = test.World.MigrateIns.Count;
+        Key(handler, test.AccountId + 1, 77, machine);
+        string[] otherAccount = test.TakeSent().Select(Convert.ToHexString).ToArray();
+        Key(handler, test.AccountId, 77, Guid.NewGuid());
+        string[] otherMachine = test.TakeSent().Select(Convert.ToHexString).ToArray();
+        Key(handler, test.AccountId, 78, machine);
+        string[] otherToken = test.TakeSent().Select(Convert.ToHexString).ToArray();
+
+        string late = Hex(Maple2.Server.Core.Packets.MigrationPacket.MoveResult(Maple2.Model.Error.MigrationError.s_move_err_ExpireEnterTime));
+        Assert.Multiple(() => {
+            Assert.That(first, Has.Length.EqualTo(1));
+            Assert.That(second, Is.EqualTo(first));
+            Assert.That(ended, Is.True);
+            Assert.That(asked, Is.EqualTo(1), "a used token is not asked for again");
+            Assert.That(otherAccount, Is.EqualTo(new[] { late }));
+            Assert.That(otherMachine, Is.EqualTo(new[] { late }));
+            Assert.That(otherToken, Is.EqualTo(new[] { late }));
+            Assert.That(test.World.MigrateIns, Has.Count.EqualTo(4));
+        });
+    }
+
+    // No field at all (a server without its navmesh files): a player who picked the character reads whom to tell, in
+    // the one packet the character select shows as text; a move between servers, whose scene drops a notice, keeps
+    // the client's own box.
+    [TestCase(true)]
+    [TestCase(false)]
+    public void NoFieldToEnter_IsSaidInWords_InTheCharacterSelect(bool select) {
+        test.TakeSent();
+        bool entered = session.RefuseEntry(Maple2.Model.Error.MigrationError.s_move_err_default, "no field", select,
+            Maple2.Server.Game.Util.EntryNotices.NoField(52000065));
+
+        string expected = select
+            ? Hex(Maple2.Server.Core.Packets.NoticePacket.MessageBox(new Maple2.Model.Game.InterfaceText(Maple2.Server.Game.Util.EntryNotices.NoField(52000065))))
+            : Hex(Maple2.Server.Core.Packets.MigrationPacket.MoveResult(Maple2.Model.Error.MigrationError.s_move_err_default));
+        Assert.Multiple(() => {
+            Assert.That(entered, Is.False);
+            Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(new[] { expected }));
+            Assert.That(session.EntryRefusal?.Reason, Is.EqualTo("no field"));
+            Assert.That(Hex(session.EntryRefusal!.Value.Answer), Is.EqualTo(expected), "what the client's next tries get");
+        });
+    }
+
+    [Test]
+    public void ARefusedEntry_IsForgotten_AfterTheClientsTries() {
+        var refused = new Maple2.Server.Game.Util.RefusedEntries(TimeSpan.FromSeconds(120));
+        Guid machine = Guid.NewGuid();
+        DateTime start = DateTime.UnixEpoch;
+        refused.Add(77, 1, machine, new Maple2.PacketLib.Tools.ByteWriter(), "no field", start);
+
+        Assert.Multiple(() => {
+            Assert.That(refused.TryGet(77, 1, machine, start.AddSeconds(110), out _, out string reason), Is.True);
+            Assert.That(reason, Is.EqualTo("no field"));
+            Assert.That(refused.TryGet(77, 1, machine, start.AddSeconds(120), out _, out _), Is.False);
+        });
+        refused.Add(78, 1, machine, new Maple2.PacketLib.Tools.ByteWriter(), "no field", start.AddSeconds(120));
+        Assert.That(refused.Count, Is.EqualTo(1));
+    }
+
     // The World's no to a token is a normal refusal: one line with its case, no stack trace, no token.
     [TestCase(StatusCode.Unauthenticated, true)]
     [TestCase(StatusCode.PermissionDenied, false)]

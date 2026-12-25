@@ -367,6 +367,18 @@ public sealed partial class GameSession : Core.Network.Session {
         return true;
     }
 
+    // The answer of an entry this session refused, for the client's next tries (ResponseKeyHandler).
+    public (ByteWriter Answer, string Reason)? EntryRefusal { get; private set; }
+
+    // One answer, one box: the client's text for the error code, or words of our own where it has none for the reason.
+    // Only a client in the character select shows a notice (CSceneStateMulti::OnNotice); the move scene drops it.
+    internal bool RefuseEntry(MigrationError error, string reason, bool characterSelect = false, string? words = null) {
+        ByteWriter answer = !characterSelect || words == null ? MigrationPacket.MoveResult(error) : NoticePacket.MessageBox(new InterfaceText(words));
+        EntryRefusal = (answer, reason);
+        Send(answer);
+        return false;
+    }
+
     public bool EnterServer(long accountId, Guid machineId, MigrateInResponse migrateResponse) {
         long characterId = migrateResponse.CharacterId;
         ByteWriter petAuto = TakeMigratedPet(migrateResponse);
@@ -403,8 +415,7 @@ public sealed partial class GameSession : Core.Network.Session {
             // writes anything.
             if (take == LockTake.NoAnswer) {
                 Logger.Warning("Entry of {CharacterId} refused: the World server does not answer", CharacterId);
-                Send(MigrationPacket.MoveResult(MigrationError.s_move_err_no_server));
-                return false;
+                return RefuseEntry(MigrationError.s_move_err_no_server, "the World server does not answer");
             }
             // A running SendMail ReturnUser row mails a character that enters after its days away (KR 10100100:
             // 90), stored with the entry's stamp.
@@ -440,8 +451,7 @@ public sealed partial class GameSession : Core.Network.Session {
         }
         if (player == null) {
             Logger.Warning("Failed to load player from database: {AccountId}, {CharacterId}", AccountId, CharacterId);
-            Send(MigrationPacket.MoveResult(MigrationError.s_move_err_default));
-            return false;
+            return RefuseEntry(MigrationError.s_move_err_default, "the character was not loaded");
         }
         // A close that began during the load (a kick from a login of the account, the server's stop) waits for this
         // handler (Dispose): the session ends here, before it is made and before it prepares a field. The load
@@ -491,8 +501,7 @@ public sealed partial class GameSession : Core.Network.Session {
         // The entry's save is a gate: a character whose state cannot be stored does not play (see SessionSave). It
         // runs before anything of the entry is created at once (items, mails), so a refused entry leaves nothing.
         if (!EntrySave()) {
-            Send(MigrationPacket.MoveResult(MoveSaveError));
-            return false;
+            return RefuseEntry(MoveSaveError, "the entry's save failed");
         }
         CommandHandler.RegisterCommands(); // Refresh commands with proper permissions
         int fieldId = mapId == 0 ? player.Character.MapId : mapId;
@@ -550,8 +559,8 @@ public sealed partial class GameSession : Core.Network.Session {
                 id => MapMetadata.TryGet(id, out MapMetadata? fallback) && !fallback.Property.NotInPlayedClient);
             if (arrivalId == 0) {
                 Logger.Warning("Entry of character {CharacterId} refused: Map:{MapId} is not in the played client, nor is a map to return to", characterId, fieldId);
-                Send(MigrationPacket.MoveResult(MigrationError.s_move_err_default));
-                return false;
+                return RefuseEntry(MigrationError.s_move_err_default, $"Map:{fieldId} is not in the played client",
+                    migrateResponse.CharacterSelect, EntryNotices.NotInClient(fieldId));
             }
             Logger.Warning("Character:{CharacterId} enters Map:{ArrivalId}, Map:{MapId} is not in the played client", characterId, arrivalId, fieldId);
             position = arrivalId == returnId ? player.Character.ReturnPosition : default;
@@ -604,8 +613,8 @@ public sealed partial class GameSession : Core.Network.Session {
             if (fieldManager == null) {
                 Logger.Warning("Entry of character {CharacterId} refused: no field for Map:{MapId} nor for a map to return to, the last one's reason: {Reason}",
                     characterId, fieldId, fieldChangeRefusal);
-                Send(MigrationPacket.MoveResult(MigrationError.s_move_err_default));
-                return false;
+                return RefuseEntry(migrationType == MigrationType.Dungeon ? MigrationError.s_move_err_dungeon_not_exist : MigrationError.s_move_err_default,
+                    $"no field for Map:{fieldId}", migrateResponse.CharacterSelect, EntryNotices.NoField(fieldId));
             }
         }
         switch (migrationType) {
@@ -618,8 +627,7 @@ public sealed partial class GameSession : Core.Network.Session {
             case MigrationType.Dungeon:
                 if (fieldManager is not DungeonFieldManager dungeonField) {
                     Logger.Error("Failed to load dungeon field for dungeon migration of character {CharacterId}: Map:{MapId}, room {RoomId}", characterId, fieldId, roomId);
-                    Send(MigrationPacket.MoveResult(MigrationError.s_move_err_default));
-                    return false;
+                    return RefuseEntry(MigrationError.s_move_err_dungeon_not_exist, $"no dungeon field for Map:{fieldId}");
                 }
                 Dungeon.SetDungeon(dungeonField.Lobby ?? dungeonField);
                 break;

@@ -157,4 +157,24 @@ public class MigrationPetCarryTests {
             Assert.That((entered.PositionX, entered.PositionY, entered.PositionZ), Is.EqualTo(kept ? (150f, -300f, 75f) : (0f, 0f, 0f)));
         });
     }
+
+    // Only a client in the character select shows a notice (CSceneStateMulti::OnNotice): the game server is told
+    // whether the entry is one, for the words of a refusal.
+    [TestCase(true)]
+    [TestCase(false)]
+    public void TheTargetIsTold_WhetherTheEntryIsACharacterSelect(bool select) {
+        WorldService service = Service();
+        ulong token = service.MigrateOut(new MigrateOutRequest {
+            AccountId = 1,
+            CharacterId = 11,
+            MachineId = Machine.ToString(),
+            Server = Maple2.Server.World.Service.Server.Game,
+            Channel = 2,
+            EndsEarlier = select,
+        }, null!).Result.Token;
+
+        MigrateInResponse entered = service.MigrateIn(new MigrateInRequest { AccountId = 1, Token = token, MachineId = Machine.ToString() }, null!).Result;
+
+        Assert.That(entered.CharacterSelect, Is.EqualTo(select));
+    }
 }
