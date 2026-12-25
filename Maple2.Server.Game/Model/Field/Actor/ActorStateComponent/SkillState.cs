@@ -254,7 +254,7 @@ public class SkillState {
         Vector3 forward = NpcProjectileRules.Forward(direction, path);
         Vector3 start = NpcProjectileRules.Start(actor.Position, forward, path);
         Vector3 end = homing != null
-            ? NpcProjectileRules.AimPoint(homing.Position, SkillUtils.HitHeight(homing))
+            ? SkillUtils.AimPoint(homing)
             : NpcProjectileRules.End(start, forward, path);
         var flight = new NpcProjectileRules.Flight(start, end, path, homing != null);
         var hits = new NpcProjectileRules.Hits(arrow, path);
@@ -268,7 +268,7 @@ public class SkillState {
                 if (homing.IsDead) {
                     homing = null;
                 } else {
-                    aim = NpcProjectileRules.AimPoint(homing.Position, SkillUtils.HitHeight(homing));
+                    aim = SkillUtils.AimPoint(homing);
                 }
             }
             if (flight.Next(aim) is not { } step) {
@@ -321,7 +321,7 @@ public class SkillState {
         Vector3 forward = NpcProjectileRules.Forward(direction, path);
         Vector3 start = NpcProjectileRules.Start(actor.Position, forward, path);
         Vector3 end = homing != null
-            ? NpcProjectileRules.AimPoint(homing.Position, SkillUtils.HitHeight(homing))
+            ? SkillUtils.AimPoint(homing)
             : NpcProjectileRules.End(start, forward, path);
         var flight = new NpcProjectileRules.Flight(start, end, path, homing != null);
 
@@ -331,7 +331,7 @@ public class SkillState {
                 if (homing.IsDead) {
                     homing = null;
                 } else {
-                    aim = NpcProjectileRules.AimPoint(homing.Position, SkillUtils.HitHeight(homing));
+                    aim = SkillUtils.AimPoint(homing);
                 }
             }
             if (flight.Next(aim) is not { } step) {

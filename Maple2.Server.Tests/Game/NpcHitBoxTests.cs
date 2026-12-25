@@ -95,6 +95,17 @@ public class NpcHitBoxTests : TriggerTestBase {
     }
 
     [Test]
+    public void AShotAtTheNpc_AimsIntoTheServersBox() {
+        FieldManagerSetUp();
+        FieldNpc arm = Spawn(1, Arm);
+        FieldNpc whole = Spawn(2, new NpcMetadataCollision(new Vector3(1100, 1200, 1800), new Vector3(600, 0, 0)));
+        Assert.Multiple(() => {
+            Assert.That(SkillUtils.HitShape(arm).Contains(SkillUtils.AimPoint(arm)), Is.True);
+            Assert.That(SkillUtils.AimPoint(whole), Is.EqualTo(whole.Position + new Vector3(0, 0, 900)), "over its place without one");
+        });
+    }
+
+    [Test]
     public void TheServersSearchesTakeTheServersBox_AndANamedHitTheWholeBoxToo() {
         FieldManagerSetUp();
         FieldNpc arm = Spawn(1, Arm);

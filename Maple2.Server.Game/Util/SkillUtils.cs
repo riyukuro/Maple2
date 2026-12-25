@@ -103,7 +103,17 @@ public static class SkillUtils {
         return NpcProjectileRules.PlayerBox(holder.Position, holder.Rotation.Z, box, holder.Rotation.X);
     }
 
-    // The height of an actor's hit box (HitShape); a shot aims at its middle.
+    // The point a shot follows on its target: over its place, at the middle of its hit box (NpcProjectileRules.AimPoint).
+    // The server's own box of a large boss can lie well off the boss's place, so there it is the middle of that box.
+    public static Vector3 AimPoint(IActor entity) {
+        if (entity is FieldNpc { IsCorpse: false } npc && npc.Value.Metadata.Property.Collision?.ServerBox != null) {
+            IPrism box = npc.HitShape;
+            return new Vector3(box.Polygon.Center(), (box.Height.Min + box.Height.Max) / 2);
+        }
+        return NpcProjectileRules.AimPoint(entity.Position, HitHeight(entity));
+    }
+
+    // The height of an actor's hit box (HitShape); a shot aims at its middle (AimPoint).
     public static float HitHeight(IActor entity) {
         if (entity is FieldPlayer player) {
             return NpcProjectileRules.PlayerBoxHeight(RideBox(player));
