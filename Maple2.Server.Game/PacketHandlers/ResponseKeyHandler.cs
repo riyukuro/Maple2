@@ -1,5 +1,4 @@
 ﻿using Grpc.Core;
-using Maple2.Model.Game;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.PacketHandlers;
@@ -42,6 +41,7 @@ public class ResponseKeyHandler : PacketHandler<GameSession> {
                 AccountId = accountId,
                 Token = token,
                 MachineId = machineId.ToString(),
+                Channel = GameServer.GetChannel(),
             };
 
             // A World that hangs for less lets the player in once it goes on.
@@ -63,6 +63,13 @@ public class ResponseKeyHandler : PacketHandler<GameSession> {
             Logger.Warning(ex, "Failed to login to game for accountId:{AccountId}: a reset is being stored", accountId);
             session.Send(MigrationPacket.MoveResult(s_move_err_default));
             session.Disconnect();
+        } catch (RpcException ex) when (ex.StatusCode is
+                (StatusCode.Unauthenticated or StatusCode.PermissionDenied or StatusCode.FailedPrecondition) {
+            // The World's no to the token, and which of the cases it is (WorldService.MigrateIn): one line, no fault.
+            Logger.Warning("Entry of account {AccountId} refused: {Reason}", accountId, ex.Status.Detail);
+            // A token that is used, expired or unknown: the client's "The entry time has passed" (code 33).
+            session.Send(MigrationPacket.MoveResult(ex.StatusCode == StatusCode.Unauthenticated ? s_move_err_ExpireEnterTime : s_move_err_default));
+            session.Disconnect();
         } catch (Exception ex) when (ex is RpcException or InvalidOperationException) {
             Logger.Error(ex, "Failed to login to game for accountId:{AccountId}", accountId);
             // The World hangs or is down (the token, the guild or the clubs could not be asked): the client's own text for
@@ -72,11 +79,7 @@ public class ResponseKeyHandler : PacketHandler<GameSession> {
                 session.Disconnect();
                 return;
             }
-#if DEBUG
-            session.Send(NoticePacket.MessageBox(new InterfaceText("Invalid token. Are you connecting to the correct server port?")));
-#else
             session.Send(MigrationPacket.MoveResult(s_move_err_default));
-#endif
             session.Disconnect();
         }
     }

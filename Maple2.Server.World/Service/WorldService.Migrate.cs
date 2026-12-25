@@ -26,6 +26,39 @@ public partial class WorldService {
     // with the last one it read before it reconnects. The entry (MigrateIn) then ends every token of the account,
     // the one it used and the others.
     private readonly record struct AccountTokenKey(long AccountId);
+
+    // What became of a token, kept past its life for the log only: a refused entry says why its token is no good. A
+    // note lets nobody in.
+    private readonly record struct TokenNoteKey(ulong Token);
+    private sealed record TokenNote(Server Server, long AccountId, int Channel, string? Ended = null);
+    private static readonly TimeSpan NoteExpiry = AuthExpiry + TimeSpan.FromMinutes(10);
+
+    private void End(ulong token, string how) {
+        tokenCache.Remove(token);
+        var key = new TokenNoteKey(token);
+        // The first end counts: the token used is also among the account's tokens its entry ends.
+        if (tokenCache.TryGetValue(key, out TokenNote? note) && note is { Ended: null }) {
+            tokenCache.Set(key, note with { Ended = how }, NoteExpiry);
+        }
+    }
+
+    // Where a token was given out for, and where it is asked at when that is another place (0: the login server or a
+    // channel that does not say). Not a reason of its own: a move that fails goes back to the channel it left with the
+    // same token (CNetworkService::RestoreServerAddress).
+    private static string Place(Server server, int channel, int askedAt) {
+        return server == Server.Login ? $"given out for the login server{(askedAt != 0 ? $", asked at channel {askedAt}" : "")}"
+            : $"given out for channel {channel}{(askedAt != 0 && askedAt != channel ? $", asked at channel {askedAt}" : "")}";
+    }
+
+    // Why a token that is not live is refused, for the log of the server that asks. Never the token itself.
+    private string WhyRefused(MigrateInRequest request) {
+        if (!tokenCache.TryGetValue(new TokenNoteKey(request.Token), out TokenNote? note) || note == null) {
+            return "unknown token (never given out by this World server, or long ago)";
+        }
+        string what = note.Ended ?? $"expired token (it lives {AuthExpiry.TotalSeconds:0} s)";
+        string whose = note.AccountId == request.AccountId ? "" : " of another account";
+        return $"{what}{whose}, {Place(note.Server, note.Channel, request.Channel)}";
+    }
     private static readonly object TokenIssue = new();
 
     private void Issue(ulong token, TokenEntry entry, bool endsEarlier) {
@@ -35,7 +68,7 @@ public partial class WorldService {
             if (tokenCache.TryGetValue(key, out ulong[]? earlier) && earlier != null) {
                 foreach (ulong old in earlier) {
                     if (endsEarlier) {
-                        tokenCache.Remove(old);
+                        End(old, "ended token (the account picked a character again)");
                     } else if (tokenCache.TryGetValue(old, out _)) {
                         live.Add(old);
                     }
@@ -43,6 +76,7 @@ public partial class WorldService {
             }
             live.Add(token);
             tokenCache.Set(token, entry, AuthExpiry);
+            tokenCache.Set(new TokenNoteKey(token), new TokenNote(entry.Server, entry.AccountId, entry.Channel), NoteExpiry);
             tokenCache.Set(key, live.ToArray(), AuthExpiry);
         }
     }
@@ -125,7 +159,7 @@ public partial class WorldService {
             var key = new AccountTokenKey(request.AccountId);
             if (tokenCache.TryGetValue(key, out ulong[]? live) && live != null) {
                 foreach (ulong token in live) {
-                    tokenCache.Remove(token);
+                    End(token, "ended token (the account logged in again)");
                 }
             }
             tokenCache.Remove(key);
@@ -139,30 +173,31 @@ public partial class WorldService {
         // after it was let in, and both would be used.
         lock (TokenIssue) {
             if (!tokenCache.TryGetValue(request.Token, out data)) {
-                throw new RpcException(new Status(StatusCode.Unauthenticated, "Invalid token"));
+                throw new RpcException(new Status(StatusCode.Unauthenticated, WhyRefused(request)));
             }
 
             if (data.AccountId != request.AccountId) {
-                throw new RpcException(new Status(StatusCode.PermissionDenied, "Invalid token for account"));
+                throw new RpcException(new Status(StatusCode.PermissionDenied, $"token of another account, {Place(data.Server, data.Channel, request.Channel)}"));
             }
             if (data.MachineId != new Guid(request.MachineId)) {
-                throw new RpcException(new Status(StatusCode.FailedPrecondition, "Mismatched machineId for account"));
+                throw new RpcException(new Status(StatusCode.FailedPrecondition, $"token of another machine, {Place(data.Server, data.Channel, request.Channel)}"));
             }
 
             // The entry ends every token of the account: two moves of one game session (a field warp next to the
             // client's own move) leave two tokens, and the one the client did not use would else let a second
             // session of the character in until it expires.
-            tokenCache.Remove(request.Token);
+            End(request.Token, "used token");
             var key = new AccountTokenKey(data.AccountId);
             if (tokenCache.TryGetValue(key, out ulong[]? live) && live != null) {
                 foreach (ulong token in live) {
-                    tokenCache.Remove(token);
+                    End(token, "ended token (the account entered with another one)");
                 }
             }
             tokenCache.Remove(key);
             // Noted before EndTokens can run: a login that finds the token used finds the note.
-            if (data.Server == Server.Game) {
-                worldServer.Migrations.Arrive(data.CharacterId, data.Channel, DateTime.UtcNow);
+            // On the channel that asks: a move that failed comes back to the one it left (Place).
+            if (data.Server == Server.Game || request.Channel != 0) {
+                worldServer.Migrations.Arrive(data.CharacterId, request.Channel != 0 ? request.Channel : data.Channel, DateTime.UtcNow);
             }
         }
         fieldWarLookup.Arrive(data.CharacterId, data.MapId, data.RoomId);

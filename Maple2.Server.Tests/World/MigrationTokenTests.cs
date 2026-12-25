@@ -122,6 +122,49 @@ public class MigrationTokenTests {
         });
     }
 
+    private static string Refusal(WorldService world, ulong token, long accountId = 1, Guid? machine = null, int channel = 0) {
+        return Assert.Throws<RpcException>(() => world.MigrateIn(new MigrateInRequest {
+            AccountId = accountId,
+            Token = token,
+            MachineId = (machine ?? Machine).ToString(),
+            Channel = channel,
+        }, null!))!.Status.Detail;
+    }
+
+    // The log of the server that asks says which case it was; every one of them read "Invalid token".
+    [Test]
+    public void ARefusedToken_IsNamedByItsCase_WithoutTheToken() {
+        var clock = new Clock();
+        WorldService world = World(clock);
+        ulong replaced = Out(world, 1, 11);
+        ulong used = Out(world, 1, 11);
+        ulong next = Out(world, 1, 11, select: false);
+        In(world, 1, used);
+        ulong loggedOut = Out(world, 1, 11);
+        world.EndTokens(new EndTokensRequest { AccountId = 1 }, null!);
+        ulong live = Out(world, 1, 11);
+
+        Assert.Multiple(() => {
+            Assert.That(Refusal(world, 12345), Does.StartWith("unknown token"));
+            Assert.That(Refusal(world, 12345), Does.Not.Contain("12345"));
+            Assert.That(Refusal(world, used), Does.StartWith("used token, given out for the login server"));
+            Assert.That(Refusal(world, used), Does.Not.Contain(used.ToString()));
+            Assert.That(Refusal(world, used, accountId: 2), Does.StartWith("used token of another account"));
+            Assert.That(Refusal(world, replaced), Does.StartWith("ended token (the account picked a character again)"));
+            Assert.That(Refusal(world, next), Does.StartWith("ended token (the account entered with another one)"));
+            Assert.That(Refusal(world, loggedOut), Does.StartWith("ended token (the account logged in again)"));
+            Assert.That(Refusal(world, live, accountId: 2), Does.StartWith("token of another account"));
+            Assert.That(Refusal(world, live, machine: Guid.NewGuid()), Does.StartWith("token of another machine"));
+            Assert.That(Refusal(world, live, accountId: 2, channel: 3), Does.EndWith("asked at channel 3"));
+        });
+
+        // A refusal took nothing from the token's owner.
+        clock.UtcNow += Maple2.Server.World.WorldServer.MigrationLifetime;
+        Assert.That(Refusal(world, live), Does.StartWith("expired token"));
+        clock.UtcNow += TimeSpan.FromHours(1);
+        Assert.That(Refusal(world, live), Does.StartWith("unknown token"));
+    }
+
     // The original client's tries of one move: five more after the first, 10 s apart, and after a move between game
     // servers a second round at the address it left. The last of them is at 110 s, and none is refused as expired.
     [TestCase(0)]
@@ -134,5 +177,6 @@ public class MigrationTokenTests {
         clock.UtcNow += TimeSpan.FromSeconds(seconds);
 
         Assert.That(In(world, 1, token).CharacterId, Is.EqualTo(11));
+        Assert.That(Refusal(world, token), Does.StartWith("used token"));
     }
 }

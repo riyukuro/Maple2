@@ -45,8 +45,11 @@ public class ResponseKeyHandler : PacketHandler<LoginSession> {
             // The client answers MoveResult on the login server with ServerEnter (CNetworkService::OnMoveResult),
             // and ServerEnterHandler lists the servers and characters, once, as KMS2 does.
         } catch (Exception ex) when (ex is RpcException or InvalidOperationException) {
-            Logger.Warning("Move of account {AccountId} to the login server refused: {Error}", accountId, ex.Message);
-            session.Send(MigrationPacket.MoveResult(s_move_err_default));
+            Logger.Warning("Move of account {AccountId} to the login server refused: {Error}", accountId,
+                (ex as RpcException)?.Status.Detail ?? ex.Message);
+            // A token that is used, expired or unknown: the client's "The entry time has passed" (code 33).
+            session.Send(MigrationPacket.MoveResult(ex is RpcException { StatusCode: StatusCode.Unauthenticated }
+                ? s_move_err_ExpireEnterTime : s_move_err_default));
             session.CutAfterSend();
         }
     }

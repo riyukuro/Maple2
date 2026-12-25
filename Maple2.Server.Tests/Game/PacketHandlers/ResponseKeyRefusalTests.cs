@@ -20,6 +20,7 @@ namespace Maple2.Server.Tests.Game.PacketHandlers;
 // The entry to a game server (ResponseKey) that the server refuses after the world let it in: the character does not
 // load, say. The refusal was answered twice, by EnterServer and again by the handler, so the client showed its move
 // error box twice before the connection closed.
+[NonParallelizable] // Log.Logger is process wide
 public class ResponseKeyRefusalTests {
     private TestGameSession test = null!;
     private GameSession session = null!;
@@ -82,6 +83,57 @@ public class ResponseKeyRefusalTests {
             }));
             Assert.That(ended, Is.True);
         });
+    }
+
+    private void Key(ResponseKeyHandler handler, long accountId, ulong token, Guid machine) {
+        // Each try of the client is a new socket, which holds no account yet.
+        typeof(Maple2.Server.Core.Network.Session).GetProperty(nameof(Maple2.Server.Core.Network.Session.AccountId), BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(session, 0L);
+        handler.Handle(session, TestGameSession.Packet(writer => {
+            writer.WriteLong(accountId);
+            writer.Write<ulong>(token);
+            writer.Write<Guid>(machine);
+        }));
+    }
+
+    private static string Hex(Maple2.PacketLib.Tools.ByteWriter packet) => Convert.ToHexString(packet.ToArray());
+
+    // The World's no to a token is a normal refusal: one line with its case, no stack trace, no token.
+    [TestCase(StatusCode.Unauthenticated, true)]
+    [TestCase(StatusCode.PermissionDenied, false)]
+    [TestCase(StatusCode.FailedPrecondition, false)]
+    public void ARefusedToken_IsOneLineWithItsCase(StatusCode status, bool late) {
+        var lines = new List<Serilog.Events.LogEvent>();
+        Serilog.ILogger before = Serilog.Log.Logger;
+        ResponseKeyHandler handler;
+        try {
+            Serilog.Log.Logger = new Serilog.LoggerConfiguration().WriteTo.Sink(new Lines(lines)).CreateLogger(); // the handler takes it when made
+            handler = new ResponseKeyHandler { World = test.World };
+        } finally {
+            Serilog.Log.Logger = before;
+        }
+        test.World.MigrateInFault = new RpcException(new Status(status, "the case"));
+        test.TakeSent();
+        Key(handler, test.AccountId, 7788990011, Guid.NewGuid());
+
+        Serilog.Events.LogEvent[] warnings = lines.Where(line => line.Level >= Serilog.Events.LogEventLevel.Warning).ToArray();
+        Assert.Multiple(() => {
+            Assert.That(warnings, Has.Length.EqualTo(1));
+            Assert.That(warnings[0].Exception, Is.Null);
+            Assert.That(warnings[0].RenderMessage(), Does.Contain("the case"));
+            Assert.That(lines.Select(line => line.RenderMessage()), Has.None.Contains("7788990011"));
+            Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(new[] {
+                Hex(Maple2.Server.Core.Packets.MigrationPacket.MoveResult(late
+                    ? Maple2.Model.Error.MigrationError.s_move_err_ExpireEnterTime : Maple2.Model.Error.MigrationError.s_move_err_default)),
+            }));
+        });
+    }
+
+    private sealed class Lines(List<Serilog.Events.LogEvent> lines) : Serilog.Core.ILogEventSink {
+        public void Emit(Serilog.Events.LogEvent logEvent) {
+            lock (lines) {
+                lines.Add(logEvent);
+            }
+        }
     }
 
     // A returner (40 days away, KR 180005's 30) whose gift rows the database refuses: the load's transaction is
