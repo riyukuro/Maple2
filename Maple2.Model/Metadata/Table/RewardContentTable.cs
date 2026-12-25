@@ -46,6 +46,9 @@ public record RewardContentTable(IReadOnlyDictionary<int, RewardContentTable.Bas
         } else if (!MesoStaticEntries.TryGetValue(row.MesoTableId, out meso)) {
             return 0;
         }
-        return (long) (meso * (double) row.MesoFactor + 0.00001);
+        return WithMesoFactor(meso, row.MesoFactor);
     }
+
+    // The table's meso times the row's factor, in doubles and cut (the client's GetMeso).
+    public static long WithMesoFactor(long meso, float factor) => (long) (meso * (double) factor + 0.00001);
 }

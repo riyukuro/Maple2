@@ -1927,7 +1927,7 @@ public sealed partial class GameSession : Core.Network.Session {
                 }
             }
             if (baseMetadata.MesoFactor > 0f) {
-                meso = (long) (meso * baseMetadata.MesoFactor);
+                meso = RewardContentTable.WithMesoFactor(meso, baseMetadata.MesoFactor);
             }
         }
 
