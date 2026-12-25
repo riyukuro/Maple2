@@ -1,0 +1,174 @@
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using Maple2.Model.Enum;
+using Maple2.Model.Game.Dungeon;
+using Maple2.Model.Metadata;
+using Maple2.Model.Validators;
+using Maple2.Server.Core.Constants;
+using Maple2.Server.Game.Manager;
+using Maple2.Server.Game.Manager.Field;
+using Maple2.Server.Game.Model;
+using Maple2.Server.Game.Session;
+using Maple2.Tools.Scheduler;
+
+namespace Maple2.Server.Tests.Game;
+
+// A dungeon room gets its result while one of its players is on the way from one field of the room to another: the
+// player stands in no field then. It gets the result, with its reward, when it arrives, or before the save that ends
+// its stay on the server; once in every case. Before, it got nothing. The room and map ids are made up.
+public class DungeonOwedResultTests {
+    private const BindingFlags Any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+    private const int Room = 90000320;
+
+    private TestGameSession test = null!;
+    private DungeonFieldManager lobby = null!;
+    private DungeonFieldManager stage = null!;
+    private DungeonRoomRecord record = null!;
+    private GameSession Session => test.Session;
+
+    [SetUp]
+    public void SetUp() {
+        test = new TestGameSession();
+        DungeonRoomMetadata room = TestGameSession.DungeonRoom(Room, 90000321) with { GroupType = DungeonGroupType.normal };
+        test.SetTable(new DungeonRoomTable(new Dictionary<int, DungeonRoomMetadata> { [Room] = room }));
+        test.SetServerTable(new IndividualDropItemTable(new Dictionary<int, IDictionary<int, IndividualDropItemTable.Entry>>()));
+        test.SetServerTable(new GlobalDropItemBoxTable(new Dictionary<int, Dictionary<int, IList<GlobalDropItemBoxTable.Group>>>(),
+            new Dictionary<int, IList<GlobalDropItemBoxTable.Item>>()));
+        test.SetServerTable(new PrestigeExpTable(new Dictionary<ExpType, long>()));
+        test.SetTable(new FameTable([], new Dictionary<int, AllianceType>()));
+        test.SetTable(new InsigniaTable(new Dictionary<int, InsigniaTable.Entry>()));
+        test.SetTable(new ExpTable(new Dictionary<int, IReadOnlyDictionary<int, long>>(), new Dictionary<int, long>()));
+        test.SetTable(new CommonExpTable(new Dictionary<ExpType, CommonExpTable.Entry>()));
+        test.SetTable(new PrestigeLevelAbilityTable(new Dictionary<int, PrestigeLevelAbilityMetadata>()));
+        test.SetTable(new CharacterAbilityTable(new Dictionary<int, CharacterAbilityTable.Entry>()));
+        test.SetTable(new PaybackTable([]));
+        test.SetTable(new GuildTable(
+            new Dictionary<int, IReadOnlyDictionary<short, GuildTable.Buff>>(),
+            new Dictionary<int, IReadOnlyDictionary<int, GuildTable.House>>(),
+            new Dictionary<GuildNpcType, IReadOnlyDictionary<short, GuildTable.Npc>>(),
+            new Dictionary<short, GuildTable.Property>()));
+        test.Start();
+        test.SavingConfig(Session);
+        Session.Survival = new SurvivalManager(Session);
+        Session.Ride = new RideManager(Session);
+        typeof(GuildManager).GetField("session", Any)!.SetValue(Session.Guild, Session);
+        typeof(GameSession).GetField(nameof(GameSession.Scheduler))!.SetValue(Session, new EventQueue(Serilog.Log.Logger));
+        // What LeaveField clears and the test session is made without.
+        foreach (string name in new[] { nameof(GameSession.InteractStarted), nameof(GameSession.CubeStarted) }) {
+            typeof(GameSession).GetField(name)!.SetValue(Session, new HashSet<string>());
+        }
+        typeof(GameSession).GetField(nameof(GameSession.ItemLockStaging))!.SetValue(Session, new long[18]);
+        typeof(GameSession).GetField(nameof(GameSession.DismantleStaging))!.SetValue(Session, new (long Uid, int Amount)[100]);
+
+        // The test session is made as one whose move is stored already, after which nothing is given.
+        typeof(GameSession).GetField("preMigrationSaved", Any)!.SetValue(Session, false);
+
+        record = test.EnterDungeon(room);
+        record.UserResults[test.CharacterId] = Session.Dungeon.UserRecord!;
+        lobby = (DungeonFieldManager) Session.Field!;
+        stage = test.AddRoomField(90000322);
+        foreach (DungeonFieldManager field in new[] { lobby, stage }) {
+            FieldEntryTests.Complete(field);
+            typeof(DungeonFieldManager).GetField("resultLogger", Any)!.SetValue(field, Serilog.Log.Logger);
+            typeof(FieldManager).GetField("<GameStorage>k__BackingField", Any)!.SetValue(field, test.Storage);
+            typeof(FieldManager).GetField("<Rps>k__BackingField", Any)!.SetValue(field, new RpsMatchTable());
+            typeof(FieldManager).GetField("<CoupleDance>k__BackingField", Any)!.SetValue(field, new CoupleDanceMatchTable());
+        }
+        record.Join(test.CharacterId, lobby);
+        test.TakeSent();
+    }
+
+    // The first half of GameSession.MoveToField, up to the client's loading screen: out of the lobby, not in the stage.
+    private void StartMove(DungeonFieldManager? to) {
+        if (to != null) {
+            record.Join(test.CharacterId, to);
+        }
+        typeof(GameSession).GetMethod("LeaveField", Any)!.Invoke(Session, null);
+        if (to != null) {
+            Session.Field = to;
+            typeof(Actor<Maple2.Model.Game.Player>).GetField("<Field>k__BackingField", Any)!.SetValue(Session.Player, to);
+        }
+    }
+
+    private int Results() => test.TakeSentOps().Count(op => op == SendOp.DungeonReward);
+
+    [TestCase(DungeonState.Clear)]
+    [TestCase(DungeonState.Fail)]
+    public void AResultWhileThePlayerLoadsTheNextFieldComesAtItsArrival(DungeonState state) {
+        StartMove(stage);
+
+        lobby.ChangeState(state);
+        Assert.That(Results(), Is.Zero, "nothing is sent into the loading screen");
+        Assert.That(Session.EnterField(), Is.True);
+
+        Assert.That(Results(), Is.EqualTo(1));
+        Assert.That(Session.Dungeon.UserRecord!.IsDungeonSuccess, Is.EqualTo(state == DungeonState.Clear));
+        stage.GiveOwedResult(Session.Player);
+        Assert.That(Results(), Is.Zero, "once");
+    }
+
+    // The result was queued on the field the player stood in, and the player left that field before its next update.
+    [Test]
+    public void AResultQueuedOnTheFieldThePlayerJustLeftComesAtItsArrival() {
+        StartMove(stage);
+        Assert.That(Session.EnterField(), Is.True);
+        test.TakeSent();
+        lobby.ChangeState(DungeonState.Clear);
+
+        StartMove(lobby);
+        typeof(FieldManager).GetMethod("RunFieldActions", Any)!.Invoke(stage, null);
+        Assert.That(Results(), Is.Zero);
+        Assert.That(Session.EnterField(), Is.True);
+
+        Assert.That(Results(), Is.EqualTo(1));
+    }
+
+    // The client is closed, or goes to another server, on the loading screen: the result is given before the save.
+    [Test]
+    public void AResultOwedToAPlayerWhoNeverArrivesIsGivenBeforeTheSaveOfItsMove() {
+        StartMove(stage);
+        lobby.ChangeState(DungeonState.Clear);
+
+        Session.MigrationSave();
+
+        Assert.That(Session.Dungeon.UserRecord!.IsDungeonSuccess, Is.True);
+        Assert.That(record.TakeOwed(test.CharacterId), Is.Null);
+    }
+
+    [Test]
+    public void AResultOwedToAPlayerWhoseConnectionEndsIsGivenBeforeItLeaves() {
+        StartMove(stage);
+        lobby.ChangeState(DungeonState.Clear);
+
+        typeof(GameSession).GetMethod("CloseLeaveField", Any)!.Invoke(Session, null);
+
+        Assert.That(Session.Dungeon.UserRecord!.IsDungeonSuccess, Is.True);
+        Assert.That((record.TakeOwed(test.CharacterId), record.IsMember(test.CharacterId)), Is.EqualTo(((DungeonOwedResult?) null, false)));
+    }
+
+    // A player who left the room before its result still gets none.
+    [Test]
+    public void APlayerOutOfTheRoomIsOwedNothing() {
+        StartMove(null);
+
+        lobby.ChangeState(DungeonState.Clear);
+
+        Assert.That(record.TakeOwed(test.CharacterId), Is.Null);
+        Assert.That(Session.Dungeon.UserRecord!.IsDungeonSuccess, Is.False);
+    }
+
+    // GameSession.MoveToField tells the room of the new field before it leaves the old one.
+    [Test]
+    public void AMoveInsideTheRoomKeepsThePlayerAMember() {
+        try {
+            typeof(GameSession).GetMethod("MoveToField", Any)!.Invoke(Session,
+                [stage, -1, default(System.Numerics.Vector3), default(System.Numerics.Vector3)]);
+        } catch (TargetInvocationException) {
+            // The spawn needs a field with a map; the room was told before it.
+        }
+
+        Assert.That(record.IsMember(test.CharacterId), Is.True);
+        Assert.That(lobby.Players.Count, Is.Zero);
+    }
+}

@@ -182,7 +182,9 @@ public class DungeonFieldManager : FieldManager {
         // The room's players in any field of the room: those in this field, and those in its lobby or another of its
         // fields (a member who went back to the lobby, or waits in an earlier stage). The room takes one result, so a
         // member left out would have a room that ended with no result and no reward. Each one is handled on the thread
-        // of the field it stands in (OnPlayerField). A player who left the room is in no photo and gets no result.
+        // of the field it stands in (OnPlayerField). A player on the way from one field of the room to another stands in
+        // none of them: its result waits for it (DungeonRoomRecord.Owe). A player who left the room is in no photo and
+        // gets no result.
         Dictionary<long, DungeonFieldManager> fields = RoomFieldsOfPlayers();
         DungeonFieldManager[] otherFields = fields.Values.Where(field => field != this).Distinct().ToArray();
         DungeonState result = DungeonRoomRecord.State;
@@ -201,33 +203,43 @@ public class DungeonFieldManager : FieldManager {
 
         // The closing photo: the room's players, each with one of its run's records and its rank (DungeonPhotoRules).
         var compiledResults = new Dictionary<long, DungeonUserResult>();
-        IEnumerable<DungeonUserRecord> present = DungeonRoomRecord.UserResults.Values.Where(record => fields.ContainsKey(record.CharacterId));
+        DungeonUserRecord[] present = DungeonRoomRecord.UserResults.Values
+            .Where(record => fields.ContainsKey(record.CharacterId) || DungeonRoomRecord.IsMember(record.CharacterId)).ToArray();
         foreach (DungeonUserResult entry in DungeonPhotoRules.Entries(present, RankTable(), Random.Shared.Next)) {
             compiledResults[entry.CharacterId] = entry;
         }
 
-        if (showResult && DungeonRoomRules.SendsClosingPhoto(result, DungeonRoomRecord.UserResults.Count)) {
+        bool photo = showResult && DungeonRoomRules.SendsClosingPhoto(result, DungeonRoomRecord.UserResults.Count);
+        if (photo) {
             Broadcast(DungeonRoomPacket.DungeonResult(result, compiledResults));
             foreach (DungeonFieldManager other in otherFields) {
                 other.RunOnField(() => other.Broadcast(DungeonRoomPacket.DungeonResult(result, compiledResults)));
             }
         }
 
+        // Each player's veteran state before any reward counts, for the helper reward. A loading player's is the one it
+        // had when it entered the room.
+        var veterans = new Dictionary<long, bool>();
         if (result == DungeonState.Clear) {
-            // Each player's veteran state before any reward counts, for the helper reward.
-            var veterans = new Dictionary<long, bool>();
-            foreach (long characterId in compiledResults.Keys) {
-                if (fields.TryGetValue(characterId, out DungeonFieldManager? field) && field.TryGetPlayerById(characterId, out FieldPlayer? player)) {
-                    veterans[characterId] = player.Session.Dungeon.IsVeteran(DungeonId);
+            foreach (DungeonUserRecord record in present) {
+                veterans[record.CharacterId] = fields.TryGetValue(record.CharacterId, out DungeonFieldManager? field)
+                                               && field.TryGetPlayerById(record.CharacterId, out FieldPlayer? player)
+                    ? player.Session.Dungeon.IsVeteran(DungeonId)
+                    : record.Veteran;
+            }
+        }
+        // Every result is owed first and then taken by the one who hands it over: here, or, when the player is gone from
+        // the field by then, at its arrival in the next field of the room or before it leaves the server (GiveOwedResult).
+        var owed = new DungeonOwedResult(result, endTimestamp, veterans, photo ? compiledResults : null);
+        foreach (DungeonUserRecord record in present) {
+            DungeonRoomRecord.Owe(record.CharacterId, owed);
+        }
+        foreach (long characterId in fields.Keys) {
+            OnPlayerField(fields, characterId, player => {
+                if (DungeonRoomRecord.TakeOwed(characterId) is { } taken) {
+                    GiveResult(player, taken);
                 }
-            }
-            foreach (long characterId in compiledResults.Keys) {
-                OnPlayerField(fields, characterId, player => CompleteRun(player, endTimestamp, veterans));
-            }
-        } else if (result == DungeonState.Fail) {
-            foreach (long characterId in fields.Keys) {
-                OnPlayerField(fields, characterId, player => player.Session.Dungeon.FailDungeon());
-            }
+            });
         }
         EndPartyRoom();
     }
@@ -269,6 +281,34 @@ public class DungeonFieldManager : FieldManager {
         } finally {
             DungeonRoomRecord.EndResult();
         }
+    }
+
+    private void GiveResult(FieldPlayer player, DungeonOwedResult result) {
+        if (result.State == DungeonState.Clear) {
+            CompleteRun(player, result.EndTimestamp, result.Veterans);
+        } else if (result.State == DungeonState.Fail) {
+            player.Session.Dungeon.FailDungeon();
+        }
+    }
+
+    /// <summary>
+    /// The room's result for a player who missed it on the way between two of its fields, with what the field's players
+    /// were sent before it. Called at the arrival, and before the save of a move to another server or of the close, so
+    /// the reward is stored for a player who never arrives.
+    /// </summary>
+    public void GiveOwedResult(FieldPlayer player) {
+        long characterId = player.Value.Character.Id;
+        if (DungeonRoomRecord?.TakeOwed(characterId) is not { } owed) {
+            return;
+        }
+        player.Session.Send(DungeonMissionPacket.Stage(1));
+        if (DungeonRoomRecord.UserResults.TryGetValue(characterId, out DungeonUserRecord? record) && record.Missions.Count > 0) {
+            player.Session.Send(DungeonMissionPacket.Sync(record.Missions));
+        }
+        if (owed.Photo != null) {
+            player.Session.Send(DungeonRoomPacket.DungeonResult(owed.State, owed.Photo));
+        }
+        GiveResult(player, owed);
     }
 
     // The clear of one player of the room: its reward and the clear conditions.
@@ -323,7 +363,7 @@ public class DungeonFieldManager : FieldManager {
 
     // Runs action for a player of the room on the thread of the field it stands in: at once in this field, queued
     // in another field of the room. The player's session (inventory, wallet, quests) is changed by its own field's
-    // thread only. A player who left that field before the action runs is skipped.
+    // thread only. A player who left that field before the action runs is skipped (its result stays owed).
     private void OnPlayerField(IReadOnlyDictionary<long, DungeonFieldManager> fields, long characterId, Action<FieldPlayer> action) {
         if (!fields.TryGetValue(characterId, out DungeonFieldManager? field)) {
             return;

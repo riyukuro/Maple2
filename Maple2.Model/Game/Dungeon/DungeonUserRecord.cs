@@ -8,6 +8,8 @@ public class DungeonUserRecord : IUserContentRecord {
     public long CharacterId { get; init; }
     public bool IsDungeonSuccess;
     public bool WithParty { get; set; }
+    // Whether the player was a veteran of the room when it entered it.
+    public bool Veteran;
     // The run's records the closing photo shows one of (DungeonAccumulationRecordType, the client's record types 0-9,
     // uidungeonclosingphotodialog.cpp:390-401), indexed by type: one array slot per type, no lookup. A slot is added
     // from two threads: the session's packet thread (the player's own skill hits, SkillHandler) and the field's

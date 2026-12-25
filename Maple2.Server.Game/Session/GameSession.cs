@@ -902,6 +902,7 @@ public sealed partial class GameSession : Core.Network.Session {
             Scheduler.Stop();
             Housing?.LeaveBuildField();
             Field.RemovePlayer(Player.ObjectId, out _);
+            (Field as DungeonFieldManager)?.DungeonRoomRecord?.Leave(CharacterId, Field);
         }
     }
 
@@ -1132,6 +1133,8 @@ public sealed partial class GameSession : Core.Network.Session {
         if (Field is { DesignLabCubes: not null, DesignLabOwner: var labOwner } && labOwner == CharacterId) {
             Send(GameEventPacket.Remove(DesignLabRules.ConstructionEventId));
         }
+        // Before the old field is left: the room counts the player as inside on the whole way.
+        (newField as DungeonFieldManager)?.DungeonRoomRecord?.Join(CharacterId, newField);
         LeaveField();
 
         Field = newField;
@@ -1348,6 +1351,7 @@ public sealed partial class GameSession : Core.Network.Session {
         Scheduler.Start();
         State = SessionState.Connected;
         RunPlayerActionsAtEntry();
+        GiveOwedDungeonResult();
         // Before the stats packets below: the summon rebuilds the owner's stats with the pet's.
         ResummonPet();
         Housing.SettleOutdoorPlot();
@@ -2807,6 +2811,7 @@ public sealed partial class GameSession : Core.Network.Session {
     // its first read), so the reset never waits on it. 60 s bounds a reset that hangs (its statements time out at
     // 30 s each); before the share-lock read, the same save waited on the reset's rows in the database, up to 50 s.
     public bool MigrationSave(Action? undo = null) {
+        GiveOwedDungeonResult();
         return MoveSettled() && MoveStoredOrEnded(MoveUnanswered ? SaveResult.NoAnswer : SaveBeforeLeaving(), undo);
     }
 
@@ -2848,6 +2853,20 @@ public sealed partial class GameSession : Core.Network.Session {
         return false;
     }
 
+    // The result of the dungeon room this player is in, when the room got it while the player was between two of its
+    // fields (DungeonFieldManager.GiveOwedResult): at the arrival, else before the save that ends the stay here. After a
+    // move's save nothing is given any more: the other server loads that save.
+    private void GiveOwedDungeonResult() {
+        if (preMigrationSaved || leaving || Player == null || Field is not DungeonFieldManager room) {
+            return;
+        }
+        try {
+            room.GiveOwedResult(Player);
+        } catch (Exception ex) {
+            Logger.Error(ex, "Dungeon {DungeonId}: the owed result of {CharacterId} failed", room.DungeonId, CharacterId);
+        }
+    }
+
     // The close's LeaveField, run on the field's thread at the start of its next update: the buffs, the pet, the
     // instrument and the trade it ends are state the field's update reads (changed beside it, a collection the update
     // went through changed under it), and a handler of the player still running there (past PacketBatchWait) ends
@@ -2861,7 +2880,10 @@ public sealed partial class GameSession : Core.Network.Session {
             LeaveField();
             return;
         }
-        if (!field.RunOnFieldAndWait(CloseWaitLeft(), LeaveField)) {
+        if (!field.RunOnFieldAndWait(CloseWaitLeft(), () => {
+                GiveOwedDungeonResult();
+                LeaveField();
+            })) {
             Logger.Warning("Close of {Session}: the field's thread did not take the leave (busy past {Wait}, or stuck before), leaving the field beside it",
                 this, CloseWait);
         }

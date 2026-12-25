@@ -4,6 +4,11 @@ using Maple2.Model.Metadata;
 
 namespace Maple2.Model.Game.Dungeon;
 
+/// <summary>A room's result one of its players has not got yet.</summary>
+/// <param name="Veterans">Each player's veteran state before any reward of the clear counted.</param>
+/// <param name="Photo">The closing photo; null when the result shows none.</param>
+public record DungeonOwedResult(DungeonState State, long EndTimestamp, IReadOnlyDictionary<long, bool> Veterans, Dictionary<long, DungeonUserResult>? Photo);
+
 public class DungeonRoomRecord {
     public ConcurrentDictionary<long, DungeonUserRecord> UserResults = [];
     public readonly DungeonRoomMetadata Metadata;
@@ -55,6 +60,48 @@ public class DungeonRoomRecord {
     private int takingResult;
     public bool TryBeginResult() => Interlocked.CompareExchange(ref takingResult, 1, 0) == 0;
     public void EndResult() => Volatile.Write(ref takingResult, 0);
+
+    // The players of the room: the field of the room each one stands in, or loads after a move. From the start of a move
+    // to its end no field's Players holds the player, and a result taken in between looked for it in vain: the run was
+    // cleared, and the player got no result, no reward and no clear condition.
+    private readonly Dictionary<long, object> members = [];
+    // The results not handed over yet, one per player: whoever takes one hands it over, so it is given once.
+    private readonly Dictionary<long, DungeonOwedResult> owedResults = [];
+
+    /// <summary>The player moves into a field of the room; called before it leaves the field it stands in.</summary>
+    public void Join(long characterId, object field) {
+        lock (members) {
+            members[characterId] = field;
+        }
+    }
+
+    /// <summary>The player left the field: out of the room, unless it is on the way to another field of it (Join).</summary>
+    public void Leave(long characterId, object field) {
+        lock (members) {
+            if (members.TryGetValue(characterId, out object? joined) && ReferenceEquals(joined, field)) {
+                members.Remove(characterId);
+            }
+        }
+    }
+
+    /// <summary>Whether the player is in the room, a move from one of its fields to another included.</summary>
+    public bool IsMember(long characterId) {
+        lock (members) {
+            return members.ContainsKey(characterId);
+        }
+    }
+
+    public void Owe(long characterId, DungeonOwedResult result) {
+        lock (members) {
+            owedResults[characterId] = result;
+        }
+    }
+
+    public DungeonOwedResult? TakeOwed(long characterId) {
+        lock (members) {
+            return owedResults.Remove(characterId, out DungeonOwedResult? result) ? result : null;
+        }
+    }
 
     // The room's clear is kept for its boss board once (a second clear of the instance keeps nothing).
     private int bossClearKept;

@@ -507,6 +507,7 @@ public partial class GameSession {
     // changed in `stored`, not before: a close that finds it Connected tells the World that the player is offline.
     internal void SaveForMove(Action? undo, Action stored, Action refused) {
         SettleSaves();
+        GiveOwedDungeonResult();
         if (preMigrationSaved || !CanSaveBehind(out _)) {
             if (MigrationSave(undo)) {
                 Stored();

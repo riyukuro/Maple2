@@ -534,7 +534,7 @@ public class DungeonManager {
         // One record per player and room: a player who leaves and enters the room again keeps the record,
         // and with it the revivals already used in this run.
         UserRecord = field.DungeonRoomRecord.UserResults.GetOrAdd(session.CharacterId,
-            _ => new DungeonUserRecord(field.DungeonId, session.CharacterId));
+            _ => new DungeonUserRecord(field.DungeonId, session.CharacterId) { Veteran = IsVeteran(field.DungeonId) });
 
         field.DungeonRoomRecord.SetFirstUser(session.CharacterId);
         FillMissions(UserRecord, Metadata.PartyMissions, Metadata.UserMissions, session.TableMetadata.DungeonMissionTable.Missions);
