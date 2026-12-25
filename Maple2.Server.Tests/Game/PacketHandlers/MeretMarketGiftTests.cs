@@ -70,7 +70,7 @@ public class MeretMarketGiftTests {
 
     // BuyPacket::Write: kind, the product key, flag, child id, a long, index, count, shop id, the gift fields, the
     // price, a flag and the pay type, then four ints.
-    private void Buy(long ugcId, string receiver, byte payType, int premiumId = 0, string message = "for you") {
+    private void Buy(long ugcId, string receiver, byte payType, int premiumId = 0, string message = "for you", long shownPrice = 3000) {
         new MeretMarketHandler { TableMetadata = buyerTest.TableMetadata, ServerTableMetadata = buyerTest.ServerTableMetadata, BanWordStorage = null! }
             .Handle(buyer, TestGameSession.Packet(writer => {
                 writer.WriteByte(30);
@@ -86,7 +86,7 @@ public class MeretMarketGiftTests {
                 writer.WriteBool(true);
                 writer.WriteUnicodeString(receiver);
                 writer.WriteUnicodeString(message);
-                writer.WriteLong(3000);
+                writer.WriteLong(shownPrice);
                 writer.WriteBool(false);
                 writer.WriteByte(payType);
                 writer.WriteInt(0);
@@ -197,6 +197,13 @@ public class MeretMarketGiftTests {
     public void AGiftPaidInMesos_IsRefused() {
         Buy(List(sellerTest.AccountId), receiverName, PayMeso);
         AssertRefused(0x87);
+    }
+
+    // The listing's price is not the one the gift page shows: 0x95, nothing paid or mailed.
+    [Test]
+    public void AGiftAtAnotherPrice_IsRefused() {
+        Buy(List(sellerTest.AccountId), receiverName, PayMeret, shownPrice: 2999);
+        AssertRefused(0x95);
     }
 
     [Test]

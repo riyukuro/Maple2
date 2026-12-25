@@ -79,7 +79,7 @@ public class MeretMarketPaybackTests {
                 writer.WriteBool(false);
                 writer.WriteUnicodeString(string.Empty);
                 writer.WriteUnicodeString(string.Empty);
-                writer.WriteLong(1);
+                writer.WriteLong(700);
                 writer.WriteBool(false);
                 writer.WriteByte(3);
                 writer.WriteInt(0);

@@ -73,7 +73,7 @@ public class MeretMarketPurchaseErrorTests {
 
     // BuyPacket::Write without the gift: kind, the product key, flag, child id, a long, index, count, shop id, the
     // gift fields, the price, a flag and the pay type (3, merets), then four ints.
-    private void Buy(int premiumId, long ugcId) {
+    private void Buy(int premiumId, long ugcId, long shownPrice = 100) {
         new MeretMarketHandler { TableMetadata = test.TableMetadata, ServerTableMetadata = test.ServerTableMetadata, BanWordStorage = null! }
             .Handle(session, TestGameSession.Packet(writer => {
                 writer.WriteByte(30);
@@ -89,7 +89,7 @@ public class MeretMarketPurchaseErrorTests {
                 writer.WriteBool(false);
                 writer.WriteUnicodeString(string.Empty);
                 writer.WriteUnicodeString(string.Empty);
-                writer.WriteLong(100);
+                writer.WriteLong(shownPrice);
                 writer.WriteBool(false);
                 writer.WriteByte(3);
                 writer.WriteInt(0);
@@ -194,10 +194,21 @@ public class MeretMarketPurchaseErrorTests {
         AssertRefused(0xAC);
     }
 
+    // A design listed again at another price since the page was drawn: 0x95, nothing paid.
+    [Test]
+    public void Design_AtAnotherPriceIsThePriceChangeError() {
+        long id = List(session.AccountId + 1);
+        Buy(0, id, 2000);
+        AssertRefused(0x95);
+
+        Buy(0, id, 3000);
+        Assert.That(session.Currency.Meret, Is.EqualTo(2000));
+    }
+
     [Test]
     public void Design_TooFewMeretsIsTheChargeError() {
         long id = List(session.AccountId + 1, price: 6000);
-        Buy(0, id);
+        Buy(0, id, 6000);
         AssertRefused(0x88);
     }
 }

@@ -94,7 +94,7 @@ public class MeretMarketRandomSaleTests {
         writer.WriteByte(HomeTab);
     });
 
-    private (byte Sub, int Code) Buy(int premiumId, long shownPrice = 1) {
+    private (byte Sub, int Code) Buy(int premiumId, long shownPrice = 5925) {
         byte[] answer = SendMarket(writer => {
             writer.WriteByte(30);
             writer.WriteByte(0);
@@ -393,6 +393,21 @@ public class MeretMarketRandomSaleTests {
         });
     }
 
+    // The bill of a coupon that has changed since (here the price without it): 0x95, nothing taken, the pick kept.
+    [Test]
+    public void On_BuyAtAnotherPrice_IsRefusedAndTakesNothing() {
+        Target.CashTestCatalog = true;
+        Assert.That(RequestPick(RandomProductId, RandomDiscountType), Has.Count.EqualTo(1));
+
+        Assert.That(Buy(RandomProductId, shownPrice: 7900), Is.EqualTo(((byte) 0x1F, MeretMarketHandler.PurchaseErrorPriceChanged)));
+        Assert.Multiple(() => {
+            Assert.That(session.Currency.Meret, Is.EqualTo(50_000));
+            Assert.That(Owned(), Is.Zero);
+            Assert.That(CashTestCatalog.RandomSaleRemaining(), Is.EqualTo(CashTestCatalog.RandomSaleLimitTotal));
+        });
+        Assert.That(Buy(RandomProductId).Sub, Is.EqualTo(0x1E));
+    }
+
     [Test]
     public void On_BuyWithTooFewMerets_RefusedAndRestoresStock() {
         Target.CashTestCatalog = true;
@@ -534,7 +549,7 @@ public class MeretMarketRandomSaleTests {
             writer.WriteBool(false);
             writer.WriteUnicodeString(string.Empty);
             writer.WriteUnicodeString(string.Empty);
-            writer.WriteLong(1);
+            writer.WriteLong(5925); // 7900 less 25%
             writer.WriteBool(false);
             writer.WriteByte(3);
             writer.WriteInt(0);

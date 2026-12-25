@@ -518,7 +518,9 @@ public class MeretMarketHandler : FieldPacketHandler {
         bool gift = packet.ReadBool();
         string playerName = packet.ReadUnicodeString();
         string message = packet.ReadUnicodeString();
-        long price = packet.ReadLong(); // price? (but price is auto-determined below)
+        // The price of the page or bill: one unit of the picked option (CMeratMarketMan::FUN_140d60a80, meratmarketman.cpp:1834;
+        // the bill's, :3037). The server charges its own price; a buy that shows another one is refused (0x95).
+        long price = packet.ReadLong();
         // BuyPacket::Write ends with a flag and the pay type the bill dialog chose (its choice 0 meso, 1 meret,
         // 2 red meret, 3 the product's own currency, sent as 1, 3, 9 and 0x11), then four ints the server does not use.
         byte payType = 0;
@@ -533,7 +535,7 @@ public class MeretMarketHandler : FieldPacketHandler {
             return;
         }
         if (gift) {
-            int giftError = GiftUgcItem(session, ugcItemId, playerName, message, payType);
+            int giftError = GiftUgcItem(session, ugcItemId, playerName, message, payType, price);
             if (giftError != 0) {
                 Fail(giftError);
                 return;
@@ -545,7 +547,8 @@ public class MeretMarketHandler : FieldPacketHandler {
 
         int error = PurchaseErrorUnknown;
         PaybackRecord? paybackBefore = session.Player.Value.Account.Payback;
-        PreparedBuy? buy = ugcItemId > 0 ? PrepareUgcBuy(session, ugcItemId, out error) : PreparePremiumBuy(session, premiumMarketId, childMarketItemId, out error);
+        PreparedBuy? buy = ugcItemId > 0 ? PrepareUgcBuy(session, ugcItemId, price, out error)
+            : PreparePremiumBuy(session, premiumMarketId, childMarketItemId, price, out error);
         if (buy == null) {
             Fail(error);
             return;
@@ -640,6 +643,7 @@ public class MeretMarketHandler : FieldPacketHandler {
     private const int PurchaseErrorGiftSameAccount = 0xB3; // s_cashshop_err_same_account
     private const int PurchaseErrorOwnProduct = 0x90; // s_meratmarket_error_result_buy_own_product
     internal const int PurchaseErrorNotSale = 0x6A; // s_meratmarket_error_result_buy_not_sale
+    internal const int PurchaseErrorPriceChanged = 0x95; // s_meratmarket_error_result_buy_change_price
     internal const int PurchaseErrorSoldOut = 0x9F; // s_meratmarket_error_result_buy_sold_out_limitedbundle
     internal const int PurchaseErrorRandomCouponNotExist = 0xA3; // s_meratmarket_error_random_coupon_not_exist
     internal const int PurchaseErrorNotSaleExpired = 0xAC; // s_meratmarket_error_not_sale_expired
@@ -658,7 +662,7 @@ public class MeretMarketHandler : FieldPacketHandler {
         Func<bool>? ReserveStock = null,
         Action? ReleaseStock = null);
 
-    private PreparedBuy? PreparePremiumBuy(GameSession session, int premiumMarketId, int childMarketItemId, out int error) {
+    private PreparedBuy? PreparePremiumBuy(GameSession session, int premiumMarketId, int childMarketItemId, long shownPrice, out int error) {
         error = PurchaseErrorUnknown;
         PremiumMarketItem? entry = session.GetPremiumMarketItem(premiumMarketId, childMarketItemId);
         if (entry == null) {
@@ -737,6 +741,10 @@ public class MeretMarketHandler : FieldPacketHandler {
         if (price < 0) {
             return null;
         }
+        if (price != shownPrice && ShowsPrice(entry, price)) {
+            error = PurchaseErrorPriceChanged;
+            return null;
+        }
         bool payback = PaybackService.IsPaybackBuy(session, premiumMarketId, childMarketItemId, entry.Metadata.CurrencyType, now);
         // An earlier period is paid before this buy is: the buy is refused in the reset window and while that period
         // is still unpaid.
@@ -802,7 +810,16 @@ public class MeretMarketHandler : FieldPacketHandler {
         return (ugcItem, item);
     }
 
-    private PreparedBuy? PrepareUgcBuy(GameSession session, long id, out int error) {
+    // Whether the stock client shows the price charged for this row, so that another one in the buy is an old page. Not
+    // for a row without a sale price (a metadata db from before the ingest filled it): the client gets 0 for it and the
+    // list price is charged. Nor for an event price whose product passes 2^31, where the client's int wraps
+    // (GetDiscountedPrice, shopeventmanager.cpp:97); any rate is taken as the full 10000 here.
+    private static bool ShowsPrice(PremiumMarketItem entry, long price) {
+        long salePrice = entry.Metadata.SalePrice;
+        return salePrice > 0 && (price == salePrice || entry.ProductType == 8 || salePrice <= int.MaxValue / 10000);
+    }
+
+    private PreparedBuy? PrepareUgcBuy(GameSession session, long id, long shownPrice, out int error) {
         using GameStorage.Request db = session.GameStorage.Context();
         // The item is made before anything is paid; the sale is stored with the payment (the purchase save).
         if (PrepareUgcItem(session, db, id, out error) is not (UgcMarketItem ugcItem, Item item)) {
@@ -811,6 +828,10 @@ public class MeretMarketHandler : FieldPacketHandler {
         // The client has a text for buying one's own design (0x90), so the seller's account is refused.
         if (ugcItem.SellerAccountId == session.AccountId) {
             error = PurchaseErrorOwnProduct;
+            return null;
+        }
+        if (ugcItem.Price != shownPrice) {
+            error = PurchaseErrorPriceChanged;
             return null;
         }
 
@@ -828,7 +849,7 @@ public class MeretMarketHandler : FieldPacketHandler {
     // A design bought for another player: the item goes to the receiver's mailbox in a system mail with the client's
     // gift texts (s_meratmarket_gift_mail_*), and the receiver's channel shows the gift notice (Mail 0x16).
     // Returns 0, or the error code for OnBuyFailed.
-    private int GiftUgcItem(GameSession session, long ugcItemId, string receiverName, string message, byte payType) {
+    private int GiftUgcItem(GameSession session, long ugcItemId, string receiverName, string message, byte payType, long shownPrice) {
         if (ugcItemId <= 0) {
             return PurchaseErrorGiftCannot;
         }
@@ -857,6 +878,9 @@ public class MeretMarketHandler : FieldPacketHandler {
             return PurchaseErrorGiftOwnProduct;
         }
         long price = ugcItem.Price;
+        if (price != shownPrice) {
+            return PurchaseErrorPriceChanged;
+        }
         if (session.Currency.CanAddMeret(-price) != -price) {
             return PurchaseErrorLackMeret;
         }
