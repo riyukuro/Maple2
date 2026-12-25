@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using Grpc.Core;
+using Maple2.Model.Error;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Network;
 using Maple2.Server.Core.Packets;
@@ -86,12 +87,16 @@ public class LoginSmallHandlerTests {
         });
     }
 
-    // The move from a channel to the login server: a token the world does not take is answered with the default move
-    // error, then the connection ends.
-    [TestCase(true)]
-    [TestCase(false)]
-    public void ResponseKey_RefusedToken_DefaultErrorThenClosed(bool rpc) {
-        var world = new RefusingWorld(rpc ? new RpcException(new Status(StatusCode.PermissionDenied, "token")) : new InvalidOperationException("token"));
+    // The move from a channel to the login server: a token the world does not take is answered with "The entry time
+    // has passed", every other failure with the default move error. Nobody is logged in after either.
+    [TestCase(StatusCode.Unauthenticated, s_move_err_ExpireEnterTime)]
+    [TestCase(StatusCode.PermissionDenied, s_move_err_ExpireEnterTime)]
+    [TestCase(StatusCode.FailedPrecondition, s_move_err_ExpireEnterTime)]
+    [TestCase(StatusCode.Unavailable, s_move_err_default)]
+    [TestCase(StatusCode.DeadlineExceeded, s_move_err_default)]
+    [TestCase(null, s_move_err_default)]
+    public void ResponseKey_RefusedMove_AnsweredByItsCase(StatusCode? code, MigrationError answer) {
+        var world = new RefusingWorld(code is { } status ? new RpcException(new Status(status, "token")) : new InvalidOperationException("token"));
         var owner = new TestLoginSession();
         LoginSession fresh = owner.Start(init: false);
 
@@ -103,7 +108,7 @@ public class LoginSmallHandlerTests {
 
         Assert.Multiple(() => {
             Assert.That(owner.TakeSent().Select(Convert.ToHexString),
-                Is.EqualTo(new[] { Convert.ToHexString(MigrationPacket.MoveResult(s_move_err_default).ToArray()) }));
+                Is.EqualTo(new[] { Convert.ToHexString(MigrationPacket.MoveResult(answer).ToArray()) }));
             Assert.That(fresh.HasAccount, Is.False);
         });
         fresh.Dispose();
