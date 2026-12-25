@@ -25,8 +25,8 @@ public class KillCommand : GameCommand {
         public KillAllNpcCommand(GameSession session) : base("all", "Kill all NPCs in map.") {
             this.session = session;
 
-            var npcOnly = new Option<bool>("npc", () => false, "Kill only npcs.");
-            var mobOnly = new Option<bool>("mob", () => false, "Kill only mobs.");
+            var npcOnly = new Option<bool>(["--npc", "npc"], () => false, "Kill only npcs.");
+            var mobOnly = new Option<bool>(["--mob", "mob"], () => false, "Kill only mobs.");
 
             AddOption(npcOnly);
             AddOption(mobOnly);

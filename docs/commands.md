@@ -1687,8 +1687,8 @@ Usage: `/kill all [options]`
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
-| `npc` | flag |  | Kill only npcs. Typed without dashes. |
-| `mob` | flag |  | Kill only mobs. Typed without dashes. |
+| `--npc`, `npc` | flag |  | Kill only npcs. |
+| `--mob`, `mob` | flag |  | Kill only mobs. |
 
 ##### `/kill near`
 
