@@ -280,6 +280,29 @@ public class MeretMarketGiftTests {
         AssertRefused(0xA4);
     }
 
+    // The client's gift switches: the bill offers a premium gift with Gift and GiftPremium on, a design's with Gift and
+    // GiftUgc (FUN_1406a5840 and FUN_1406a5800, commonfiles/meratmarketbasketinfo.cpp). They are off in the NA data.
+    [TestCase("Gift", true, true)]
+    [TestCase("GiftPremium", true, false)]
+    [TestCase("GiftUgc", false, true)]
+    public void AGiftWithItsFeatureOff_IsRefused(string feature, bool premiumRefused, bool designRefused) {
+        SetMarket(Row(Product, price: 1000));
+        long design = List(sellerTest.AccountId);
+        buyerTest.SetFeaturesOff(feature);
+
+        Buy(0, receiverName, PayMeret, premiumId: Product, shownPrice: 1000);
+        byte[] premium = Answer();
+        Buy(design, receiverName, PayMeret);
+        byte[] ugc = Answer();
+
+        Assert.Multiple(() => {
+            Assert.That(premium[2], Is.EqualTo(premiumRefused ? 0x1F : 0x1E));
+            Assert.That(ugc[2], Is.EqualTo(designRefused ? 0x1F : 0x1E));
+            Assert.That(BitConverter.ToInt32((premiumRefused ? premium : ugc)[^4..]), Is.EqualTo(0xA4));
+            Assert.That(buyer.Currency.Meret, Is.EqualTo(5000 - (premiumRefused ? 0 : 1000) - (designRefused ? 0 : 3000)));
+        });
+    }
+
     // A limited set is never a gift, whatever its flag.
     [Test]
     public void ASetGift_IsRefused() {

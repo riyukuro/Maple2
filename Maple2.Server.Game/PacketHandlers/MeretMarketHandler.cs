@@ -956,10 +956,21 @@ public class MeretMarketHandler : FieldPacketHandler {
         });
     }
 
+    // The client's gift switches (feature.xml): it offers a premium gift with Gift and GiftPremium on (features 0x45 and
+    // 0x47, FUN_1406a5840, meratmarketbasketinfo.cpp:2539), a design's with Gift and GiftUgc (0x46, FUN_1406a5800). KR has
+    // them on, the NA data off.
+    private static bool GiftsOn(GameSession session, string kind) {
+        FeatureTable features = session.ServerTableMetadata.FeatureTable;
+        return features.IsOn("Gift") && features.IsOn(kind);
+    }
+
     // The premium product (or its bigger pack) when the client offers it as a gift: a product of type 1 with the gift
     // flag, and one without a buy limit (CMeratMarketPremiumProduct::IsGiftable, commonfiles/meratmarketbasketinfo.cpp:1384;
     // the bill's row asks it of the product, asbilldata.cpp:424). A pack needs its own flag too.
     private static PremiumMarketItem? GiftableProduct(GameSession session, int premiumMarketId, int childMarketItemId) {
+        if (!GiftsOn(session, "GiftPremium")) {
+            return null;
+        }
         PremiumMarketItem? product = session.GetPremiumMarketItem(premiumMarketId);
         if (product is not { ProductType: 1, Metadata: { Giftable: true, BuyLimitType: CashBuyLimitType.None } }) {
             return null;
@@ -974,7 +985,7 @@ public class MeretMarketHandler : FieldPacketHandler {
     private int Gift(GameSession session, int premiumMarketId, int childMarketItemId, long ugcItemId, string receiverName, string message, byte payType,
                      long shownPrice) {
         PremiumMarketItem? premium = ugcItemId > 0 ? null : GiftableProduct(session, premiumMarketId, childMarketItemId);
-        if (ugcItemId <= 0 && premium == null) {
+        if (ugcItemId > 0 ? !GiftsOn(session, "GiftUgc") : premium == null) {
             return PurchaseErrorGiftCannot;
         }
         MeretMarketCurrencyType currency = premium?.Metadata.CurrencyType ?? MeretMarketCurrencyType.Meret;
