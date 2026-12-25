@@ -56,15 +56,15 @@ public class MeretMarketPaybackTests {
     private void SetPremium(long price) {
         var entry = new MeretMarketItemMetadata(Product, 0, 40310, string.Empty, MeretMarketBannerTag.None, Item, 1, 1, 0, 0,
             MeretMarketItemSaleTag.None, MeretMarketCurrencyType.Meret, price, price, 0, 0, (JobFilterFlag) ~0,
-            false, 0, 0, 0, 0, false, false, false, string.Empty, 0, 0);
+            false, 0, 0, 0, 0, false, false, false, string.Empty, 0, 0) { Giftable = true };
         object server = typeof(GameSession).GetField("server", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(session)!;
         var table = new MeretMarketTable(new Dictionary<int, MeretMarketItemMetadata> { [Product] = entry });
         typeof(Maple2.Server.Game.GameServer).GetField("premiumMarketCache", BindingFlags.Instance | BindingFlags.NonPublic)!
             .SetValue(server, Maple2.Server.Game.GameServer.PremiumMarket(table, id => session.ItemMetadata.TryGet(id, out ItemMetadata? item) ? item : null));
     }
 
-    private byte Buy() {
-        new MeretMarketHandler { TableMetadata = test.TableMetadata, ServerTableMetadata = test.ServerTableMetadata, BanWordStorage = null! }
+    private byte Buy(string? giftTo = null, DateTime? at = null) {
+        new MeretMarketHandler { TableMetadata = test.TableMetadata, ServerTableMetadata = test.ServerTableMetadata, BanWordStorage = null!, Clock = () => at ?? DateTime.Now }
             .Handle(session, TestGameSession.Packet(writer => {
                 writer.WriteByte(30);
                 writer.WriteByte(0);
@@ -76,10 +76,10 @@ public class MeretMarketPaybackTests {
                 writer.WriteInt(0);
                 writer.WriteInt(1);
                 writer.WriteInt(0);
-                writer.WriteBool(false);
+                writer.WriteBool(giftTo != null);
+                writer.WriteUnicodeString(giftTo ?? string.Empty);
                 writer.WriteUnicodeString(string.Empty);
-                writer.WriteUnicodeString(string.Empty);
-                writer.WriteLong(1);
+                writer.WriteLong(700);
                 writer.WriteBool(false);
                 writer.WriteByte(3);
                 writer.WriteInt(0);
@@ -99,6 +99,20 @@ public class MeretMarketPaybackTests {
     private int MailCount() {
         using var context = new Ms2Context(test.Options);
         return context.Mail.AsNoTracking().Count(mail => mail.ReceiverId == test.CharacterId);
+    }
+
+    // A gift counts for no payback month, so the settlement minutes that refuse a payback buy do not refuse it.
+    [Test]
+    public void AGiftInTheSettlementMinutes_IsSent() {
+        var receiver = new TestGameSession(test.Options);
+        DateTime settling = new DateTime(now.Year, now.Month, 1).AddMinutes(1);
+
+        Assert.That(Buy(at: settling), Is.EqualTo(0x1F));
+        Assert.That(Buy(receiver.StoredCharacter().Name, settling), Is.EqualTo(0x1E));
+        Assert.Multiple(() => {
+            Assert.That(session.Currency.Meret, Is.EqualTo(5000 - 700));
+            Assert.That(session.Player.Value.Account.Payback, Is.Null);
+        });
     }
 
     [Test]

@@ -1345,6 +1345,17 @@ public partial class FieldManager : IField {
             return true;
         }
 
+        // A portal to a map with no metadata (KR 2000132's 23120 to 2200002, 3000043's 11 to 3000281) leads nowhere. The
+        // client refuses one its own data lacks and sends nothing (PortalAction::FUN_140956370, its box 0x99D), so this
+        // is a backstop: a use sent anyway, or a map only the client's data has. No answer; the error answer showed "An
+        // unknown error has occurred while moving the server. Code=255". (A field built without the map storage has
+        // nothing to look in.)
+        if (MapMetadata != null && !MapMetadata.TryGet(srcPortal.TargetMapId, out _)) {
+            logger.Warning("Portal {PortalId} of map {FieldMapId} used by {CharacterId}: map {MapId} has no metadata, not moved",
+                portalId, MapId, session.CharacterId, srcPortal.TargetMapId);
+            return false;
+        }
+
         session.WhenMapReady(srcPortal.TargetMapId, 0, fieldPortal.RoomId, () => MoveThroughPortal(session, fieldPortal));
         return true;
     }

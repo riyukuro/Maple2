@@ -91,18 +91,21 @@ public static class LookRules {
     /// rows and mixes none (UIBeautyShopDialog, uibeautyshopdialog.cpp:1052-1078).
     /// </summary>
     /// <param name="item">The item <see cref="SkinItemId"/>; without it or its palette nothing is refused.</param>
+    /// <param name="worn">The color the character has, which stays its own; none while the character is made.</param>
     /// <param name="row">The palette and row of the color, for its trophy; none for the worn color and one not checked.</param>
-    public static bool IsSkinOffered(SkinColor color, SkinColor worn, ItemMetadata? item, ColorPaletteTable palettes, out EquipColor row) {
+    public static bool IsSkinOffered(SkinColor color, SkinColor? worn, ItemMetadata? item, ColorPaletteTable palettes, out EquipColor row) {
         row = EquipColor.None;
-        if (SameSkin(color.Primary, worn.Primary) && SameSkin(color.Secondary, worn.Secondary) || !palettes.ClientRows || item == null) {
+        if (worn is { } own && SameSkin(color.Primary, own.Primary) && SameSkin(color.Secondary, own.Secondary) || !palettes.ClientRows || item == null) {
             return true;
         }
-        int paletteId = item.Customize.Look?.ColorPalette is > 0 and int own ? own : item.Customize.ColorPalette;
+        int paletteId = item.Customize.Look?.ColorPalette is > 0 and int look ? look : item.Customize.ColorPalette;
         if (!palettes.Entries.TryGetValue(paletteId, out IReadOnlyDictionary<int, ColorPaletteTable.Entry>? rows) || rows.Count == 0) {
             return true;
         }
         foreach ((int index, ColorPaletteTable.Entry entry) in rows) {
-            if (SameSkin(color.Primary, entry.Primary) && SameSkin(color.Secondary, entry.Secondary)) {
+            // MS2Godot's creation page sends the row's third color as the second one.
+            if (SameSkin(color.Primary, entry.Primary)
+                && (SameSkin(color.Secondary, entry.Secondary) || worn == null && SameSkin(color.Secondary, entry.Tertiary))) {
                 row = new EquipColor(entry.Primary, entry.Secondary, entry.Tertiary, paletteId, index);
                 return true;
             }

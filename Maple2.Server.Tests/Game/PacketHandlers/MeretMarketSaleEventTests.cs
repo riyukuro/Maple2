@@ -44,6 +44,9 @@ public class MeretMarketSaleEventTests {
         test.TakeSent();
     }
 
+    private Maple2.Server.Game.GameServer Server =>
+        (Maple2.Server.Game.GameServer) typeof(GameSession).GetField("server", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(session)!;
+
     private void SetPremium(MeretMarketCurrencyType currency, long price, long salePrice, int tabId = Category) {
         var entry = new MeretMarketItemMetadata(Product, 0, tabId, string.Empty, MeretMarketBannerTag.None, Item, 1, 1, 0, 0,
             MeretMarketItemSaleTag.None, currency, price, salePrice, 0, 0, (JobFilterFlag) ~0,
@@ -55,8 +58,8 @@ public class MeretMarketSaleEventTests {
     }
 
     // BuyPacket::Write without the gift, as MeretMarketPurchaseErrorTests sends it (the price field is the client's
-    // GetSalePrice; the server does not trust it).
-    private void Buy(byte payType = 3) {
+    // GetSalePrice).
+    private void Buy(long shownPrice, byte payType = 3) {
         new MeretMarketHandler { TableMetadata = test.TableMetadata, ServerTableMetadata = test.ServerTableMetadata, BanWordStorage = null! }
             .Handle(session, TestGameSession.Packet(writer => {
                 writer.WriteByte(30);
@@ -72,7 +75,7 @@ public class MeretMarketSaleEventTests {
                 writer.WriteBool(false);
                 writer.WriteUnicodeString(string.Empty);
                 writer.WriteUnicodeString(string.Empty);
-                writer.WriteLong(1);
+                writer.WriteLong(shownPrice);
                 writer.WriteBool(false);
                 writer.WriteByte(payType);
                 writer.WriteInt(0);
@@ -97,7 +100,7 @@ public class MeretMarketSaleEventTests {
     public void Buy_ChargesTheLoweredSalePrice() {
         Start((7400, Sale(2500, 100000, Category), false));
         SetPremium(MeretMarketCurrencyType.Meret, 1000, 990);
-        Buy();
+        Buy(743);
         AssertBought(5000 - 743, 5000); // ceil(990 * 7500 / 10000) = ceil(742.5)
     }
 
@@ -105,7 +108,7 @@ public class MeretMarketSaleEventTests {
     public void Buy_RedMeretSaleLowersRedMeretProducts() {
         Start((7400, Sale(5000, 100001, 0), false), (7401, Sale(9000, 100000, 0), false));
         SetPremium(MeretMarketCurrencyType.RedMeret, 300, 300);
-        Buy(2);
+        Buy(150, payType: 2);
         AssertBought(5000, 5000 - 150);
     }
 
@@ -114,7 +117,7 @@ public class MeretMarketSaleEventTests {
         Start((7400, Sale(1000, 100000, 0), false), (7401, Sale(4000, 100000, 40300), false),
             (7402, Sale(8000, 100000, 41000), false));
         SetPremium(MeretMarketCurrencyType.Meret, 200, 200);
-        Buy();
+        Buy(120);
         AssertBought(5000 - 120, 5000);
     }
 
@@ -125,15 +128,74 @@ public class MeretMarketSaleEventTests {
     public void Buy_UncoveredProductPaysTheSalePrice(bool ended, int currency, int category) {
         Start((7400, Sale(5000, currency, category), ended));
         SetPremium(MeretMarketCurrencyType.Meret, 1000, 400);
-        Buy();
+        Buy(400);
         AssertBought(5000 - 400, 5000);
+    }
+
+    // An event began or ended since the page was drawn: 0x95 (s_meratmarket_error_result_buy_change_price), nothing
+    // paid; the new price buys. Before, the server's price was taken, whatever the page had shown.
+    [TestCase(false, 400L, 200L)]
+    [TestCase(true, 200L, 400L)]
+    public void Buy_AtThePriceFromBeforeTheEventEdge_IsRefused(bool ended, long old, long current) {
+        Start((7400, Sale(5000, 100000, Category), ended));
+        SetPremium(MeretMarketCurrencyType.Meret, 1000, 400);
+
+        Buy(old);
+        byte[] answer = test.TakeSent().Single(p => TestGameSession.Op(p) == SendOp.MeretMarket);
+        Assert.Multiple(() => {
+            Assert.That(answer[2], Is.EqualTo(0x1F));
+            Assert.That(BitConverter.ToInt32(answer, answer.Length - 4), Is.EqualTo(0x95));
+            Assert.That(session.Currency.Meret, Is.EqualTo(5000));
+        });
+
+        Buy(current);
+        AssertBought(5000 - current, 5000);
+    }
+
+    // The client learns of an event's start or end a moment after it, and an open bill keeps its price: for a minute the
+    // price from before is taken too, and the lower one is paid. A price no event gave is refused all the same.
+    [TestCase(false, 400L)]
+    [TestCase(true, 200L)]
+    public void Buy_AtThePriceFromJustBeforeTheEventEdge_PaysTheLowerPrice(bool ended, long old) {
+        Start();
+        DateTime edge = DateTime.Now.AddSeconds(-20);
+        test.AddEvent(7400, GameEventType.PremiumMarketSale, Sale(5000, 100000, Category), start: ended ? null : edge, end: ended ? edge : null);
+        SetPremium(MeretMarketCurrencyType.Meret, 1000, 400);
+
+        Buy(199);
+        Assert.That(test.TakeSent().Single(p => TestGameSession.Op(p) == SendOp.MeretMarket)[2], Is.EqualTo(0x1F));
+        Buy(old);
+        AssertBought(5000 - 200, 5000);
+    }
+
+    // The World takes an ended event out of the channel's list, or an operator does before its end: the price from
+    // before is known all the same.
+    [Test]
+    public void Buy_AtThePriceOfAnEventJustRemoved_IsTaken() {
+        Start((7400, Sale(5000, 100000, Category), false));
+        SetPremium(MeretMarketCurrencyType.Meret, 1000, 400);
+        Server.RemoveEvent(7400);
+        test.TakeSent();
+
+        Buy(200);
+        AssertBought(5000 - 200, 5000);
+    }
+
+    // The client multiplies price and rate in 32 bits, so what it shows for this row is a wrapped number: not compared.
+    [Test]
+    public void Buy_AnEventPriceTheClientWraps_IsNotCompared() {
+        Start((7400, Sale(5000, 100000, Category), false));
+        SetPremium(MeretMarketCurrencyType.Meret, 3_000_000, 3_000_000);
+        session.Currency.Meret = 2_000_000;
+        Buy(unchecked(3_000_000 * 5000) / 10000);
+        AssertBought(500_000, 5000);
     }
 
     [Test]
     public void Buy_RowWithoutSalePriceKeepsTheListPrice() {
         Start((7400, Sale(5000, 100000, 0), false));
         SetPremium(MeretMarketCurrencyType.Meret, 1000, 0);
-        Buy();
+        Buy(0); // what the client shows for such a row
         AssertBought(5000 - 1000, 5000);
     }
 

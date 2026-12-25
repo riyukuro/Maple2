@@ -20,6 +20,10 @@ public sealed class ChannelGameEvents<T> where T : class {
     // Channel-local events whose EndTime removes them on Tick without waiting for the World.
     private readonly HashSet<int> expiring = [];
     private readonly HashSet<T> loaded = new(ReferenceEqualityComparer.Instance);
+    // For ActiveAt: when an event was added (none: at the start), and the events removed in the last KeepRemoved.
+    private readonly Dictionary<int, DateTime> addedAt = [];
+    private readonly List<(GameEvent Event, DateTime From, DateTime To)> removed = [];
+    public static readonly TimeSpan KeepRemoved = TimeSpan.FromMinutes(5);
 
     public ChannelGameEvents(IDictionary<int, GameEvent> events, DateTime now) {
         this.events = events;
@@ -43,6 +47,22 @@ public sealed class ChannelGameEvents<T> where T : class {
         lock (mutex) {
             return events.TryGetValue(eventId, out GameEvent? gameEvent) && IsOn(gameEvent, now) ? gameEvent : null;
         }
+    }
+
+    // The events that were on at a moment gone by, up to KeepRemoved ago, the ones removed since included: what the
+    // clients had then.
+    public List<GameEvent> ActiveAt(DateTime moment) {
+        lock (mutex) {
+            return events.Values.Where(gameEvent => !addedAt.TryGetValue(gameEvent.Id, out DateTime from) || from <= moment)
+                .Concat(removed.Where(entry => entry.From <= moment && moment < entry.To).Select(entry => entry.Event))
+                .Where(gameEvent => gameEvent.IsActive(moment))
+                .ToList();
+        }
+    }
+
+    private void KeepForActiveAt(GameEvent gameEvent, DateTime now) {
+        removed.RemoveAll(entry => entry.To < now - KeepRemoved);
+        removed.Add((gameEvent, addedAt.Remove(gameEvent.Id, out DateTime from) ? from : DateTime.MinValue, now));
     }
 
     public List<GameEvent> All() {
@@ -73,6 +93,7 @@ public sealed class ChannelGameEvents<T> where T : class {
             if (!events.TryAdd(gameEvent.Id, gameEvent)) {
                 return null;
             }
+            addedAt[gameEvent.Id] = now;
             if (!HasEdges(gameEvent) && !expire) {
                 return loaded.ToList();
             }
@@ -87,12 +108,15 @@ public sealed class ChannelGameEvents<T> where T : class {
 
     // An event the World ended: the event and the loaded receivers to send its Remove to, none when its day or
     // time had it off already. Null when the channel does not hold it.
-    public (GameEvent Event, List<T> Receivers)? Remove(int eventId) {
+    public (GameEvent Event, List<T> Receivers)? Remove(int eventId) => Remove(eventId, DateTime.Now);
+
+    public (GameEvent Event, List<T> Receivers)? Remove(int eventId, DateTime now) {
         lock (mutex) {
             if (!events.Remove(eventId, out GameEvent? gameEvent)) {
                 return null;
             }
             expiring.Remove(eventId);
+            KeepForActiveAt(gameEvent, now);
             bool on = !edgeStates.Remove(eventId, out bool state) || state;
             return (gameEvent, on ? loaded.ToList() : []);
         }
@@ -129,7 +153,9 @@ public sealed class ChannelGameEvents<T> where T : class {
             }
             if (expiredIds != null) {
                 foreach (int id in expiredIds) {
-                    events.Remove(id);
+                    if (events.Remove(id, out GameEvent? expired)) {
+                        KeepForActiveAt(expired, now);
+                    }
                     edgeStates.Remove(id);
                     expiring.Remove(id);
                 }

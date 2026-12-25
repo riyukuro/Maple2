@@ -1772,6 +1772,28 @@ namespace Maple2.Server.World.Migrations
                     b.ToTable("mentoring", (string)null);
                 });
 
+            modelBuilder.Entity("Maple2.Database.Model.MeretMarketBuyCount", b =>
+                {
+                    b.Property<byte>("Owner")
+                        .HasColumnType("tinyint unsigned");
+
+                    b.Property<long>("OwnerId")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("MarketId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("Count")
+                        .HasColumnType("int");
+
+                    b.Property<long>("LastBuy")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Owner", "OwnerId", "MarketId");
+
+                    b.ToTable("meret-market-buy-count", (string)null);
+                });
+
             modelBuilder.Entity("Maple2.Database.Model.MesoListing", b =>
                 {
                     b.Property<long>("Id")

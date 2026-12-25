@@ -131,4 +131,21 @@ public class ChannelGameEventsTests {
         Assert.That(events.Add(Plain(1), Before), Is.EqualTo(new[] { receiver }));
         Assert.That(events.Remove(1)!.Value.Receivers, Is.EqualTo(new[] { receiver }));
     }
+
+    // Which events the channel had on at a moment gone by: one it added is not on before that, one it removed still was.
+    [Test]
+    public void ActiveAt_KnowsAddedAndRemovedEvents() {
+        ChannelGameEvents<Receiver> events = Events(Before, VsGameOpen(), Plain(1));
+        events.Add(Plain(2), During);
+        events.Remove(1, During.AddSeconds(30));
+
+        int[] At(DateTime moment) => events.ActiveAt(moment).Select(gameEvent => gameEvent.Id).Order().ToArray();
+        Assert.Multiple(() => {
+            Assert.That(At(Before), Is.EqualTo(new[] { 1 }));
+            Assert.That(At(During.AddSeconds(-1)), Is.EqualTo(new[] { 1, 550001 }));
+            Assert.That(At(During.AddSeconds(29)), Is.EqualTo(new[] { 1, 2, 550001 }));
+            Assert.That(At(During.AddSeconds(30)), Is.EqualTo(new[] { 2, 550001 }));
+            Assert.That(At(After), Is.EqualTo(new[] { 2 }));
+        });
+    }
 }

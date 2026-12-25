@@ -181,20 +181,39 @@ public class MeretMarketPremiumTests {
         Assert.That(test.TrophyCounter(Trophy) ?? 0, Is.Zero);
     }
 
-    // The price is the server's: the sale price when the row has one, else the price; what the client says it shows
-    // is not used.
-    [TestCase(100L, 0L, 4900L)]
-    [TestCase(100L, 70L, 4930L)]
-    public void TheRowsPriceIsPaid_NotTheShownOne(long price, long salePrice, long left) {
+    // The price is the server's: the sale price when the row has one, else the price (the client shows 0 for such a
+    // row, so its shown price is not compared).
+    [TestCase(100L, 0L, 0L, 4900L)]
+    [TestCase(100L, 70L, 70L, 4930L)]
+    public void TheRowsPriceIsPaid(long price, long salePrice, long shown, long left) {
         SetMarket(Row(Package, price: price, salePrice: salePrice));
 
-        Buy(Package, shownPrice: 1);
+        Buy(Package, shownPrice: shown);
 
         Assert.Multiple(() => {
             Assert.That(Answer().Sub, Is.EqualTo(0x1E));
             Assert.That(session.Currency.Meret, Is.EqualTo(left));
             Assert.That(Owned(), Is.EqualTo(1));
         });
+    }
+
+    // A page with another price, dearer or cheaper, is an old page: 0x95, nothing paid or given. Before, the server took
+    // its own price without a word. A bigger pack is compared with its own price, not its parent's.
+    [TestCase(0, 69L)]
+    [TestCase(0, 100L)]
+    [TestCase(0, -70L)]
+    [TestCase(BigPack, 70L)]
+    public void AnotherPriceThanTheRows_IsRefused(int childId, long shown) {
+        SetMarket(Row(Package, price: 100, salePrice: 70), Row(BigPack, parentId: Package, quantity: 10, price: 800, salePrice: 600));
+
+        Buy(Package, childId: childId, shownPrice: shown);
+
+        Assert.That(Answer(), Is.EqualTo(((byte) 0x1F, 0x95)));
+        AssertNothingPaid();
+        Assert.That(test.TrophyCounter(Trophy) ?? 0, Is.Zero);
+
+        Buy(Package, childId: childId, shownPrice: childId == 0 ? 70 : 600);
+        Assert.That(Answer().Sub, Is.EqualTo(0x1E));
     }
 
     // The quantity and the bonus quantity are given; a bigger pack (a child row) is the parent's item in its own quantity
@@ -314,9 +333,9 @@ public class MeretMarketPremiumTests {
         Assert.That(item.ExpiryTime, Is.EqualTo(DateTime.Now.AddDays(7).ToEpochSeconds()).Within(5));
     }
 
-    // The client offers a gift only on a design: a premium product sent as a gift is refused and costs nothing.
+    // A product without the gift flag sent as a gift is refused and costs nothing (gifts: MeretMarketGiftTests).
     [Test]
-    public void APremiumGift_IsRefused() {
+    public void AGiftOfAProductWithoutTheGiftFlag_IsRefused() {
         SetMarket(Row(Package));
         Buy(Package, gift: true, receiver: "Someone");
         Assert.That(Answer().Code, Is.EqualTo(0xA4));

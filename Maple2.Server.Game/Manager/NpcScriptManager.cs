@@ -518,6 +518,19 @@ public sealed class NpcScriptManager {
             return;
         }
 
+        // A move to a map with no metadata is left out (KR: ten quest script lines, of npcs 50001760, 50001791, 60200010,
+        // 60200015, 60200040 and 60200150, to maps 52020002-52020019 the data lacks). The client waits for no move after
+        // a talk, and the error answer put "An unknown error has occurred while moving the server. Code=255" over the
+        // talk's end. The rest of the function is run; a price paid for the move alone is not taken.
+        if (scriptFunction.MoveMapId > 0 && !session.MapMetadata.TryGet(scriptFunction.MoveMapId, out _)) {
+            logger.Warning("Script {ScriptId} function {FunctionId} of npc or quest {Id}: move of {CharacterId} to map {MapId} skipped, the map has no metadata",
+                State.Id, scriptFunction.FunctionId, metadata.Id, session.CharacterId, scriptFunction.MoveMapId);
+            if (OnlyAMove(scriptFunction)) {
+                return;
+            }
+            scriptFunction = scriptFunction with { MoveMapId = 0, MoveMapMovie = string.Empty };
+        }
+
         // A paid move is run as a whole once its map is open: nothing is taken while the map is made.
         if (scriptFunction.MoveMapId > 0 && (scriptFunction.CollectMeso > 0 || scriptFunction.CollectItems.Count > 0)) {
             session.WhenMapReadyAlive(scriptFunction.MoveMapId, 0, 0, () => RunScriptFunction(scriptFunction));

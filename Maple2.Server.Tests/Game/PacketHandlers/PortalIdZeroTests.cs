@@ -28,8 +28,10 @@ public class PortalIdZeroTests : TriggerTestBase {
     private static Portal Marker(int mapId) => new(0, mapId, 0, PortalType.Field, PortalActionType.Interact, MarkerAt,
         new Vector3(0, 0, 90), new Vector3(150, 150, 150), 0, 0, false, false, true);
 
-    [Test]
-    public void CrossMap_NoTargetPortal_EntersAtThePlayerSpawn() {
+    // Portal 7 is one the map lacks, as 33 KR trigger moves name: the arrival is the player spawn too.
+    [TestCase(0)]
+    [TestCase(7)]
+    public void CrossMap_NoTargetPortal_EntersAtThePlayerSpawn(int portalId) {
         Start();
         FieldEntryTests.Complete(Field);
         typeof(FieldManager).GetField("entryLock", Any)!.SetValue(Field, new object());
@@ -43,7 +45,7 @@ public class PortalIdZeroTests : TriggerTestBase {
         typeof(FieldManager).GetField("fieldPlayerSpawnPoints", Any)!.SetValue(Field, spawns);
 
         GameSession session = test.Session;
-        FieldPlayer player = Field.SpawnPlayer(session, session.Player.Value, 0);
+        FieldPlayer player = Field.SpawnPlayer(session, session.Player.Value, portalId);
 
         Assert.Multiple(() => {
             Assert.That(Vector3.Distance(player.Position, SpawnAt + new Vector3(0, 0, 25)), Is.LessThan(0.01f), $"{player.Position}");

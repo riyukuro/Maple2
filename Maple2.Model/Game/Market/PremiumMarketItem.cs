@@ -11,6 +11,8 @@ public readonly record struct RandomSalePick(int SaleId, int Rate, byte EffectLe
 public class PremiumMarketItem : MarketItem {
     public int Id => Metadata.Id;
     public byte ProductType => Metadata.ProductType == 0 ? (byte) 1 : Metadata.ProductType;
+    // A limited set (type 3): one buy at the set's price gives all its contents (AdditionalQuantities), not its own item.
+    public bool IsSet => ProductType == 3;
     public readonly MeretMarketItemMetadata Metadata;
     public readonly PremiumMarketPromoData? PromoData;
     public IList<PremiumMarketItem> AdditionalQuantities { get; set; }
@@ -46,10 +48,10 @@ public class PremiumMarketItem : MarketItem {
         writer.WriteInt(); // Another flag
         writer.WriteInt();
         // The client's buy limit: the scope (0 = no limit; else the s_meratmarket_limited_buylimit line shows it),
-        // the count and the reset type. noRestock is not one of these, so the scope stays 0.
-        writer.WriteByte(); // buy-limit scope
-        writer.WriteInt(); // buy-limit count
-        writer.WriteByte(); // buy-limit reset type
+        // the count and the reset type. noRestock is not one of these.
+        writer.Write<CashBuyLimitType>(Metadata.BuyLimitType);
+        writer.WriteInt(Metadata.BuyLimitMax);
+        writer.Write<ResetType>(Metadata.BuyLimitReset);
         writer.WriteShort(Metadata.RequireMinLevel);
         writer.WriteShort(Metadata.RequireMaxLevel);
         writer.Write<JobFilterFlag>(Metadata.JobRequirement);
@@ -59,7 +61,7 @@ public class PremiumMarketItem : MarketItem {
         writer.WriteInt(Metadata.DurationInDays);
         writer.WriteInt(Metadata.BonusQuantity);
         writer.WriteInt(TabId);
-        writer.WriteInt();
+        writer.WriteInt(Metadata.LimitCount);
         writer.WriteByte();
         writer.Write<MeretMarketBannerTag>(Metadata.BannerTag);
         writer.WriteString(Metadata.Banner);
