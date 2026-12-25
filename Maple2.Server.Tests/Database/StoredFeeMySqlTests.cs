@@ -33,7 +33,7 @@ namespace Maple2.Server.Tests.Database;
 // A fee and what it pays for are one store (a banner's design), or the fee is stored first (a guild the World stores).
 // An item that belongs to a change whose own store was refused waits with that change for the session's next save.
 public class StoredFeeMySqlTests : MySqlSessionTests {
-    private const int Town = 90000100, Coupon = 20300200, LevelItem = 30001133;
+    private const int Town = 90000100, Coupon = 20300200, LevelItem = 30001133, Ticket = 20300901;
     private const long BannerId = 7001, Price = 50, CreatePrice = 2000, Donation = 1000;
 
     private void Refuse(string at) {
@@ -216,9 +216,9 @@ public class StoredFeeMySqlTests : MySqlSessionTests {
     }
 
     // Logged in with 5000 mesos, as the master of a stored guild that takes three donations a day.
-    private (GuildHandler Handler, Guild Guild) BeginDonation() {
+    private (GuildHandler Handler, Guild Guild) BeginDonation(Action? items = null) {
         const BindingFlags any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
-        GuildHandler handler = BeginGuild();
+        GuildHandler handler = BeginGuild(items);
         test.SetServerTable(test.ServerTableMetadata.ConstantsTable with { guildDonateMeso = (int) Donation });
         test.SetTable(new CommonExpTable(new Dictionary<ExpType, CommonExpTable.Entry>()));
         Guild guild;
@@ -383,6 +383,104 @@ public class StoredFeeMySqlTests : MySqlSessionTests {
         Assert.That((session.Currency.Meso, test.StoredMeso()), Is.EqualTo((5000 - 2 * Donation, 5000 - 2 * Donation)));
     }
 
+    // The master of a stored guild, with two rename tickets, in a field.
+    private (ItemUseHandler Handler, Guild Guild, Item Tickets) BeginRename() {
+        Item tickets = null!;
+        (_, Guild guild) = BeginDonation(() => tickets = test.Store(TestGameSession.Metadata(Ticket,
+            function: new ItemMetadataFunction(ItemFunction.ChangeGuildName, "ChangeGuildName", "", false), type: 2), amount: 2));
+        test.EnterMap(TestGameSession.Map(2000001));
+        test.TakeSent();
+        var words = new MetadataContext(new DbContextOptionsBuilder().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
+        return (new ItemUseHandler { GameStorage = test.Storage, TableMetadata = test.TableMetadata, BanWordStorage = new BanWordStorage(words) }, guild, tickets);
+    }
+
+    private void UseTicket(ItemUseHandler handler, Item tickets, string name) => handler.Handle(session, TestGameSession.Packet(writer => {
+        writer.WriteLong(tickets.Uid);
+        writer.WriteUnicodeString(name);
+    }));
+
+    // The World's store of a rename (GuildManager.Rename): the name with the row of its ticket.
+    private bool Name(Guild guild, string name) {
+        string old = guild.Name;
+        guild.Name = name;
+        using GameStorage.Request db = test.Storage.Context();
+        bool saved = db.SaveGuild(guild, store => store.TakePendingItemResult(test.CharacterId, PendingItemKind.GuildRename));
+        guild.Name = old;
+        return saved;
+    }
+
+    private string StoredName(Guild guild) {
+        using var context = new Ms2Context(test.Options);
+        return context.Guild.AsNoTracking().Single(row => row.Id == guild.Id).Name;
+    }
+
+    private static string NewName() => "r" + Guid.NewGuid().ToString("N")[..8];
+
+    // The World's answer never comes: the ticket stays used for a renamed guild, else it comes back, once. Before, a call
+    // that failed kept the ticket of a renamed guild, and one that ran out used it for nothing.
+    [Test]
+    public void ARenameWithoutAnAnswer_UsesTheTicketOrGivesItBack([Values] bool renamed, [Values(StatusCode.DeadlineExceeded, StatusCode.Unavailable)] StatusCode how) {
+        (ItemUseHandler handler, Guild guild, Item tickets) = BeginRename();
+        string old = guild.Name, name = NewName();
+        test.World.GuildWorld = request => {
+            Assert.That(!renamed || Name(guild, request.Rename.Name), Is.True);
+            throw new RpcException(new Status(how, "no answer"));
+        };
+
+        UseTicket(handler, tickets, name);
+
+        for (int i = 0; i < 2; i++) {
+            ReadAgain();
+            Assert.That(Maple2.Server.Game.Util.GuildTicket.GiveBack(session), Is.True);
+        }
+        int left = renamed ? 1 : 2;
+        Assert.That((BagCount(Ticket), StoredCount(Ticket), test.Mailed(Ticket)), Is.EqualTo((left, left, 0)));
+        Assert.That(Name(guild, NewName()), Is.False, "a late store of the World finds no ticket");
+        Assert.That(StoredName(guild), Is.EqualTo(renamed ? name : old));
+    }
+
+    // The ticket's use is stored before the World is asked: one that is not stored renames nothing.
+    [Test]
+    public void ARenameTicket_IsStoredUsedBeforeTheWorldIsAsked([Values("stored", "mark", "commit")] string at) {
+        (ItemUseHandler handler, Guild guild, Item tickets) = BeginRename();
+        string old = guild.Name, name = NewName();
+        int whenAsked = -1;
+        test.World.GuildWorld = request => {
+            whenAsked = StoredCount(Ticket);
+            Assert.That(Name(guild, request.Rename.Name), Is.True);
+            return new GuildResponse();
+        };
+        Refuse(at);
+
+        UseTicket(handler, tickets, name);
+        faults.Statement = null;
+
+        bool stored = at == "stored";
+        int left = stored ? 1 : 2;
+        Assert.That(whenAsked, Is.EqualTo(stored ? 1 : -1));
+        Assert.That((BagCount(Ticket), StoredCount(Ticket)), Is.EqualTo((left, left)));
+        Assert.That(StoredName(guild), Is.EqualTo(stored ? name : old));
+    }
+
+    // The World refuses, and the ticket's way back is not stored: the next try brings it, once.
+    [Test]
+    public void ARenameTicketNotGivenBack_IsTriedAgain([Values("commit refused", "answer lost")] string how) {
+        (ItemUseHandler handler, _, Item tickets) = BeginRename();
+        test.World.GuildWorld = _ => {
+            FailCommit(stored: how == "answer lost");
+            return new GuildResponse { Error = (int) GuildError.s_guild_err_name_exist };
+        };
+
+        UseTicket(handler, tickets, NewName());
+
+        int now = how == "answer lost" ? 2 : 1;
+        Assert.That((BagCount(Ticket), StoredCount(Ticket)), Is.EqualTo((now, now)));
+        for (int i = 0; i < 2; i++) {
+            Assert.That(Maple2.Server.Game.Util.GuildTicket.GiveBack(session), Is.True);
+        }
+        Assert.That((BagCount(Ticket), StoredCount(Ticket), test.Mailed(Ticket)), Is.EqualTo((2, 2, 0)));
+    }
+
     // A donation still open is settled before the next one, and a late store of it does not use up another amount.
     [Test]
     public void ADonationWithoutAnAnswer_IsSettledBeforeTheNext() {
@@ -421,13 +519,14 @@ public class StoredFeeMySqlTests : MySqlSessionTests {
         Assert.That(StoredFund(guild), Is.Zero);
     }
 
-    // Logged in with 5000 mesos and no guild.
-    private GuildHandler BeginGuild() {
+    // Logged in with 5000 mesos and no guild. items: stores what the bag holds at the login.
+    private GuildHandler BeginGuild(Action? items = null) {
         const BindingFlags any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
         Begin();
         test.SetServerTable(test.ServerTableMetadata.ConstantsTable with {
             GuildCreatePrice = (int) CreatePrice, GuildCreateMinLevel = 10, GuildNameLengthMin = 2, GuildNameLengthMax = 12,
         });
+        items?.Invoke();
         Start();
         var guild = (GuildManager) RuntimeHelpers.GetUninitializedObject(typeof(GuildManager));
         typeof(GuildManager).GetField("session", any)!.SetValue(guild, session);

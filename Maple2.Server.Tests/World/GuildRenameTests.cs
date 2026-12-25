@@ -79,4 +79,39 @@ public class GuildRenameTests {
         using GameStorage.Request db = test.Storage.Context();
         Assert.That(db.GuildExists(guildName: "Old"), Is.False);
     }
+
+    // A rename a channel asks for uses up the row of its taken ticket. A refusal for a missing row needs a rollback, which
+    // this store has not: StoredFeeMySqlTests.
+    [Test]
+    public void Renamed_Paid_UsesUpTheRowOfItsTicket() {
+        using (GameStorage.Request db = test.Storage.Context()) {
+            db.SavePendingItemResult(master.CharacterId, PendingItemKind.GuildRename,
+                new PendingItemResult(PendingItemKind.GuildRename, 77, 0, 1, new ItemStats.Option([], []), 20300901));
+        }
+
+        Assert.That(manager.Rename(master.CharacterId, "New", paid: true), Is.EqualTo(GuildError.none));
+
+        Assert.That(StoredName(), Is.EqualTo("New"));
+        using GameStorage.Request after = test.Storage.Context();
+        Assert.That(after.GetPendingItemResults(master.CharacterId), Is.Empty);
+    }
+
+    // The commit's answer is lost, but the name is stored: the guild is renamed. Before, the World kept the old name and
+    // refused, so the guild had one name here and another in the database.
+    [Test]
+    public void Renamed_WhenTheCommitsAnswerIsLost() {
+        GameStorage.Request.CommitFault = after => {
+            if (after) {
+                GameStorage.Request.CommitFault = null;
+                throw new InvalidOperationException("the test lost this answer");
+            }
+        };
+        try {
+            Assert.That(manager.Rename(master.CharacterId, "New"), Is.EqualTo(GuildError.none));
+        } finally {
+            GameStorage.Request.CommitFault = null;
+        }
+
+        Assert.That((guild.Name, StoredName()), Is.EqualTo(("New", "New")));
+    }
 }

@@ -321,7 +321,7 @@ public partial class WorldService {
             return new GuildResponse { Error = (int) GuildError.s_guild_err_null_guild };
         }
 
-        GuildError error = manager.Rename(requestorId, rename.Name);
+        GuildError error = manager.Rename(requestorId, rename.Name, paid: true);
         if (error != GuildError.none) {
             return new GuildResponse { Error = (int) error };
         }

@@ -22,7 +22,8 @@ using GuildManager = Maple2.Server.Game.Manager.GuildManager;
 namespace Maple2.Server.Tests.Game.PacketHandlers;
 
 // The guild rename ticket (item function ChangeGuildName): the client sends the plain item use with the new name
-// from the master's name box. The ticket is used only when the World renamed the guild.
+// from the master's name box. The ticket stays used only when the World renamed the guild (StoredFeeMySqlTests has the
+// stores that are refused or lose their answer).
 public class ChangeGuildNameTests {
     private const BindingFlags Any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
     private const int TicketId = 20300901;
@@ -78,7 +79,11 @@ public class ChangeGuildNameTests {
         writer.WriteUnicodeString(name);
     }));
 
-    private int Tickets() => session.Item.Inventory.Get(ticket.Uid)?.Amount ?? 0;
+    private int Tickets() => session.Item.Inventory.Filter(item => item.Id == TicketId).Sum(item => item.Amount);
+    private int StoredTickets() {
+        using var context = new Ms2Context(test.Options);
+        return context.Item.Where(row => row.ItemId == TicketId && row.OwnerId == test.CharacterId).AsEnumerable().Sum(row => row.Amount);
+    }
     private string[] GuildAnswers() => test.TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.Guild).Select(Convert.ToHexString).ToArray();
     private static string Hex(Maple2.PacketLib.Tools.ByteWriter packet) => Convert.ToHexString(packet.ToArray());
 
@@ -104,17 +109,61 @@ public class ChangeGuildNameTests {
         Assert.That(Tickets(), Is.EqualTo(2));
     }
 
-    // The World refuses (a name another guild has): its error is sent and the ticket is kept.
+    // A name another guild has is refused before the ticket is taken.
+    [Test]
+    public void RefusedForANameThatExists() {
+        Join();
+        using (GameStorage.Request db = test.Storage.Context()) {
+            db.CreateGuild("Taken", test.CharacterId + 900);
+        }
+
+        Use("Taken");
+
+        Assert.That(test.World.GuildRequests, Is.Empty);
+        Assert.That(GuildAnswers(), Is.EqualTo(new[] { Hex(GuildPacket.Error(GuildError.s_guild_err_name_exist)) }));
+        Assert.That((Tickets(), StoredTickets()), Is.EqualTo((2, 2)));
+    }
+
+    // The World refuses (a guild took the name just now): its error is sent and the ticket comes back.
     [Test]
     public void RefusedByTheWorld() {
         Join();
+        test.EnterMap(TestGameSession.Map(2000001));
+        test.TakeSent();
         test.World.GuildWorld = _ => new GuildResponse { Error = (int) GuildError.s_guild_err_name_exist };
 
         Use("Taken");
 
         Assert.That(test.World.GuildRequests, Has.Count.EqualTo(1));
         Assert.That(GuildAnswers(), Is.EqualTo(new[] { Hex(GuildPacket.Error(GuildError.s_guild_err_name_exist)) }));
-        Assert.That(Tickets(), Is.EqualTo(2));
+        Assert.That((Tickets(), StoredTickets()), Is.EqualTo((2, 2)));
+    }
+
+    // The call to the World fails without an answer: the row of the taken ticket says what happened. The World used it up
+    // with the name it stored, and the ticket stays used; or it is still there, and the ticket comes back. Before, the
+    // ticket was kept in both cases.
+    [Test]
+    public void WorldCallFailing_TheTicketIsUsedOnlyForANewName([Values] bool renamed) {
+        Join();
+        test.EnterMap(TestGameSession.Map(2000001));
+        test.TakeSent();
+        test.World.GuildWorld = _ => {
+            if (renamed) {
+                using GameStorage.Request db = test.Storage.Context();
+                Assert.That(db.TakePendingItemResult(session.CharacterId, PendingItemKind.GuildRename), Is.True);
+            }
+            throw new Grpc.Core.RpcException(new Grpc.Core.Status(Grpc.Core.StatusCode.Unavailable, "down"));
+        };
+
+        Use("NewName");
+
+        Assert.That(Tickets(), Is.EqualTo(renamed ? 1 : 2));
+        if (!renamed) {
+            // The refused give-back of a used ticket needs a rollback, which this store has not: StoredFeeMySqlTests.
+            Assert.That(StoredTickets(), Is.EqualTo(2));
+        }
+        Assert.That(GuildAnswers(), Is.EqualTo(new[] { Hex(GuildPacket.Error(GuildError.s_guild_err_unknown)) }));
+        Assert.That(session.PendingItem.Get(PendingItemKind.GuildRename), Is.Null, "settled");
     }
 
     // A ticket whose use cannot be written renames nothing: the World is not asked. Before, it was asked first, so the
@@ -132,15 +181,17 @@ public class ChangeGuildNameTests {
         Assert.That(GuildAnswers(), Is.EqualTo(new[] { Hex(GuildPacket.Error(GuildError.s_guild_err_unknown)) }));
     }
 
-    // The World's answer ran out: the guild may be renamed there, so the ticket is used (an error is shown).
+    // The World's answer ran out: the guild may still be renamed there, so the ticket stays taken until its row says which
+    // it was (an error is shown).
     [Test]
-    public void RanOut_UsesTheTicket() {
+    public void RanOut_KeepsTheTicketTaken() {
         Join();
         test.World.GuildWorld = _ => throw new Grpc.Core.RpcException(new Grpc.Core.Status(Grpc.Core.StatusCode.DeadlineExceeded, "late"));
 
         Use("NewName");
 
-        Assert.That(Tickets(), Is.EqualTo(1));
+        Assert.That((Tickets(), StoredTickets()), Is.EqualTo((1, 1)));
+        Assert.That(session.PendingItem.Get(PendingItemKind.GuildRename), Is.Not.Null);
         Assert.That(GuildAnswers(), Is.EqualTo(new[] { Hex(GuildPacket.Error(GuildError.s_guild_err_unknown)) }));
     }
 
