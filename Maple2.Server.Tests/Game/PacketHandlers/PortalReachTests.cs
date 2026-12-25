@@ -114,8 +114,9 @@ public class PortalReachTests : TriggerTestBase {
         Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(new[] { Convert.ToHexString(notice) }));
     }
 
-    // A portal to a map with no metadata (KR 2000132's 23120, 3000043's 11): no move and no answer, which the client does
-    // not wait for. The error answer showed "An unknown error has occurred while moving the server. Code=255".
+    // A portal to a map with no metadata (KR 2000132's 23120, 3000043's 11): no move and no answer. The client refuses a
+    // map its own data lacks and sends nothing (PortalAction::FUN_140956370), so this use is one sent anyway. The error
+    // answer showed "An unknown error has occurred while moving the server. Code=255".
     [Test]
     public void APortalToNoMap_IsRefusedWithNoAnswer() {
         FieldManager field = StartWithPortal(new Vector3(1020, 0, 0), password: "", storage: true);
