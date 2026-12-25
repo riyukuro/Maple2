@@ -183,6 +183,12 @@ public class ItemSocketHandler : FieldPacketHandler {
             return;
         }
 
+        // The client's page stages only an item with a locked socket. The others get the refusal their unlock gets.
+        if (item.Socket == null || item.Socket.UnlockSlots >= item.Socket.MaxSlots) {
+            session.Send(ItemSocketPacket.Error(error: s_itemsocketsystem_error_socket_unlock_all));
+            return;
+        }
+
         session.Send(ItemSocketPacket.StageUnlockSocket(item, 100f));
     }
 
@@ -374,6 +380,10 @@ public class ItemSocketHandler : FieldPacketHandler {
                 session.Send(ItemSocketPacket.Error(error: s_itemsocketsystem_error_invalid_target_gemstone));
                 return;
             }
+            if (gem.IsExpired()) {
+                session.Send(ItemSocketPacket.Error(error: s_itemsocketsystem_error_invalid_target_gemstone));
+                return;
+            }
             // Only a gem the client offers for this item: one with a gemstone upgrade row whose equipPart fits the item's
             // kind (an accessory gem into an earring, necklace or ring, an outfit gem into an outfit). Any gem was taken.
             if (!TableMetadata.GemstoneUpgradeTable.Entries.TryGetValue(gem.Id, out GemstoneUpgradeTable.Entry? gemRow)
@@ -406,7 +416,8 @@ public class ItemSocketHandler : FieldPacketHandler {
             // written to the client with the default stats, so it is socketed with them.
             ItemTransfer? transfer = gem.Transfer?.Clone();
             filled = item.Clone();
-            filled.Socket!.Sockets[socketSlot] = new ItemGemstone(gem.Id, transfer?.Binding?.Clone(), (gem.Stats ?? ItemStats.Default).Clone(), gem.IsLocked, gem.UnlockTime, transfer);
+            filled.Socket!.Sockets[socketSlot] = new ItemGemstone(gem.Id, transfer?.Binding?.Clone(), (gem.Stats ?? ItemStats.Default).Clone(), gem.IsLocked, gem.UnlockTime, transfer,
+                gem.ExpiryTime);
         }
 
         // The gem leaves the bag and is in the socket in one store: a stop has it in one of the two places.
@@ -502,6 +513,7 @@ public class ItemSocketHandler : FieldPacketHandler {
             }
             gem.IsLocked = socketed.IsLocked;
             gem.UnlockTime = socketed.UnlockTime;
+            gem.ExpiryTime = socketed.ExpiryTime ?? gem.ExpiryTime;
         }
 
         // The client's price (FUN_1406284f0 with the gem's level and the item's skin type: free for an outfit).
@@ -547,6 +559,11 @@ public class ItemSocketHandler : FieldPacketHandler {
         }
         if (entry.NextItemId == 0) {
             session.Send(ItemSocketPacket.Error(error: s_itemsocketsystem_error_gemstone_maxlevel));
+            return null;
+        }
+        // As for a gem in the bag: a gem no item exists for could not be taken out again.
+        if (!session.ItemMetadata.TryGet(entry.NextItemId, out _)) {
+            session.Send(ItemSocketPacket.Error(code: 4, error: s_itemsocketsystem_error_server_default));
             return null;
         }
 

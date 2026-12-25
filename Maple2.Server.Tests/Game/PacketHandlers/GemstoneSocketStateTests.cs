@@ -1,3 +1,4 @@
+using System.Linq;
 using System.Collections.Generic;
 using Maple2.Database.Context;
 using Maple2.Database.Storage;
@@ -218,5 +219,40 @@ public class GemstoneSocketStateTests {
             Assert.That(socketed.Transfer?.Binding?.CharacterId, Is.EqualTo(session.CharacterId));
             Assert.That(socketed.Binding?.CharacterId, Is.EqualTo(session.CharacterId));
         });
+    }
+
+    // An expired gem is not put on: it stays in the bag and the socket stays empty.
+    [Test]
+    public void ExpiredGem_IsNotPutOn() {
+        GameSession session = Start();
+        gem.ExpiryTime = System.DateTimeOffset.UtcNow.ToUnixTimeSeconds() - 60;
+
+        PutOn(session);
+
+        Assert.Multiple(() => {
+            Assert.That(gear.Socket!.Sockets[0], Is.Null);
+            Assert.That(session.Item.Inventory.Get(gem.Uid, InventoryType.Gemstone), Is.Not.Null);
+            Assert.That(test.TakeSent().Select(System.Convert.ToHexString), Is.EqualTo(new[] {
+                System.Convert.ToHexString(Maple2.Server.Game.Packets.ItemSocketPacket.Error(
+                    error: Maple2.Model.Error.ItemSocketError.s_itemsocketsystem_error_invalid_target_gemstone).ToArray()),
+            }));
+        });
+    }
+
+    // A gem with an end time comes out of the socket with the same end time, also after its item was stored and read.
+    [Test]
+    public void TimedGem_KeepsItsEnd() {
+        GameSession session = Start();
+        long end = System.DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 3600;
+        gem.ExpiryTime = end;
+
+        PutOn(session);
+        using (GameStorage.Request db = test.Storage.Context()) {
+            gear.Socket = db.GetItem(gear.Uid)!.Socket;
+        }
+        Assert.That(gear.Socket!.Sockets[0], Is.Not.Null);
+        TakeOff(session);
+
+        Assert.That(Single(session)?.ExpiryTime, Is.EqualTo(end));
     }
 }

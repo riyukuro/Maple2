@@ -282,4 +282,47 @@ public class GemstoneUpgradeHandlerTests {
         Assert.That(ItemSocketRules.GemstoneUpgradeSucceeds(25, 24), Is.True);
         Assert.That(ItemSocketRules.GemstoneUpgradeSucceeds(25, 25), Is.False);
     }
+
+    private void SendSlot(GameSession session, byte command, byte slot) {
+        new ItemSocketHandler { ItemMetadata = session.ItemMetadata, TableMetadata = test.TableMetadata }.Handle(session, TestGameSession.Packet(writer => {
+            writer.WriteByte(command);
+            writer.WriteLong(gear.Uid);
+            writer.WriteByte(slot);
+            writer.WriteLong(77);
+        }));
+    }
+
+    // The answer names the socket the gem is in, not the first one.
+    [Test]
+    public void SecondSocket_IsAnsweredWithItsSlot() {
+        GameSession session = Start(SureRates);
+        gear.Socket = new ItemSocket(3, 2);
+        gear.Socket.Sockets[1] = new ItemGemstone(40200001, stats: new ItemStats());
+
+        SendSlot(session, 4, 1);
+
+        Assert.That(gear.Socket.Sockets[1]!.ItemId, Is.EqualTo(40200002));
+        Assert.That(test.TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.ItemSocketSystem).Select(Convert.ToHexString),
+            Is.EqualTo(new[] { Convert.ToHexString(ItemSocketPacket.UpgradeGemstone(gear.Uid, 1, true, 77, gear.Socket.Sockets[1]!).ToArray()) }));
+    }
+
+    // A row whose next gem has no item data gives nothing: the stage and the upgrade are refused before any price, as
+    // for a gem in the bag. The socket got a gem no item exists for, which could not be taken out again.
+    [TestCase((byte) 4)]
+    [TestCase((byte) 6)]
+    public void NextGemWithoutItemData_IsRefused(byte command) {
+        GameSession session = Start(SureRates);
+        test.SetTable(new GemstoneUpgradeTable(new Dictionary<int, GemstoneUpgradeTable.Entry> {
+            [40200001] = new(1, 40209999, [new GemstoneUpgradeTable.Ingredient(ItemTag.DustBlue, 10)], 3),
+        }));
+
+        SendSlot(session, command, 0);
+
+        Assert.Multiple(() => {
+            Assert.That(gear.Socket!.Sockets[0]!.ItemId, Is.EqualTo(40200001));
+            Assert.That(session.Item.Inventory.Get(dust.Uid)!.Amount, Is.EqualTo(100));
+            Assert.That(test.TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.ItemSocketSystem).Select(Convert.ToHexString),
+                Is.EqualTo(new[] { Convert.ToHexString(ItemSocketPacket.Error(code: 4, error: Maple2.Model.Error.ItemSocketError.s_itemsocketsystem_error_server_default).ToArray()) }));
+        });
+    }
 }
