@@ -105,6 +105,35 @@ public class ItemEnchantManager {
         return true;
     }
 
+    // The dialog's item choice (talk event 1). For an item that can be enchanted the client asks for the stage as well,
+    // which answers. For one that cannot (at its last grade, limit broken, with a time limit, locked...) it empties its
+    // slot and sends this event alone (UIItemEnchantDialog::OnSelectItem, uiitemenchantdialog.cpp:721), so the npc's line
+    // is all the player gets: at the last grade the select line of that level (scriptEventCondition 1198 for +15), else
+    // the invalid-item line (event 2, error 1). An npc without such a line: the client's own notice of error 1.
+    // Returns whether the pick was answered.
+    public bool AnswerPick(long itemUid) {
+        Item? item = session.Item.GetGear(itemUid);
+        if (item == null) {
+            return false;
+        }
+        int enchants = item.Enchant?.Enchants ?? 0;
+        if (!item.IsLocked && CanEnchant(item, enchants)) {
+            return false;
+        }
+
+        // The slot is empty in the client, so nothing stays staged.
+        Reset();
+        NpcScriptManager? script = session.NpcScript;
+        if (enchants >= ItemEnchantRules.MaxGrade && script != null &&
+            script.EnchantResultScript(ScriptEventType.EnchantSelect, enchantLevel: enchants, rarity: (short) item.Rarity)) {
+            return true;
+        }
+        if (script?.EnchantResultScript(ScriptEventType.EnchantFail, error: ItemEnchantError.s_itemenchant_invalid_item) != true) {
+            session.Send(ItemEnchantPacket.Error(ItemEnchantError.s_itemenchant_invalid_item));
+        }
+        return true;
+    }
+
     // The staged item's cost, rate and options for its next grade, with no fodder and no charges chosen.
     // Returns the fodder the grade needs.
     private int Prepare() {

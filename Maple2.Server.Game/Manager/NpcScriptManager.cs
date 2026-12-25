@@ -893,14 +893,15 @@ public sealed class NpcScriptManager {
     }
 
     #region EnchantTalk
-    public void EnchantResultScript(ScriptEventType eventType, EnchantResult result = EnchantResult.None, ItemEnchantError error = ItemEnchantError.s_itemenchant_unknown_err, int enchantLevel = 0, short rarity = 0, int failCount = 0) {
+    // Returns whether the npc had a line for the event.
+    public bool EnchantResultScript(ScriptEventType eventType, EnchantResult result = EnchantResult.None, ItemEnchantError error = ItemEnchantError.s_itemenchant_unknown_err, int enchantLevel = 0, short rarity = 0, int failCount = 0) {
         int eventId = 0;
         if (eventScripts.Length == 0 && Npc != null) {
             eventScripts = EnchantEvents(session, Npc.Value.Id);
         }
 
         if (!session.ServerTableMetadata.ScriptEventConditionTable.Entries.TryGetValue(eventType, out Dictionary<int, ScriptEventConditionMetadata>? scriptDict)) {
-            return;
+            return false;
         }
 
         // A row with a level or grade is the line for that case, a row without is the default line of its result
@@ -915,7 +916,7 @@ public sealed class NpcScriptManager {
             }
         }
 
-        RunEventScript(eventId);
+        return RunEventScript(eventId);
     }
 
     private bool EventConditionCheck(ScriptEventConditionMetadata scriptMetadata, int enchantLevel, short rarity, int failCount, EnchantResult result, ItemEnchantError error) {
@@ -955,16 +956,17 @@ public sealed class NpcScriptManager {
         return state.Contents.FirstOrDefault()?.Events ?? [];
     }
 
-    private void RunEventScript(int eventId) {
+    private bool RunEventScript(int eventId) {
         if (eventId == 0) {
-            return;
+            return false;
         }
         CinematicEventScript? script = eventScripts.FirstOrDefault(eventScript => eventScript.Id == eventId);
         if (script == null) {
-            return;
+            return false;
         }
         ScriptContent content = script.Contents[Random.Shared.Next(script.Contents.Length)];
         session.Send(NpcTalkPacket.Update(content));
+        return true;
     }
     #endregion
 }
