@@ -5,9 +5,10 @@ using Maple2.Model.Metadata;
 namespace Maple2.Model.Game.Dungeon;
 
 /// <summary>A room's result one of its players has not got yet.</summary>
+/// <param name="EndTick">The room's end tick of this result; a Colosseum room's next end sets a new one.</param>
 /// <param name="Veterans">Each player's veteran state before any reward of the clear counted.</param>
 /// <param name="Photo">The closing photo; null when the result shows none.</param>
-public record DungeonOwedResult(DungeonState State, long EndTimestamp, IReadOnlyDictionary<long, bool> Veterans, Dictionary<long, DungeonUserResult>? Photo);
+public record DungeonOwedResult(DungeonState State, long EndTimestamp, long EndTick, IReadOnlyDictionary<long, bool> Veterans, Dictionary<long, DungeonUserResult>? Photo);
 
 public class DungeonRoomRecord {
     public ConcurrentDictionary<long, DungeonUserRecord> UserResults = [];
@@ -67,8 +68,9 @@ public class DungeonRoomRecord {
     // Again: the player moves into the field it already stands in, so that field is left once more without the player
     // going out of the room.
     private readonly Dictionary<long, (object Field, bool Again)> members = [];
-    // The results not handed over yet, one per player: whoever takes one hands it over, so it is given once.
-    private readonly Dictionary<long, DungeonOwedResult> owedResults = [];
+    // The results not handed over yet, in their order: whoever takes one hands it over, so it is given once. More than
+    // one for a player only in a Colosseum room, which takes a result at every end of its run.
+    private readonly Dictionary<long, Queue<DungeonOwedResult>> owedResults = [];
 
     /// <summary>The player moves into a field of the room; called before it leaves the field it stands in.</summary>
     public void Join(long characterId, object field) {
@@ -100,13 +102,17 @@ public class DungeonRoomRecord {
 
     public void Owe(long characterId, DungeonOwedResult result) {
         lock (members) {
-            owedResults[characterId] = result;
+            if (!owedResults.TryGetValue(characterId, out Queue<DungeonOwedResult>? owed)) {
+                owedResults[characterId] = owed = [];
+            }
+            owed.Enqueue(result);
         }
     }
 
+    /// <summary>The oldest result the player has not got yet, or null.</summary>
     public DungeonOwedResult? TakeOwed(long characterId) {
         lock (members) {
-            return owedResults.Remove(characterId, out DungeonOwedResult? result) ? result : null;
+            return owedResults.TryGetValue(characterId, out Queue<DungeonOwedResult>? owed) && owed.TryDequeue(out DungeonOwedResult? result) ? result : null;
         }
     }
 

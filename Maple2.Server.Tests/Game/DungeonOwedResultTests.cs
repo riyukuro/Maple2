@@ -187,11 +187,93 @@ public class DungeonOwedResultTests {
         Assert.That(record.IsMember(test.CharacterId), Is.False);
     }
 
+    // The player arrives on its field's thread after the room looked where its players stand and before the result is
+    // owed: the arrival finds nothing owed yet.
+    [Test]
+    public void AnArrivalWhileTheRoomTakesItsResultGetsIt() {
+        AtTheMembersLookup lookup = HookMembersLookup();
+        StartMove(stage);
+        lookup.Action = () => Assert.That(Session.EnterField(), Is.True);
+
+        lobby.ChangeState(DungeonState.Clear);
+        Assert.That(lookup.Action, Is.Null, "the player arrived in between");
+        Assert.That(Results(), Is.Zero, "its session is changed on its own field's thread only");
+        typeof(FieldManager).GetMethod("RunFieldActions", Any)!.Invoke(stage, null);
+
+        List<SendOp> sent = test.TakeSentOps().ToList();
+        Assert.That(sent.Count(op => op == SendOp.DungeonReward), Is.EqualTo(1));
+        Assert.That(sent, Does.Contain(SendOp.DungeonMission), "it was not told the stage end before");
+        Assert.That(Session.Dungeon.UserRecord!.IsDungeonSuccess, Is.True);
+    }
+
+    // The same for a player who stood in one field of the room at the look and in another when the result is owed.
+    [Test]
+    public void AMoveWhileTheRoomTakesItsResultGetsIt() {
+        AtTheMembersLookup lookup = HookMembersLookup();
+        record.Join(test.CharacterId, lobby);
+        // Another player's record: its player stands in no field, so the room looks whether it is on the way.
+        record.UserResults[test.CharacterId + 1] = new DungeonUserRecord(Room, test.CharacterId + 1);
+        lookup.Action = () => {
+            StartMove(stage);
+            Assert.That(Session.EnterField(), Is.True);
+        };
+
+        lobby.ChangeState(DungeonState.Clear);
+        Assert.That(lookup.Action, Is.Null, "the player moved in between");
+        typeof(FieldManager).GetMethod("RunFieldActions", Any)!.Invoke(stage, null);
+
+        Assert.That(Results(), Is.EqualTo(1));
+        Assert.That(Session.Dungeon.UserRecord!.IsDungeonSuccess, Is.True);
+    }
+
+    // A Colosseum room takes a result at every end of its run: two on one loading screen are both given, in their order.
+    [Test]
+    public void TwoResultsOwedAreBothGiven() {
+        StartMove(stage);
+        DungeonOwedResult Owed(DungeonState state) => new(state, 1, 5000, new Dictionary<long, bool>(), null);
+        record.Owe(test.CharacterId, Owed(DungeonState.Clear));
+        record.Owe(test.CharacterId, Owed(DungeonState.Fail));
+
+        Assert.That(record.TakeOwed(test.CharacterId)?.State, Is.EqualTo(DungeonState.Clear));
+        Assert.That(record.TakeOwed(test.CharacterId)?.State, Is.EqualTo(DungeonState.Fail));
+        Assert.That(record.TakeOwed(test.CharacterId), Is.Null);
+
+        record.Owe(test.CharacterId, Owed(DungeonState.Fail));
+        record.Owe(test.CharacterId, Owed(DungeonState.Clear));
+        Assert.That(Session.EnterField(), Is.True);
+
+        Assert.That(record.TakeOwed(test.CharacterId), Is.Null);
+        Assert.That(Session.Dungeon.UserRecord!.IsDungeonSuccess, Is.True);
+        Assert.That(Session.Dungeon.UserRecord.TotalSeconds, Is.EqualTo((int) (5000 - record.StartTick) / 1000), "the result's own end");
+    }
+
     private void MoveToField(DungeonFieldManager to) {
         var stopped = Assert.Throws<TargetInvocationException>(() => typeof(GameSession).GetMethod("MoveToField", Any)!.Invoke(Session,
             [to, -1, default(System.Numerics.Vector3), default(System.Numerics.Vector3)]));
         // The test player cannot be disposed and spawned again; all of the move before that has run.
         Assert.That(stopped!.InnerException!.StackTrace, Does.Not.Contain("LeaveField").And.Contain("MoveToField"));
         Assert.That(Session.Field, Is.SameAs(to));
+    }
+
+    // Runs an action once when the room looks up one of its members, which it does between its look at the fields and
+    // the owing of the result.
+    private sealed class AtTheMembersLookup : IEqualityComparer<long> {
+        public System.Action? Action;
+
+        public bool Equals(long x, long y) => x == y;
+
+        public int GetHashCode(long value) {
+            System.Action? action = Action;
+            Action = null;
+            action?.Invoke();
+            return value.GetHashCode();
+        }
+    }
+
+    private AtTheMembersLookup HookMembersLookup() {
+        var lookup = new AtTheMembersLookup();
+        FieldInfo members = typeof(DungeonRoomRecord).GetField("members", Any)!;
+        members.SetValue(record, System.Activator.CreateInstance(members.FieldType, lookup));
+        return lookup;
     }
 }

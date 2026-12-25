@@ -935,13 +935,15 @@ public class DungeonManager {
     }
 
     /// <param name="withRookie">Another player of the clear played the room as a rookie.</param>
-    public void CompleteDungeon(long clearTimestamp, bool withRookie = false) {
+    public void CompleteDungeon(long clearTimestamp, bool withRookie = false, long? endTick = null) {
         if (Lobby == null || Metadata == null || UserRecord == null) {
             return;
         }
         DungeonRoomRewardMetadata metadata = Metadata.Reward;
-        UserRecord.IsDungeonSuccess = Lobby.DungeonRoomRecord.State == DungeonState.Clear;
-        UserRecord.TotalSeconds = (int) (Lobby.DungeonRoomRecord.EndTick - Lobby.DungeonRoomRecord.StartTick) / 1000;
+        // The result's own state and end, not the room's: a room that takes several results can have a later one by the
+        // time a player who was loading gets this one.
+        UserRecord.IsDungeonSuccess = true;
+        UserRecord.TotalSeconds = (int) ((endTick ?? Lobby.DungeonRoomRecord.EndTick) - Lobby.DungeonRoomRecord.StartTick) / 1000;
 
         // The order KMS2 sends a clear in: the room records, the reward notice, the result, and only then what the
         // result names (meso, exp with its prestige exp, items, a helper's items, then the weekly reward's meso, exp
@@ -1006,12 +1008,12 @@ public class DungeonManager {
     // keeps its defaults (the Clear Time text "time", 0 mesos and exp, the guild rows). OnRewardPacket
     // (uidungeonrewarddialog.cpp:557) reads the win flag first and shows s_dungeon_reward_title_fail and
     // s_dungeon_reward_fail_time when it is false.
-    public void FailDungeon() {
+    public void FailDungeon(long? endTick = null) {
         if (Lobby == null || Metadata == null || UserRecord == null) {
             return;
         }
         UserRecord.IsDungeonSuccess = false;
-        UserRecord.TotalSeconds = (int) (Lobby.DungeonRoomRecord.EndTick - Lobby.DungeonRoomRecord.StartTick) / 1000;
+        UserRecord.TotalSeconds = (int) ((endTick ?? Lobby.DungeonRoomRecord.EndTick) - Lobby.DungeonRoomRecord.StartTick) / 1000;
         UserRecord.WithParty = InParty();
         session.Send(DungeonRewardPacket.Dungeon(UserRecord));
         session.Quest.MarkDungeonResult();
