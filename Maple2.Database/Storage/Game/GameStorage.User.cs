@@ -146,6 +146,23 @@ public partial class GameStorage {
             Context.Database.ExecuteSqlRaw("UPDATE `character` SET Channel = -1, LastModified = LastModified WHERE Channel <> -1");
         }
 
+        // A character that left this channel without a save that says so (a client that is gone in the middle of a move,
+        // the return to the character list). A row that names another channel is a login there since and stays; the row
+        // version is kept as above.
+        public void SetCharacterOffline(long characterId, short channel) {
+            if (Context.Database.IsRelational()) {
+                Context.Database.ExecuteSqlRaw("UPDATE `character` SET Channel = -1, LastModified = LastModified WHERE Id = {0} AND Channel = {1}",
+                    characterId, channel);
+                return;
+            }
+
+            Model.Character? row = Context.Character.AsTracking().FirstOrDefault(row => row.Id == characterId && row.Channel == channel);
+            if (row != null) {
+                row.Channel = -1;
+                Context.SaveChanges();
+            }
+        }
+
         //  If accountId is specified, only characters for the account will be returned.
         public Character? GetCharacter(long characterId, long accountId = -1) {
             if (accountId < 0) {

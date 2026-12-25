@@ -221,8 +221,28 @@ public class PlayerInfoLookup : IPlayerInfoProvider, IDisposable {
             return false;
         }
 
+        if (request is { HasChannel: true, Channel: < 0 } && expectedChannel >= 0 && info.Channel == expectedChannel) {
+            ClearRow(info.CharacterId, (short) expectedChannel);
+        }
+
         PlayerInfoUpdateEvent? @event = info.ApplyIfOn(expectedChannel, request);
         return @event != null && Notify(info, @event.Type);
+    }
+
+    // The row of a character that leaves without a save after its move's keeps that save's channel, and what reads the
+    // row (WebController, the wedding hall) takes it for online. Cleared before the record goes offline: from then on
+    // the character may log in on the same channel again, and that login's row must stay.
+    private void ClearRow(long characterId, short channel) {
+        if (gameStorage == null) { // Uninitialized test lookup
+            return;
+        }
+        try {
+            using GameStorage.Request db = gameStorage.Context();
+            db.SetCharacterOffline(characterId, channel);
+        } catch (Exception ex) {
+            // The record goes offline all the same.
+            logger.Warning(ex, "The row of character {CharacterId} keeps channel {Channel}", characterId, channel);
+        }
     }
 
     // A channel's logout (channel -1 with from_channel, sent after the session's final save): applied while the

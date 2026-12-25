@@ -77,6 +77,23 @@ public class CharacterOfflineResetTests {
         Assert.That(after.LastModified, Is.EqualTo(before));
     }
 
+    // The same for one character that left its channel without a save of its own; a row that names another channel (a
+    // login there since) stays.
+    [Test]
+    public void OneCharacter_SetsOfflineAndKeepsTheRowVersion() {
+        DateTime before = Stored().LastModified;
+        Thread.Sleep(20);
+
+        using GameStorage.Request db = storage.Context();
+        db.SetCharacterOffline(characterId, 1);
+        Assert.That(Stored().Channel, Is.EqualTo(2));
+        db.SetCharacterOffline(characterId, 2);
+
+        Maple2.Database.Model.Character after = Stored();
+        Assert.That(after.Channel, Is.EqualTo(-1));
+        Assert.That(after.LastModified, Is.EqualTo(before));
+    }
+
     // A channel that loaded the character before the World restarted saves it after, as SavePlayer does (Update of
     // the whole row with the row version it loaded): the version still matches, so the save goes through at once
     // and writes its channel back.
