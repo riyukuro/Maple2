@@ -415,8 +415,6 @@ public class TableMapper : TypeMapper<TableMetadata> {
         return PaybackTable.Empty;
     }
 
-    // The parser has no reader for this table either; the played client's file wins, as it is the one the client
-    // loads (the KR file has sets 99911001-99911011 and the wedding sets the data pack's lacks).
     // The skills each skill level tier raises, from the played client's file, else the data pack's.
     private SkillTierTable ParseSkillTierTable() {
         foreach (M2dReader? reader in new[] { playedReader, xmlReader }) {
@@ -451,6 +449,8 @@ public class TableMapper : TypeMapper<TableMetadata> {
         return new SkillTierTable(tiers);
     }
 
+    // The parser has no reader for this table either; the played client's file wins, as it is the one the client
+    // loads (the KR file has sets 99911001-99911011 and the wedding sets the data pack's lacks).
     private SkillSetTable ParseSkillSetTable() {
         foreach (M2dReader? reader in new[] { playedReader, xmlReader }) {
             Maple2.File.IO.Crypto.Common.PackFileEntry? entry = reader?.Files.FirstOrDefault(file => file.Name == $"table/{TableNames.SKILL_SET}");
