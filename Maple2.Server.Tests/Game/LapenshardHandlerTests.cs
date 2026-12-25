@@ -8,6 +8,7 @@ using Maple2.Model.Metadata;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Packets;
+using Maple2.Server.Game.Util;
 using Microsoft.EntityFrameworkCore;
 
 namespace Maple2.Server.Tests.Game;
@@ -159,6 +160,48 @@ public class LapenshardHandlerTests {
             .SingleOrDefault(config => config.CharacterId == test.CharacterId)?.Lapenshards;
         Assert.That(stored != null && stored.TryGetValue((LapenshardSlot) 0, out int storedId) ? storedId : 0, Is.EqualTo(Worn + 1));
         Assert.That(context.Item.AsNoTracking().Count(item => item.OwnerId == test.CharacterId && item.ItemId == Worn), Is.Zero);
+    }
+
+    // The client's check before every lapenshard send (FUN_140c62520): not on a map with limit content 0x200 and not in
+    // the battle stance. Before, all of them were served.
+    [TestCase(LapenshardHandler.LapenshardLimitContent, false, ExpectedResult = false)]
+    [TestCase(0, true, ExpectedResult = false)]
+    [TestCase(LapenshardHandler.LapenshardLimitContent >> 1, false, ExpectedResult = true)]
+    public bool WhereTheClientSendsNone_NothingChanges(int limitContent, bool stance) {
+        test.EnterMap(TestGameSession.Map(90000100, limitContent: limitContent));
+        test.SavingConfig(test.Session);
+        test.Register(TestGameSession.Metadata(Worn + 1, type: 21));
+        Item fodder = test.Store(TestGameSession.Metadata(Worn, type: 21), amount: 2);
+        Assume.That(test.Session.Item.Inventory.Add(fodder), Is.True);
+        test.Session.Config.SetLapenshard((LapenshardSlot) 0, Worn);
+        if (stance) {
+            test.Session.Player.InBattle = true;
+            test.Session.Player.BackdateBattleStart(BattleStanceRules.RaceGraceMs + 1000);
+        }
+        test.TakeSent();
+
+        SendUpgrade(0, Worn, (fodder.Uid, 2));
+
+        bool upgraded = test.Session.Config.TryGetLapenshard((LapenshardSlot) 0) == Worn + 1;
+        if (!upgraded) {
+            // The dialog waits for the answer, so a refusal is one; the other sends wait for none.
+            Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(new[] { Failed(Worn) }));
+            Assert.That(test.Session.Item.Inventory.Get(fodder.Uid)?.Amount, Is.EqualTo(2));
+            Assert.That(test.Session.Currency.Meso, Is.EqualTo(10_000));
+            Send(2, writer => writer.WriteInt(0));
+            Send(1, writer => {
+                writer.WriteInt(1);
+                writer.WriteLong(fodder.Uid);
+            });
+            Send(3, writer => {
+                writer.WriteLong(fodder.Uid);
+                writer.WriteInt(Worn);
+                writer.WriteInt(0);
+            });
+            Assert.That(test.TakeSent(), Is.Empty);
+            Assert.That(test.Session.Config.TryGetLapenshard((LapenshardSlot) 0), Is.EqualTo(Worn));
+        }
+        return upgraded;
     }
 
     // An expired bag shard is not upgraded (the upgrade kept its end time).

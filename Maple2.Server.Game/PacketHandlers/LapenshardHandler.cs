@@ -60,15 +60,33 @@ public class LapenshardHandler : FieldPacketHandler {
         }
     }
 
+    // Limit content of a map on which no lapenshard is put on, taken off or upgraded.
+    public const int LapenshardLimitContent = 0x200;
+
+    // The client asks this right before each of these sends (FUN_140c62520, uilapenshardsystemdialog.cpp:2023, from
+    // LapenshardSlot::SendLapenshard, "OnUnmountEquipSlot", "OnAction" and SendLapenshardMode3): no battle stance
+    // (s_lapenshard_disable_battle) and no map with limit content 0x200 (s_lapenshard_disable_field). It shows the text
+    // itself and sends nothing, so a request it could not send changes nothing here. Mode 4 has no such check.
+    internal static bool Refused(GameSession session) {
+        return session.Field != null && (session.Player.ShowsBattleStance(Environment.TickCount64)
+                                         || (session.Field.Metadata.Property.LimitContent & LapenshardLimitContent) != 0);
+    }
+
     private static void HandleEquip(GameSession session, IByteReader packet) {
         var slot = packet.Read<LapenshardSlot>();
         long itemUid = packet.ReadLong();
+        if (Refused(session)) {
+            return;
+        }
 
         session.Config.EquipLapenshard(itemUid, slot);
     }
 
     private static void HandleUnequip(GameSession session, IByteReader packet) {
         var slot = packet.Read<LapenshardSlot>();
+        if (Refused(session)) {
+            return;
+        }
 
         session.Config.UnequipLapenshard(slot);
     }
@@ -78,7 +96,7 @@ public class LapenshardHandler : FieldPacketHandler {
         int itemId = packet.ReadInt();
         var slot = packet.Read<LapenshardSlot>();
 
-        if (GetLapenshardId(session, itemUid, slot) != itemId) {
+        if (Refused(session) || GetLapenshardId(session, itemUid, slot) != itemId) {
             return;
         }
 
@@ -112,7 +130,7 @@ public class LapenshardHandler : FieldPacketHandler {
             fodders[fodderUid] = fodderAmount;
         }
 
-        if (!TryUpgrade(session, lapenshardUid, lapenshardId, slot, fodders)) {
+        if (Refused(session) || !TryUpgrade(session, lapenshardUid, lapenshardId, slot, fodders)) {
             // A refused upgrade answers as a failed one. The client sends mode 5 and waits in state 2 with the upgrade
             // animation running; only a Lapenshard 5 of the source's item id leaves that state, and with success false
             // it shows the result page as failed (src/ms2/guess/uilapenshardsystemdialog.cpp:1788 vfunc_9 case 5 ->
