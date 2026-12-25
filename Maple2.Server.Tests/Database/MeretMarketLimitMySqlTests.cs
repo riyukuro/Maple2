@@ -13,6 +13,7 @@ namespace Maple2.Server.Tests.Database;
 // a purchase that is not stored gives its count back. Runs only when MS2_TEST_GAME_DB is set.
 public class MeretMarketLimitMySqlTests : MySqlSessionTests {
     private const int Product = 3000147;
+    private const int StockProduct = 1_900_000_000; // no shop's id: its count is all buyers'
     private const long Now = 1_800_000_000;
 
     [SetUp]
@@ -27,7 +28,7 @@ public class MeretMarketLimitMySqlTests : MySqlSessionTests {
             return;
         }
         using var context = new Ms2Context(test.Options);
-        context.MeretMarketBuyCount.Where(row => row.OwnerId == test.AccountId).ExecuteDelete();
+        context.MeretMarketBuyCount.Where(row => row.OwnerId == test.AccountId || row.MarketId == StockProduct).ExecuteDelete();
     }
 
     private MeretMarketTake Take(int limit, long windowStart = long.MinValue) => new(CashBuyLimitType.Account, test.AccountId, Product, limit, windowStart);
@@ -35,9 +36,9 @@ public class MeretMarketLimitMySqlTests : MySqlSessionTests {
     private bool Buy(MeretMarketTake take, long now = Now, bool stored = true) => session.TrySavePurchase(db =>
         db.TakeMeretMarketBuys([take], now, out _) && stored);
 
-    private int Count() {
+    private int Count(int product = Product) {
         using GameStorage.Request db = test.Storage.Context();
-        return db.GetMeretMarketBuys(test.AccountId, test.CharacterId).Where(row => row.MarketId == Product).Select(row => row.Count).SingleOrDefault();
+        return db.GetMeretMarketBuys(test.AccountId, test.CharacterId).Where(row => row.MarketId == product).Select(row => row.Count).SingleOrDefault();
     }
 
     [Test]
@@ -66,21 +67,24 @@ public class MeretMarketLimitMySqlTests : MySqlSessionTests {
         Assert.That(Count(), Is.EqualTo(1));
     }
 
-    // The first buy has taken the last one and has not committed yet; the second one waits for it and is refused.
-    [Test]
-    public async Task TwoBuysAtTheSameMoment_OnlyOneIsTaken() {
+    // The first buy has taken the last one and has not committed yet; the second one waits for it and is refused. The
+    // stock of a limited set is one count for all buyers.
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task TwoBuysAtTheSameMoment_OnlyOneIsTaken(bool stock) {
+        MeretMarketTake last = stock ? new MeretMarketTake(CashBuyLimitType.None, 0, StockProduct, 1, long.MinValue) : Take(1);
         using var taken = new ManualResetEventSlim();
         using var commit = new ManualResetEventSlim();
         Task<bool> first = Task.Run(() => {
             using GameStorage.Request db = test.Storage.Context();
             db.BeginTransaction();
-            bool ok = db.TakeMeretMarketBuys([Take(1)], Now, out _);
+            bool ok = db.TakeMeretMarketBuys([last], Now, out _);
             taken.Set();
             commit.Wait(TimeSpan.FromSeconds(20));
             return ok && db.Commit();
         });
         Assert.That(taken.Wait(TimeSpan.FromSeconds(20)), Is.True);
-        Task<bool> second = Task.Run(() => Buy(Take(1)));
+        Task<bool> second = Task.Run(() => Buy(last));
 
         await Task.Delay(500);
         Assert.That(second.IsCompleted, Is.False, "the second buy waits for the first one's row");
@@ -88,6 +92,6 @@ public class MeretMarketLimitMySqlTests : MySqlSessionTests {
 
         Assert.That(await first, Is.True);
         Assert.That(await second, Is.False);
-        Assert.That(Count(), Is.EqualTo(1));
+        Assert.That(Count(last.MarketId), Is.EqualTo(1));
     }
 }

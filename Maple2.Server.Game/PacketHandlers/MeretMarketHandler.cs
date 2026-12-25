@@ -589,8 +589,8 @@ public class MeretMarketHandler : FieldPacketHandler {
             PaybackService.Spend(session, buy.Price, Clock());
         }
         bool paybackCounted = !Equals(paybackBefore, session.Player.Value.Account.Payback);
-        Item? bagRow = null;
-        Mail? mailed = null;
+        var bagRows = new List<Item>();
+        var mailed = new List<Mail>();
         MeretMarketTake? full = null;
         bool stored = session.TrySavePurchase(db => {
             // The counts of a limited product, again: another buy may have taken the last one since they were read.
@@ -600,13 +600,23 @@ public class MeretMarketHandler : FieldPacketHandler {
             if (!buy.RecordSale(db) || (paybackCounted && !db.SavePayback(session.Player))) {
                 return false;
             }
-            // All of it (pieces of SlotMax; a currency or medal item needs no slot), as Add takes all or none.
-            if (session.Item.Inventory.HasRoomFor(buy.Item)) {
-                bagRow = db.CreateItem(session.CharacterId, buy.Item);
-                return bagRow != null;
+            // All of it (pieces of SlotMax; a currency or medal item needs no slot), as Add takes all or none. A set goes
+            // to the bag whole or by mail whole, one mail per item.
+            bool toBag = session.Item.Inventory.TakesAll(buy.Items);
+            foreach (Item item in buy.Items) {
+                if (toBag) {
+                    if (db.CreateItem(session.CharacterId, item) is not { } row) {
+                        return false;
+                    }
+                    bagRows.Add(row);
+                } else {
+                    if (WriteBoughtMail(db, session.CharacterId, item) is not { } mail) {
+                        return false;
+                    }
+                    mailed.Add(mail);
+                }
             }
-            mailed = WriteBoughtMail(db, session.CharacterId, buy.Item);
-            return mailed != null;
+            return true;
         }, refused: () => full != null, undo: () => {
             session.Player.Value.Account.Payback = paybackBefore;
             Settle(session, buy.Price, buy.Currency, stored: false, mesoSends);
@@ -625,13 +635,16 @@ public class MeretMarketHandler : FieldPacketHandler {
         Settle(session, buy.Price, buy.Currency, stored: true, mesoSends);
         // The room was checked in the transaction; a bag filled meanwhile (on the field's thread) gets the stored row
         // by mail. Logged either way; a row neither added nor mailed is still the character's, so a relog has it.
-        if (bagRow != null && !session.Item.Inventory.Add(bagRow, true)) {
+        foreach (Item bagRow in bagRows) {
+            if (session.Item.Inventory.Add(bagRow, true)) {
+                continue;
+            }
             bool mailedNow = session.Item.MailHeldItem(bagRow);
             Logger.Error("Meret market item {ItemId} x{Amount} (paid {Price} {Currency}) not added to the bag of {CharacterId}: {Outcome}",
                 bagRow.Id, bagRow.Amount, buy.Price, buy.Currency, session.CharacterId, mailedNow ? "mailed" : "not mailed, the row stays the character's");
         }
-        if (mailed != null) {
-            session.World.NotifyMail(session.CharacterId, mailed.Id);
+        foreach (Mail mail in mailed) {
+            session.World.NotifyMail(session.CharacterId, mail.Id);
         }
         if (paybackCounted && PaybackService.Shown(session, DateTime.Now)) {
             PaybackService.SendStatus(session, DateTime.Now);
@@ -677,10 +690,10 @@ public class MeretMarketHandler : FieldPacketHandler {
     // a design (IsUgcProduct sets bGift) and a design's GetCurrency is merets, so no other pay type is a gift.
     private const byte PayTypeMeret = 3;
 
-    // A buy checked and its item made, not yet paid or stored: the price in its currency, whether it counts for the
+    // A buy checked and its items (a set's are several) made, not yet paid or stored: the price in its currency, whether it counts for the
     // payback, the write of the sale's row (made in the purchase save), and optional stock reserve/release hooks.
     private sealed record PreparedBuy(
-        Item Item,
+        IReadOnlyList<Item> Items,
         long Price,
         MeretMarketCurrencyType Currency,
         bool Payback,
@@ -698,7 +711,8 @@ public class MeretMarketHandler : FieldPacketHandler {
     private PreparedBuy? PreparePremiumBuy(GameSession session, int premiumMarketId, int childMarketItemId, long shownPrice, out int error) {
         error = PurchaseErrorUnknown;
         PremiumMarketItem? entry = session.GetPremiumMarketItem(premiumMarketId, childMarketItemId);
-        if (entry == null) {
+        // A set's contents are not sold alone: its bill sends the set's id and no content (OpenBuyBill, 0x140ebf610).
+        if (entry == null || (childMarketItemId != 0 && session.GetPremiumMarketItem(premiumMarketId) is { IsSet: true })) {
             error = PurchaseErrorNotSale;
             return null;
         }
@@ -762,10 +776,8 @@ public class MeretMarketHandler : FieldPacketHandler {
             }
         }
 
-        // The item is made before anything is paid: a product whose item cannot be made costs nothing.
-        Item? item = session.Field?.ItemDrop.CreateItem(entry.ItemMetadata.Id, entry.Metadata.Rarity, entry.Metadata.Quantity + entry.Metadata.BonusQuantity);
-        if (item == null) {
-            Logger.Error("Failed to create item {ItemId}, {Rarity}, {Quantity}", entry.ItemMetadata.Id, entry.Metadata.Rarity, entry.Metadata.Quantity + entry.Metadata.BonusQuantity);
+        // The items are made before anything is paid: a product whose item cannot be made costs nothing.
+        if (CreateItems(session, entry, now) is not { } items) {
             return null;
         }
 
@@ -776,6 +788,9 @@ public class MeretMarketHandler : FieldPacketHandler {
             long basePrice = entry.Metadata.SalePrice > 0 ? entry.Metadata.SalePrice : entry.Price;
             int rate = Math.Clamp(activePick.Rate, 0, 100);
             price = basePrice * (100 - rate) / 100;
+        } else if (entry.IsSet) {
+            // A set costs its sale price, whatever event runs (GetSalePrice, type 3).
+            price = entry.Metadata.SalePrice > 0 ? entry.Metadata.SalePrice : entry.Price;
         } else {
             // The client bills the sale price less the running PremiumMarketSale events (GetSalePrice); a row without a
             // sale price (a metadata db from before the ingest filled it) keeps the list price, undiscounted.
@@ -799,16 +814,12 @@ public class MeretMarketHandler : FieldPacketHandler {
             return null;
         }
 
-        if (entry.Metadata.DurationInDays > 0) {
-            item.ExpiryTime = now.AddDays(entry.Metadata.DurationInDays).ToEpochSeconds();
-        }
-
         bool isTestRandomSale = Target.CashTestCatalog && entry.Id == CashTestCatalog.RandomSaleProductId;
         Func<bool>? reserveStock = isTestRandomSale ? () => CashTestCatalog.TryReserveRandomSale(1) : null;
         Action? releaseStock = isTestRandomSale ? () => CashTestCatalog.ReleaseRandomSale(1) : null;
 
         error = PurchaseErrorUnknown;
-        return new PreparedBuy(item, price, entry.Metadata.CurrencyType, payback, db => {
+        return new PreparedBuy(items, price, entry.Metadata.CurrencyType, payback, db => {
             if (!db.CreateSoldMeretMarketItem(entry, session.CharacterId)) {
                 Logger.Error("Failed to create Sold Meret Market Entry for {itemId}", entry.Id);
                 return false;
@@ -818,6 +829,24 @@ public class MeretMarketHandler : FieldPacketHandler {
             Product = takes.Count > 0 ? product : null,
             Takes = takes,
         };
+    }
+
+    // What one buy of a premium product gives: its item, or all the contents of a set. Null when one cannot be made.
+    private List<Item>? CreateItems(GameSession session, PremiumMarketItem entry, DateTime now) {
+        var items = new List<Item>();
+        foreach (PremiumMarketItem given in entry.IsSet ? entry.AdditionalQuantities : [entry]) {
+            int amount = given.Metadata.Quantity + given.Metadata.BonusQuantity;
+            Item? item = session.Field?.ItemDrop.CreateItem(given.ItemMetadata.Id, given.Metadata.Rarity, amount);
+            if (item == null) {
+                Logger.Error("Failed to create item {ItemId}, {Rarity}, {Quantity}", given.ItemMetadata.Id, given.Metadata.Rarity, amount);
+                return null;
+            }
+            if (given.Metadata.DurationInDays > 0) {
+                item.ExpiryTime = now.AddDays(given.Metadata.DurationInDays).ToEpochSeconds();
+            }
+            items.Add(item);
+        }
+        return items;
     }
 
     // A listing on sale with its design entry, and the item it sells (made, not yet paid for).
@@ -886,7 +915,7 @@ public class MeretMarketHandler : FieldPacketHandler {
 
         error = PurchaseErrorUnknown;
         // The seller's share by the charge table the client shows, at the seller's sales total before this sale.
-        return new PreparedBuy(item, ugcItem.Price, MeretMarketCurrencyType.Meret, Payback: false, save => {
+        return new PreparedBuy([item], ugcItem.Price, MeretMarketCurrencyType.Meret, Payback: false, save => {
             if (UgcMarketManager.RecordSale(save, ugcItem) == null) {
                 Logger.Error("Unable to create Sold Ugc Market Entry for {itemId}", ugcItem.Id);
                 return false;

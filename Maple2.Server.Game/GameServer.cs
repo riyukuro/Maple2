@@ -362,7 +362,8 @@ public class GameServer : Server<GameSession> {
     public IList<SystemBanner> GetSystemBanners() => bannerCache;
 
     // The Meret Market custom shop (shop_merat_custom.xml): the parents first, then each additionalQuantity child (the
-    // bigger packs) under its parent, so a child is kept whatever order the table's rows come back in.
+    // bigger packs) under its parent, so a child is kept whatever order the table's rows come back in. The children of a
+    // limited set (type 3) are its contents, each its own item; a set that misses one is not offered, as a buy pays for all.
     public static ConcurrentDictionary<int, PremiumMarketItem> PremiumMarket(MeretMarketTable table, Func<int, ItemMetadata?> items) {
         var market = new ConcurrentDictionary<int, PremiumMarketItem>();
         foreach ((int id, MeretMarketItemMetadata metadata) in table.Entries) {
@@ -370,10 +371,20 @@ public class GameServer : Server<GameSession> {
                 market.TryAdd(id, new PremiumMarketItem(metadata, itemMetadata));
             }
         }
+        var incomplete = new HashSet<int>();
         foreach (MeretMarketItemMetadata metadata in table.Entries.Values) {
-            if (metadata.ParentId != 0 && market.TryGetValue(metadata.ParentId, out PremiumMarketItem? parent) &&
-                items(parent.Metadata.ItemId) is { } itemMetadata) {
-                parent.AdditionalQuantities.Add(new PremiumMarketItem(metadata, itemMetadata));
+            if (metadata.ParentId != 0 && market.TryGetValue(metadata.ParentId, out PremiumMarketItem? parent)) {
+                if (items(parent.IsSet ? metadata.ItemId : parent.Metadata.ItemId) is { } itemMetadata) {
+                    parent.AdditionalQuantities.Add(new PremiumMarketItem(metadata, itemMetadata));
+                } else if (parent.IsSet) {
+                    incomplete.Add(parent.Id);
+                }
+            }
+        }
+        foreach (PremiumMarketItem item in market.Values) {
+            if (item.IsSet && (item.AdditionalQuantities.Count == 0 || incomplete.Contains(item.Id))) {
+                Log.Error("Meret market set {ProductId} has no contents or one of an unknown item, not offered", item.Id);
+                market.TryRemove(item.Id, out _);
             }
         }
         return market;

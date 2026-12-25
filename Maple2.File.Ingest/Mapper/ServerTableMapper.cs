@@ -3221,7 +3221,10 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
     // not have (no shipped row has one). buyLimit: 1 per account, 2 per character; buyLimitMax: how many; buyLimitReset:
     // 0 never, 1 daily, 2 weekly, 3 monthly. The limit of an item also counts the buys of its additionalQuantity rows,
     // which have none of their own.
-    public readonly record struct MeretCustomLimit(CashBuyLimitType BuyLimitType, int BuyLimitMax, ResetType BuyLimitReset);
+    // productType: 1 (or none) a product with its bigger packs, 3 a limited set: one buy at the row's price gives every
+    // additionalQuantity row, each its own item (itemID, grade) here. limitCount: how many of a set there are for all
+    // buyers, 0 for no end. The client's other types need state this shop does not have.
+    public readonly record struct MeretCustomLimit(CashBuyLimitType BuyLimitType, int BuyLimitMax, ResetType BuyLimitReset, byte ProductType = 1, int LimitCount = 0);
 
     public static Dictionary<int, MeretCustomLimit> MeretCustomLimits(string xml) {
         var limits = new Dictionary<int, MeretCustomLimit>();
@@ -3234,8 +3237,13 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
             if (type is < 0 or > (int) CashBuyLimitType.Character || reset is < 0 or > (int) ResetType.Month || max < 0 || (type != 0) != (max > 0)) {
                 throw new InvalidDataException($"shop_merat_custom.xml: item {id} has a buy limit that is not one: buyLimit {type}, buyLimitMax {max}, buyLimitReset {reset}");
             }
-            if (type != 0) {
-                limits[id] = new MeretCustomLimit((CashBuyLimitType) type, max, (ResetType) reset);
+            int productType = (int?) item.Attribute("productType") ?? 1;
+            int count = Number(item, "limitCount");
+            if (productType is not (1 or SetProductType) || count < 0 || (count > 0 && productType != SetProductType)) {
+                throw new InvalidDataException($"shop_merat_custom.xml: item {id} has a product type or a stock this shop does not have: productType {productType}, limitCount {count}");
+            }
+            if (type != 0 || productType != 1) {
+                limits[id] = new MeretCustomLimit((CashBuyLimitType) type, max, (ResetType) reset, (byte) productType, count);
             }
         }
         return limits;
@@ -3243,17 +3251,30 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
         static int Number(XElement item, string name) => (int?) item.Attribute(name) ?? 0;
     }
 
+    private const int SetProductType = 3;
+
     public static MeretMarketTable MapMeretCustomShop(IEnumerable<(int Id, ShopMeretCustom Entry)> rows, IReadOnlyDictionary<int, MeretCustomLimit> limits) {
         var results = new Dictionary<int, MeretMarketItemMetadata>();
         foreach ((int id, ShopMeretCustom entry) in rows) {
-            foreach (ShopMeretCustom addQuantity in entry.additionalQuantity) {
-                results.Add(addQuantity.id, ParseMarketItemMetadata(addQuantity, entry));
+            MeretCustomLimit limit = limits.GetValueOrDefault(id, new MeretCustomLimit(CashBuyLimitType.None, 0, ResetType.Default));
+            bool set = limit.ProductType == SetProductType;
+            // A buyer would pay for a set that gives nothing.
+            if (set && (entry.additionalQuantity.Count == 0 || entry.additionalQuantity.Any(content => content.itemID <= 0 || content.quantity <= 0))) {
+                throw new InvalidDataException($"shop_merat_custom.xml: item {id} is a set without contents, or with one that has no itemID or quantity");
             }
-            MeretCustomLimit limit = limits.GetValueOrDefault(id);
+            foreach (ShopMeretCustom addQuantity in entry.additionalQuantity) {
+                MeretMarketItemMetadata child = ParseMarketItemMetadata(addQuantity, entry);
+                results.Add(addQuantity.id, !set ? child : child with {
+                    ItemId = addQuantity.itemID,
+                    Rarity = (byte) (addQuantity.grade > 0 ? addQuantity.grade : entry.grade),
+                });
+            }
             results.Add(id, ParseMarketItemMetadata(entry) with {
                 BuyLimitType = limit.BuyLimitType,
                 BuyLimitMax = limit.BuyLimitMax,
                 BuyLimitReset = limit.BuyLimitReset,
+                ProductType = limit.ProductType,
+                LimitCount = limit.LimitCount,
             });
         }
         return new MeretMarketTable(results);

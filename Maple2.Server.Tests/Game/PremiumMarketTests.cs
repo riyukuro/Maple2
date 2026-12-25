@@ -73,6 +73,23 @@ public class PremiumMarketTests {
         Assert.That(Bytes(noRestock), Is.EqualTo(Bytes(restock)));
     }
 
+    // The children of a limited set (type 3) are its contents: each is its own item, not the set's.
+    [Test]
+    public void ASetsContents_AreTheirOwnItems() {
+        Dictionary<int, PremiumMarketItem> market = GameServer.PremiumMarket(new MeretMarketTable(new[] {
+            Row(143051, 143050, itemId: ItemId + 1), Row(143052, 143050, itemId: ItemId + 2), Row(143050, itemId: ItemId) with { ProductType = 3 },
+        }.ToDictionary(row => row.Id)), itemId => TestGameSession.Metadata(itemId)).ToDictionary(entry => entry.Key, entry => entry.Value);
+
+        Assert.That(market[143050].AdditionalQuantities.Select(content => content.ItemMetadata.Id), Is.EquivalentTo(new[] { ItemId + 1, ItemId + 2 }));
+    }
+
+    // One buy pays for the whole set, so one that would give less, or nothing, is not offered.
+    [Test]
+    public void ASetWithAnUnknownContentOrNone_IsNotOffered() {
+        Assert.That(Market(Row(143050, itemId: ItemId) with { ProductType = 3 }, Row(143051, 143050, itemId: ItemId), Row(143052, 143050, itemId: ItemId + 1)), Is.Empty);
+        Assert.That(Market(Row(143050, itemId: ItemId) with { ProductType = 3 }), Is.Empty);
+    }
+
     private static string Bytes(PremiumMarketItem item) {
         var writer = new Maple2.PacketLib.Tools.ByteWriter();
         item.WriteTo(writer);

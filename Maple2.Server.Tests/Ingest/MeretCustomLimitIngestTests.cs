@@ -8,7 +8,7 @@ using Maple2.Model.Metadata;
 
 namespace Maple2.Server.Tests.Ingest;
 
-// The optional buy limit attributes of table/Server/shop_merat_custom.xml.
+// The optional buy limit and limited set attributes of table/Server/shop_merat_custom.xml.
 public class MeretCustomLimitIngestTests {
     private static Dictionary<int, ServerTableMapper.MeretCustomLimit> Limits(string attributes) =>
         ServerTableMapper.MeretCustomLimits($"<ms2><item id=\"143051\" /><item id=\"143052\" {attributes} /></ms2>");
@@ -34,6 +34,53 @@ public class MeretCustomLimitIngestTests {
     [TestCase("buyLimit=\"1\" buyLimitMax=\"5\" buyLimitReset=\"4\"")]
     public void AnInvalidLimit_StopsTheIngest(string attributes) {
         Assert.Throws<InvalidDataException>(() => Limits(attributes));
+    }
+
+    [TestCase("productType=\"3\"", 0)]
+    [TestCase("productType=\"3\" limitCount=\"50\"", 50)]
+    public void ASet_IsRead(string attributes, int count) {
+        Assert.That(Limits(attributes), Is.EqualTo(new Dictionary<int, ServerTableMapper.MeretCustomLimit> {
+            [143052] = new(CashBuyLimitType.None, 0, ResetType.Default, 3, count),
+        }));
+    }
+
+    // The client's types 6 to 8 need state the shop does not have; a stock belongs to a set only.
+    [TestCase("productType=\"0\"")]
+    [TestCase("productType=\"6\"")]
+    [TestCase("productType=\"8\"")]
+    [TestCase("productType=\"259\"")]
+    [TestCase("limitCount=\"5\"")]
+    [TestCase("productType=\"3\" limitCount=\"-1\"")]
+    public void AnUnknownTypeOrStock_StopsTheIngest(string attributes) {
+        Assert.Throws<InvalidDataException>(() => Limits(attributes));
+    }
+
+    private static ShopMeretCustom Set(params ShopMeretCustom[] contents) =>
+        new() { id = 143052, itemID = 20000001, grade = 4, quantity = 1, price = 500, tabID = 7, additionalQuantity = [.. contents] };
+
+    // A set's rows keep their own item; the rows of any other product are packs of the parent's.
+    [TestCase("productType=\"3\" limitCount=\"50\"", 20000002, 3)]
+    [TestCase("", 20000001, 4)]
+    public void ASetsRows_KeepTheirOwnItem(string attributes, int itemId, int rarity) {
+        ShopMeretCustom item = Set(new ShopMeretCustom { id = 143061, itemID = 20000002, grade = 3, quantity = 2 });
+
+        MeretMarketTable table = ServerTableMapper.MapMeretCustomShop([(143052, item)], Limits(attributes));
+
+        Assert.Multiple(() => {
+            Assert.That(table.Entries[143052].ProductType, Is.EqualTo(itemId == 20000002 ? 3 : 1));
+            Assert.That(table.Entries[143052].LimitCount, Is.EqualTo(itemId == 20000002 ? 50 : 0));
+            Assert.That(table.Entries[143061].ItemId, Is.EqualTo(itemId));
+            Assert.That(table.Entries[143061].Rarity, Is.EqualTo(rarity));
+            Assert.That(table.Entries[143061].ProductType, Is.EqualTo(1));
+        });
+    }
+
+    [Test]
+    public void ASetThatGivesNothing_StopsTheIngest() {
+        Dictionary<int, ServerTableMapper.MeretCustomLimit> set = Limits("productType=\"3\"");
+
+        Assert.Throws<InvalidDataException>(() => ServerTableMapper.MapMeretCustomShop([(143052, Set())], set));
+        Assert.Throws<InvalidDataException>(() => ServerTableMapper.MapMeretCustomShop([(143052, Set(new ShopMeretCustom { id = 143061, quantity = 1 }))], set));
     }
 
     // The limit is the item's own; its bigger packs have none (their buys count for the item).

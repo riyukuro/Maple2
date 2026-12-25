@@ -11,6 +11,8 @@ public readonly record struct RandomSalePick(int SaleId, int Rate, byte EffectLe
 public class PremiumMarketItem : MarketItem {
     public int Id => Metadata.Id;
     public byte ProductType => Metadata.ProductType == 0 ? (byte) 1 : Metadata.ProductType;
+    // A limited set (type 3): one buy at the set's price gives all its contents (AdditionalQuantities), not its own item.
+    public bool IsSet => ProductType == 3;
     public readonly MeretMarketItemMetadata Metadata;
     public readonly PremiumMarketPromoData? PromoData;
     public IList<PremiumMarketItem> AdditionalQuantities { get; set; }

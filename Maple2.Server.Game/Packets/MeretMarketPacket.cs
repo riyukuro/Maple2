@@ -425,8 +425,12 @@ public static class MeretMarketPacket {
                 }
                 MeretMarketCounts bought = counts?.Invoke(premium) ?? default;
                 pWriter.WriteInt(bought.Bought);
-                // CMeratMarketPremiumProduct::Read (meratmarketbasketinfo.cpp:1127): only type 1 reads sub-products.
-                if (premium.ProductType == 1) {
+                // CMeratMarketPremiumProduct::Read (meratmarketbasketinfo.cpp:1127): type 1 reads its sub-products, a
+                // limited set (type 3) the number sold and its contents (ReadLimitProducts), of the same layout.
+                if (premium.IsSet) {
+                    pWriter.WriteInt(bought.Sold);
+                }
+                if (premium.ProductType == 1 || premium.IsSet) {
                     pWriter.WriteByte((byte) premium.AdditionalQuantities.Count);
                     foreach (PremiumMarketItem addEntry in premium.AdditionalQuantities) {
                         pWriter.WriteBool(true);
