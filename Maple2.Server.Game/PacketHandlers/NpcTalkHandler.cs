@@ -405,6 +405,9 @@ public class NpcTalkHandler : FieldPacketHandler {
 
                 CinematicEventScript[] eventScripts = state.Contents.First().Events;
                 session.NpcScript = new NpcScriptManager(session, eventScripts);
+                if (eventType == ScriptEventType.EnchantSelect) {
+                    session.ItemEnchant.AnswerPick(packet.ReadLong());
+                }
                 return;
             // The merge dialog's result line request (UIItemMergeOptionDialog::RequestResultTalk,
             // uiitemmergeoptiondialog.cpp:1028, sent once the result is shown, in mode 6 or 4): the smith's line was
@@ -418,11 +421,16 @@ public class NpcTalkHandler : FieldPacketHandler {
         }
     }
 
-    // NpcTalk 4, the enchant dialog opened by a field npc's talk (EnchantTalk). The item choice (1) needs nothing here:
-    // RequestItemEnchant 1 stages the item and sends the npc's select line. Event 2 follows an enchant try
-    // (RequestItemEnchant 4 and 6), which answers on its own; mode 6 ignores it too.
+    // NpcTalk 4, the enchant dialog opened by a field npc's talk (EnchantTalk). The item choice (1) is answered here only
+    // for an item that cannot be enchanted: for any other, RequestItemEnchant 1 stages the item and sends the npc's
+    // select line. Event 2 follows an enchant try (RequestItemEnchant 4 and 6), which answers on its own; mode 6 ignores
+    // it too.
     private static void HandleEnchantWithNpc(GameSession session, IByteReader packet) {
         EnchantTalk.Event talkEvent = EnchantTalk.Read(packet);
+        if (talkEvent.Type == ScriptEventType.EnchantSelect) {
+            session.ItemEnchant.AnswerPick(talkEvent.ItemUid);
+            return;
+        }
         EnchantEvent(session, talkEvent.Type);
     }
 

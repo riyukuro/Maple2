@@ -103,6 +103,15 @@ $open = [IO.File]::Open($dll, 'Open', 'Read', 'Read')
 Assert-Same 'running: Game' "$(Get-RunningServers)" 'Game'
 $open.Dispose()
 
+# No navigation meshes (-NoNavmesh with the folder a ZIP leaves empty, or without the folder): said, with what to do.
+$meshes = Join-Path $Root 'Maple2.Server.Game/Navmeshes'
+Assert-Same 'navmesh: no folder' ((Get-NavmeshWarning) -like '*will not start*without -NoNavmesh*git submodule update --init*') $true
+$null = New-Item -ItemType Directory -Force -Path $meshes
+[IO.File]::WriteAllText((Join-Path $meshes 'README.md'), 'x')
+Assert-Same 'navmesh: none' ((Get-NavmeshWarning) -like '*will not start*') $true
+[IO.File]::WriteAllText((Join-Path $meshes '02000001_tw_a.navmesh'), 'x')
+Assert-Same 'navmesh: some' (Get-NavmeshWarning) ''
+
 # The data pack: a folder's [ is no pattern, a wrong file never gets its name and is not tried for ever.
 $from = Join-Path $Scratch 'web'
 $to = Join-Path $Scratch 'data [1]'

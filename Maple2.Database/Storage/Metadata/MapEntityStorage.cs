@@ -42,6 +42,11 @@ public class MapEntityStorage(MetadataContext context) : MetadataStorage<string,
         names[spawn.SpawnPointId] = name;
     }
 
+    // The xblocks that have rows, for the check at the start.
+    public HashSet<string> GetXBlocks() {
+        return Read(context => context.MapEntity.Select(entity => entity.XBlock).Distinct().ToHashSet());
+    }
+
     public MapEntityMetadata? Get(string xblock) {
         if (Cache.TryGet(xblock, out MapEntityMetadata? mapEntity)) {
             return mapEntity;

@@ -143,7 +143,8 @@ message MigrateInRequest {
   int64 account_id = 1;
   fixed64 token = 3;
   string machine_id = 4;
-  int32 channel = 5;
+  // The channel that asks (0 is the instanced one); the login server leaves it out.
+  optional int32 channel = 5;
   int32 map_id = 6;
   int64 owner_id = 7;
 }
@@ -163,6 +164,8 @@ message MigrateInResponse {
   bool pet_attack_off = 12;
   bool kept_field = 13;
   float kept_rotation = 14;
+  // The move is a character select of the login server: its client is still in the select scene, which shows a notice.
+  bool character_select = 15;
 }
 
 message ChannelsRequest {}

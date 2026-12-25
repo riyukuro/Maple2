@@ -122,6 +122,9 @@ public class LoginMoveErrorLogTests {
         }));
 
         AssertLogged("AccountId", test.AccountId, "no such token");
+        // The same answer as for a token that ran out: the client does not learn that this one is live.
+        Assert.That(owner.TakeSent().Select(Convert.ToHexString), Has.Some.EqualTo(Convert.ToHexString(
+            Maple2.Server.Core.Packets.MigrationPacket.MoveResult(Maple2.Model.Error.MigrationError.s_move_err_ExpireEnterTime).ToArray())));
         fresh.Dispose();
     }
 

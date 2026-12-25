@@ -8,6 +8,7 @@ namespace Maple2.Server.Core.Modules;
 
 public class DataDbModule : Module {
     private readonly DbContextOptions options;
+    private MetadataContext? opened;
 
     public DataDbModule() {
         string dataDbConnection = DatabaseSettings.Connection(DatabaseSettings.DataVariable);
@@ -17,7 +18,12 @@ public class DataDbModule : Module {
             .Options;
     }
 
-    protected override void Load(ContainerBuilder builder) {
+    // The one context of this module, checked at its first use. A server that looks at the data before it builds its
+    // host (the Game server's MapFilesCheck) opens it itself and registers the same module.
+    public MetadataContext Open() {
+        if (opened != null) {
+            return opened;
+        }
         // NoTracking, Metadata is cached separately, and we use a single context for lifetime.
         var context = new MetadataContext(options);
 
@@ -42,7 +48,11 @@ public class DataDbModule : Module {
         }
 
         context.ChangeTracker.QueryTrackingBehavior = QueryTrackingBehavior.NoTracking;
-        builder.RegisterInstance(context);
+        return opened = context;
+    }
+
+    protected override void Load(ContainerBuilder builder) {
+        builder.RegisterInstance(Open());
 
         builder.RegisterType<ItemMetadataStorage>().SingleInstance();
         builder.RegisterType<MapEntityStorage>().SingleInstance();

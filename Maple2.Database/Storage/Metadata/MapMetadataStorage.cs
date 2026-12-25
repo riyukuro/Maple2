@@ -42,6 +42,13 @@ public class MapMetadataStorage : MetadataStorage<int, MapMetadata>, ISearchable
         return map != null;
     }
 
+    // Every map's xblock, for the check at the start. The rows are not kept.
+    public List<(int Id, string XBlock, bool NotInPlayedClient)> GetXBlocks() {
+        return Read(context => context.MapMetadata.AsNoTracking().Select(map => new { map.Id, map.XBlock, map.Property }).ToList())
+            .Select(map => (map.Id, map.XBlock, map.Property.NotInPlayedClient))
+            .ToList();
+    }
+
     public bool TryGetUgc(int id, [NotNullWhen(true)] out UgcMapMetadata? map) {
         if (UgcCache.TryGet(id, out map)) {
             return true;

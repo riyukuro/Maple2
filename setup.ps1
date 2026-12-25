@@ -9,7 +9,7 @@ param(
     [string] $DbHost,
     [string] $DbPort,
     [string] $DbUser,
-    [switch] $NoNavmesh,   # leave the navigation meshes as they are (a map without one cannot be entered)
+    [switch] $NoNavmesh,   # leave the navigation meshes as they are (a map without one cannot be entered; with none at all the Game server does not start)
     [switch] $NoIngest     # stop before the ingest
 )
 
@@ -567,6 +567,15 @@ function Step-Ingest {
     if ($LASTEXITCODE -ne 0) { Stop-Setup 'The ingest stopped (the reason is above). Run setup again when it is fixed; it goes on with what is missing.' }
 }
 
+# What follows when the source folder has no navigation mesh at all (a ZIP or a plain clone leaves it empty); '' with some.
+function Get-NavmeshWarning {
+    $folder = Join-Path $Root 'Maple2.Server.Game/Navmeshes'
+    $first = Get-ChildItem -LiteralPath $folder -Filter '*.navmesh' -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($first) { return '' }
+    return "The databases are filled, but there are no navigation meshes in $folder, so no map can be entered and the Game server will not start. " +
+        'Run setup again without -NoNavmesh (it builds them, some hours), or with a git clone run "git submodule update --init". Then start the server with start.bat.'
+}
+
 # Called without taking its output: a caller that takes it would also take what dotnet prints.
 function Invoke-Setup {
     $script:Failed = 1
@@ -591,7 +600,12 @@ function Invoke-Setup {
         }
         Step-Ingest
         Write-Host ''
-        Write-Host 'Done. Start the server with start.bat.' -ForegroundColor Green
+        $warning = Get-NavmeshWarning
+        if ($warning) {
+            Write-Host $warning -ForegroundColor Yellow
+        } else {
+            Write-Host 'Done. Start the server with start.bat.' -ForegroundColor Green
+        }
         $script:Failed = 0
     } catch [System.OperationCanceledException] {
         Write-Host ''

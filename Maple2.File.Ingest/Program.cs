@@ -98,6 +98,11 @@ string serverPath = Path.Combine(ms2Root, "Server.m2d");
 if (!File.Exists(xmlPath)) {
     throw new FileNotFoundException($"Could not find Xml.m2d file at path: {xmlPath}\n" + DataPack.Hint);
 }
+// Before a database is touched: with the client's own Xml.m2d the ingest ended in a null reference in one of its mappers.
+if (DataPack.XmlProblem(xmlPath) is { } xmlProblem) {
+    Console.Error.WriteLine(xmlProblem);
+    Environment.Exit(1);
+}
 
 // Optional: the Xml.m2d of the client that is played, when it is another version than the data folder's.
 // Read from it: the client rows of the constants table (prices, the client's cooltimes and caps), and the

@@ -60,13 +60,22 @@ public static class HeartbeatRules {
 // The channel changes that are under way: who left which channel, and when. An entry counts for as long as the
 // migration token is valid; after that the player can no longer arrive, and a failed heartbeat counts again.
 public class MigrationTracker {
+    // How long a move's token can be used. The original client tries the target server at 0, 10, ... 50 s
+    // (CSceneStateMove::OnUpdate, scenestatemove.cpp; CSceneStateMulti::OnUpdate after a character select); a move
+    // between game servers then takes the address it left (CNetworkService::RestoreServerAddress) for a second round
+    // with the same token, whose last try is at 110 s. 30 s ended the token of a player whose connect took longer.
+    public static readonly TimeSpan TokenLifetime = TimeSpan.FromSeconds(120);
+
     private readonly TimeSpan lifetime;
+    private readonly TimeSpan arrivalLifetime;
     private readonly ConcurrentDictionary<long, (int Channel, int To, DateTime At)> leaving = new();
     // Who was let in on which channel (the token was used) and is not in that channel's list of sessions for sure yet.
     private readonly ConcurrentDictionary<long, (int Channel, DateTime At)> arriving = new();
 
-    public MigrationTracker(TimeSpan lifetime) {
+    // lifetime: of a move (the token's); arrival: of a login on the target that is not listed yet, the same if unset.
+    public MigrationTracker(TimeSpan lifetime, TimeSpan? arrival = null) {
         this.lifetime = lifetime;
+        arrivalLifetime = arrival ?? lifetime;
     }
 
     // A move inside one channel (toChannel == fromChannel) is not noted: the player's session stays on that
@@ -104,7 +113,7 @@ public class MigrationTracker {
         if (!arriving.TryGetValue(characterId, out (int Channel, DateTime At) entry)) {
             return false;
         }
-        if (now < entry.At || now - entry.At >= lifetime) {
+        if (now < entry.At || now - entry.At >= arrivalLifetime) {
             arriving.TryRemove(new KeyValuePair<long, (int Channel, DateTime At)>(characterId, entry));
             return false;
         }

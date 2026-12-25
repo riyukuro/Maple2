@@ -941,8 +941,10 @@ public sealed class TestGameSession {
         // The answer to a login's MigrateIn (the game ResponseKeyHandler): this character, the given map.
         public MigrateInResponse? MigrateInAnswer;
         public RpcException? MigrateInFault;
+        public readonly List<MigrateInRequest> MigrateIns = [];
 
         public override MigrateInResponse MigrateIn(MigrateInRequest request, CallOptions options) {
+            MigrateIns.Add(request);
             if (MigrateInFault != null) {
                 throw MigrateInFault;
             }
