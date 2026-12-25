@@ -34,7 +34,7 @@ namespace Maple2.Server.Tests.Database;
 // An item that belongs to a change whose own store was refused waits with that change for the session's next save.
 public class StoredFeeMySqlTests : MySqlSessionTests {
     private const int Town = 90000100, Coupon = 20300200, LevelItem = 30001133;
-    private const long BannerId = 7001, Price = 50, CreatePrice = 2000;
+    private const long BannerId = 7001, Price = 50, CreatePrice = 2000, Donation = 1000;
 
     private void Refuse(string at) {
         switch (at) {
@@ -213,6 +213,126 @@ public class StoredFeeMySqlTests : MySqlSessionTests {
         Assert.That((session.Currency.Meso, test.StoredMeso()), Is.EqualTo((now, now)));
         Assert.That(Maple2.Server.Game.Util.GuildPrice.GiveBack(session) && Maple2.Server.Game.Util.GuildPrice.GiveBack(session), Is.True);
         Assert.That((session.Currency.Meso, test.StoredMeso()), Is.EqualTo((5000L, 5000L)));
+    }
+
+    // Logged in with 5000 mesos, as the master of a stored guild that takes three donations a day.
+    private (GuildHandler Handler, Guild Guild) BeginDonation() {
+        const BindingFlags any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+        GuildHandler handler = BeginGuild();
+        test.SetServerTable(test.ServerTableMetadata.ConstantsTable with { guildDonateMeso = (int) Donation });
+        test.SetTable(new CommonExpTable(new Dictionary<ExpType, CommonExpTable.Entry>()));
+        Guild guild;
+        using (GameStorage.Request db = test.Storage.Context()) {
+            guild = db.CreateGuild("g" + Guid.NewGuid().ToString("N")[..8], test.CharacterId) ?? throw new InvalidOperationException("guild row not created");
+        }
+        var info = new PlayerInfo(new CharacterInfo(session.AccountId, session.CharacterId, "Self", "", "", Gender.Male, Job.Newbie, 20), "",
+            new AchievementInfo(), []);
+        guild.Members[session.CharacterId] = new GuildMember { GuildId = guild.Id, Info = info, Rank = 0, JoinTime = 1000 };
+        var property = (GuildTable.Property) RuntimeHelpers.GetUninitializedObject(typeof(GuildTable.Property));
+        typeof(GuildManager).GetProperty("Properties", any)!.SetValue(session.Guild, property with { Level = 1, DonateMax = 3 });
+        typeof(GuildManager).GetProperty("Guild", any)!.SetValue(session.Guild, guild);
+        return (handler, guild);
+    }
+
+    private void Donate(GuildHandler handler, int count = 1) => handler.Handle(session, TestGameSession.Packet(writer => {
+        writer.WriteByte(113);
+        writer.WriteInt(count);
+    }));
+
+    // The World's store of a donation (GuildManager.Donate): the fund with the row of its mesos.
+    private bool Fund(Guild guild, long mesos) {
+        guild.Funds += (int) mesos;
+        using GameStorage.Request db = test.Storage.Context();
+        bool saved = db.SaveGuild(guild, (test.CharacterId, mesos));
+        if (!saved) {
+            guild.Funds -= (int) mesos;
+        }
+        return saved;
+    }
+
+    private int StoredFund(Guild guild) {
+        using var context = new Ms2Context(test.Options);
+        return context.Guild.AsNoTracking().Single(row => row.Id == guild.Id).Funds;
+    }
+
+    [Test]
+    public void ADonation_IsStoredBeforeTheWorldIsAsked_AndGivenBackWhenItRefuses([Values("stored", "mark", "commit")] string at) {
+        (GuildHandler handler, _) = BeginDonation();
+        long whenAsked = -1;
+        test.World.GuildWorld = _ => {
+            whenAsked = test.StoredMeso();
+            return new GuildResponse { Error = (int) GuildError.s_guild_err_unknown };
+        };
+        Refuse(at);
+
+        Donate(handler);
+        faults.Statement = null;
+
+        Assert.That(whenAsked, Is.EqualTo(at == "stored" ? 5000 - Donation : -1), "mesos that are not stored raise no fund");
+        Assert.That((session.Currency.Meso, test.StoredMeso()), Is.EqualTo((5000L, 5000L)));
+    }
+
+    // The World's answer never comes: a fund it raised is paid for, else the mesos come back, once. Before, they were gone
+    // in both cases.
+    [Test]
+    public void ADonationWithoutAnAnswer_IsTheFundsOrComesBack([Values] bool raised, [Values(StatusCode.DeadlineExceeded, StatusCode.Unavailable)] StatusCode how) {
+        (GuildHandler handler, Guild guild) = BeginDonation();
+        test.World.GuildWorld = request => {
+            Assert.That(!raised || Fund(guild, request.Donate.Fund), Is.True);
+            throw new RpcException(new Status(how, "no answer"));
+        };
+
+        Donate(handler);
+
+        if (how == StatusCode.DeadlineExceeded) {
+            Assert.That((session.Currency.Meso, test.StoredMeso()), Is.EqualTo((5000 - Donation, 5000 - Donation)), "taken while the answer is open");
+        }
+        for (int i = 0; i < 2; i++) {
+            ReadAgain();
+            Assert.That(Maple2.Server.Game.Util.GuildPrice.GiveBack(session, kind: PendingItemKind.GuildDonation), Is.True);
+        }
+        long left = raised ? 5000 - Donation : 5000;
+        Assert.That((session.Currency.Meso, test.StoredMeso()), Is.EqualTo((left, left)));
+        Assert.That(Fund(guild, Donation), Is.False, "a late store of the World finds no mesos");
+        Assert.That(StoredFund(guild), Is.EqualTo(raised ? Donation : 0));
+    }
+
+    // A donation still open is settled before the next one, and a late store of it does not use up another amount.
+    [Test]
+    public void ADonationWithoutAnAnswer_IsSettledBeforeTheNext() {
+        (GuildHandler handler, Guild guild) = BeginDonation();
+        test.World.GuildWorld = _ => throw new RpcException(new Status(StatusCode.DeadlineExceeded, "no answer"));
+        Donate(handler);
+
+        bool late = true;
+        test.World.GuildWorld = request => {
+            late = Fund(guild, Donation);
+            Assert.That(Fund(guild, request.Donate.Fund), Is.True);
+            return new GuildResponse { DonationCount = request.Donate.Count, DonationTime = 123456 };
+        };
+        Donate(handler, 2);
+
+        Assert.That(late, Is.False);
+        Assert.That((session.Currency.Meso, test.StoredMeso(), (long) StoredFund(guild)), Is.EqualTo((5000 - 2 * Donation, 5000 - 2 * Donation, 2 * Donation)));
+    }
+
+    [Test]
+    public void ADonationNotGivenBack_IsTriedAgain([Values("commit refused", "answer lost")] string how) {
+        (GuildHandler handler, Guild guild) = BeginDonation();
+        test.World.GuildWorld = _ => {
+            FailCommit(stored: how == "answer lost");
+            return new GuildResponse { Error = (int) GuildError.s_guild_err_unknown };
+        };
+
+        Donate(handler);
+
+        long now = how == "answer lost" ? 5000 : 5000 - Donation;
+        Assert.That((session.Currency.Meso, test.StoredMeso()), Is.EqualTo((now, now)));
+        for (int i = 0; i < 2; i++) {
+            Assert.That(Maple2.Server.Game.Util.GuildPrice.GiveBack(session, kind: PendingItemKind.GuildDonation), Is.True);
+        }
+        Assert.That((session.Currency.Meso, test.StoredMeso()), Is.EqualTo((5000L, 5000L)));
+        Assert.That(StoredFund(guild), Is.Zero);
     }
 
     // Logged in with 5000 mesos and no guild.

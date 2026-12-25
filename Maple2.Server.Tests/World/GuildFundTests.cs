@@ -116,6 +116,21 @@ public class GuildFundTests {
         Assert.That((guild.Funds, member.DailyDonationCount, StoredFunds()), Is.EqualTo((130, 3, 130)));
     }
 
+    // A donation a channel asks for uses up the row of its taken mesos. A refusal for a missing row or another amount's
+    // needs a rollback, which this store has not: StoredFeeMySqlTests.
+    [Test]
+    public void Donate_Paid_UsesUpTheRowOfItsMesos() {
+        using (GameStorage.Request db = test.Storage.Context()) {
+            db.SavePendingItemResult(member.CharacterId, PendingItemKind.GuildDonation, PendingItemResult.OfMesos(PendingItemKind.GuildDonation, 10));
+        }
+
+        Assert.That(manager.Donate(member.CharacterId, 1, 10, out _, paid: true), Is.EqualTo(GuildError.none));
+
+        Assert.That((guild.Funds, member.DailyDonationCount, StoredFunds()), Is.EqualTo((110, 1, 110)));
+        using GameStorage.Request after = test.Storage.Context();
+        Assert.That(after.TakePendingItemResult(member.CharacterId, PendingItemKind.GuildDonation), Is.False, "the row is used up");
+    }
+
     // The save fails (the guild's row is gone): the donation is refused and the fund and the count are put back,
     // so the channel returns the meso for a fund that was not added.
     [Test]

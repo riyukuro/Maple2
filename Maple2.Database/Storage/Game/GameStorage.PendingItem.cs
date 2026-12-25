@@ -45,9 +45,12 @@ public partial class GameStorage {
         }
 
         // Removes the row and says whether it was this call that did: of two transactions that take the same row, one is
-        // answered false, once the other has ended.
-        public bool TakePendingItemResult(long characterId, PendingItemKind kind) {
+        // answered false, once the other has ended. mesos: only a row of that amount.
+        public bool TakePendingItemResult(long characterId, PendingItemKind kind, long? mesos = null) {
             IQueryable<Model.PendingItemResult> rows = Context.PendingItemResult.Where(row => row.CharacterId == characterId && row.Kind == kind);
+            if (mesos != null) {
+                rows = rows.Where(row => row.ItemUid == mesos);
+            }
             if (Context.Database.IsRelational()) {
                 return rows.ExecuteDelete() == 1;
             }

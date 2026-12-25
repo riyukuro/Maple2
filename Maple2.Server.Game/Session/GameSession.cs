@@ -1395,8 +1395,9 @@ public sealed partial class GameSession : Core.Network.Session {
         Mentoring.TakeMentorCoins();
         // The cards of paid picks a stop of the server left open.
         CardReverseGameHandler.GiveStoredPicks(this);
-        // A guild's price that a stop left without its guild.
+        // A guild's price that a stop left without its guild, and a donation left without its fund.
         GuildPrice.GiveBack(this);
+        GuildPrice.GiveBack(this, kind: PendingItemKind.GuildDonation);
         if (firstVisit) {
             FirstVisitConditions();
         }

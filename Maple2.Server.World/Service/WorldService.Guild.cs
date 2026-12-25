@@ -839,7 +839,7 @@ public partial class WorldService {
             return new GuildResponse { Error = (int) GuildError.s_guild_err_null_guild };
         }
 
-        GuildError error = manager.Donate(requestorId, donate.Count, donate.Fund, out GuildMember? member);
+        GuildError error = manager.Donate(requestorId, donate.Count, donate.Fund, out GuildMember? member, paid: true);
         if (error != GuildError.none || member == null) {
             return new GuildResponse { Error = (int) (error != GuildError.none ? error : GuildError.s_guild_err_unknown) };
         }

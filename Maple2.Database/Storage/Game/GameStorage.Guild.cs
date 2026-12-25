@@ -193,7 +193,9 @@ public partial class GameStorage {
             };
         }
 
-        public bool SaveGuild(Guild guild) {
+        // donation: the donor's stored mesos (PendingItemKind.GuildDonation) are used up in the same transaction as the
+        // fund they raise; when they are gone (given back), nothing is stored.
+        public bool SaveGuild(Guild guild, (long DonorId, long Mesos)? donation = null) {
             // Don't save guild if it was disbanded.
             if (!Context.Guild.Any(model => model.Id == guild.Id)) {
                 return false;
@@ -205,6 +207,10 @@ public partial class GameStorage {
             // The guild row and its members are written by the one save in SaveGuildMembers: when it fails, the
             // caller gets false (and undoes what it spent), not the result of a commit with nothing in it.
             if (!SaveGuildMembers(guild.Id, guild.Members.Values)) {
+                Rollback();
+                return false;
+            }
+            if (donation is { } paid && !TakePendingItemResult(paid.DonorId, PendingItemKind.GuildDonation, paid.Mesos)) {
                 Rollback();
                 return false;
             }
