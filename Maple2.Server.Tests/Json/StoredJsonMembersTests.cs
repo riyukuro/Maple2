@@ -152,4 +152,25 @@ public class StoredJsonMembersTests {
         List<string> faults = Faults();
         Assert.That(faults, Is.Empty);
     }
+
+    // A map-entity row stored before a breakable had a drop box of its own reads back with none.
+    [Test]
+    public void ABreakableRowWithoutItsOwnBoxReads() {
+        foreach (MapBlock block in new MapBlock[] {
+                     new Breakable(true, 1, 2, 3, 4, 5, default, default, IndividualDropBoxId: 6),
+                     new BreakableActor(true, 1, 2, 3, 4, default, default, IndividualDropBoxId: 6),
+                 }) {
+            string row = JsonSerializer.Serialize(block, Options);
+            string old = System.Text.RegularExpressions.Regex.Replace(row, ",\"[Ii]ndividualDropBoxId\":6", "");
+            Assert.That(old, Is.Not.EqualTo(row));
+
+            MapBlock read = JsonSerializer.Deserialize<MapBlock>(old, Options)!;
+
+            Assert.That(read, Is.EqualTo(block switch {
+                Breakable breakable => breakable with { IndividualDropBoxId = 0 },
+                BreakableActor actor => actor with { IndividualDropBoxId = 0 },
+                _ => block,
+            }));
+        }
+    }
 }
