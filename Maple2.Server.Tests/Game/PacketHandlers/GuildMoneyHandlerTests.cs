@@ -319,9 +319,9 @@ public class GuildMoneyHandlerTests {
         test.Errors.Clear();
     }
 
-    // The call to the world fails without an answer: the row of the taken meso says what happened. The world used it up
-    // with the fund it stored, and the meso stays taken; or it is still there, and the meso comes back. The player gets
-    // the error in both cases. Before, the meso was gone in both.
+    // The call to the world fails without an answer: the row of the taken meso says what happened. The world marked it
+    // with the fund it stored, so the meso stays taken and the donor is rewarded; or it did not, and the meso comes back.
+    // The player gets the error in both cases. Before, the meso was gone in both, and no reward came.
     [TestCase(true, 40000)]
     [TestCase(false, 50000)]
     public void Donate_WorldCallFailing_TheMesoIsTheFundsOrComesBack(bool stored, long left) {
@@ -330,17 +330,23 @@ public class GuildMoneyHandlerTests {
         test.World.GuildWorld = request => {
             if (stored) {
                 using GameStorage.Request db = test.Storage.Context();
-                Assert.That(db.TakePendingItemResult(session.CharacterId, PendingItemKind.GuildDonation, request.Donate.Fund), Is.True);
+                Assert.That(db.CountPendingDonation(session.CharacterId, request.Donate.Fund, request.Donate.Count), Is.True);
             }
             throw new RpcException(new Status(StatusCode.Unavailable, "down"));
         };
+        Quest quest = test.StartQuest(TestGameSession.QuestData(91000001) with {
+            Conditions = [new ConditionMetadata(ConditionType.guild_donate, 5, null, null)],
+        });
         test.TakeSent();
 
         Donate(1);
 
         Assert.That((session.Currency.Meso, StoredMeso()), Is.EqualTo((left, left)));
+        // This guild has no stored row to read the day's count from.
         Assert.That(self.DailyDonationCount, Is.EqualTo(0));
-        Assert.That(GuildAnswers(), Is.EqualTo(new[] { Hex(GuildPacket.Error(GuildError.s_guild_err_unknown)) }));
+        Assert.That(quest.Conditions[0].Counter, Is.EqualTo(stored ? 1 : 0));
+        string error = Hex(GuildPacket.Error(GuildError.s_guild_err_unknown));
+        Assert.That(GuildAnswers(), Is.EqualTo(stored ? new[] { error, Hex(GuildPacket.Donated(self)) } : new[] { error }));
     }
 
     // A guild is not founded and nothing is paid: a bad name, a level too low, too little meso (the world is

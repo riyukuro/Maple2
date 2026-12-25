@@ -116,19 +116,22 @@ public class GuildFundTests {
         Assert.That((guild.Funds, member.DailyDonationCount, StoredFunds()), Is.EqualTo((130, 3, 130)));
     }
 
-    // A donation a channel asks for uses up the row of its taken mesos. A refusal for a missing row or another amount's
+    // A donation a channel asks for marks the row of its taken mesos as counted: no give-back takes it then, only the
+    // store of the donor's reward. A refusal for a missing row or another amount's
     // needs a rollback, which this store has not: StoredFeeMySqlTests.
     [Test]
-    public void Donate_Paid_UsesUpTheRowOfItsMesos() {
+    public void Donate_Paid_MarksTheRowOfItsMesos() {
         using (GameStorage.Request db = test.Storage.Context()) {
             db.SavePendingItemResult(member.CharacterId, PendingItemKind.GuildDonation, PendingItemResult.OfMesos(PendingItemKind.GuildDonation, 10));
         }
 
-        Assert.That(manager.Donate(member.CharacterId, 1, 10, out _, paid: true), Is.EqualTo(GuildError.none));
+        Assert.That(manager.Donate(member.CharacterId, 2, 10, out _, paid: true), Is.EqualTo(GuildError.none));
 
-        Assert.That((guild.Funds, member.DailyDonationCount, StoredFunds()), Is.EqualTo((110, 1, 110)));
+        Assert.That((guild.Funds, member.DailyDonationCount, StoredFunds()), Is.EqualTo((110, 2, 110)));
         using GameStorage.Request after = test.Storage.Context();
-        Assert.That(after.TakePendingItemResult(member.CharacterId, PendingItemKind.GuildDonation), Is.False, "the row is used up");
+        Assert.That(after.GetPendingItemResults(member.CharacterId).Single().Donations, Is.EqualTo(2));
+        Assert.That(after.TakePendingItemResult(member.CharacterId, PendingItemKind.GuildDonation), Is.False, "the mesos are the fund's");
+        Assert.That(after.TakePendingItemResult(member.CharacterId, PendingItemKind.GuildDonation, 10, counted: true), Is.True, "the reward is still to give");
     }
 
     // The save fails (the guild's row is gone): the donation is refused and the fund and the count are put back,

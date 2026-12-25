@@ -919,10 +919,11 @@ public class GuildManager : IDisposable {
     // A read-back proves a change only while the row held everything else of the memory: after a save that failed
     // and was kept (a check-in, a quest's exp and fund), a stored row can match the memory's new fund by chance. Then
     // the read-back is not trusted until a save goes through.
-    private bool TrySave(Func<Guild, bool>? landed = null, (long DonorId, long Mesos)? donation = null) {
+    // alsoSave: what was paid for the change, in the same transaction (GameStorage.SaveGuild).
+    private bool TrySave(Func<Guild, bool>? landed = null, Func<GameStorage.Request, bool>? alsoSave = null) {
         try {
             using GameStorage.Request db = GameStorage.Context();
-            bool saved = db.SaveGuild(Guild, donation);
+            bool saved = db.SaveGuild(Guild, alsoSave);
             if (saved) {
                 rowBehind = false;
             } else if (landed == null) {
@@ -1051,8 +1052,9 @@ public class GuildManager : IDisposable {
     }
 
     // Guild 113. The channel has taken the member's meso before this call and gives it back on a refusal.
-    // paid: the row of the taken meso (PendingItemKind.GuildDonation) is used up in the save of the fund; without it the
-    // meso was given back already, and the donation is refused.
+    // paid: the row of the taken meso (PendingItemKind.GuildDonation) is marked as counted in the save of the fund, which
+    // tells the channel to reward the donor even when this answer is lost; without the row the meso was given back
+    // already, and the donation is refused.
     public GuildError Donate(long requestorId, int count, long fund, out GuildMember? member, bool paid = false) {
         if (!Guild.Members.TryGetValue(requestorId, out member)) {
             return GuildError.s_guild_err_null_member;
@@ -1081,7 +1083,7 @@ public class GuildManager : IDisposable {
                 member.DailyDonationCount = today + count;
                 member.DonationTime = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 
-                bool saved = TrySave(row => row.Funds == Guild.Funds, paid ? (requestorId, fund) : null);
+                bool saved = TrySave(row => row.Funds == Guild.Funds, paid ? db => db.CountPendingDonation(requestorId, fund, count) : null);
                 if (!saved) {
                     Guild.Funds = oldFunds;
                     member.DailyDonationCount = oldCount;

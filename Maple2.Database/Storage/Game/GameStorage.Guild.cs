@@ -193,9 +193,17 @@ public partial class GameStorage {
             };
         }
 
-        // donation: the donor's stored mesos (PendingItemKind.GuildDonation) are used up in the same transaction as the
-        // fund they raise; when they are gone (given back), nothing is stored.
-        public bool SaveGuild(Guild guild, (long DonorId, long Mesos)? donation = null) {
+        // The day's donations of a member as they are stored: the count and the time of the last.
+        public (int Count, long Time)? GetGuildDonations(long guildId, long characterId) {
+            var row = Context.GuildMember.Where(member => member.GuildId == guildId && member.CharacterId == characterId)
+                .Select(member => new { member.DailyDonationCount, member.DonationTime })
+                .FirstOrDefault();
+            return row == null ? null : (row.DailyDonationCount, row.DonationTime.ToEpochSeconds());
+        }
+
+        // alsoSave: rows stored in the same transaction, last, as what was paid for the change (a donation's mesos, a
+        // rename ticket); when it answers false (given back by now), nothing is stored.
+        public bool SaveGuild(Guild guild, Func<Request, bool>? alsoSave = null) {
             // Don't save guild if it was disbanded.
             if (!Context.Guild.Any(model => model.Id == guild.Id)) {
                 return false;
@@ -210,7 +218,7 @@ public partial class GameStorage {
                 Rollback();
                 return false;
             }
-            if (donation is { } paid && !TakePendingItemResult(paid.DonorId, PendingItemKind.GuildDonation, paid.Mesos)) {
+            if (alsoSave != null && !alsoSave(this)) {
                 Rollback();
                 return false;
             }

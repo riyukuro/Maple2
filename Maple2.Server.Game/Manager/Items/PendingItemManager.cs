@@ -6,12 +6,12 @@ using Serilog;
 namespace Maple2.Server.Game.Manager.Items;
 
 // The paid results that wait for the player's choice, one per window (PendingItemKind), the card game's open picks
-// (CardReverseGameHandler) and a guild's price or a donation that waits for the World (GuildPrice). Read with the character and
-// written only by the stores that make, choose or drop one, never by the session save: a relog, a channel change or a
-// crash keeps them. Before, they lived in the session alone, and what was paid was gone with it.
-// A result is for the item it was rolled for while the character holds that item. It does not go with an item that is
-// traded, sold, stored or dismantled; it stays the character's until the window pays for the next one, so an item that
-// comes back still has its choice.
+// (CardReverseGameHandler) and a guild's price or a donation that waits for the World (GuildPrice,
+// GuildDonation). Read with the character and written only by the stores that make, choose or drop one,
+// never by the session save: a relog, a channel change or a crash keeps them. Before, they lived in the session alone,
+// and what was paid was gone with it. A result is for the item it was rolled for while the character holds that item.
+// It does not go with an item that is traded, sold, stored or dismantled; it stays the character's until the window
+// pays for the next one, so an item that comes back still has its choice.
 public sealed class PendingItemManager {
     private readonly GameSession session;
     private readonly Dictionary<PendingItemKind, PendingItemResult> results;
@@ -46,6 +46,18 @@ public sealed class PendingItemManager {
             } else {
                 results[kind] = result;
             }
+        }
+    }
+
+    // The row as the World may have changed it since. False when it cannot be read: memory stays as it is.
+    public bool Reload(PendingItemKind kind) {
+        try {
+            using GameStorage.Request db = session.GameStorage.Context();
+            Set(kind, db.GetPendingItemResults(session.CharacterId).FirstOrDefault(result => result.Kind == kind));
+            return true;
+        } catch (Exception ex) {
+            logger.Error(ex, "The {Kind} row of {CharacterId} is not read", kind, session.CharacterId);
+            return false;
         }
     }
 

@@ -239,11 +239,16 @@ public class StoredFeeMySqlTests : MySqlSessionTests {
         writer.WriteInt(count);
     }));
 
-    // The World's store of a donation (GuildManager.Donate): the fund with the row of its mesos.
-    private bool Fund(Guild guild, long mesos) {
+    // The World's store of a donation (GuildManager.Donate): the fund and the member's count with the row of the mesos. The
+    // channel's own copy of the member learns nothing of it.
+    private bool Fund(Guild guild, long mesos, int count = 1) {
         guild.Funds += (int) mesos;
+        GuildMember member = guild.Members[test.CharacterId];
+        int before = member.DailyDonationCount;
+        member.DailyDonationCount += count;
         using GameStorage.Request db = test.Storage.Context();
-        bool saved = db.SaveGuild(guild, (test.CharacterId, mesos));
+        bool saved = db.SaveGuild(guild, store => store.CountPendingDonation(test.CharacterId, mesos, count));
+        member.DailyDonationCount = before;
         if (!saved) {
             guild.Funds -= (int) mesos;
         }
@@ -295,6 +300,87 @@ public class StoredFeeMySqlTests : MySqlSessionTests {
         Assert.That((session.Currency.Meso, test.StoredMeso()), Is.EqualTo((left, left)));
         Assert.That(Fund(guild, Donation), Is.False, "a late store of the World finds no mesos");
         Assert.That(StoredFund(guild), Is.EqualTo(raised ? Donation : 0));
+    }
+
+    // A donation of two is worth 440 exp, 6 guild coins and 2 of the quest's donations. The donor stands in a field.
+    private Quest BeginReward() {
+        const BindingFlags any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+        test.Register(TestGameSession.Metadata(Constant.GuildCoinId));
+        test.SetTable(new CommonExpTable(new Dictionary<ExpType, CommonExpTable.Entry> { [ExpType.guildUserExp] = new(1, 1f) }));
+        test.SetTable(new ExpTable(new Dictionary<int, IReadOnlyDictionary<int, long>> {
+            [1] = Enumerable.Range(1, 99).ToDictionary(level => level, level => level * 10L),
+        }, Enumerable.Range(1, 99).ToDictionary(level => level, _ => 1_000_000L)));
+        test.SetServerTable(new PrestigeExpTable(new Dictionary<ExpType, long>()));
+        typeof(GuildManager).GetProperty("Properties", any)!.SetValue(session.Guild, session.Guild.Properties with { DonatePlayerExpRate = 1.1f, DonateCoin = 3 });
+        Quest quest = test.StartQuest(TestGameSession.QuestData(91000001) with {
+            Conditions = [new ConditionMetadata(ConditionType.guild_donate, 5, null, null)],
+        });
+        test.EnterMap(TestGameSession.Map(2000001));
+        test.TakeSent();
+        return quest;
+    }
+
+    private long StoredExp() {
+        using var context = new Ms2Context(test.Options);
+        return context.Character.AsNoTracking().Single(row => row.Id == test.CharacterId).Experience.Exp;
+    }
+
+    // What the donor has of the reward: exp, guild coins (each also as stored) and the quest's count.
+    private (long, long, int, int, int) Rewarded(long exp, Quest quest) => (session.Player.Value.Character.Exp - exp, StoredExp() - exp,
+        BagCount(Constant.GuildCoinId), StoredCount(Constant.GuildCoinId) + test.Mailed(Constant.GuildCoinId), quest.Conditions[0].Counter);
+
+    // The World counted the donation, but its answer never comes: the donor gets the exp, the guild coins and the quest's
+    // count once, and sees the day's count as it is stored. Before, the donor got nothing.
+    [Test]
+    public void ADonationCountedWithoutAnAnswer_RewardsTheDonorOnce([Values(StatusCode.DeadlineExceeded, StatusCode.Unavailable)] StatusCode how) {
+        (GuildHandler handler, Guild guild) = BeginDonation();
+        Quest quest = BeginReward();
+        long exp = StoredExp();
+        test.World.GuildWorld = request => {
+            Assert.That(Fund(guild, request.Donate.Fund, request.Donate.Count), Is.True);
+            throw new RpcException(new Status(how, "no answer"));
+        };
+
+        Donate(handler, 2);
+
+        for (int i = 0; i < 2; i++) {
+            ReadAgain();
+            Assert.That(Maple2.Server.Game.Util.GuildPrice.GiveBack(session, kind: PendingItemKind.GuildDonation), Is.True);
+        }
+        Assert.Multiple(() => {
+            Assert.That((session.Currency.Meso, test.StoredMeso()), Is.EqualTo((5000 - 2 * Donation, 5000 - 2 * Donation)));
+            Assert.That(Rewarded(exp, quest), Is.EqualTo((440L, 440L, 6, 6, 2)));
+            Assert.That(guild.Members[test.CharacterId].DailyDonationCount, Is.EqualTo(2));
+            Assert.That(StoredFund(guild), Is.EqualTo(2 * Donation));
+        });
+    }
+
+    // The World answered, but the reward's own store is refused: nothing of it is given, and the next try gives it once.
+    [Test]
+    public void ADonationsRewardNotStored_IsTriedAgain([Values("mark", "commit", "answer lost")] string at) {
+        (GuildHandler handler, Guild guild) = BeginDonation();
+        Quest quest = BeginReward();
+        long exp = StoredExp();
+        test.World.GuildWorld = request => {
+            Assert.That(Fund(guild, request.Donate.Fund, request.Donate.Count), Is.True);
+            if (at == "answer lost") {
+                FailCommit(stored: true);
+            } else {
+                Refuse(at);
+            }
+            return new GuildResponse { DonationCount = 2, DonationTime = 123456 };
+        };
+
+        Donate(handler, 2);
+        faults.Statement = null;
+
+        Assert.That(Rewarded(exp, quest), Is.EqualTo(at == "answer lost" ? (440L, 440L, 6, 6, 2) : (0L, 0L, 0, 0, 0)));
+        for (int i = 0; i < 2; i++) {
+            Assert.That(Maple2.Server.Game.Util.GuildPrice.GiveBack(session, kind: PendingItemKind.GuildDonation), Is.True);
+            ReadAgain();
+        }
+        Assert.That(Rewarded(exp, quest), Is.EqualTo((440L, 440L, 6, 6, 2)));
+        Assert.That((session.Currency.Meso, test.StoredMeso()), Is.EqualTo((5000 - 2 * Donation, 5000 - 2 * Donation)));
     }
 
     // A donation still open is settled before the next one, and a late store of it does not use up another amount.
