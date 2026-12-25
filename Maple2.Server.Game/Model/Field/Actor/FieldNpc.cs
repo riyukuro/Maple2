@@ -79,6 +79,10 @@ public class FieldNpc : Actor<Npc> {
 
     public FieldMobSpawn? Owner { get; init; }
 
+    // The owner effect the npc's AI set last (targetEffect, NpcNotice mode 1): a player who enters later reads it in a
+    // boss's FieldAddNpc.
+    public string? TargetEffect { get; set; }
+
     // The uid of the maid this npc is (FieldMaidPacket), 0 for other npcs.
     public long MaidUid { get; init; }
     // The home cube the npc stands on (HomeTraps: a turret, a training dummy, the mushroom), 0 for any other npc.

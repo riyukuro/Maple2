@@ -192,7 +192,8 @@ public static class FieldPacket {
         pWriter.WriteInt();
 
         if (npc.Value.IsBoss) {
-            pWriter.WriteUnicodeString(); // EffectStr
+            // CNpc::SetOwnerEffect, as NpcNotice mode 1 sets it (scenestategame.cpp:3566): the mark on the npc's target.
+            pWriter.WriteUnicodeString(npc.TargetEffect ?? string.Empty);
             pWriter.WriteInt(npc.Value.Metadata.Skill.Entries.Length);
             foreach (NpcMetadataSkill.Entry skill in npc.Value.Metadata.Skill.Entries) {
                 pWriter.WriteInt(skill.Id);

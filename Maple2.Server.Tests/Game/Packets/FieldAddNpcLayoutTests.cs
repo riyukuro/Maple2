@@ -94,19 +94,22 @@ public class FieldAddNpcLayoutTests {
 
     // A hostile class 3 npc (CNpcData::IsBoss: friendly 0, class >= 3) with property tag 5: the name after the
     // directions, the boss block after the reward item and the damage before the flag.
-    [Test]
-    public void BossWithDamagedHpBar() {
+    // The owner effect is the one the boss's AI set last: a player who enters after it sees the mark too.
+    [TestCase(null, "")]
+    [TestCase("Eff_Test.xml", "Eff_Test.xml")]
+    public void BossWithDamagedHpBar(string? targetEffect, string ownerEffect) {
         var test = new TestGameSession();
         test.Start();
         test.EnterMap(TestGameSession.Map(2000023));
         FieldNpc npc = Npc(test.Session.Field!, 3, 0, ["Damaged_HP_Upper_HP_Bar"], [new NpcMetadataSkill.Entry(0x0C0D0E0F, 2)]);
+        npc.TargetEffect = targetEffect;
 
         var expected = new ByteWriter();
         Head(expected, npc);
         expected.WriteString("boss_kfm"); // narrow
         Stats(expected, npc);
         Middle(expected);
-        expected.WriteUnicodeString(""); // owner effect
+        expected.WriteUnicodeString(ownerEffect); // owner effect
         expected.WriteInt(1);
         expected.WriteInt(0x0C0D0E0F);
         expected.WriteShort(2);

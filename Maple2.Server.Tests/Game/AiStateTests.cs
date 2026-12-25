@@ -1841,6 +1841,7 @@ public class AiStateTests : TriggerTestBase {
         byte[][] notices = test.TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.NpcNotice).ToArray();
         Assert.That(notices, Has.Length.EqualTo(1));
         Assert.That(notices[0], Is.EqualTo(NpcNoticePacket.TargetEffect(npc.ObjectId, "Eff_Test.xml").ToArray()));
+        Assert.That(npc.TargetEffect, Is.EqualTo("Eff_Test.xml"), "kept for a player who enters later");
     }
 
     private void KnowEffect(int id) {
