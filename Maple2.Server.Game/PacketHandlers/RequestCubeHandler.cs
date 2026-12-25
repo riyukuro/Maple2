@@ -477,6 +477,15 @@ public class RequestCubeHandler : FieldPacketHandler {
             return;
         }
 
+        // A carried liftable put on a taken cell: the client asks for a replace whatever stands there and whose it is
+        // (ConfirmPlacement, cubecraft_2.cpp:1007). Never done: the cube is a plot's furniture, and its owner would lose it,
+        // or another liftable. The client shows a carrier the text of a taken cell for any code (0x6c9,
+        // scenestategame.cpp:10134) and keeps the liftable in hand for another cell.
+        if (session.HeldCube is LiftableCube) {
+            session.Send(CubePacket.EditError(CubePacket.Edit.Replace, UgcMapError.s_ugcmap_create_on_non_empty_area, session.Player.ObjectId));
+            return;
+        }
+
         Plot? plot = session.Housing.GetBuildFieldPlot(out GameSession owner);
         if (plot == null) {
             return;
