@@ -298,10 +298,16 @@ public class FieldNpc : Actor<Npc> {
 
     // What a skill's area hits the npc on (SkillUtils.HitShape): SkillHitRules.NpcBox of its data's <collision>.
     // The capsule (Shape) is how it stands and walks: bosses have one of 1 or 10 there. A corpse, and an npc without a
-    // box (the client hits none), keep the capsule (chosen here).
+    // box (the client hits none), keep the capsule (chosen here). A large boss whose data names the server's own box
+    // (<nodeServerCollisions>) is found on that one; a hit a client names counts on the whole box too (DrawnShapes).
     public IPrism HitShape => HitShapeAt(Position, Rotation.Z);
 
     private IPrism HitShapeAt(Vector3 position, float yaw) =>
+        !IsCorpse && Value.Metadata.Property.Collision?.ServerBox is { } box
+            ? SkillHitRules.NpcServerBox(position, yaw, box, ModelScale * TamedScale)
+            : BodyShapeAt(position, yaw);
+
+    private IPrism BodyShapeAt(Vector3 position, float yaw) =>
         !IsCorpse && Value.Metadata.Property.Collision is { Dimensions: { X: > 0, Y: > 0, Z: > 0 } } collision
             ? SkillHitRules.NpcBox(position, yaw, collision, ModelScale * TamedScale)
             : CapsuleAt(position);
@@ -353,6 +359,8 @@ public class FieldNpc : Actor<Npc> {
     // The other places and shapes the client may draw the npc with and so name a hit on, none of them known here for sure.
     // Only for the hits a client names (SkillHitRules.HitPlaces); the server's own searches take HitShape alone.
     // - where it stood before it jumped (LeftShape);
+    // - its whole box, when the server's own searches take another (<nodeServerCollisions>): it stands for the boxes on
+    //   the model's nodes, which the client hits such an npc on;
     // - as large as its buffs draw it (BuffManager.GrownScale), twice that for a wild pet that is being tamed or was a
     //   moment ago (CPet::vfunc_52, unit_140b0f4c0_petactor.cpp:346);
     // - at each height an animation of its model lifts it to (SkillHitRules.Lifts): the client's animation runs apart from
@@ -372,6 +380,12 @@ public class FieldNpc : Actor<Npc> {
         float model = ModelScale;
         float grown = Buffs.GrownScale(tick) * DrawnTamedScale(tick);
         float yaw = Rotation.Z;
+        if (collision.ServerBox != null) {
+            yield return (position, BodyShapeAt(position, yaw));
+            if (old != null) {
+                yield return (old.Position, BodyShapeAt(old.Position, old.Yaw));
+            }
+        }
         if (grown > 1) {
             yield return (position, SkillHitRules.NpcBox(position, yaw, collision, model * grown));
             if (old != null) {

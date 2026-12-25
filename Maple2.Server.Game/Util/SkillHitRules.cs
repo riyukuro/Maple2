@@ -355,6 +355,18 @@ public static class SkillHitRules {
         return new Prism(new Rectangle(new Vector2(at.X, at.Y), size.X, size.Y, yaw), at.Z, size.Z);
     }
 
+    // The box the server hits a large boss on when it searches itself, as the client places it (<nodeServerCollisions>;
+    // CNpc::BuildCollision, unit_14108e1e0_npcactorandvibrate.cpp:1672): the client tests a shot the server started on it
+    // (CMagic::m_n534, scenestategame.cpp:5584, to CBaseCollision::Detect, basecollision.cpp:260) and any other on the
+    // boxes of the model's nodes. Its offset is scaled and turned by the facing alone (CBoxCollision::vfunc_3,
+    // boxcollision.cpp:46), without the half turn the offsets of <collision> take, so x and y point the other way there.
+    public static IPrism NpcServerBox(Vector3 position, float yaw, NpcMetadataServerBox box, float scale) {
+        scale = scale > 0 ? scale : 1;
+        Vector3 size = box.Volume * scale;
+        Vector3 at = position + SkillUtils.TurnOffset(new Vector3(-box.Offset.X, -box.Offset.Y, box.Offset.Z) * scale, yaw);
+        return new Prism(new Rectangle(new Vector2(at.X, at.Y), size.X, size.Y, yaw), at.Z, size.Z);
+    }
+
     // Whether an attack's area touches an actor's hit box (SkillUtils.HitShape: a rider's is the ride's box); a player
     // hit outside it is refused as Outside.
     // tick: also on the shapes the client may draw it with instead (HitPlaces); only for the hits a client names.

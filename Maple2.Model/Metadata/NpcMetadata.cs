@@ -102,7 +102,14 @@ public record NpcMetadataBuff(int Id, int Level);
 
 public record NpcMetadataCapsule(float Radius, float Height);
 
-public record NpcMetadataCollision(Vector3 Dimensions, Vector3 Offset);
+public record NpcMetadataCollision(
+    Vector3 Dimensions,
+    Vector3 Offset,
+    // The box the server hits the npc on when it searches itself (<nodeServerCollisions>, one per row that has it: 57 KR
+    // and 140 NA rows, all large bosses). Null when the row has none or was ingested before the field existed.
+    NpcMetadataServerBox? ServerBox = null);
+
+public record NpcMetadataServerBox(Vector3 Volume, Vector3 Offset);
 
 public record NpcMetadataAction(
     float RotateSpeed,

@@ -59,7 +59,7 @@ public class NpcMapper : TypeMapper<NpcMetadata> {
     // The fields the file parser does not read, taken from the npc xml here: aiInfo's summonNpcIDs, the <combat>
     // block and the <push> row. In the data they are the same in every environment of a file (3 of 531 files differ only in the AI path,
     // 2 only in propertyTags), so the first match is read.
-    public record RawFields(int[]? SummonNpcIds, NpcMetadataCombat? Combat, NpcMetadataPush? Push = null);
+    public record RawFields(int[]? SummonNpcIds, NpcMetadataCombat? Combat, NpcMetadataPush? Push = null, NpcMetadataServerBox? ServerBox = null);
 
     private Dictionary<int, RawFields> ReadRawFields() {
         var result = new Dictionary<int, RawFields>();
@@ -75,7 +75,25 @@ public class NpcMapper : TypeMapper<NpcMetadata> {
         return result;
     }
 
-    public static RawFields ParseRawFields(string xml) => new(ParseSummonNpcIds(xml), ParseCombat(xml), ParsePush(xml));
+    public static RawFields ParseRawFields(string xml) => new(ParseSummonNpcIds(xml), ParseCombat(xml), ParsePush(xml), ParseServerBox(xml));
+
+    // The first <collision volume offset/> of <nodeServerCollisions> (no row has two); null without one. A missing offset
+    // is 0. The parser's NpcData does not read the element.
+    public static NpcMetadataServerBox? ParseServerBox(string xml) {
+        Match match = Regex.Match(xml, "<nodeServerCollisions>\\s*<collision\\b([^>]*)>");
+        if (!match.Success) {
+            return null;
+        }
+        Vector3 volume = RawVector(match.Groups[1].Value, "volume");
+        return volume is { X: > 0, Y: > 0, Z: > 0 } ? new NpcMetadataServerBox(volume, RawVector(match.Groups[1].Value, "offset")) : null;
+    }
+
+    private static Vector3 RawVector(string attributes, string name) {
+        float[] values = (RawAttribute(attributes, name) ?? string.Empty).Split(',')
+            .Select(part => float.TryParse(part, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float value) ? value : 0)
+            .ToArray();
+        return values.Length == 3 ? new Vector3(values[0], values[1], values[2]) : Vector3.Zero;
+    }
 
     // <push back up knockback/>; null without it. A missing attribute reads 0, as in the client (npcdata.cpp:1661-1667).
     public static NpcMetadataPush? ParsePush(string xml) {
@@ -195,7 +213,8 @@ public class NpcMapper : TypeMapper<NpcMetadata> {
             }
             NpcMetadata metadata = Build(id, name, data, notInPlayedClient, rawFields.GetValueOrDefault(id), playedStats.GetValueOrDefault(id));
             if (playedEnvironments.TryGetValue(id, out XmlElement? playedEnvironment)) {
-                NpcMetadata client = Build(id, name, PlayedNpcData.Read(playedEnvironment), false, null, null);
+                NpcMetadata client = Build(id, name, PlayedNpcData.Read(playedEnvironment), false,
+                    new RawFields(null, null, ServerBox: ParseServerBox(playedEnvironment.OuterXml)), null);
                 metadata = PlayedNpcFields.Take(metadata, client, playedEnvironment, aiExists, playedFields, skillLevels);
             }
             if (shopIds != null && playedShops.TryGetValue(id, out int playedShop)) {
@@ -350,7 +369,8 @@ public class NpcMapper : TypeMapper<NpcMetadata> {
                 Capsule: new NpcMetadataCapsule(data.capsule.radius, data.capsule.height),
                 Collision: data.collision.shape == "box" ? new NpcMetadataCollision(
                     Dimensions: new Vector3(data.collision.width, data.collision.depth, data.collision.height),
-                    Offset: new Vector3(data.collision.widthOffset, data.collision.depthOffset, data.collision.heightOffset)
+                    Offset: new Vector3(data.collision.widthOffset, data.collision.depthOffset, data.collision.heightOffset),
+                    ServerBox: raw?.ServerBox
                 ) : null,
                 RewardBuffs: RewardBuffs(data.additionalEffect.rewardCodes, data.additionalEffect.rewardLevels)),
             DropInfo: new NpcMetadataDropInfo(

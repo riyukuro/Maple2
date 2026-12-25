@@ -4,6 +4,7 @@ using System.Linq;
 using System.Numerics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using Maple2.File.Ingest.Mapper;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Game.Field;
@@ -70,6 +71,54 @@ public class NpcHitBoxTests : TriggerTestBase {
         FieldNpc plain = Spawn(2, null);
         Assert.That(SkillUtils.HitShape(plain), Is.InstanceOf<Prism>().With.Property(nameof(IPrism.Polygon)).InstanceOf<Circle>());
         Assert.That(SkillHitRules.Reaches(above, plain, 0), Is.False);
+    }
+
+    // KMS2 npc 23407012, an arm of a boss: its row has the server's own box far smaller than its <collision>, on the same
+    // side of it although the two x offsets have opposite signs (the client turns only the latter by half a turn).
+    private static readonly NpcMetadataCollision Arm = new(new Vector3(1100, 1200, 1800), new Vector3(600, 0, -300),
+        new NpcMetadataServerBox(new Vector3(300, 450, 300), new Vector3(-700, 0, 750)));
+
+    [TestCase(0, -700, 0)]
+    [TestCase(90, 0, -700)]
+    [TestCase(180, 700, 0)]
+    public void TheServersBoxStandsWhereTheClientPlacesIt(float yaw, float x, float y) {
+        IPrism box = SkillHitRules.NpcServerBox(Vector3.Zero, yaw, Arm.ServerBox!, 1);
+        Assert.Multiple(() => {
+            Assert.That(box.Polygon.Center().X, Is.EqualTo(x).Within(1e-2));
+            Assert.That(box.Polygon.Center().Y, Is.EqualTo(y).Within(1e-2));
+            Assert.That((box.Height.Min, box.Height.Max), Is.EqualTo((750f, 1050f)));
+            Assert.That(SkillHitRules.NpcBox(Vector3.Zero, yaw, Arm, 1).Contains(new Vector3(x, y, 900)), Is.True, "in its whole box");
+        });
+        IPrism scaled = SkillHitRules.NpcServerBox(Vector3.Zero, yaw, Arm.ServerBox!, 2);
+        Assert.That(scaled.Polygon.Center().Length(), Is.EqualTo(1400).Within(1e-2), "the offset is scaled too");
+        Assert.That((scaled.Height.Min, scaled.Height.Max), Is.EqualTo((1500f, 2100f)));
+    }
+
+    [Test]
+    public void TheServersSearchesTakeTheServersBox_AndANamedHitTheWholeBoxToo() {
+        FieldManagerSetUp();
+        FieldNpc arm = Spawn(1, Arm);
+        Prism At(float x, float z) => new(new Circle(new Vector2(arm.Position.X + x, arm.Position.Y), 10), arm.Position.Z + z, 50);
+        Assert.Multiple(() => {
+            Assert.That(At(-700, 900).Intersects(SkillUtils.HitShape(arm)), Is.True);
+            Assert.That(At(-200, 900).Intersects(SkillUtils.HitShape(arm)), Is.False, "beside the arm, in its whole box only");
+            Assert.That(At(-700, 0).Intersects(SkillUtils.HitShape(arm)), Is.False, "under the arm");
+            Assert.That(SkillHitRules.Reaches(At(-200, 900), arm, 0), Is.True, "a hit a client names");
+            Assert.That(SkillHitRules.Reaches(At(-700, 900), arm, 0), Is.True);
+            Assert.That(SkillHitRules.Reaches(At(200, 900), arm, 0), Is.False);
+        });
+    }
+
+    // Rows of both clients; a row ingested before the field existed has no such box and is hit as before.
+    [Test]
+    public void TheServersBoxIsReadFromTheRow() {
+        Assert.Multiple(() => {
+            Assert.That(NpcMapper.ParseServerBox("""<npc><collision shape="box" width="180" height="450" depth="180" /><nodeCollisions><collision targetNode="Bip01 Head" volume="200,150,150" offset="5,0,-75" /></nodeCollisions><nodeServerCollisions><collision volume="275,275,500" /></nodeServerCollisions></npc>"""),
+                Is.EqualTo(new NpcMetadataServerBox(new Vector3(275, 275, 500), Vector3.Zero)));
+            Assert.That(NpcMapper.ParseServerBox("<nodeServerCollisions>\n\t<collision volume=\"300.000000, 450.000000, 300.000000\" offset=\"-825.000000, 0.000000, 75.000000\" />\n</nodeServerCollisions>"),
+                Is.EqualTo(new NpcMetadataServerBox(new Vector3(300, 450, 300), new Vector3(-825, 0, 75))));
+            Assert.That(NpcMapper.ParseServerBox("""<npc><collision shape="box" width="180" height="450" depth="180" /></npc>"""), Is.Null);
+        });
     }
 
     // Recorded (GMS2 npc 23000113): the boss blinks 978 away and the hit the player still aimed at its old place comes 70 ms
