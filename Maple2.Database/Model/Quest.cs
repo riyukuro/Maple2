@@ -114,7 +114,8 @@ internal class QuestCondition {
         ulong hash = 14695981039346656037;
         void Add(long value) {
             for (int i = 0; i < sizeof(long); i++) {
-                hash = (hash ^ (byte) (value >> (i * 8))) * 1099511628211;
+                // unchecked: the Debug build checks overflow, and this hash wraps on purpose.
+                hash = unchecked((hash ^ (byte) (value >> (i * 8))) * 1099511628211);
             }
         }
         // Each list by its length first, so that no two lists run into one another.
