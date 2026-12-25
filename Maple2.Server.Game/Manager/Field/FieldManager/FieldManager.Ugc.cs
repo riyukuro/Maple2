@@ -356,6 +356,7 @@ public partial class FieldManager {
     public void PlaceCube(GameSession session, HeldCube cubeItem, in Vector3B position, float rotation) {
         if (!session.ItemMetadata.TryGet(cubeItem.ItemId, out ItemMetadata? itemMetadata)) {
             logger.Error("Failed to get item metadata for cube {cubeId}.", cubeItem.ItemId);
+            session.Send(CubePacket.EditError(CubePacket.Edit.Place, UgcMapError.s_ugcmap_null_cube_item_info, session.Player.ObjectId));
             return;
         }
         Plot? plot;
@@ -370,10 +371,13 @@ public partial class FieldManager {
             case PlotCube _:
                 if (itemMetadata.Install is null || itemMetadata.Housing is null) {
                     logger.Error("Item {CubeItemItemId} is not a housing item.", cubeItem.ItemId);
+                    session.Send(CubePacket.EditError(CubePacket.Edit.Place, UgcMapError.s_ugcmap_null_cube_item_info, session.Player.ObjectId));
                     return;
                 }
+                // No plot to build on here (given up or run out while the cube was held).
                 plot = session.Housing.GetBuildFieldPlot(out GameSession owner);
                 if (plot == null) {
+                    session.Send(CubePacket.EditError(CubePacket.Edit.Place, UgcMapError.s_ugcmap_dont_have_ownership, session.Player.ObjectId));
                     return;
                 }
 

@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using Maple2.Model.Enum;
+using Maple2.Model.Error;
 using Maple2.Model.Game;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Game.PacketHandlers;
@@ -152,7 +153,7 @@ public class RequestCubeHomeOptionsTests {
 
     // The owner sees no change, so none may be stored with the next save of the session.
     [Test]
-    public void AnOptionThatCannotBeStored_IsSilentAndKeepsItsValue() {
+    public void AnOptionThatCannotBeStored_IsAnsweredAndKeepsItsValue() {
         Home home = session.Player.Value.Home;
         Send(42, writer => { writer.WriteByte((byte) HomePermission.Skill); writer.WriteBool(true); });
         Send(43, writer => { writer.WriteByte((byte) HomePermission.Skill); writer.WriteByte((byte) HomePermissionSetting.Party); });
@@ -169,7 +170,7 @@ public class RequestCubeHomeOptionsTests {
         Send(54, writer => writer.WriteByte((byte) HomeCamera.TopView));
 
         Assert.Multiple(() => {
-            Assert.That(test.TakeSent(), Is.Empty);
+            Assert.That(Sent(), Is.EqualTo(Enumerable.Repeat(Hex(CubePacket.Error(UgcMapError.s_ugcmap_db)), 6)));
             Assert.That(home.Permissions.ContainsKey(HomePermission.Jump), Is.False);
             Assert.That(afterSet, Is.EqualTo(HomePermissionSetting.Party));
             Assert.That(home.Permissions.TryGetValue(HomePermission.Skill, out HomePermissionSetting skill) ? skill : (HomePermissionSetting?) null,

@@ -275,7 +275,7 @@ public class RequestLimitTests {
         }), Is.EqualTo(Only(HomeBlockPacket.Result(HomeBlockPacket.Error.Unknown))));
     }
 
-    // A home setting past the limit stays as it is; the client has no text for it.
+    // A home setting past the limit stays as it is, and is answered as a layout save past it.
     [Test]
     public void HomeArea() {
         test.EnterHome();
@@ -283,7 +283,7 @@ public class RequestLimitTests {
         var handler = new RequestCubeHandler { TableMetadata = test.TableMetadata };
         Empty(session.Limits.Saves);
         Assert.Multiple(() => {
-            Assert.That(Answers(handler, writer => writer.WriteByte(37)), Is.Empty);
+            Assert.That(Answers(handler, writer => writer.WriteByte(37)), Is.EqualTo(Only(CubePacket.Error(UgcMapError.s_ugcmap_db))));
             Assert.That(session.Player.Value.Home.Area, Is.EqualTo(area));
         });
     }

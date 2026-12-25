@@ -148,4 +148,16 @@ public class CarriedLiftableTests {
 
         AssertStillCarried(CubePacket.Edit.Place, UgcMapError.s_ugcmap_cant_create_on_place);
     }
+
+    // The plot was given up or ran out while the player held a cube.
+    [TestCase(10)]
+    [TestCase(15)]
+    public void ACubeOfTheBuildToolWithoutAPlot_IsAnswered(byte command) {
+        Session.HeldCube = new PlotCube(TestGameSession.Metadata(Furniture)) { Type = PlotCube.CubeType.Construction };
+
+        Put(command, Taken, Furniture);
+
+        Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(new[] { Convert.ToHexString(CubePacket.EditError(
+            command == 10 ? CubePacket.Edit.Place : CubePacket.Edit.Replace, UgcMapError.s_ugcmap_dont_have_ownership, Session.Player.ObjectId).ToArray()) }));
+    }
 }
