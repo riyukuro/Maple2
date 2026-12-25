@@ -39,8 +39,11 @@ public class PortalReachTests : TriggerTestBase {
         return StartWithPortal(player);
     }
 
-    private FieldManager StartWithPortal(Vector3 player, Vector3? stoodAt = null, string password = "1234") {
+    private FieldManager StartWithPortal(Vector3 player, Vector3? stoodAt = null, string password = "1234", bool storage = false) {
         Start();
+        if (storage) {
+            typeof(FieldManager).GetField("<MapMetadata>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(Field, test.MapMetadata);
+        }
         FieldInfo portals = typeof(FieldManager).GetField("fieldPortals", BindingFlags.Instance | BindingFlags.NonPublic)!;
         portals.SetValue(Field, System.Activator.CreateInstance(portals.FieldType));
         // The portal is locked, so a use that gets past the box check is answered with the password notice.
@@ -109,6 +112,17 @@ public class PortalReachTests : TriggerTestBase {
         StartWithPortal(Vector3.Zero, stoodAt: new Vector3(1020, 0, 0));
         byte[] notice = NoticePacket.Message(StringCode.s_home_password_mismatch, NoticePacket.Flags.Alert).ToArray();
         Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(new[] { Convert.ToHexString(notice) }));
+    }
+
+    // A portal to a map with no metadata (KR 2000132's 23120, 3000043's 11): no move and no answer, which the client does
+    // not wait for. The error answer showed "An unknown error has occurred while moving the server. Code=255".
+    [Test]
+    public void APortalToNoMap_IsRefusedWithNoAnswer() {
+        FieldManager field = StartWithPortal(new Vector3(1020, 0, 0), password: "", storage: true);
+        Assert.Multiple(() => {
+            Assert.That(test.TakeSent(), Is.Empty);
+            Assert.That(test.Session.Field, Is.SameAs(field));
+        });
     }
 
     // A portal that does not ask is not let through by an earlier stand in its box.

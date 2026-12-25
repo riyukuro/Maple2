@@ -4,6 +4,7 @@ using System.Reflection;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
+using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Session;
 
@@ -18,7 +19,7 @@ public class NpcTransportFareTests {
     private const int From = 2000917, To = 2000918;
     private const int Fare = 4000;
 
-    public enum Outcome { Went, WorldRefused, RefusedHere }
+    public enum Outcome { Went, WorldRefused, RefusedHere, NoSuchMap }
 
     private static MapMetadata Field(int id, bool notInPlayedClient = false) {
         return TestGameSession.Map(id, notInPlayedClient: notInPlayedClient) with {
@@ -75,18 +76,30 @@ public class NpcTransportFareTests {
     // held after the talk, and the tickets stored.
     private const int Ticket = 30000193;
 
+    private static readonly ScriptFunctionMetadata SoldRide = new(NpcId, 64, ScriptType.Npc, 1, false, 0, "", "", "", To, 50, "", "", [],
+        [new ItemComponent(Ticket, -1, 1, ItemTag.None)], 0, "", "", "", 0, 1000, 0, 0, false);
+
     private static (long Meso, int Tickets, int StoredTickets) RideByFunction(Outcome outcome) {
+        (GameSession session, TestGameSession test) = TalkByFunction(outcome, SoldRide);
+        int tickets = session.Item.Inventory.Find(Ticket).Sum(item => item.Amount);
+        using var context = new Maple2.Database.Context.Ms2Context(test.Options);
+        int stored = context.Item.Where(row => row.ItemId == Ticket && row.OwnerId == test.CharacterId).AsEnumerable().Sum(row => row.Amount);
+        return (session.Currency.Meso, tickets, stored);
+    }
+
+    private static (GameSession Session, TestGameSession Test) TalkByFunction(Outcome outcome, ScriptFunctionMetadata function) {
         var test = new TestGameSession();
         MapMetadata from = Field(From);
-        test.AddMap(from, Field(To, notInPlayedClient: outcome == Outcome.RefusedHere));
+        test.AddMap(from);
+        if (outcome != Outcome.NoSuchMap) {
+            test.AddMap(Field(To, notInPlayedClient: outcome == Outcome.RefusedHere));
+        }
         test.Store(TestGameSession.Metadata(Ticket), 1);
-        var function = new ScriptFunctionMetadata(NpcId, 64, ScriptType.Npc, 1, false, 0, "", "", "", To, 50, "", "", [],
-            [new ItemComponent(Ticket, -1, 1, ItemTag.None)], 0, "", "", "", 0, 1000, 0, 0, false);
         test.SetServerTable(new ScriptFunctionTable(new Dictionary<int, Dictionary<int, Dictionary<int, ScriptFunctionMetadata>>> {
             [NpcId] = new() { [64] = new() { [1] = function } },
         }));
         GameSession session = test.Start();
-        if (outcome == Outcome.RefusedHere) {
+        if (outcome is Outcome.RefusedHere or Outcome.NoSuchMap) {
             test.EnterMap(from);
         } else {
             test.EnterMovingOut(from);
@@ -99,12 +112,38 @@ public class NpcTransportFareTests {
         var state = new ScriptState(64, ScriptStateType.Script, false, null, [new CinematicContent("", NpcTalkButton.Close, 1, [], [])]);
         var script = new ScriptMetadata(NpcId, ScriptType.Npc, new Dictionary<int, ScriptState> { [64] = state });
         session.NpcScript = new NpcScriptManager(session, null, script, state, NpcTalkType.Talk);
+        test.TakeSent();
         session.NpcScript.ProcessScriptFunction();
+        return (session, test);
+    }
 
-        int tickets = session.Item.Inventory.Find(Ticket).Sum(item => item.Amount);
-        using var context = new Maple2.Database.Context.Ms2Context(test.Options);
-        int stored = context.Item.Where(row => row.ItemId == Ticket && row.OwnerId == test.CharacterId).AsEnumerable().Sum(row => row.Amount);
-        return (session.Currency.Meso, tickets, stored);
+    // A script's move to a map with no metadata (KR quest scripts of npc 60200010 to 52020019 and others): the talk ends
+    // with no answer and nobody moves. The error answer showed "An unknown error has occurred while moving the server.
+    // Code=255". The price of the move alone is not taken.
+    [TestCase(false)]
+    [TestCase(true)]
+    public void AFunctionsMoveToNoMap_IsLeftOut(bool paid) {
+        (GameSession session, TestGameSession test) = TalkByFunction(Outcome.NoSuchMap,
+            paid ? SoldRide : SoldRide with { CollectItems = [], CollectMeso = 0 });
+        Assert.Multiple(() => {
+            Assert.That(test.TakeSent(), Is.Empty);
+            Assert.That(session.Field?.MapId, Is.EqualTo(From));
+            Assert.That(session.Currency.Meso, Is.EqualTo(10000));
+            Assert.That(session.Item.Inventory.Find(Ticket).Sum(item => item.Amount), Is.EqualTo(1));
+        });
+    }
+
+    // What else the function does is done, for its price.
+    [Test]
+    public void AFunctionsMoveToNoMap_KeepsTheRestOfTheFunction() {
+        (GameSession session, TestGameSession test) = TalkByFunction(Outcome.NoSuchMap, SoldRide with { PresentExp = 500 });
+        Assert.Multiple(() => {
+            Assert.That(test.TakeSent().Select(TestGameSession.Op), Does.Not.Contain(SendOp.RequestFieldEnter));
+            Assert.That(session.Field?.MapId, Is.EqualTo(From));
+            Assert.That(session.Player.Value.Character.Exp, Is.EqualTo(500));
+            Assert.That(session.Currency.Meso, Is.EqualTo(9000));
+            Assert.That(session.Item.Inventory.Find(Ticket).Sum(item => item.Amount), Is.Zero);
+        });
     }
 
     [Test]
