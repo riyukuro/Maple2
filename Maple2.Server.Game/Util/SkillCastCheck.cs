@@ -130,7 +130,10 @@ public static class SkillCastCheck {
         bool holdAttack = SkillCastRules.IsHoldAttackCast(record.SkillId, record.Level, session.ServerTableMetadata.ConstantsTable.HoldAttackSkillID,
             SkillCastRules.InHold(session.Player.State, session.Player.SubState), session.Player.Value.Character.Job.Code() == JobCode.Thief,
             record.IsHold, record.HoldInt);
-        if (SkillCastRules.TreeRefuses(inAnyTree, session.Config.Skill.RaisedLevel(record.SkillId, tick), record.Level, setLevel, holdAttack) && !IsNormalAttack(session, record)) {
+        // The client sends a cast's next motion at the level the cast began at (StateSkill::FUN_1417ee120, stateskill.cpp:2971),
+        // so a tier or skill set taken off since does not end the cast.
+        bool levelTaken = laterMotion && held?.Level == record.Level;
+        if (!levelTaken && SkillCastRules.TreeRefuses(inAnyTree, session.Config.Skill.RaisedLevel(record.SkillId, tick), record.Level, setLevel, holdAttack) && !IsNormalAttack(session, record)) {
             Logger.Debug("Cast refused, skill {SkillId} level {Level} is not in the tree of {Job} at that level (held skill set {SkillSet}: level {SetLevel})",
                 record.SkillId, record.Level, skillInfo.Job, heldSet, setLevel);
             return false;

@@ -10,6 +10,7 @@ using Maple2.Model.Metadata;
 using Maple2.Server.Core.Constants;
 using Maple2.Database.Storage;
 using Maple2.Server.Game.Manager;
+using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.PacketHandlers;
 
@@ -39,7 +40,10 @@ public class SkillTierCastTests : TriggerTestBase {
         SkillMetadata skill = QuestConditionWiringTests.CastSkill(TierSkill);
         skill = skill with {
             Property = skill.Property with { MainType = 2, MaxLevel = MaxLevel },
-            Data = skill.Data with { Condition = skill.Data.Condition with { Probability = 1f, Gender = Gender.All, PvpZone = PvpZoneApply.Everywhere } },
+            Data = skill.Data with {
+                Condition = skill.Data.Condition with { Probability = 1f, Gender = Gender.All, PvpZone = PvpZoneApply.Everywhere },
+                Motions = [skill.Data.Motions[0], skill.Data.Motions[0]],
+            },
         };
         QuestConditionWiringTests.SetSkills(test, new[] { TierSkill, SubSkill, OtherSkill }
             .SelectMany(id => Enumerable.Range(1, MaxLevel + 2).Select(level => skill with { Id = id, Level = (short) level }))
@@ -97,15 +101,17 @@ public class SkillTierCastTests : TriggerTestBase {
         Skills.RefreshTierLevels();
     }
 
-    private bool Runs(short level, int skillId = TierSkill) {
-        long cast = ++uid;
+    private bool Runs(short level, int skillId = TierSkill) => Sends(++uid, level, skillId, 0);
+
+    // Whether the cast is taken at the motion point.
+    private bool Sends(long cast, short level, int skillId, byte motionPoint) {
         new SkillHandler { SkillMetadata = Field.SkillMetadata, TableMetadata = null! }.Handle(test.Session, TestGameSession.Packet(writer => {
             writer.WriteByte(0);
             writer.WriteLong(cast);
             writer.WriteInt((int) Field.FieldTick);
             writer.WriteInt(skillId);
             writer.WriteShort(level);
-            writer.WriteByte(0);
+            writer.WriteByte(motionPoint);
             writer.Write(test.Session.Player.Position);
             writer.Write(Vector3.UnitY);
             writer.Write(Vector3.Zero);
@@ -115,7 +121,7 @@ public class SkillTierCastTests : TriggerTestBase {
             writer.WriteLong(0);
             writer.WriteLong(0);
         }));
-        return test.Session.Player.ActiveSkills.Get(cast) != null;
+        return test.Session.Player.ActiveSkills.Get(cast) is { } taken && taken.MotionPoint == motionPoint && taken.Level == level;
     }
 
     [Test]
@@ -162,6 +168,23 @@ public class SkillTierCastTests : TriggerTestBase {
             Assert.That(Runs(3), Is.True);
             Assert.That(Skills.RaisedLevel(TierSkill), Is.EqualTo(2), "the level itself is down at once");
             Assert.That(Skills.RaisedLevel(TierSkill, Field.FieldTick + 60_000), Is.EqualTo(2));
+        });
+    }
+
+    // The client sends a cast's next motion at the level the cast began at (StateSkill::FUN_1417ee120, stateskill.cpp:2971).
+    [Test]
+    public void TheItemTakenOffDuringACast_LeavesItsNextMotion() {
+        Enter(learned: 2);
+        Wear(SpecialAttribute.SkillLevelUpTier1, 1);
+        Assert.That(Runs(3), Is.True);
+        long cast = uid;
+        Wear(SpecialAttribute.SkillLevelUpTier1, 0);
+        typeof(FieldManager).GetProperty(nameof(FieldManager.FieldTick), Any)!.SetValue(Field, Field.FieldTick + 2_000);
+        Assert.Multiple(() => {
+            Assert.That(Sends(cast, 4, TierSkill, 1), Is.False, "not at another level than the cast's");
+            Assert.That(Sends(cast, 3, TierSkill, 1), Is.True);
+            Assert.That(Sends(++uid, 3, TierSkill, 1), Is.False, "nor without a cast taken before it");
+            Assert.That(Runs(3), Is.False, "nor a new cast");
         });
     }
 
