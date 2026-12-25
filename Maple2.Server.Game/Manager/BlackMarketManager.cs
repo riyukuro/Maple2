@@ -359,9 +359,9 @@ public sealed class BlackMarketManager {
         return receivingMail;
     }
 
-    // The sale fee rate: the event's rate / 10000 while one runs, else the Lua rate.
-    public static float BlackMarketCostRate(int feeRate) {
-        return feeRate >= 0 ? feeRate / 10000f : Lua.CalcBlackMarketCostRate();
+    // The sale fee rate in 1/10000: the event's while one runs, else the script's.
+    public static int BlackMarketFeeRate(int eventRate) {
+        return eventRate >= 0 ? eventRate : (int) Math.Round(Lua.CalcBlackMarketCostRate() * 10000);
     }
 
     // The seller's mail for quantity sold of listing, which holds the count left after the sale. feeRate is a running
@@ -369,22 +369,20 @@ public sealed class BlackMarketManager {
     // GetBlackMarketCostRate does (commonfiles/blackmarketitemoption.cpp:233), and the rate at the sale counts.
     // A premium club seller pays the fee less 20% (s_vip_dialog_benefit_desc). The vip mail shows the whole fee
     // taken ({4}) and the discount given back ({8}, "+ {8}" in the KR systemmailcontent), so {4} - {8} is the fee paid.
+    // The paid sum ({6} or {7}) is made of the shown amounts alone.
     internal static Mail SellerMail(BlackMarketListing listing, int quantity, bool sellerIsPremium, int feeRate) {
-        float costRate = BlackMarketCostRate(feeRate);
-        long tax = (long) (costRate * (quantity * listing.Price));
-
-        long fee = tax;
-        if (sellerIsPremium) {
-            fee = tax - (long) (tax * Constant.BlackMarketPremiumClubDiscount);
-        }
-        long revenue = quantity * listing.Price - fee;
+        int rate = BlackMarketFeeRate(feeRate);
+        long total = listing.Price * quantity;
+        long tax = BlackMarketRules.SaleFee(total, rate);
+        long discount = sellerIsPremium ? BlackMarketRules.PremiumFeeDiscount(tax, Constant.BlackMarketPremiumClubDiscountPercent) : 0;
+        long revenue = total - tax + discount;
         List<(string, string)> contentArgs = [
             ("item", $"{listing.Item.Id}"),
             ("str", $"{quantity}"),
-            ("money", $"{listing.Price * quantity}"),
+            ("money", $"{total}"),
             ("money", $"{listing.Price}"),
             ("money", $"{tax}"),
-            ("str", (feeRate >= 0 ? $"{feeRate / 100.0}" : $"{costRate * 100}") + "%"),
+            ("str", $"{rate / 100.0}%"),
         ];
 
         if (listing.Quantity == 0) {
@@ -394,8 +392,8 @@ public sealed class BlackMarketManager {
         contentArgs.Add(("money", $"{revenue}"));
 
         if (sellerIsPremium) {
-            contentArgs.Add(("str", $"{Constant.BlackMarketPremiumClubDiscount * 100}" + "%"));
-            contentArgs.Add(("money", $"{tax - fee}"));
+            contentArgs.Add(("str", $"{Constant.BlackMarketPremiumClubDiscountPercent}%"));
+            contentArgs.Add(("money", $"{discount}"));
         }
 
         var mail = new Mail {

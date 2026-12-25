@@ -639,7 +639,7 @@ public class GuildHandler : FieldPacketHandler {
         // stored), they are given in memory as before; a store whose end is unknown may hold them, and ends the session.
         var pay = new StoredPay(session);
         Action tellExp = pay.Exp(ExpType.guildUserExp, session.Guild.Properties.CheckInPlayerExpRate);
-        Item? coin = GuildCoin(session, session.Guild.Properties.CheckInCoin, "check-in");
+        Item? coin = GuildDonation.Coin(session, session.Guild.Properties.CheckInCoin, "check-in");
         StoredGift? gift = StoredGift.Store(session, coin == null ? [] : [coin], alsoSave: pay.Write, undo: pay.TakeBack);
         if (gift == null) {
             if (session.StoreEndUnknown) {
@@ -655,27 +655,6 @@ public class GuildHandler : FieldPacketHandler {
         } else if (coin != null && !session.Item.AddOrKeep(coin, true)) {
             Logger.Error("Guild check-in coin of {CharacterId} not given", session.CharacterId);
         }
-    }
-
-    // The guild coin of a check-in or a donation, raised by the player's guild coin rate (SpecialAttribute.GuildCoin).
-    // The World has taken the request by now: a full bag sends the coin by mail (before, it was dropped).
-    private void GiveGuildCoin(GameSession session, long amount, string source) {
-        Item? guildCoin = GuildCoin(session, amount, source);
-        if (guildCoin != null && !session.Item.AddOrKeep(guildCoin, true)) {
-            Logger.Error("Guild {Source} coin of {CharacterId} not given", source, session.CharacterId);
-        }
-    }
-
-    private Item? GuildCoin(GameSession session, long amount, string source) {
-        int coin = KillRate.Apply((int) Math.Min(amount, int.MaxValue), session.Player.Stats.Values[SpecialAttribute.GuildCoin].Multiplier());
-        if (coin <= 0) {
-            return null;
-        }
-        Item? guildCoin = session.Field?.ItemDrop.CreateItem(Constant.GuildCoinId, Constant.GuildCoinRarity, coin);
-        if (guildCoin == null) {
-            Logger.Error("Guild {Source} coin of {CharacterId} not made", source, session.CharacterId);
-        }
-        return guildCoin;
     }
 
     private void HandleUpdateLeader(GameSession session, IByteReader packet) {
@@ -1399,22 +1378,27 @@ public class GuildHandler : FieldPacketHandler {
         }
 
         long cost = (long) Constants.guildDonateMeso * count;
-        // Order: the meso is taken first (checked and taken in one step) and stored (as a purchase), World adds and
-        // saves the fund, and only a refusal that World itself answered gives the meso back. The taken meso is
-        // stored before World is asked, so a crash after World saved the fund cannot leave the meso unpaid. An RPC
-        // error leaves it taken, because World may have added the fund before the call failed: the guild can not
-        // get fund without meso.
+        // Order: the meso is taken first (checked and taken in one step) and stored before World is asked, with a row
+        // that says it waits for its fund (GuildPrice, kind GuildDonation). World's save of the fund marks the row as
+        // counted, which the donor's reward removes, and a give-back removes an unmarked one with the meso it returns,
+        // so only one of the two happens, once: also when World's answer is lost, or a server stops in between. A
+        // donation that still waits is settled first: there is one row.
+        if (!GuildPrice.GiveBack(session, kind: PendingItemKind.GuildDonation)) {
+            session.Send(GuildPacket.Error(GuildError.s_guild_err_unknown));
+            return;
+        }
         if (cost <= 0 || !session.Currency.TryTakeMeso(cost)) {
             session.Send(GuildPacket.Error(GuildError.s_guild_err_no_money));
             return;
         }
-        if (!session.TrySavePurchase(_ => true)) {
-            session.Currency.ChangeMeso(cost);
+        if (!GuildPrice.Take(session, cost, PendingItemKind.GuildDonation)) {
+            session.Currency.NotifyMeso();
             session.Send(GuildPacket.Error(GuildError.s_guild_err_unknown));
             return;
         }
+        GuildResponse response;
         try {
-            GuildResponse response = World.Guild(new GuildRequest {
+            response = World.Guild(new GuildRequest {
                 RequestorId = session.CharacterId,
                 Donate = new GuildRequest.Types.Donate {
                     GuildId = session.Guild.Id,
@@ -1422,28 +1406,25 @@ public class GuildHandler : FieldPacketHandler {
                     Fund = cost,
                 },
             });
-            var error = (GuildError) response.Error;
-            if (error != GuildError.none) {
-                session.Currency.ChangeMeso(cost);
-                session.SaveRefund();
-                session.Send(GuildPacket.Error(error));
-                return;
-            }
-
-            self.DailyDonationCount = response.DonationCount;
-            self.DonationTime = response.DonationTime;
-            session.Send(GuildPacket.Donated(self));
-            // Each donation of the count counts for guild_donate.
-            session.ConditionUpdate(ConditionType.guild_donate, counter: count);
-            // A donation rewards the donor with exp (s_guild_ui_donate_popup: "mesos are added to your guild funds and
-            // you are rewarded with experience"): the guild level's donationUserExpFactor times the guild user exp row,
-            // per donation, as the check-in's checkInUserExpFactor; and donateGuildCoin guild coins per donation.
-            session.Exp.AddExp(ExpType.guildUserExp, session.Guild.Properties.DonatePlayerExpRate * count);
-            GiveGuildCoin(session, (long) session.Guild.Properties.DonateCoin * count, "donation");
         } catch (RpcException ex) {
-            Logger.Error(ex, "Failed to donate to guild; {Cost} meso of character {CharacterId} stay taken", cost, session.CharacterId);
+            Logger.Error(ex, "Failed to donate {Cost} meso of character {CharacterId} to the guild", cost, session.CharacterId);
             session.Send(GuildPacket.Error(GuildError.s_guild_err_unknown));
+            if (ex.StatusCode == StatusCode.DeadlineExceeded) {
+                // World may still be saving the fund.
+                GuildPrice.GiveBackSoon(session, PendingItemKind.GuildDonation);
+            } else {
+                GuildPrice.GiveBack(session, kind: PendingItemKind.GuildDonation);
+            }
+            return;
         }
+        var error = (GuildError) response.Error;
+        if (error != GuildError.none) {
+            GuildPrice.GiveBack(session, kind: PendingItemKind.GuildDonation);
+            session.Send(GuildPacket.Error(error));
+            return;
+        }
+        GuildDonation.Counted(session, cost, count);
+        GuildDonation.Reward(session, (response.DonationCount, response.DonationTime));
     }
 
     // CGuildManager::FUN_1413bb000: the kind of guild NPC the master raises by one level. The World server

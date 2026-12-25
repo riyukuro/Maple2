@@ -648,10 +648,6 @@ public static class Lua {
         }
     }
 
-    public static int CalcBlackMarketBuyFeeCost(int cost, int currency, int p3 = 0, int p4 = 0) {
-        return (int) Math.Floor(CalcBlackMarketCostRate(currency) * cost);
-    }
-
     public static long CalcBlackMarketRegisterDepositMax() {
         return BlackmarketRegisterDepositMax;
     }

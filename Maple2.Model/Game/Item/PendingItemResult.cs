@@ -6,13 +6,17 @@ namespace Maple2.Model.Game;
 // The windows that show a paid result against the item's old options and wait for the player's choice. The first two
 // are the kinds of the attribute window's own packets (ChangeAttributes 5 and 6). CardPicks is no item's result: the
 // picks a paid shuffle of the card game still has (PendingItemResult.Picks). Nor is GuildPrice: mesos taken for a guild
-// that the World has not made yet (PendingItemResult.OfGuildPrice).
+// that the World has not made yet, nor GuildDonation: mesos taken for a guild's fund that the World has not raised yet,
+// or has raised while the donor's reward is still to be given (PendingItemResult.OfMesos), nor GuildRename: a ticket taken
+// for a guild's new name that the World has not stored yet (PendingItemResult.OfTicket).
 public enum PendingItemKind : byte {
     GearOption = 1,
     PetOption = 2,
     Merge = 3,
     CardPicks = 4,
     GuildPrice = 5,
+    GuildDonation = 6,
+    GuildRename = 7,
 }
 
 // A paid result the player has not chosen yet: the options a change of attributes rolled (the Random group), or the
@@ -35,8 +39,15 @@ public sealed record PendingItemResult(PendingItemKind Kind, long ItemUid, int I
         opened.Where(index => index is >= 0 and < 63).Aggregate(0L, (bits, index) => bits | 1L << index), gameId, left,
         new ItemStats.Option([], []));
 
-    // A guild's price that waits for its guild: the mesos as the uid.
-    public static PendingItemResult OfGuildPrice(long mesos) => new(PendingItemKind.GuildPrice, mesos, 0, 0, new ItemStats.Option([], []));
+    // Mesos that wait for what the World stores for them (GuildPrice, GuildDonation): the mesos as the uid.
+    public static PendingItemResult OfMesos(PendingItemKind kind, long mesos) => new(kind, mesos, 0, 0, new ItemStats.Option([], []));
+
+    // The donations the World counted for the mesos of a GuildDonation: they are the item id. 0 while it has not.
+    public int Donations => Kind == PendingItemKind.GuildDonation ? ItemId : 0;
+
+    // A ticket that waits for the guild's new name: the uid of the taken one's stored row, with its id and rarity to make
+    // it again should that row be gone. The item id stays 0, as for mesos that wait.
+    public static PendingItemResult OfTicket(Item taken) => new(PendingItemKind.GuildRename, taken.Uid, 0, taken.Rarity, new ItemStats.Option([], []), taken.Id);
 
     public bool Opened(int index) => index is >= 0 and < 63 && (ItemUid & 1L << index) != 0;
 

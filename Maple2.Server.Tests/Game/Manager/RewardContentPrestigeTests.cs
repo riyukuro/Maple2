@@ -28,15 +28,16 @@ public class RewardContentPrestigeTests {
     private const int IdExp = 10050;
     private const long Amount = 50000;
     private const int StaticExp = 100003; // KR: the Colosseum rounds' exp row
+    private const int StaticMeso = 100007;
     private const long ClearRow = 7500; // the test's dungeonClear row (KR 75000)
 
     private TestGameSession test = null!;
 
-    private GameSession Start(int idExp, short level, int expTableId = 0) {
+    private GameSession Start(int idExp, short level, int expTableId = 0, long meso = 0, float mesoFactor = 0f) {
         test = new TestGameSession();
         test.SetTable(new RewardContentTable(new Dictionary<int, RewardContentTable.Base> {
-            [Row] = new(Row, MesoTableId: 0, ExpTableId: expTableId, MesoFactor: 0f, ExpFactor: 0f, ItemTableId: 0, PrestigeExpTableId: idExp),
-        }, new Dictionary<int, RewardContentTable.Item>(), new Dictionary<int, long>(), new Dictionary<int, Dictionary<int, long>>(),
+            [Row] = new(Row, MesoTableId: meso > 0 ? StaticMeso : 0, ExpTableId: expTableId, MesoFactor: mesoFactor, ExpFactor: 0f, ItemTableId: 0, PrestigeExpTableId: idExp),
+        }, new Dictionary<int, RewardContentTable.Item>(), new Dictionary<int, long> { [StaticMeso] = meso }, new Dictionary<int, Dictionary<int, long>>(),
             new Dictionary<int, long> { [StaticExp] = 1000 }));
         test.SetServerTable(new PrestigeExpTable(new Dictionary<ExpType, long> { [ExpType.dungeonClear] = ClearRow }));
         test.SetServerTable(new PrestigeIdExpTable(new Dictionary<int, PrestigeIdExpTable.Entry> {
@@ -65,6 +66,27 @@ public class RewardContentPrestigeTests {
         Assert.That(record.PrestigeExp, Is.EqualTo(Amount));
         Assert.That(PrestigeSent(), Is.EqualTo(Amount));
         Assert.That(session.Exp.PrestigeCurrentExp - before, Is.EqualTo(Amount));
+    }
+
+    // A row's mesos are the table's times the factor in doubles, cut, as the client computes the amount it shows
+    // (rewardcontentstable.cpp:213,338): the record, the wallet and a quest's amount of the row are the same. In single
+    // floats the first four gave one meso more.
+    [TestCase(1750804, 1.2f, 2100964)]
+    [TestCase(16540, 0.35f, 5788)]
+    [TestCase(875902, 2.4f, 2102164)]
+    [TestCase(1000, 0.7f, 699)]
+    [TestCase(1000, 1.5f, 1500)]
+    [TestCase(1000, 0f, 1000)] // no factor
+    public void Reward_GivesTheMesosTheClientShows(long meso, float factor, long expected) {
+        GameSession session = Start(0, 60, meso: meso, mesoFactor: factor);
+        long before = session.Currency.Meso;
+
+        RewardRecord record = session.GetRewardContent(Row);
+
+        Assert.That((record.Meso, session.Currency.Meso - before), Is.EqualTo((expected, expected)));
+        if (factor > 0f) {
+            Assert.That(test.TableMetadata.RewardContentTable.RewardMeso(Row, 60), Is.EqualTo(expected));
+        }
     }
 
     // A trigger's reward contents in a design lab (a room that rewards nothing) give nothing; the record still names them.

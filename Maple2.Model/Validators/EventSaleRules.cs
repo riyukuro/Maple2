@@ -218,6 +218,16 @@ public static class EventSaleRules {
         return price * (FullRate - rate) / FullRate;
     }
 
+    // A plot's contract or extension cost under a UGCMapContractSale or UGCMapExtensionSale rate:
+    // ceil(cost * (10000 - rate) / 10000) in whole numbers. In single floats a cost that comes out even was one too high
+    // (500000 at 1600 gave 420001). Chosen here: the rate is held to 0..10000.
+    public static int PlotSaleCost(int cost, int rate) {
+        if (rate <= 0 || cost <= 0) {
+            return cost;
+        }
+        return (int) (((long) cost * (FullRate - Math.Min(rate, FullRate)) + FullRate - 1) / FullRate);
+    }
+
     // The price of a cube under a SaleHousing event, as the build palette computes it (CGameRule, gamerule.cpp:1985):
     // the first row with the item's housing filter and the price's money type gives
     // (int) (price * (1 - rate / 10000) + 0.5) in single floats; no such row, the price. Chosen here: the rate is

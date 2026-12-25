@@ -95,4 +95,25 @@ public class BlackMarketRulesTests {
         Assert.That(BlackMarketRules.IsOwnListing(4, 4), Is.True);
         Assert.That(BlackMarketRules.IsOwnListing(4, 5), Is.False);
     }
+
+    // Whole mesos, cut: the first two are recorded sales. The product of a total at the end of a long does not overflow.
+    [TestCase(42490L, 500, 2124L)]
+    [TestCase(9999999L, 500, 499999L)]
+    [TestCase(1200L, 150, 18L)]
+    [TestCase(19L, 500, 0L)]
+    [TestCase(1200L, 0, 0L)]
+    [TestCase(16777217L, 10000, 16777217L)]
+    [TestCase(long.MaxValue, 1000, 922337203685477580L)]
+    public void SaleFee(long total, int rate, long expected) {
+        Assert.That(BlackMarketRules.SaleFee(total, rate), Is.EqualTo(expected));
+    }
+
+    [TestCase(6000000L, 20, 1200000L)]
+    [TestCase(28000L, 20, 5600L)]
+    [TestCase(16777219L, 20, 3355443L)]
+    [TestCase(4L, 20, 0L)]
+    [TestCase(long.MaxValue, 20, 1844674407370955161L)]
+    public void PremiumFeeDiscount(long fee, int percent, long expected) {
+        Assert.That(BlackMarketRules.PremiumFeeDiscount(fee, percent), Is.EqualTo(expected));
+    }
 }

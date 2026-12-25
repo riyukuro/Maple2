@@ -302,29 +302,6 @@ public class GuildMoneyHandlerTests {
         Assert.That((session.Currency.Meso, StoredMeso()), Is.EqualTo((30000L, 30000L)));
     }
 
-    // A refund whose store fails is tried again on the field queue (2 s later), not left in memory for the next save.
-    [Test]
-    public void Donate_RefundNotStoredIsTriedAgain() {
-        Join();
-        // A session playing on its field (the test session starts as one already saved for a move).
-        typeof(GameSession).GetField("preMigrationSaved", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(session, false);
-        session.State = SessionState.Connected;
-        session.Currency.Meso = 50000;
-        test.World.GuildWorld = _ => {
-            test.FailSave = context => context.ChangeTracker.Entries<Maple2.Database.Model.Character>().Any(entry => entry.State == EntityState.Modified);
-            return new GuildResponse { Error = (int) GuildError.s_guild_err_unknown };
-        };
-
-        Donate(1);
-
-        Assert.That((session.Currency.Meso, StoredMeso()), Is.EqualTo((50000L, 40000L)));
-        test.FailSave = null;
-        test.Errors.Clear();
-        Thread.Sleep(2500);
-        test.RunFieldQueue();
-        Assert.That(StoredMeso(), Is.EqualTo(50000));
-    }
-
     // The taken meso could not be stored: the meso comes back, the World is not asked and the player gets the error.
     [Test]
     public void Donate_MesoNotStoredAsksNoWorld() {
@@ -342,20 +319,34 @@ public class GuildMoneyHandlerTests {
         test.Errors.Clear();
     }
 
-    // The call to the world fails without an answer: the world may have added the fund, so the meso stays taken
-    // (the guild cannot get fund without meso) and the player gets the error.
-    [Test]
-    public void Donate_WorldCallFailingKeepsTheMesoTaken() {
+    // The call to the world fails without an answer: the row of the taken meso says what happened. The world marked it
+    // with the fund it stored, so the meso stays taken and the donor is rewarded; or it did not, and the meso comes back.
+    // The player gets the error in both cases. Before, the meso was gone in both, and no reward came.
+    [TestCase(true, 40000)]
+    [TestCase(false, 50000)]
+    public void Donate_WorldCallFailing_TheMesoIsTheFundsOrComesBack(bool stored, long left) {
         Join();
         session.Currency.Meso = 50000;
-        test.World.GuildWorld = _ => throw new RpcException(new Status(StatusCode.Unavailable, "down"));
+        test.World.GuildWorld = request => {
+            if (stored) {
+                using GameStorage.Request db = test.Storage.Context();
+                Assert.That(db.CountPendingDonation(session.CharacterId, request.Donate.Fund, request.Donate.Count), Is.True);
+            }
+            throw new RpcException(new Status(StatusCode.Unavailable, "down"));
+        };
+        Quest quest = test.StartQuest(TestGameSession.QuestData(91000001) with {
+            Conditions = [new ConditionMetadata(ConditionType.guild_donate, 5, null, null)],
+        });
         test.TakeSent();
 
         Donate(1);
 
-        Assert.That(session.Currency.Meso, Is.EqualTo(40000));
+        Assert.That((session.Currency.Meso, StoredMeso()), Is.EqualTo((left, left)));
+        // This guild has no stored row to read the day's count from.
         Assert.That(self.DailyDonationCount, Is.EqualTo(0));
-        Assert.That(GuildAnswers(), Is.EqualTo(new[] { Hex(GuildPacket.Error(GuildError.s_guild_err_unknown)) }));
+        Assert.That(quest.Conditions[0].Counter, Is.EqualTo(stored ? 1 : 0));
+        string error = Hex(GuildPacket.Error(GuildError.s_guild_err_unknown));
+        Assert.That(GuildAnswers(), Is.EqualTo(stored ? new[] { error, Hex(GuildPacket.Donated(self)) } : new[] { error }));
     }
 
     // A guild is not founded and nothing is paid: a bad name, a level too low, too little meso (the world is

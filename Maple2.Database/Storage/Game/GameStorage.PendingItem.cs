@@ -45,9 +45,16 @@ public partial class GameStorage {
         }
 
         // Removes the row and says whether it was this call that did: of two transactions that take the same row, one is
-        // answered false, once the other has ended.
-        public bool TakePendingItemResult(long characterId, PendingItemKind kind) {
+        // answered false, once the other has ended. uid: only a row of that uid (the mesos of a price). counted: also a
+        // row the World has counted (CountPendingDonation), which no give-back may take.
+        public bool TakePendingItemResult(long characterId, PendingItemKind kind, long? uid = null, bool counted = false) {
             IQueryable<Model.PendingItemResult> rows = Context.PendingItemResult.Where(row => row.CharacterId == characterId && row.Kind == kind);
+            if (uid != null) {
+                rows = rows.Where(row => row.ItemUid == uid);
+            }
+            if (!counted) {
+                rows = rows.Where(row => row.ItemId == 0);
+            }
             if (Context.Database.IsRelational()) {
                 return rows.ExecuteDelete() == 1;
             }
@@ -56,6 +63,22 @@ public partial class GameStorage {
                 return false;
             }
             Context.PendingItemResult.Remove(found);
+            return Context.TrySaveChanges();
+        }
+
+        // Writes on the row of a donation's mesos how many donations the World counted for them, and says whether it was
+        // there: the mesos are the fund's then, and the row stays until the donor has the reward.
+        public bool CountPendingDonation(long characterId, long mesos, int count) {
+            IQueryable<Model.PendingItemResult> rows = Context.PendingItemResult.Where(row => row.CharacterId == characterId
+                && row.Kind == PendingItemKind.GuildDonation && row.ItemUid == mesos && row.ItemId == 0);
+            if (Context.Database.IsRelational()) {
+                return rows.ExecuteUpdate(update => update.SetProperty(row => row.ItemId, count)) == 1;
+            }
+            Model.PendingItemResult? found = rows.AsTracking().FirstOrDefault();
+            if (found == null) {
+                return false;
+            }
+            found.ItemId = count;
             return Context.TrySaveChanges();
         }
     }

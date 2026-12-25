@@ -12,6 +12,7 @@ using Maple2.Model.Metadata;
 using Maple2.Model.Validators;
 using Maple2.PacketLib.Tools;
 using Maple2.Tools.Extensions;
+using Microsoft.EntityFrameworkCore;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Packets;
@@ -577,10 +578,8 @@ public class GuildWorldFlowTests {
 
         Assert.That(Answers(), Is.Empty);
     }
-    // A personal skill's price is in the database when the effect is given. Before, it waited for the next session
-    // save, so a crash in between gave it back.
-    [Test]
-    public void UsePersonalBuff_ThePriceIsStoredAtOnce() {
+    // The personal skill 20001 of the joined guild costs 700 of the 5000 mesos.
+    private void SellPersonalBuff() {
         const int effect = 100000006;
         test.SetTable(new GuildTable(
             new System.Collections.Generic.Dictionary<int, System.Collections.Generic.IReadOnlyDictionary<short, GuildTable.Buff>> {
@@ -597,6 +596,33 @@ public class GuildWorldFlowTests {
         PcBangTests.EffectField(test, effect);
         session.Currency.Meso = 5000;
         test.TakeSent();
+    }
+
+    // A price that cannot be stored buys nothing: no effect, the mesos stay and the player gets the error. Before, the
+    // effect was given and the price was only taken in memory.
+    [Test]
+    public void UsePersonalBuff_APriceThatIsNotStoredGivesNothing() {
+        SellPersonalBuff();
+        test.FailSave = context => context.ChangeTracker.Entries<Maple2.Database.Model.Character>().Any(entry => entry.State == EntityState.Modified);
+
+        Send(91, writer => writer.WriteInt(20001));
+        test.FailSave = null;
+
+        List<byte[]> sent = test.TakeSent();
+        Assert.Multiple(() => {
+            Assert.That(sent.Where(packet => TestGameSession.Op(packet) == SendOp.Guild).Select(Convert.ToHexString),
+                Is.EqualTo(new[] { Hex(GuildPacket.Error(GuildError.s_guild_err_unknown)) }));
+            Assert.That(sent.Select(TestGameSession.Op), Does.Not.Contain(SendOp.Buff));
+            Assert.That(session.Currency.Meso, Is.EqualTo(5000));
+        });
+        test.Errors.Clear();
+    }
+
+    // A personal skill's price is in the database when the effect is given. Before, it waited for the next session
+    // save, so a crash in between gave it back.
+    [Test]
+    public void UsePersonalBuff_ThePriceIsStoredAtOnce() {
+        SellPersonalBuff();
 
         Send(91, writer => writer.WriteInt(20001));
 

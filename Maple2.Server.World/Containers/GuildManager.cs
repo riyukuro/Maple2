@@ -918,11 +918,12 @@ public class GuildManager : IDisposable {
     // caller does not undo what the database keeps. Without landed, or when the row cannot be read, false.
     // A read-back proves a change only while the row held everything else of the memory: after a save that failed
     // and was kept (a check-in, a quest's exp and fund), a stored row can match the memory's new fund by chance. Then
-    // the read-back is not trusted until a save goes through.
-    private bool TrySave(Func<Guild, bool>? landed = null) {
+    // the read-back is not trusted until a save goes through. certain: landed cannot match by chance.
+    // alsoSave: what was paid for the change, in the same transaction (GameStorage.SaveGuild).
+    private bool TrySave(Func<Guild, bool>? landed = null, Func<GameStorage.Request, bool>? alsoSave = null, bool certain = false) {
         try {
             using GameStorage.Request db = GameStorage.Context();
-            bool saved = db.SaveGuild(Guild);
+            bool saved = db.SaveGuild(Guild, alsoSave);
             if (saved) {
                 rowBehind = false;
             } else if (landed == null) {
@@ -934,7 +935,7 @@ public class GuildManager : IDisposable {
                 rowBehind = true;
                 return false;
             }
-            return !rowBehind && StoredRowHolds(landed);
+            return (certain || !rowBehind) && StoredRowHolds(landed);
         }
     }
 
@@ -1051,7 +1052,10 @@ public class GuildManager : IDisposable {
     }
 
     // Guild 113. The channel has taken the member's meso before this call and gives it back on a refusal.
-    public GuildError Donate(long requestorId, int count, long fund, out GuildMember? member) {
+    // paid: the row of the taken meso (PendingItemKind.GuildDonation) is marked as counted in the save of the fund, which
+    // tells the channel to reward the donor even when this answer is lost; without the row the meso was given back
+    // already, and the donation is refused.
+    public GuildError Donate(long requestorId, int count, long fund, out GuildMember? member, bool paid = false) {
         if (!Guild.Members.TryGetValue(requestorId, out member)) {
             return GuildError.s_guild_err_null_member;
         }
@@ -1079,7 +1083,7 @@ public class GuildManager : IDisposable {
                 member.DailyDonationCount = today + count;
                 member.DonationTime = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 
-                bool saved = TrySave(row => row.Funds == Guild.Funds);
+                bool saved = TrySave(row => row.Funds == Guild.Funds, paid ? db => db.CountPendingDonation(requestorId, fund, count) : null);
                 if (!saved) {
                     Guild.Funds = oldFunds;
                     member.DailyDonationCount = oldCount;
@@ -1414,7 +1418,9 @@ public class GuildManager : IDisposable {
 
     // The guild rename ticket (item function ChangeGuildName): only the master may use it (the client checks this
     // too, ItemFunctionDispatch ChangeGuildName), and the name must not be taken by any guild.
-    public GuildError Rename(long requestorId, string name) {
+    // paid: the row of the taken ticket (PendingItemKind.GuildRename) is used up in the save of the name; without it the
+    // ticket was given back already, and the rename is refused.
+    public GuildError Rename(long requestorId, string name, bool paid = false) {
         if (!Guild.Members.ContainsKey(requestorId)) {
             return GuildError.s_guild_err_null_member;
         }
@@ -1424,13 +1430,15 @@ public class GuildManager : IDisposable {
 
         using (guildSteps.Enter()) {
             lock (GuildLookup.NameLock) {
-                using GameStorage.Request db = GameStorage.Context();
-                if (db.GuildExists(guildName: name)) {
-                    return GuildError.s_guild_err_name_exist;
+                using (GameStorage.Request db = GameStorage.Context()) {
+                    if (db.GuildExists(guildName: name)) {
+                        return GuildError.s_guild_err_name_exist;
+                    }
                 }
                 string old = Guild.Name;
                 Guild.Name = name;
-                if (!db.SaveGuild(Guild)) {
+                // No guild had the name, so a stored row that has it now has it from this save.
+                if (!TrySave(row => row.Name == name, paid ? db => db.TakePendingItemResult(requestorId, PendingItemKind.GuildRename) : null, certain: true)) {
                     Guild.Name = old;
                     return GuildError.s_guild_err_unknown;
                 }

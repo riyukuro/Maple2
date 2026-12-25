@@ -33,8 +33,8 @@ namespace Maple2.Server.Tests.Database;
 // A fee and what it pays for are one store (a banner's design), or the fee is stored first (a guild the World stores).
 // An item that belongs to a change whose own store was refused waits with that change for the session's next save.
 public class StoredFeeMySqlTests : MySqlSessionTests {
-    private const int Town = 90000100, Coupon = 20300200, LevelItem = 30001133;
-    private const long BannerId = 7001, Price = 50, CreatePrice = 2000;
+    private const int Town = 90000100, Coupon = 20300200, LevelItem = 30001133, Ticket = 20300901;
+    private const long BannerId = 7001, Price = 50, CreatePrice = 2000, Donation = 1000;
 
     private void Refuse(string at) {
         switch (at) {
@@ -215,13 +215,318 @@ public class StoredFeeMySqlTests : MySqlSessionTests {
         Assert.That((session.Currency.Meso, test.StoredMeso()), Is.EqualTo((5000L, 5000L)));
     }
 
-    // Logged in with 5000 mesos and no guild.
-    private GuildHandler BeginGuild() {
+    // Logged in with 5000 mesos, as the master of a stored guild that takes three donations a day.
+    private (GuildHandler Handler, Guild Guild) BeginDonation(Action? items = null) {
+        const BindingFlags any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+        GuildHandler handler = BeginGuild(items);
+        test.SetServerTable(test.ServerTableMetadata.ConstantsTable with { guildDonateMeso = (int) Donation });
+        test.SetTable(new CommonExpTable(new Dictionary<ExpType, CommonExpTable.Entry>()));
+        Guild guild;
+        using (GameStorage.Request db = test.Storage.Context()) {
+            guild = db.CreateGuild("g" + Guid.NewGuid().ToString("N")[..8], test.CharacterId) ?? throw new InvalidOperationException("guild row not created");
+        }
+        var info = new PlayerInfo(new CharacterInfo(session.AccountId, session.CharacterId, "Self", "", "", Gender.Male, Job.Newbie, 20), "",
+            new AchievementInfo(), []);
+        guild.Members[session.CharacterId] = new GuildMember { GuildId = guild.Id, Info = info, Rank = 0, JoinTime = 1000 };
+        var property = (GuildTable.Property) RuntimeHelpers.GetUninitializedObject(typeof(GuildTable.Property));
+        typeof(GuildManager).GetProperty("Properties", any)!.SetValue(session.Guild, property with { Level = 1, DonateMax = 3 });
+        typeof(GuildManager).GetProperty("Guild", any)!.SetValue(session.Guild, guild);
+        return (handler, guild);
+    }
+
+    private void Donate(GuildHandler handler, int count = 1) => handler.Handle(session, TestGameSession.Packet(writer => {
+        writer.WriteByte(113);
+        writer.WriteInt(count);
+    }));
+
+    // The World's store of a donation (GuildManager.Donate): the fund and the member's count with the row of the mesos. The
+    // channel's own copy of the member learns nothing of it.
+    private bool Fund(Guild guild, long mesos, int count = 1) {
+        guild.Funds += (int) mesos;
+        GuildMember member = guild.Members[test.CharacterId];
+        int before = member.DailyDonationCount;
+        member.DailyDonationCount += count;
+        using GameStorage.Request db = test.Storage.Context();
+        bool saved = db.SaveGuild(guild, store => store.CountPendingDonation(test.CharacterId, mesos, count));
+        member.DailyDonationCount = before;
+        if (!saved) {
+            guild.Funds -= (int) mesos;
+        }
+        return saved;
+    }
+
+    private int StoredFund(Guild guild) {
+        using var context = new Ms2Context(test.Options);
+        return context.Guild.AsNoTracking().Single(row => row.Id == guild.Id).Funds;
+    }
+
+    [Test]
+    public void ADonation_IsStoredBeforeTheWorldIsAsked_AndGivenBackWhenItRefuses([Values("stored", "mark", "commit")] string at) {
+        (GuildHandler handler, _) = BeginDonation();
+        long whenAsked = -1;
+        test.World.GuildWorld = _ => {
+            whenAsked = test.StoredMeso();
+            return new GuildResponse { Error = (int) GuildError.s_guild_err_unknown };
+        };
+        Refuse(at);
+
+        Donate(handler);
+        faults.Statement = null;
+
+        Assert.That(whenAsked, Is.EqualTo(at == "stored" ? 5000 - Donation : -1), "mesos that are not stored raise no fund");
+        Assert.That((session.Currency.Meso, test.StoredMeso()), Is.EqualTo((5000L, 5000L)));
+    }
+
+    // The World's answer never comes: a fund it raised is paid for, else the mesos come back, once. Before, they were gone
+    // in both cases.
+    [Test]
+    public void ADonationWithoutAnAnswer_IsTheFundsOrComesBack([Values] bool raised, [Values(StatusCode.DeadlineExceeded, StatusCode.Unavailable)] StatusCode how) {
+        (GuildHandler handler, Guild guild) = BeginDonation();
+        test.World.GuildWorld = request => {
+            Assert.That(!raised || Fund(guild, request.Donate.Fund), Is.True);
+            throw new RpcException(new Status(how, "no answer"));
+        };
+
+        Donate(handler);
+
+        if (how == StatusCode.DeadlineExceeded) {
+            Assert.That((session.Currency.Meso, test.StoredMeso()), Is.EqualTo((5000 - Donation, 5000 - Donation)), "taken while the answer is open");
+        }
+        for (int i = 0; i < 2; i++) {
+            ReadAgain();
+            Assert.That(Maple2.Server.Game.Util.GuildPrice.GiveBack(session, kind: PendingItemKind.GuildDonation), Is.True);
+        }
+        long left = raised ? 5000 - Donation : 5000;
+        Assert.That((session.Currency.Meso, test.StoredMeso()), Is.EqualTo((left, left)));
+        Assert.That(Fund(guild, Donation), Is.False, "a late store of the World finds no mesos");
+        Assert.That(StoredFund(guild), Is.EqualTo(raised ? Donation : 0));
+    }
+
+    // A donation of two is worth 440 exp, 6 guild coins and 2 of the quest's donations. The donor stands in a field.
+    private Quest BeginReward() {
+        const BindingFlags any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+        test.Register(TestGameSession.Metadata(Constant.GuildCoinId));
+        test.SetTable(new CommonExpTable(new Dictionary<ExpType, CommonExpTable.Entry> { [ExpType.guildUserExp] = new(1, 1f) }));
+        test.SetTable(new ExpTable(new Dictionary<int, IReadOnlyDictionary<int, long>> {
+            [1] = Enumerable.Range(1, 99).ToDictionary(level => level, level => level * 10L),
+        }, Enumerable.Range(1, 99).ToDictionary(level => level, _ => 1_000_000L)));
+        test.SetServerTable(new PrestigeExpTable(new Dictionary<ExpType, long>()));
+        typeof(GuildManager).GetProperty("Properties", any)!.SetValue(session.Guild, session.Guild.Properties with { DonatePlayerExpRate = 1.1f, DonateCoin = 3 });
+        Quest quest = test.StartQuest(TestGameSession.QuestData(91000001) with {
+            Conditions = [new ConditionMetadata(ConditionType.guild_donate, 5, null, null)],
+        });
+        test.EnterMap(TestGameSession.Map(2000001));
+        test.TakeSent();
+        return quest;
+    }
+
+    private long StoredExp() {
+        using var context = new Ms2Context(test.Options);
+        return context.Character.AsNoTracking().Single(row => row.Id == test.CharacterId).Experience.Exp;
+    }
+
+    // What the donor has of the reward: exp, guild coins (each also as stored) and the quest's count.
+    private (long, long, int, int, int) Rewarded(long exp, Quest quest) => (session.Player.Value.Character.Exp - exp, StoredExp() - exp,
+        BagCount(Constant.GuildCoinId), StoredCount(Constant.GuildCoinId) + test.Mailed(Constant.GuildCoinId), quest.Conditions[0].Counter);
+
+    // The World counted the donation, but its answer never comes: the donor gets the exp, the guild coins and the quest's
+    // count once, and sees the day's count as it is stored. Before, the donor got nothing.
+    [Test]
+    public void ADonationCountedWithoutAnAnswer_RewardsTheDonorOnce([Values(StatusCode.DeadlineExceeded, StatusCode.Unavailable)] StatusCode how) {
+        (GuildHandler handler, Guild guild) = BeginDonation();
+        Quest quest = BeginReward();
+        long exp = StoredExp();
+        test.World.GuildWorld = request => {
+            Assert.That(Fund(guild, request.Donate.Fund, request.Donate.Count), Is.True);
+            throw new RpcException(new Status(how, "no answer"));
+        };
+
+        Donate(handler, 2);
+
+        for (int i = 0; i < 2; i++) {
+            ReadAgain();
+            Assert.That(Maple2.Server.Game.Util.GuildPrice.GiveBack(session, kind: PendingItemKind.GuildDonation), Is.True);
+        }
+        Assert.Multiple(() => {
+            Assert.That((session.Currency.Meso, test.StoredMeso()), Is.EqualTo((5000 - 2 * Donation, 5000 - 2 * Donation)));
+            Assert.That(Rewarded(exp, quest), Is.EqualTo((440L, 440L, 6, 6, 2)));
+            Assert.That(guild.Members[test.CharacterId].DailyDonationCount, Is.EqualTo(2));
+            Assert.That(StoredFund(guild), Is.EqualTo(2 * Donation));
+        });
+    }
+
+    // The World answered, but the reward's own store is refused: nothing of it is given, and the next try gives it once.
+    [Test]
+    public void ADonationsRewardNotStored_IsTriedAgain([Values("mark", "commit", "answer lost")] string at) {
+        (GuildHandler handler, Guild guild) = BeginDonation();
+        Quest quest = BeginReward();
+        long exp = StoredExp();
+        test.World.GuildWorld = request => {
+            Assert.That(Fund(guild, request.Donate.Fund, request.Donate.Count), Is.True);
+            if (at == "answer lost") {
+                FailCommit(stored: true);
+            } else {
+                Refuse(at);
+            }
+            return new GuildResponse { DonationCount = 2, DonationTime = 123456 };
+        };
+
+        Donate(handler, 2);
+        faults.Statement = null;
+
+        Assert.That(Rewarded(exp, quest), Is.EqualTo(at == "answer lost" ? (440L, 440L, 6, 6, 2) : (0L, 0L, 0, 0, 0)));
+        for (int i = 0; i < 2; i++) {
+            Assert.That(Maple2.Server.Game.Util.GuildPrice.GiveBack(session, kind: PendingItemKind.GuildDonation), Is.True);
+            ReadAgain();
+        }
+        Assert.That(Rewarded(exp, quest), Is.EqualTo((440L, 440L, 6, 6, 2)));
+        Assert.That((session.Currency.Meso, test.StoredMeso()), Is.EqualTo((5000 - 2 * Donation, 5000 - 2 * Donation)));
+    }
+
+    // The master of a stored guild, with two rename tickets, in a field.
+    private (ItemUseHandler Handler, Guild Guild, Item Tickets) BeginRename() {
+        Item tickets = null!;
+        (_, Guild guild) = BeginDonation(() => tickets = test.Store(TestGameSession.Metadata(Ticket,
+            function: new ItemMetadataFunction(ItemFunction.ChangeGuildName, "ChangeGuildName", "", false), type: 2), amount: 2));
+        test.EnterMap(TestGameSession.Map(2000001));
+        test.TakeSent();
+        var words = new MetadataContext(new DbContextOptionsBuilder().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
+        return (new ItemUseHandler { GameStorage = test.Storage, TableMetadata = test.TableMetadata, BanWordStorage = new BanWordStorage(words) }, guild, tickets);
+    }
+
+    private void UseTicket(ItemUseHandler handler, Item tickets, string name) => handler.Handle(session, TestGameSession.Packet(writer => {
+        writer.WriteLong(tickets.Uid);
+        writer.WriteUnicodeString(name);
+    }));
+
+    // The World's store of a rename (GuildManager.Rename): the name with the row of its ticket.
+    private bool Name(Guild guild, string name) {
+        string old = guild.Name;
+        guild.Name = name;
+        using GameStorage.Request db = test.Storage.Context();
+        bool saved = db.SaveGuild(guild, store => store.TakePendingItemResult(test.CharacterId, PendingItemKind.GuildRename));
+        guild.Name = old;
+        return saved;
+    }
+
+    private string StoredName(Guild guild) {
+        using var context = new Ms2Context(test.Options);
+        return context.Guild.AsNoTracking().Single(row => row.Id == guild.Id).Name;
+    }
+
+    private static string NewName() => "r" + Guid.NewGuid().ToString("N")[..8];
+
+    // The World's answer never comes: the ticket stays used for a renamed guild, else it comes back, once. Before, a call
+    // that failed kept the ticket of a renamed guild, and one that ran out used it for nothing.
+    [Test]
+    public void ARenameWithoutAnAnswer_UsesTheTicketOrGivesItBack([Values] bool renamed, [Values(StatusCode.DeadlineExceeded, StatusCode.Unavailable)] StatusCode how) {
+        (ItemUseHandler handler, Guild guild, Item tickets) = BeginRename();
+        string old = guild.Name, name = NewName();
+        test.World.GuildWorld = request => {
+            Assert.That(!renamed || Name(guild, request.Rename.Name), Is.True);
+            throw new RpcException(new Status(how, "no answer"));
+        };
+
+        UseTicket(handler, tickets, name);
+
+        for (int i = 0; i < 2; i++) {
+            ReadAgain();
+            Assert.That(Maple2.Server.Game.Util.GuildTicket.GiveBack(session), Is.True);
+        }
+        int left = renamed ? 1 : 2;
+        Assert.That((BagCount(Ticket), StoredCount(Ticket), test.Mailed(Ticket)), Is.EqualTo((left, left, 0)));
+        Assert.That(Name(guild, NewName()), Is.False, "a late store of the World finds no ticket");
+        Assert.That(StoredName(guild), Is.EqualTo(renamed ? name : old));
+    }
+
+    // The ticket's use is stored before the World is asked: one that is not stored renames nothing.
+    [Test]
+    public void ARenameTicket_IsStoredUsedBeforeTheWorldIsAsked([Values("stored", "mark", "commit")] string at) {
+        (ItemUseHandler handler, Guild guild, Item tickets) = BeginRename();
+        string old = guild.Name, name = NewName();
+        int whenAsked = -1;
+        test.World.GuildWorld = request => {
+            whenAsked = StoredCount(Ticket);
+            Assert.That(Name(guild, request.Rename.Name), Is.True);
+            return new GuildResponse();
+        };
+        Refuse(at);
+
+        UseTicket(handler, tickets, name);
+        faults.Statement = null;
+
+        bool stored = at == "stored";
+        int left = stored ? 1 : 2;
+        Assert.That(whenAsked, Is.EqualTo(stored ? 1 : -1));
+        Assert.That((BagCount(Ticket), StoredCount(Ticket)), Is.EqualTo((left, left)));
+        Assert.That(StoredName(guild), Is.EqualTo(stored ? name : old));
+    }
+
+    // The World refuses, and the ticket's way back is not stored: the next try brings it, once.
+    [Test]
+    public void ARenameTicketNotGivenBack_IsTriedAgain([Values("commit refused", "answer lost")] string how) {
+        (ItemUseHandler handler, _, Item tickets) = BeginRename();
+        test.World.GuildWorld = _ => {
+            FailCommit(stored: how == "answer lost");
+            return new GuildResponse { Error = (int) GuildError.s_guild_err_name_exist };
+        };
+
+        UseTicket(handler, tickets, NewName());
+
+        int now = how == "answer lost" ? 2 : 1;
+        Assert.That((BagCount(Ticket), StoredCount(Ticket)), Is.EqualTo((now, now)));
+        for (int i = 0; i < 2; i++) {
+            Assert.That(Maple2.Server.Game.Util.GuildTicket.GiveBack(session), Is.True);
+        }
+        Assert.That((BagCount(Ticket), StoredCount(Ticket), test.Mailed(Ticket)), Is.EqualTo((2, 2, 0)));
+    }
+
+    // A donation still open is settled before the next one, and a late store of it does not use up another amount.
+    [Test]
+    public void ADonationWithoutAnAnswer_IsSettledBeforeTheNext() {
+        (GuildHandler handler, Guild guild) = BeginDonation();
+        test.World.GuildWorld = _ => throw new RpcException(new Status(StatusCode.DeadlineExceeded, "no answer"));
+        Donate(handler);
+
+        bool late = true;
+        test.World.GuildWorld = request => {
+            late = Fund(guild, Donation);
+            Assert.That(Fund(guild, request.Donate.Fund), Is.True);
+            return new GuildResponse { DonationCount = request.Donate.Count, DonationTime = 123456 };
+        };
+        Donate(handler, 2);
+
+        Assert.That(late, Is.False);
+        Assert.That((session.Currency.Meso, test.StoredMeso(), (long) StoredFund(guild)), Is.EqualTo((5000 - 2 * Donation, 5000 - 2 * Donation, 2 * Donation)));
+    }
+
+    [Test]
+    public void ADonationNotGivenBack_IsTriedAgain([Values("commit refused", "answer lost")] string how) {
+        (GuildHandler handler, Guild guild) = BeginDonation();
+        test.World.GuildWorld = _ => {
+            FailCommit(stored: how == "answer lost");
+            return new GuildResponse { Error = (int) GuildError.s_guild_err_unknown };
+        };
+
+        Donate(handler);
+
+        long now = how == "answer lost" ? 5000 : 5000 - Donation;
+        Assert.That((session.Currency.Meso, test.StoredMeso()), Is.EqualTo((now, now)));
+        for (int i = 0; i < 2; i++) {
+            Assert.That(Maple2.Server.Game.Util.GuildPrice.GiveBack(session, kind: PendingItemKind.GuildDonation), Is.True);
+        }
+        Assert.That((session.Currency.Meso, test.StoredMeso()), Is.EqualTo((5000L, 5000L)));
+        Assert.That(StoredFund(guild), Is.Zero);
+    }
+
+    // Logged in with 5000 mesos and no guild. items: stores what the bag holds at the login.
+    private GuildHandler BeginGuild(Action? items = null) {
         const BindingFlags any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
         Begin();
         test.SetServerTable(test.ServerTableMetadata.ConstantsTable with {
             GuildCreatePrice = (int) CreatePrice, GuildCreateMinLevel = 10, GuildNameLengthMin = 2, GuildNameLengthMax = 12,
         });
+        items?.Invoke();
         Start();
         var guild = (GuildManager) RuntimeHelpers.GetUninitializedObject(typeof(GuildManager));
         typeof(GuildManager).GetField("session", any)!.SetValue(guild, session);

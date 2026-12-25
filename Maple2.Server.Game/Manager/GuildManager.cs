@@ -539,6 +539,12 @@ public class GuildManager : IDisposable {
         if (!session.Currency.TryTakeMeso(charge)) {
             return GuildError.s_guild_err_no_money;
         }
+        // The price is stored before the skill is given: a crash in between gave the price back. One that is not stored
+        // buys nothing.
+        if (!session.TrySavePurchase(_ => true, undo: () => session.Currency.ReturnMeso(charge, notify: false))) {
+            session.Currency.NotifyMeso();
+            return GuildError.s_guild_err_unknown;
+        }
         // The answer goes before the effect: the client keeps the effect's id and level from it
         // (CGuildManager::OnPacketUsePersonalSkill, guildmanager.cpp:1880) and looks them up when the effect is added
         // (guildmanager.cpp:1408), to write the skill's chat line and to refresh the guild window. Sent after the effect,
@@ -546,8 +552,6 @@ public class GuildManager : IDisposable {
         session.Send(GuildPacket.UsePersonalBuff(buffId));
         session.Player.Buffs.AddBuff(session.Player, session.Player, row!.Id, row.Level, field.FieldTick,
             durationMs: (int) Math.Min(row.Duration * 60000L, int.MaxValue));
-        // The price is stored at once, not at the next session save: a crash in between gave it back.
-        session.SavePurchase();
         return GuildError.none;
     }
 

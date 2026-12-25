@@ -5,6 +5,7 @@ using System.Reflection;
 using Maple2.Database.Storage;
 using Caching;
 using Maple2.Database.Context;
+using Maple2.Model.Enum;
 using Maple2.Model.Error;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
@@ -25,12 +26,13 @@ public class PlotChargeTests {
 
     private static long Money(GameSession session, int currency) => currency == Mesos ? session.Currency.Meso : session.Currency.Meret;
 
-    private (GameSession Session, Plot Plot) Start(int currency, bool row = true, long rowOwner = 0, DateTimeOffset expiry = default) {
+    private (GameSession Session, Plot Plot) Start(int currency, bool row = true, long rowOwner = 0, DateTimeOffset expiry = default,
+        int contract = 1000, int extension = 400) {
         test = new TestGameSession();
         GameSession session = test.Start();
         session.Housing.InitNewHome("home", null);
-        var cost = new UgcMapGroup.Cost(1000, currency, 30);
-        var metadata = new UgcMapGroup(PlotNumber, 0, 0, cost, new UgcMapGroup.Cost(400, currency, 30), new UgcMapGroup.Limits(0, 0, 0, 0, 0, 0));
+        var cost = new UgcMapGroup.Cost(contract, currency, 30);
+        var metadata = new UgcMapGroup(PlotNumber, 0, 0, cost, new UgcMapGroup.Cost(extension, currency, 30), new UgcMapGroup.Limits(0, 0, 0, 0, 0, 0));
         // The storage turns a saved row into a plot through the map's UGC metadata.
         var ugcMaps = (LRUCache<int, UgcMapMetadata>) typeof(MapMetadataStorage)
             .GetField("UgcCache", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(test.MapMetadata)!;
@@ -164,6 +166,35 @@ public class PlotChargeTests {
         Assert.That(StoredMoney(currency), Is.EqualTo(4600));
         Assert.That(Money(session, currency == Mesos ? Merets : Mesos), Is.EqualTo(5000));
         Assert.That(session.Player.Value.Home.Outdoor!.ExpiryTime, Is.GreaterThan(expiry.AddDays(29).ToUnixTimeSeconds()));
+    }
+
+    // Under a sale event (28% off) a plot of 5000 costs 3600; in single floats it was 3601.
+    [TestCase(Mesos)]
+    [TestCase(Merets)]
+    public void BuyPlot_InASale_CostsTheExactPrice(int currency) {
+        (GameSession session, _) = Start(currency, expiry: DateTimeOffset.UtcNow.AddDays(-1), contract: 5000);
+        test.AddEvent(1, GameEventType.UGCMapContractSale, new UGCMapContractSale(2800));
+
+        Assert.That(session.Housing.BuyPlot(PlotNumber), Is.True);
+        Assert.That((Money(session, currency), StoredMoney(currency)), Is.EqualTo((1400L, 1400L)));
+    }
+
+    [TestCase(Mesos)]
+    [TestCase(Merets)]
+    public void ExtendPlot_InASale_CostsTheExactPrice(int currency) {
+        DateTimeOffset expiry = DateTimeOffset.UtcNow.AddDays(10);
+        (GameSession session, Plot plot) = Start(currency, rowOwner: 0, expiry: expiry, extension: 5000);
+        using (var context = new Ms2Context(test.Options)) {
+            context.UgcMap.Single(row => row.Id == plot.Id).OwnerId = session.AccountId;
+            context.SaveChanges();
+        }
+        plot.OwnerId = session.AccountId;
+        plot.ExpiryTime = expiry.ToUnixTimeSeconds();
+        session.Housing.SetPlot(plot);
+        test.AddEvent(1, GameEventType.UGCMapExtensionSale, new UGCMapExtensionSale(2800));
+
+        session.Housing.ExtendPlot();
+        Assert.That((Money(session, currency), StoredMoney(currency)), Is.EqualTo((1400L, 1400L)));
     }
 
     // An extension is taken within 30 days of the expiry (s_ugcmap_not_extension_date before). The check took the

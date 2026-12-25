@@ -1291,7 +1291,7 @@ public class ItemUseHandler : FieldPacketHandler {
     // guild master (else notice 0x416), and its OK (UIMessageBox::HandleChangeGuildNameButton, uimessagebox.cpp:2159)
     // checks the name (not empty, CheckGuildName) and sends the plain item use with the name. The server checks the
     // master and the name as a new guild's, the World renames the guild (refused for a name another guild has), and
-    // the ticket is used only then. Each member gets Guild 34, the new name.
+    // the ticket stays used only then (GuildTicket). Each member gets Guild 34, the new name.
     private void HandleChangeGuildName(GameSession session, Item item, IByteReader packet) {
         string name = packet.ReadUnicodeString();
         Guild? guild = session.Guild.Guild;
@@ -1309,37 +1309,48 @@ public class ItemUseHandler : FieldPacketHandler {
             return;
         }
 
-        // The World is asked once the ticket's use is written, and the use is kept only when the World renamed the
-        // guild. Before, the ticket was stored used after the rename, so a use that could not be written renamed the
-        // guild for nothing.
-        GuildError? error = null;
-        bool ranOut = false;
-        bool stored = StoredGift.Give(session, [], [(item.Uid, 1)], alsoSave: _ => {
-            try {
-                GuildResponse response = session.World.Guild(new GuildRequest {
-                    RequestorId = session.CharacterId,
-                    Rename = new GuildRequest.Types.Rename {
-                        GuildId = guild.Id,
-                        Name = name,
-                    },
-                });
-                error = (GuildError) response.Error;
-            } catch (RpcException ex) when (ex.StatusCode == StatusCode.DeadlineExceeded) {
-                // The call ran out: the World may still rename the guild, so the ticket is used as for a rename.
-                Logger.Error(ex, "Guild {GuildId} rename ran out: the outcome is unknown, ticket {ItemUid} is used", guild.Id, item.Uid);
-                error = GuildError.none;
-                ranOut = true;
-            } catch (RpcException) {
-                error = GuildError.s_guild_err_unknown;
+        // Asked here first, so that the usual refusal moves no ticket; the World asks again under its lock.
+        using (GameStorage.Request db = session.GameStorage.Context()) {
+            if (db.GuildExists(guildName: name)) {
+                session.Send(GuildPacket.Error(GuildError.s_guild_err_name_exist));
+                return;
             }
-            return error == GuildError.none;
-        }, refused: () => error is not (null or GuildError.none));
-        if (error != GuildError.none || ranOut) {
-            session.Send(GuildPacket.Error(error is null or GuildError.none ? GuildError.s_guild_err_unknown : error.Value));
         }
-        if (!stored && error == GuildError.none) {
-            Logger.Warning("Guild {GuildId} renamed, but rename ticket {ItemUid} was not used", guild.Id, item.Uid);
+        // The ticket is stored as used before the World is asked, with a row that says it waits for the new name. The
+        // World's save of the name removes the row, and a give-back removes it with the ticket it returns, so only one
+        // of the two happens: also when the World's answer is lost, or a server stops in between. A ticket that still
+        // waits is settled first: there is one row.
+        if (!GuildTicket.GiveBack(session) || !GuildTicket.Take(session, item)) {
+            session.Send(GuildPacket.Error(GuildError.s_guild_err_unknown));
+            return;
         }
+        GuildError error;
+        try {
+            GuildResponse response = session.World.Guild(new GuildRequest {
+                RequestorId = session.CharacterId,
+                Rename = new GuildRequest.Types.Rename {
+                    GuildId = guild.Id,
+                    Name = name,
+                },
+            });
+            error = (GuildError) response.Error;
+        } catch (RpcException ex) {
+            Logger.Error(ex, "Guild {GuildId} rename of {CharacterId} without an answer", guild.Id, session.CharacterId);
+            session.Send(GuildPacket.Error(GuildError.s_guild_err_unknown));
+            if (ex.StatusCode == StatusCode.DeadlineExceeded) {
+                // The World may still be renaming the guild.
+                GuildTicket.GiveBackSoon(session);
+            } else {
+                GuildTicket.GiveBack(session);
+            }
+            return;
+        }
+        if (error != GuildError.none) {
+            GuildTicket.GiveBack(session);
+            session.Send(GuildPacket.Error(error));
+            return;
+        }
+        GuildTicket.Paid(session);
     }
 
     // The pet skin badge a pet extraction makes: the client's gemPetSkinBaseItemID constant

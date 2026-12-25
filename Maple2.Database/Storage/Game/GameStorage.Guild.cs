@@ -193,7 +193,17 @@ public partial class GameStorage {
             };
         }
 
-        public bool SaveGuild(Guild guild) {
+        // The day's donations of a member as they are stored: the count and the time of the last.
+        public (int Count, long Time)? GetGuildDonations(long guildId, long characterId) {
+            var row = Context.GuildMember.Where(member => member.GuildId == guildId && member.CharacterId == characterId)
+                .Select(member => new { member.DailyDonationCount, member.DonationTime })
+                .FirstOrDefault();
+            return row == null ? null : (row.DailyDonationCount, row.DonationTime.ToEpochSeconds());
+        }
+
+        // alsoSave: rows stored in the same transaction, last, as what was paid for the change (a donation's mesos, a
+        // rename ticket); when it answers false (given back by now), nothing is stored.
+        public bool SaveGuild(Guild guild, Func<Request, bool>? alsoSave = null) {
             // Don't save guild if it was disbanded.
             if (!Context.Guild.Any(model => model.Id == guild.Id)) {
                 return false;
@@ -205,6 +215,10 @@ public partial class GameStorage {
             // The guild row and its members are written by the one save in SaveGuildMembers: when it fails, the
             // caller gets false (and undoes what it spent), not the result of a commit with nothing in it.
             if (!SaveGuildMembers(guild.Id, guild.Members.Values)) {
+                Rollback();
+                return false;
+            }
+            if (alsoSave != null && !alsoSave(this)) {
                 Rollback();
                 return false;
             }
