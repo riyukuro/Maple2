@@ -528,7 +528,7 @@ public sealed class NpcScriptManager {
             if (OnlyAMove(scriptFunction)) {
                 return;
             }
-            scriptFunction = scriptFunction with { MoveMapId = 0 };
+            scriptFunction = scriptFunction with { MoveMapId = 0, MoveMapMovie = string.Empty };
         }
 
         // A paid move is run as a whole once its map is open: nothing is taken while the map is made.

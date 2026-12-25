@@ -133,6 +133,14 @@ public class NpcTransportFareTests {
         });
     }
 
+    // The movie of a move is the move's: it is not played for one left out.
+    [Test]
+    public void AFunctionsMoveToNoMap_PlaysNoMovie() {
+        (_, TestGameSession test) = TalkByFunction(Outcome.NoSuchMap, SoldRide with { PresentExp = 500, MoveMapMovie = "ride.usm" });
+        // After the op: the command (Action), then which action.
+        Assert.That(test.TakeSent().Where(p => TestGameSession.Op(p) == SendOp.NpcTalk).Select(p => (NpcTalkAction) p[3]), Does.Not.Contain(NpcTalkAction.Cutscene));
+    }
+
     // What else the function does is done, for its price.
     [Test]
     public void AFunctionsMoveToNoMap_KeepsTheRestOfTheFunction() {
