@@ -10,6 +10,7 @@ using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.PacketHandlers;
+using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 
 namespace Maple2.Server.Tests.Game;
@@ -312,6 +313,38 @@ public class RevivalHandlerTests {
 
         Assert.That(session.Player.IsDead, Is.False);
         AssertOriginalOrder(test.TakeSent().Select(TestGameSession.Op).ToList(), paid: true);
+    }
+
+    // The others of the field keep each character's death count and penalty end too (their clients read it for the
+    // tombstone bar and the pet revive): a new penalty and its cure reach them, a revive that changes neither does not.
+    [Test]
+    public void AChangedPenalty_IsToldToTheField() {
+        var watcher = new TestGameSession();
+        watcher.Start();
+        typeof(Maple2.Server.Game.Model.Actor<Maple2.Model.Game.Player>).GetField("<ObjectId>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(watcher.Session.Player, 2);
+        session.Field!.Players[1] = session.Player;
+        session.Field.Players[2] = watcher.Session.Player;
+        session.Player.Value.Character.Level = 99;
+        test.SetServerTable(test.ServerTableMetadata.ConstantsTable with { UserRevivalPaneltyMinLevel = 10 });
+        long end = session.Field.FieldTick + 60000;
+        string Penalty(long tick, int count) => Convert.ToHexString(RevivalPacket.UpdatePenalty(session.Player.ObjectId, (int) tick, count).ToArray());
+        string[] Told(TestGameSession player) => player.TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.RevivalConfirm)
+            .Select(Convert.ToHexString).ToArray();
+        Told(test);
+        Told(watcher);
+
+        session.Config.ConfirmRevival(end);
+        Assert.That(Told(test), Is.EqualTo(new[] { Penalty(end, 1) }));
+        Assert.That(Told(watcher), Is.EqualTo(new[] { Penalty(end, 1) }));
+
+        session.Config.ConfirmRevival(0);
+        Assert.That(Told(test), Is.EqualTo(new[] { Penalty(end, 1) }));
+        Assert.That(Told(watcher), Is.Empty);
+
+        session.Config.UpdateDeathPenalty(0);
+        Assert.That(Told(test), Is.EqualTo(new[] { Penalty(0, 0) }));
+        Assert.That(Told(watcher), Is.EqualTo(new[] { Penalty(0, 0) }));
     }
 
     [Test]

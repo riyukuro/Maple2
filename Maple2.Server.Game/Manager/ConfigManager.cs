@@ -7,6 +7,7 @@ using Maple2.Model.Error;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
 using Maple2.Model.Validators;
+using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Packets;
 using Maple2.Server.Game.Manager.Config;
 using Maple2.Server.Game.Manager.Items;
@@ -886,12 +887,25 @@ public class ConfigManager {
     }
 
     public void LoadRevival() {
+        (long, int) before = (DeathPenaltyEndTick, DeathCount);
         if (RevivalRules.PenaltyLapsed(session.Player.Field.FieldTick, DeathPenaltyEndTick, DeathCount)) {
             DeathPenaltyEndTick = 0;
             DeathCount = 0;
         }
         session.Send(RevivalPacket.RevivalCount(InstantReviveCount));
-        session.Send(RevivalPacket.UpdatePenalty(session.Player.ObjectId, (int) DeathPenaltyEndTick, DeathCount));
+        SendPenalty(before);
+    }
+
+    // The penalty as it stands to the player, and a changed one to the others of the field: their clients keep the count
+    // and the end of every character they show (CSceneStateGame::OnRevivalConfirm finds any of them by its id,
+    // scenestategame.cpp:7356; the character's own data brings both when it appears, pc.cpp:2646) and read the count
+    // for the tombstone's bar and the pet's revive (PC::IsRevivalBlocked, pc.cpp:2009).
+    private void SendPenalty((long EndTick, int Count) before) {
+        ByteWriter packet = RevivalPacket.UpdatePenalty(session.Player.ObjectId, (int) DeathPenaltyEndTick, DeathCount);
+        session.Send(packet);
+        if (before != (DeathPenaltyEndTick, DeathCount)) {
+            session.Field?.Broadcast(packet, session);
+        }
     }
 
     /// <summary>
@@ -904,6 +918,7 @@ public class ConfigManager {
             return;
         }
 
+        (long, int) before = (DeathPenaltyEndTick, DeathCount);
         // Reset penalty if endTick is 0
         if (endTick == 0) {
             DeathCount = 0;
@@ -919,8 +934,7 @@ public class ConfigManager {
             DeathPenaltyEndTick = endTick;
         }
 
-        // Send update to client
-        session.Send(RevivalPacket.UpdatePenalty(session.Player.ObjectId, (int) DeathPenaltyEndTick, DeathCount));
+        SendPenalty(before);
     }
 
     /// <summary>
@@ -933,11 +947,12 @@ public class ConfigManager {
             UpdateDeathPenalty(penaltyEndTick);
             return;
         }
+        (long, int) before = (DeathPenaltyEndTick, DeathCount);
         if (RevivalRules.PenaltyLapsed(session.Field?.FieldTick ?? 0, DeathPenaltyEndTick, DeathCount)) {
             DeathPenaltyEndTick = 0;
             DeathCount = 0;
         }
-        session.Send(RevivalPacket.UpdatePenalty(session.Player.ObjectId, (int) DeathPenaltyEndTick, DeathCount));
+        SendPenalty(before);
     }
 
     public void SetDeathPenalty(DeathInfo deathInfo, long currentTick) {
