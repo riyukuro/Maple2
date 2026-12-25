@@ -120,6 +120,10 @@ public static class SetupCheck {
             log.WriteLine($"MS2_DATA_FOLDER ({root}) lacks {string.Join(", ", missing)}");
             return Wrong;
         }
+        if (DataPack.XmlProblem(Path.Combine(root, "Xml.m2d")) is { } xml) {
+            log.WriteLine(xml);
+            return Wrong;
+        }
         string? played = Maple2.Model.Metadata.ClientPriceConstants.PackOption(Environment.GetEnvironmentVariable("MS2_PLAYED_CLIENT_XML"));
         if (played != null) {
             if (!System.IO.File.Exists(played)) {

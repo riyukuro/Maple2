@@ -77,6 +77,14 @@ After you pull an update:
   docker compose: `docker compose --profile ingest run --rm file-ingest`). Until then the World server does not start and
   names the missing migrations; see [Database migrations](FORK.md#database-migrations).
 
+### It does not start, or I cannot enter
+
+The windows of the servers and of the setup say why. Look for these words:
+
+| Message | What to do |
+| --- | --- |
+| Ingest: `... is not the data pack's Xml.m2d but a client's own` | `MS2_DATA_FOLDER` needs all four files of the data pack: `Xml.m2d`, `Xml.m2h`, `Server.m2d` and `Server.m2h`. The client's own `Xml.m2d` (with its `Xml.m2h` beside it) belongs in another folder, and `MS2_PLAYED_CLIENT_XML` names it there. Then run the ingest again. |
+
 The servers listen on loopback (127.0.0.1) only, unlike upstream. To serve other machines, set `MS2_BIND_IP`
 (`0.0.0.0` for all interfaces) together with upstream's `GAME_IP` and `LOGIN_IP`. Read
 [Running a public server](#running-a-public-server) first. Login listens on port 20001, each Game channel on 20002 plus its channel id, and Web
