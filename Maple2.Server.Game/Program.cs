@@ -250,6 +250,13 @@ builder.Host.ConfigureContainer<ContainerBuilder>(autofac => {
 WebApplication app = builder.Build();
 app.Lifetime.ApplicationStarted.Register(() => startRegister.Dispose());
 app.Lifetime.ApplicationStopping.Register(() => startRegister.Dispose());
+// Without its map rows or navmesh files the server would open its port and refuse every player.
+if (!MapFilesCheck.Run(app.Services.GetRequiredService<MapMetadataStorage>(), app.Services.GetRequiredService<MapEntityStorage>(), Log.Logger)) {
+    startRegister.Dispose();
+    Environment.ExitCode = MapFilesCheck.EXIT_CODE;
+    Log.Error("This Game server does not start; exit code {Code}", Environment.ExitCode);
+    return;
+}
 // Map data from an ingest of another layout stops here instead of being misread.
 app.Services.GetRequiredService<MapDataStorage>().CheckFormat();
 // Read here, not on a field's thread at a player's first action.

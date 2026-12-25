@@ -111,8 +111,11 @@ public sealed class Navigation : IDisposable {
         agentPartCount = 0;
     }
 
+    // Beside the program: the build copies the source folder's files there, a Docker image has them in it.
+    public static string MeshFolder => Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Navmeshes");
+
     private static string MeshPath(string name) {
-        return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Navmeshes", $"{name}.navmesh");
+        return Path.Combine(MeshFolder, $"{name}.navmesh");
     }
 
     // Whether the map's navmesh file is there. A field cannot be made without it.
