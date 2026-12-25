@@ -26,4 +26,10 @@ public class Vector3BTests {
         // Assert
         Assert.That(result, Is.EqualTo(129016));
     }
+
+    // Only a Debug build, which checks overflow, could fail here.
+    [Test]
+    public void HashCode_OfACubeBelowZero() {
+        Assert.That(new Vector3B(1, 2, -1).GetHashCode(), Is.EqualTo(1 << 16 | 2 << 8 | 0xFF));
+    }
 }
