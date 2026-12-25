@@ -92,7 +92,7 @@ public static class Constant {
     public const int GroupChatMaxCount = 3;
     public const long ClientGraceTimeTick = 500; // max time to allow client to go past loop & sequence end
     public const long MaxNpcControlDelay = 500;
-    public const float BlackMarketPremiumClubDiscount = 0.2f;
+    public const int BlackMarketPremiumClubDiscountPercent = 20;
     public const double PetAttackMultiplier = 0.394;
     public const double AttackDamageFactor = 2; // Unconfirmed
     // An npc hitting a player: fitted to recorded KMS hits (max hit vs Rate x pap x res / defense) of ordinary field mobs.

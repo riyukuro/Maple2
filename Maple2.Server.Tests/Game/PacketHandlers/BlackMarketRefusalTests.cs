@@ -650,10 +650,9 @@ public class BlackMarketRefusalTests {
                 end: ended ? DateTime.Now.AddDays(-1) : null);
         }
         GameSession session = Login(test, 5000);
-        float normal = Maple2.Server.Game.LuaFunctions.Lua.CalcBlackMarketCostRate();
-        if (normal != 0.05f) {
-            fee = rates.Length > 0 && !ended ? fee : (long) (normal * 4 * Price);
-            shown = rates.Length > 0 && !ended ? shown : $"{normal * 100}%";
+        if (Maple2.Server.Game.Manager.BlackMarketManager.BlackMarketFeeRate(-1) == 1000 && (rates.Length == 0 || ended)) {
+            fee *= 2;
+            shown = "10%";
         }
 
         Send(test, session, 5, listing.Id, 4);
@@ -666,12 +665,39 @@ public class BlackMarketRefusalTests {
         Assert.That(mail.ContentArgs.Select(arg => arg.Value), Does.Contain($"{fee}"));
     }
 
-    // The fee rate: the event's rate / 10000, the Lua rate without one.
+    // The fee rate in 1/10000: the event's, the script's (KR 5%, NA 10%) without one.
     [Test]
-    public void BlackMarketCostRate_EventOrLua() {
-        Assert.That(Maple2.Server.Game.Manager.BlackMarketManager.BlackMarketCostRate(150), Is.EqualTo(0.015f));
-        Assert.That(Maple2.Server.Game.Manager.BlackMarketManager.BlackMarketCostRate(0), Is.EqualTo(0f));
-        Assert.That(Maple2.Server.Game.Manager.BlackMarketManager.BlackMarketCostRate(-1), Is.EqualTo(Maple2.Server.Game.LuaFunctions.Lua.CalcBlackMarketCostRate()));
+    public void BlackMarketFeeRate_EventOrLua() {
+        Assert.That(Maple2.Server.Game.Manager.BlackMarketManager.BlackMarketFeeRate(150), Is.EqualTo(150));
+        Assert.That(Maple2.Server.Game.Manager.BlackMarketManager.BlackMarketFeeRate(0), Is.EqualTo(0));
+        Assert.That(Maple2.Server.Game.Manager.BlackMarketManager.BlackMarketFeeRate(-1), Is.EqualTo(500).Or.EqualTo(1000));
+    }
+
+    // The seller's mail to the meso: the mesos mailed are the shown total less the shown fee, plus the shown discount
+    // and the deposit. The first two and the third are recorded sales; the others are large ones, whose fee was some
+    // mesos off when it was made with a float (50000000 for 5% of 999999999, 12345679 for 10% of 123456789).
+    [TestCase(42490L, 500, false, 425L, 2124L, 0L, 40791L)]
+    [TestCase(9999999L, 500, false, 100000L, 499999L, 0L, 9600000L)]
+    [TestCase(60000000L, 1000, true, 100000L, 6000000L, 1200000L, 55300000L)]
+    [TestCase(999999999L, 500, false, 100000L, 49999999L, 0L, 950100000L)]
+    [TestCase(123456789L, 1000, true, 100000L, 12345678L, 2469135L, 113680246L)]
+    [TestCase(2345678901L, 500, false, 100000L, 117283945L, 0L, 2228494956L)]
+    [TestCase(2345678901L, 1000, true, 100000L, 234567890L, 46913578L, 2158124589L)]
+    public void SellerMail_PaysWhatItShows(long price, int rate, bool premium, long deposit, long fee, long discount, long paid) {
+        var listing = new BlackMarketListing(new Item(metadata)) {
+            Price = price,
+            Quantity = 0,
+            Deposit = deposit,
+        };
+
+        Mail mail = Maple2.Server.Game.Manager.BlackMarketManager.SellerMail(listing, 1, premium, rate);
+
+        List<string> expected = [$"{metadata.Id}", "1", $"{price}", $"{price}", $"{fee}", $"{rate / 100}%", $"{deposit}", $"{paid}"];
+        if (premium) {
+            expected.AddRange(["20%", $"{discount}"]);
+        }
+        Assert.That(mail.ContentArgs.Select(arg => arg.Value), Is.EqualTo(expected));
+        Assert.That(mail.Meso, Is.EqualTo(paid));
     }
 
     // A row with nothing left is what another buyer's transaction shows between its two saves on a database
