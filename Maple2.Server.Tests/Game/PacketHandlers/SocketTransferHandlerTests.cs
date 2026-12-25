@@ -277,4 +277,21 @@ public class SocketTransferHandlerTests {
             Assert.That(db.GetItem(item.Uid)!.Transfer!.SocketTransfer, Is.False);
         }
     }
+
+    // The same request again finds the source with no open socket: the sockets move once and are paid once.
+    [Test]
+    public void SecondRequest_PaysNothing() {
+        GameSession session = Start(Outfit(11400001), Outfit(11400002));
+
+        Transfer(session, source.Uid, target.Uid);
+        test.TakeSent();
+        Transfer(session, source.Uid, target.Uid);
+
+        Assert.Multiple(() => {
+            Assert.That(target.Socket!.UnlockSlots, Is.EqualTo(2));
+            Assert.That(session.Item.Inventory.Get(crystals.Uid)!.Amount, Is.EqualTo(600));
+            Assert.That(test.TakeSent().Select(Convert.ToHexString),
+                Is.EqualTo(new[] { Convert.ToHexString(ItemSocketPacket.Error(error: s_itemsocketsystem_error_invalid_target).ToArray()) }));
+        });
+    }
 }

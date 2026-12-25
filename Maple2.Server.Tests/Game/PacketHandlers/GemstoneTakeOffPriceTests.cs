@@ -110,4 +110,46 @@ public class GemstoneTakeOffPriceTests {
                 Is.EqualTo(new[] { Convert.ToHexString(ItemSocketPacket.Error(error: s_itemsocketsystem_error_lack_price).ToArray()) }));
         });
     }
+
+    // A full gemstone tab: the bag's own refusal is sent, the gem stays in its socket and nothing is paid.
+    [Test]
+    public void FullGemTab_IsRefusedAndTakesNothing() {
+        GameSession session = Start(skinType: 0, chipCount: 20, mesos: 6500);
+        test.EnterMap(TestGameSession.Map(90000100));
+        for (int i = 0; session.Item.Inventory.FreeSlots(InventoryType.Gemstone) > 0; i++) {
+            ItemMetadata filler = TestGameSession.Metadata(40290000 + i, type: 13, slotMax: 1);
+            test.Register(filler);
+            Assert.That(session.Item.Inventory.Add(new Item(filler, 1, 1), commit: true), Is.True);
+        }
+        test.TakeSent();
+
+        TakeOff(session);
+
+        Assert.Multiple(() => {
+            Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(new[] {
+                Convert.ToHexString(ItemInventoryPacket.Error(Maple2.Model.Error.ItemInventoryError.s_err_inventory).ToArray()),
+            }));
+            Assert.That(gear.Socket!.Sockets[0]?.ItemId, Is.EqualTo(40200001));
+            Assert.That(session.Item.Inventory.Find(40200001), Is.Empty);
+            Assert.That(Chips(session), Is.EqualTo(20));
+            Assert.That(session.Currency.Meso, Is.EqualTo(6500));
+        });
+    }
+
+    // The same request again finds the socket empty: one gem, one price.
+    [Test]
+    public void SecondRequest_PaysNothing() {
+        GameSession session = Start(skinType: 0, chipCount: 25, mesos: 0);
+
+        TakeOff(session);
+        test.TakeSent();
+        TakeOff(session);
+
+        Assert.Multiple(() => {
+            Assert.That(session.Item.Inventory.Find(40200001).Sum(item => item.Amount), Is.EqualTo(1));
+            Assert.That(Chips(session), Is.EqualTo(15));
+            Assert.That(Sent().Select(Convert.ToHexString),
+                Is.EqualTo(new[] { Convert.ToHexString(ItemSocketPacket.Error(error: s_itemsocketsystem_error_socket_empty).ToArray()) }));
+        });
+    }
 }
