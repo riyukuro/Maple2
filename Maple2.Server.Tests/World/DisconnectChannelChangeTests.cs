@@ -134,6 +134,22 @@ public class DisconnectChannelChangeTests {
         });
     }
 
+    // The client was closed on the way: no session anywhere, and the token lives for up to 120 s more. The login that
+    // asks for the end goes on at once and does not wait for the token (LoginEndsTokensTests: it ends it).
+    [TestCase(1)]
+    [TestCase(60)]
+    [TestCase(110)]
+    public void AClientClosedDuringItsMove_LogsInAtOnce(int secondsAgo) {
+        worldServer.Migrations.Begin(CharacterId, 1, 2, DateTime.UtcNow.AddSeconds(-secondsAgo));
+
+        DisconnectResponse answer = Disconnect();
+        Assert.Multiple(() => {
+            Assert.That(answer.Success, Is.True);
+            Assert.That(answer.Held, Is.True);
+            Assert.That(players[CharacterId].Channel, Is.EqualTo(-1));
+        });
+    }
+
     // The session that left is still closing on the record's channel (after its move's save) while the client
     // already loads or plays on the target: both are ended. Before, the target was asked only when the record's
     // channel found no session, and the one on the target played on next to the login.

@@ -96,6 +96,27 @@ public class MigrationPetCarryTests {
         Assert.That(migrations.IsArriving(11, DateTime.UtcNow), Is.False);
     }
 
+    // The arrival is noted at the channel that asks, the instanced one (0) too: noted at the move's own channel, the
+    // login written there did not end it.
+    [Test]
+    public void AnArrivalOnTheInstancedChannel_EndsWithItsLogin() {
+        WorldService service = Service();
+        var migrations = ((Maple2.Server.World.WorldServer) typeof(WorldService).GetField("worldServer", Any)!.GetValue(service)!).Migrations;
+        ulong token = service.MigrateOut(new MigrateOutRequest {
+            AccountId = 1,
+            CharacterId = 11,
+            MachineId = Machine.ToString(),
+            Server = Maple2.Server.World.Service.Server.Game,
+            Channel = 2,
+        }, null!).Result.Token;
+
+        service.MigrateIn(new MigrateInRequest { AccountId = 1, Token = token, MachineId = Machine.ToString(), Channel = 0 }, null!);
+        Assert.That(migrations.IsArriving(11, DateTime.UtcNow), Is.True);
+
+        service.UpdatePlayer(new PlayerUpdateRequest { AccountId = 1, CharacterId = 11, Channel = 0 }, null!);
+        Assert.That(migrations.IsArriving(11, DateTime.UtcNow), Is.False);
+    }
+
     [TestCase(true)]
     [TestCase(false)]
     public void GameMove_HandsTheTargetThePetAndItsAttackFlag(bool attackOff) {

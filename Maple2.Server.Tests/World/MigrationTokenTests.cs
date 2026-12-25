@@ -122,13 +122,16 @@ public class MigrationTokenTests {
         });
     }
 
-    private static string Refusal(WorldService world, ulong token, long accountId = 1, Guid? machine = null, int channel = 0) {
-        return Assert.Throws<RpcException>(() => world.MigrateIn(new MigrateInRequest {
+    private static string Refusal(WorldService world, ulong token, long accountId = 1, Guid? machine = null, int? channel = null) {
+        var request = new MigrateInRequest {
             AccountId = accountId,
             Token = token,
             MachineId = (machine ?? Machine).ToString(),
-            Channel = channel,
-        }, null!))!.Status.Detail;
+        };
+        if (channel is int asked) {
+            request.Channel = asked;
+        }
+        return Assert.Throws<RpcException>(() => world.MigrateIn(request, null!))!.Status.Detail;
     }
 
     // The log of the server that asks says which case it was; every one of them read "Invalid token".
@@ -156,6 +159,9 @@ public class MigrationTokenTests {
             Assert.That(Refusal(world, live, accountId: 2), Does.StartWith("token of another account"));
             Assert.That(Refusal(world, live, machine: Guid.NewGuid()), Does.StartWith("token of another machine"));
             Assert.That(Refusal(world, live, accountId: 2, channel: 3), Does.EndWith("asked at channel 3"));
+            // The instanced channel is one as the others; the login server names none.
+            Assert.That(Refusal(world, live, accountId: 2, channel: 0), Does.EndWith("asked at channel 0"));
+            Assert.That(Refusal(world, live, accountId: 2), Does.Not.Contain("asked at channel"));
         });
 
         // A refusal took nothing from the token's owner.

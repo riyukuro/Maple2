@@ -42,13 +42,15 @@ public partial class WorldService {
         }
     }
 
-    // Where a token was given out for, and where it is asked at when that is another place (0: the login server or a
-    // channel that does not say). Not a reason of its own: a move that fails goes back to the channel it left with the
-    // same token (CNetworkService::RestoreServerAddress).
-    private static string Place(Server server, int channel, int askedAt) {
-        return server == Server.Login ? $"given out for the login server{(askedAt != 0 ? $", asked at channel {askedAt}" : "")}"
-            : $"given out for channel {channel}{(askedAt != 0 && askedAt != channel ? $", asked at channel {askedAt}" : "")}";
+    // Where a token was given out for, and where it is asked at when that is another place (null: the login server or
+    // a channel that does not say; 0 is the instanced channel). Not a reason of its own: a move that fails goes back
+    // to the channel it left with the same token (CNetworkService::RestoreServerAddress).
+    private static string Place(Server server, int channel, int? askedAt) {
+        return server == Server.Login ? $"given out for the login server{(askedAt != null ? $", asked at channel {askedAt}" : "")}"
+            : $"given out for channel {channel}{(askedAt != null && askedAt != channel ? $", asked at channel {askedAt}" : "")}";
     }
+
+    private static int? AskedAt(MigrateInRequest request) => request.HasChannel ? request.Channel : null;
 
     // Why a token that is not live is refused, for the log of the server that asks. Never the token itself.
     private string WhyRefused(MigrateInRequest request) {
@@ -57,7 +59,7 @@ public partial class WorldService {
         }
         string what = note.Ended ?? $"expired token (it lives {AuthExpiry.TotalSeconds:0} s)";
         string whose = note.AccountId == request.AccountId ? "" : " of another account";
-        return $"{what}{whose}, {Place(note.Server, note.Channel, request.Channel)}";
+        return $"{what}{whose}, {Place(note.Server, note.Channel, AskedAt(request))}";
     }
     private static readonly object TokenIssue = new();
 
@@ -177,10 +179,10 @@ public partial class WorldService {
             }
 
             if (data.AccountId != request.AccountId) {
-                throw new RpcException(new Status(StatusCode.PermissionDenied, $"token of another account, {Place(data.Server, data.Channel, request.Channel)}"));
+                throw new RpcException(new Status(StatusCode.PermissionDenied, $"token of another account, {Place(data.Server, data.Channel, AskedAt(request))}"));
             }
             if (data.MachineId != new Guid(request.MachineId)) {
-                throw new RpcException(new Status(StatusCode.FailedPrecondition, $"token of another machine, {Place(data.Server, data.Channel, request.Channel)}"));
+                throw new RpcException(new Status(StatusCode.FailedPrecondition, $"token of another machine, {Place(data.Server, data.Channel, AskedAt(request))}"));
             }
 
             // The entry ends every token of the account: two moves of one game session (a field warp next to the
@@ -196,8 +198,8 @@ public partial class WorldService {
             tokenCache.Remove(key);
             // Noted before EndTokens can run: a login that finds the token used finds the note.
             // On the channel that asks: a move that failed comes back to the one it left (Place).
-            if (data.Server == Server.Game || request.Channel != 0) {
-                worldServer.Migrations.Arrive(data.CharacterId, request.Channel != 0 ? request.Channel : data.Channel, DateTime.UtcNow);
+            if (data.Server == Server.Game || AskedAt(request) != null) {
+                worldServer.Migrations.Arrive(data.CharacterId, AskedAt(request) ?? data.Channel, DateTime.UtcNow);
             }
         }
         fieldWarLookup.Arrive(data.CharacterId, data.MapId, data.RoomId);
