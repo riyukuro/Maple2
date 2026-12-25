@@ -25,17 +25,18 @@ internal record ItemSocket(byte MaxSlots, ItemGemstone[] Sockets) {
     }
 }
 
-// Transfer is null on a row saved before the gem's transfer was kept.
-internal record ItemGemstone(int ItemId, ItemBinding Binding, ItemStats Stats, bool IsLocked, long UnlockTime, ItemTransfer? Transfer = null) {
+// Transfer and ExpiryTime are null on a row saved before the gem's transfer and end time were kept.
+internal record ItemGemstone(int ItemId, ItemBinding Binding, ItemStats Stats, bool IsLocked, long UnlockTime, ItemTransfer? Transfer = null,
+    long? ExpiryTime = null) {
     [return: NotNullIfNotNull(nameof(other))]
     public static implicit operator ItemGemstone?(Maple2.Model.Game.ItemGemstone? other) {
         return other == null ? null :
-            new ItemGemstone(other.ItemId, other.Binding!, other.Stats!, other.IsLocked, other.UnlockTime, other.Transfer);
+            new ItemGemstone(other.ItemId, other.Binding!, other.Stats!, other.IsLocked, other.UnlockTime, other.Transfer, other.ExpiryTime);
     }
 
     [return: NotNullIfNotNull(nameof(other))]
     public static implicit operator Maple2.Model.Game.ItemGemstone?(ItemGemstone? other) {
         return other == null ? null :
-            new Maple2.Model.Game.ItemGemstone(other.ItemId, other.Binding, other.Stats, other.IsLocked, other.UnlockTime, other.Transfer);
+            new Maple2.Model.Game.ItemGemstone(other.ItemId, other.Binding, other.Stats, other.IsLocked, other.UnlockTime, other.Transfer, other.ExpiryTime);
     }
 }
