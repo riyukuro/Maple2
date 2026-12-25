@@ -113,7 +113,9 @@ public class SkillManager {
     // fewer points, an applied tab with another tree) is taken off here, before the tree's passives are put on.
     private readonly Dictionary<int, short> passiveBuffs = [];
 
-    public void UpdatePassiveBuffs(bool notifyField = true) {
+    // changedOnly: puts on only the buffs the tree gave at another level last time or not at all. The others stay as they
+    // are: applying a held buff again adds a stack to it or restarts its time.
+    public void UpdatePassiveBuffs(bool notifyField = true, bool changedOnly = false) {
         var wanted = new Dictionary<int, short>();
         var effects = new List<(int SkillId, SkillEffectMetadata Effect)>();
         // Add job passive skills to Player.
@@ -141,6 +143,11 @@ public class SkillManager {
             }
         }
 
+        if (changedOnly) {
+            effects = effects.Select(entry => (entry.SkillId, entry.Effect with {
+                Skills = entry.Effect.Skills.Where(buff => passiveBuffs.GetValueOrDefault(buff.Id) != wanted[buff.Id]).ToArray(),
+            })).Where(entry => entry.Item2.Skills.Length > 0).ToList();
+        }
         RemoveStalePassives(wanted);
         foreach ((int skillId, SkillEffectMetadata effect) in effects) {
             session.Player.ApplyEffect(session.Player, session.Player, effect, session.Player.Field.FieldTick, EventConditionType.Activate, skillId: skillId, notifyField: notifyField);
@@ -172,22 +179,42 @@ public class SkillManager {
     private short? RaisedLevel(int skillId, IReadOnlyList<int> levels) =>
         SkillInfo.TreeLevel(skillId) is { } learned ? SkillTierTable.Level(learned, TierBonus(skillId, levels), SkillInfo.MaxLevel(skillId)) : null;
 
-    // After a stats rebuild: takes the tiers' new totals, and puts the passives on again when one of them changed level.
+    // A passive put on or off below rebuilds the stats, which ends here again. A passive whose buff gives a tier itself
+    // (no KR row does) would go on without end: the inner calls are left to the outer one, which looks a few times.
+    private const int MaxTierPasses = 3;
+    private bool refreshingTiers;
+
+    // After a stats rebuild: takes the tiers' new totals, and puts on the passives whose level they changed.
     public void RefreshTierLevels() {
+        if (refreshingTiers) {
+            return;
+        }
+        refreshingTiers = true;
+        try {
+            for (int pass = 0; pass < MaxTierPasses && TakeTierLevels(); pass++) { }
+        } finally {
+            refreshingTiers = false;
+        }
+    }
+
+    // True when a passive was put on or off, so the totals may have changed again.
+    private bool TakeTierLevels() {
         int[] before = tierLevels;
         int[] now = Enumerable.Range(0, SkillTierTable.Count)
             .Select(i => (int) session.Player.Stats.Values[(SpecialAttribute) ((int) SpecialAttribute.SkillLevelUpTier1 + i)].Total)
             .ToArray();
         if (now.AsSpan().SequenceEqual(before)) {
-            return;
+            return false;
         }
         tierLevels = now;
         for (int i = 0; i < now.Length; i++) {
             recentTierLevels[i].Set(now[i], session.Player.Field.FieldTick);
         }
-        if (SkillInfo.GetSkills(SkillType.Passive, SkillRank.Both).Any(skill => TierBonus(skill.Id, before) != TierBonus(skill.Id, now))) {
-            UpdatePassiveBuffs();
+        if (!SkillInfo.GetSkills(SkillType.Passive, SkillRank.Both).Any(skill => TierBonus(skill.Id, before) != TierBonus(skill.Id, now))) {
+            return false;
         }
+        UpdatePassiveBuffs(changedOnly: true);
+        return true;
     }
 
     internal void RemoveStalePassives(IReadOnlyDictionary<int, short> wanted) {

@@ -7,7 +7,10 @@ using Maple2.File.Ingest.Mapper;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
+using Maple2.Server.Core.Constants;
+using Maple2.Database.Storage;
 using Maple2.Server.Game.Manager;
+using Maple2.Server.Game.Model;
 using Maple2.Server.Game.PacketHandlers;
 
 namespace Maple2.Server.Tests.Game;
@@ -20,13 +23,15 @@ public class SkillTierCastTests : TriggerTestBase {
     private const int TierSkill = 10300001;
     private const int SubSkill = 10300002;
     private const int OtherSkill = 10300041;
+    private const int RaisedPassive = 10300101; // tier 1, with its buff of the same id
+    private const int OtherPassive = 10300102; // no tier
     private const short MaxLevel = 4;
 
     private long uid;
 
     private SkillManager Skills => test.Session.Config.Skill;
 
-    private void Enter(short learned, bool table = true) {
+    private void Enter(short learned, bool table = true, bool passives = false) {
         Start();
         test.EnterMap(TestGameSession.Map(2000001) with {
             Limit = new MapMetadataLimit(0, 0, 0, 0, [], true, true, true, true, true, true, true),
@@ -37,22 +42,53 @@ public class SkillTierCastTests : TriggerTestBase {
             Data = skill.Data with { Condition = skill.Data.Condition with { Probability = 1f, Gender = Gender.All, PvpZone = PvpZoneApply.Everywhere } },
         };
         QuestConditionWiringTests.SetSkills(test, new[] { TierSkill, SubSkill, OtherSkill }
-            .SelectMany(id => Enumerable.Range(1, MaxLevel + 2).Select(level => skill with { Id = id, Level = (short) level })).ToArray());
+            .SelectMany(id => Enumerable.Range(1, MaxLevel + 2).Select(level => skill with { Id = id, Level = (short) level }))
+            .Concat(new[] { RaisedPassive, OtherPassive }.SelectMany(id => Enumerable.Range(1, MaxLevel).Select(level => Passive(skill, id, (short) level)))).ToArray());
+        StorePassiveBuffs();
         test.SetTable(new JobTable(new Dictionary<JobCode, JobTable.Entry> {
             [JobCode.Newbie] = new(new JobTable.Tutorial(0, 0, 0, [], [], [], []), new Dictionary<SkillRank, JobTable.Skill[]> {
-                [SkillRank.Basic] = [new JobTable.Skill(TierSkill, [SubSkill], MaxLevel, 1), new JobTable.Skill(OtherSkill, [], MaxLevel, 1)],
+                [SkillRank.Basic] = [new JobTable.Skill(TierSkill, [SubSkill], MaxLevel, 1), new JobTable.Skill(OtherSkill, [], MaxLevel, 1),
+                    .. passives ? new[] { new JobTable.Skill(RaisedPassive, [], MaxLevel, 1), new JobTable.Skill(OtherPassive, [], MaxLevel, 1) } : []],
                 [SkillRank.Awakening] = [],
             }, []),
         }));
         test.SetTable(new WeaponActionTable([], new Dictionary<int, int[]>())); // no basic attack
         test.SetTable(SkillSetTable.Empty);
-        test.SetTable(table ? new SkillTierTable(new Dictionary<int, int[]> { [1] = [10100001, TierSkill], [2] = [OtherSkill] }) : SkillTierTable.Empty);
+        test.SetTable(table ? new SkillTierTable(new Dictionary<int, int[]> { [1] = [10100001, TierSkill, RaisedPassive], [2] = [OtherSkill] }) : SkillTierTable.Empty);
         typeof(ConfigManager).GetField(nameof(ConfigManager.Skill), Any)!.SetValue(test.Session.Config, new SkillManager(test.Session, new SkillBook()));
         Skills.UpdateSkill(TierSkill, learned, learned > 0);
         Skills.UpdateSkill(OtherSkill, learned, learned > 0);
+        if (passives) {
+            Skills.UpdateSkill(RaisedPassive, learned, learned > 0);
+            Skills.UpdateSkill(OtherPassive, learned, learned > 0);
+            Skills.UpdatePassiveBuffs();
+        }
         test.Session.Player.Stats.Values[BasicAttribute.Health].Current = 100;
         test.TakeSent();
     }
+
+    // A passive that gives its owner the buff of its id and level.
+    private static SkillMetadata Passive(SkillMetadata skill, int id, short level) => skill with {
+        Id = id,
+        Level = level,
+        Property = skill.Property with { Type = SkillType.Passive },
+        Data = skill.Data with {
+            Skills = [new SkillEffectMetadata(1, [new SkillEffectMetadata.Skill(id, level)],
+                new SkillEffectMetadataCondition(BuffAttributeTests.Effect(id, DisabledBuffTests.Property).Condition, SkillTargetType.Owner, SkillTargetType.Owner, 1, false), null)],
+        },
+    };
+
+    private void StorePassiveBuffs() {
+        object cache = typeof(SkillMetadataStorage).GetField("EffectCache", Any)!.GetValue(Field.SkillMetadata)!;
+        foreach (int id in new[] { RaisedPassive, OtherPassive }) {
+            for (short level = 1; level <= MaxLevel; level++) {
+                AdditionalEffectMetadata effect = BuffAttributeTests.Effect(id, DisabledBuffTests.Property with { DurationTick = 60_000, MaxCount = 10 }) with { Level = level };
+                cache.GetType().GetMethod("AddReplace")!.Invoke(cache, [(id, level), effect]);
+            }
+        }
+    }
+
+    private Buff Held(int id) => test.Session.Player.Buffs.EnumerateBuffs(id).Single();
 
     // The tier's total, as a stats rebuild with the item worn leaves it.
     private void Wear(SpecialAttribute tier, int total) {
@@ -147,6 +183,55 @@ public class SkillTierCastTests : TriggerTestBase {
         Enter(learned: 2, table: false);
         Wear(SpecialAttribute.SkillLevelUpTier1, 1);
         Assert.That(Skills.RaisedLevel(TierSkill), Is.EqualTo(2));
+    }
+
+    // Only the raised passive's buff changes: putting the item on and off neither stacks nor restarts another one.
+    [Test]
+    public void ARaisedPassive_LeavesTheOtherPassivesAsTheyAre() {
+        Enter(learned: 2, passives: true);
+        Buff other = Held(OtherPassive);
+        (int Stacks, long Start, long End) before = (other.Stacks, other.StartTick, other.EndTick);
+
+        Wear(SpecialAttribute.SkillLevelUpTier1, 1);
+        Assert.That(Held(RaisedPassive).Level, Is.EqualTo(3));
+        Wear(SpecialAttribute.SkillLevelUpTier1, 0);
+        Wear(SpecialAttribute.SkillLevelUpTier1, 1);
+        Assert.Multiple(() => {
+            Assert.That(Held(RaisedPassive).Level, Is.EqualTo(3));
+            Assert.That(Held(OtherPassive), Is.SameAs(other));
+            Assert.That((other.Stacks, other.StartTick, other.EndTick), Is.EqualTo(before));
+        });
+    }
+
+    // A raised passive at the highest level already: its buff does not change either.
+    [Test]
+    public void APassiveAtItsHighestLevel_KeepsItsBuff() {
+        Enter(learned: MaxLevel, passives: true);
+        Buff held = Held(RaisedPassive);
+        int stacks = held.Stacks;
+        Wear(SpecialAttribute.SkillLevelUpTier1, 1);
+        Assert.Multiple(() => {
+            Assert.That(Held(RaisedPassive), Is.SameAs(held));
+            Assert.That(held.Stacks, Is.EqualTo(stacks));
+        });
+    }
+
+    // A passive whose own buff changes the tier (no row does): every rebuild its buffs ask for changes the level again.
+    [Test]
+    public void APassiveThatChangesItsOwnTier_DoesNotLoop() {
+        Enter(learned: 2, passives: true);
+        int rebuilds = 0;
+        var stat = test.Session.Player.Stats.Values[SpecialAttribute.SkillLevelUpTier1];
+        test.OnSend = packet => {
+            if (TestGameSession.Op(packet) == SendOp.Buff && rebuilds < 200) {
+                rebuilds++;
+                stat.AddTotal(stat.Total > 0 ? -1 : 1);
+                Skills.RefreshTierLevels();
+            }
+        };
+        Wear(SpecialAttribute.SkillLevelUpTier1, 1);
+        test.OnSend = null;
+        Assert.That(rebuilds, Is.InRange(1, 20));
     }
 
     // Two tiers with the same skill (KR: 10900061 in tiers 2 and 4) do not add up.
