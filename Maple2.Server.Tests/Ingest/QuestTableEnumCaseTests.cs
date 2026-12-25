@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Xml;
 using Maple2.File.Ingest.Mapper;
+using Maple2.File.Ingest.Utils;
 using Maple2.Model.Metadata;
 using Maple2.File.IO;
 using Maple2.File.IO.Crypto.Common;
@@ -181,5 +182,47 @@ public class QuestTableEnumCaseTests {
             Assert.That(unknown, Is.Empty, $"names that are no ConditionType: {string.Join(", ", unknown.Take(20))}");
             Assert.That(differs, Is.Empty, $"names parsed as another member: {string.Join(", ", differs.Take(20))}");
         });
+    }
+
+    // A quest file with remoteAccept useRemote="1" has no remote accept in the client (IsName above). The parser gives
+    // it the first member, cinematic, and the server then started the quest without its start npc. The mapped quests of
+    // the whole pack against the files' own text, on the KR and the NA pack alike.
+    [Test]
+    public void ARemoteAcceptWithoutANameIsNone() {
+        string xml = Path.Combine(Environment.GetEnvironmentVariable("MS2_DATA_FOLDER") ?? "", "Xml.m2d");
+        if (!System.IO.File.Exists(xml)) {
+            Assert.Ignore("MS2_DATA_FOLDER is not set to a data pack with Xml.m2d");
+        }
+        Assert.That(Maple2.Tools.Locale.TryRead(out string locale, out string error), Is.True, error);
+        Assert.That(FeatureLevels.TryReadEnv(Environment.GetEnvironmentVariable(FeatureLevels.EnvOption), out string env), Is.True);
+        using var reader = new M2dReader(xml);
+        Maple2.File.Parser.Tools.Filter.Load(reader, locale, env);
+        FeatureLevels.Apply();
+        var mapper = new QuestMapper(reader, locale == "KR" ? "kr" : "en");
+        mapper.Process();
+        Dictionary<string, PackFileEntry> files = reader.Files
+            .Where(file => file.Name.StartsWith("quest/", StringComparison.OrdinalIgnoreCase))
+            .ToDictionary(file => Path.GetFileNameWithoutExtension(file.Name));
+
+        int named = 0, unnamed = 0;
+        var wrong = new List<string>();
+        foreach (QuestMetadata quest in mapper.Results) {
+            if (!files.TryGetValue($"{quest.Id:D8}", out PackFileEntry? file)) {
+                continue;
+            }
+            string[] spellings = reader.GetXmlDocument(file).SelectNodes("//remoteAccept")!.OfType<XmlElement>()
+                .Select(accept => accept.GetAttribute("useRemote")).Where(name => name != "").ToArray();
+            if (spellings.Any(name => IsName<Maple2.Model.Enum.QuestRemoteType>(name, out _))) {
+                named++;
+            } else if (spellings.Length > 0) {
+                unnamed++;
+                if (quest.RemoteAccept.Type != Maple2.Model.Enum.QuestRemoteType.None) {
+                    wrong.Add($"{quest.Id} (start npc {quest.Basic.StartNpc})");
+                }
+            }
+        }
+        TestContext.Progress.WriteLine($"remote accepts: {named} named, {unnamed} not named");
+        Assert.That(mapper.Results, Is.Not.Empty);
+        Assert.That(wrong, Is.Empty, $"{wrong.Count}: {string.Join(", ", wrong.Take(12))}");
     }
 }

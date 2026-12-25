@@ -15,12 +15,14 @@ namespace Maple2.File.Ingest.Mapper;
 
 public class QuestMapper : TypeMapper<QuestMetadata> {
     private readonly QuestParser parser;
+    private readonly M2dReader packReader;
     private readonly M2dReader? playedReader;
     private readonly string language;
     private readonly PlayedClientGuard? guard;
 
     public QuestMapper(M2dReader xmlReader, string language, M2dReader? playedReader = null, PlayedClientGuard? guard = null) {
         parser = new QuestParser(xmlReader, language);
+        packReader = xmlReader;
         this.playedReader = playedReader;
         this.language = language;
         this.guard = guard;
@@ -61,6 +63,13 @@ public class QuestMapper : TypeMapper<QuestMetadata> {
         }
         return PlayedQuests(questParser.Parse(), rows, FeatureLocaleFilter.FeatureEnabled);
     }
+
+    // Whether a quest file's remote accept names a type. The parser also takes a number as one, so useRemote="1" was read
+    // as cinematic; the client knows only the names (FUN_1407513c0, commonfiles/questdata.cpp:2772) and reads a number
+    // as no remote accept, and its own quest table has none written so.
+    public static bool NamesRemoteAccept(System.Xml.XmlDocument questFile) =>
+        questFile.SelectNodes("//remoteAccept")?.OfType<System.Xml.XmlElement>().Any(accept =>
+            Enum.GetNames<Maple2.Model.Enum.QuestRemoteType>().Contains(accept.GetAttribute("useRemote"), StringComparer.OrdinalIgnoreCase)) ?? false;
 
     private static readonly System.Xml.Serialization.XmlSerializer QuestTableSerializer = new(typeof(QuestDataRootNew));
 
@@ -286,9 +295,20 @@ public class QuestMapper : TypeMapper<QuestMetadata> {
             }
             Console.WriteLine($"quests: {leftOut.Count} left out as not playable in the played client");
         }
+        Dictionary<string, Maple2.File.IO.Crypto.Common.PackFileEntry> questFiles = packReader.Files
+            .Where(file => file.Name.StartsWith("quest/", StringComparison.OrdinalIgnoreCase))
+            .GroupBy(file => Path.GetFileNameWithoutExtension(file.Name), StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(files => files.Key, files => files.First(), StringComparer.OrdinalIgnoreCase);
         foreach ((int id, string name, QuestData data) in quests) {
             if (leftOut.ContainsKey(id)) {
                 continue;
+            }
+            // Read once more only for the quests the parser gives a remote accept.
+            var remoteAccept = (Maple2.Model.Enum.QuestRemoteType) data.remoteAccept.useRemote;
+            if (remoteAccept != Maple2.Model.Enum.QuestRemoteType.None && (known == null || !known.Contains(id)) &&
+                questFiles.TryGetValue($"{id:D8}", out Maple2.File.IO.Crypto.Common.PackFileEntry? questFile) &&
+                !NamesRemoteAccept(packReader.GetXmlDocument(questFile))) {
+                remoteAccept = Maple2.Model.Enum.QuestRemoteType.None;
             }
             bool notInPlayedClient = known != null && !known.Contains(id);
             if (known != null) {
@@ -374,7 +394,7 @@ public class QuestMapper : TypeMapper<QuestMetadata> {
                 AcceptReward: Convert(data.acceptReward),
                 CompleteReward: Convert(data.completeReward),
                 RemoteAccept: new QuestRemoteAccept(
-                    Type: (QuestRemoteType) data.remoteAccept.useRemote,
+                    Type: remoteAccept,
                     MapId: data.remoteAccept.requireField
                 ),
                 RemoteComplete: new QuestRemoteComplete(
