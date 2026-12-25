@@ -561,6 +561,11 @@ public class ItemSocketHandler : FieldPacketHandler {
             session.Send(ItemSocketPacket.Error(error: s_itemsocketsystem_error_gemstone_maxlevel));
             return null;
         }
+        // As for a gem in the bag: a gem no item exists for could not be taken out again.
+        if (!session.ItemMetadata.TryGet(entry.NextItemId, out _)) {
+            session.Send(ItemSocketPacket.Error(code: 4, error: s_itemsocketsystem_error_server_default));
+            return null;
+        }
 
         return (gem, entry);
     }
