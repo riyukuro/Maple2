@@ -52,7 +52,7 @@ public readonly record struct Vector3B(sbyte X, sbyte Y, sbyte Z) {
 
     // We override GetHashCode because only 3/4 bytes are relevant.
     public override int GetHashCode() {
-        return X << 16 | Y << 8 | (byte) Z;
+        return X << 16 | Y << 8 | unchecked((byte) Z); // a cube below zero has a hash in a Debug build too
     }
 }
 
