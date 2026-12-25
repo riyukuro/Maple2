@@ -331,6 +331,21 @@ public class MeretMarketGiftTests {
         AssertRefused(0x88);
     }
 
+    // The price is back before the account lock is: a save that waits for the lock stored the wallet without it.
+    [Test]
+    public void AGiftThatIsNotStored_GivesThePriceBackBeforeTheLock() {
+        SetMarket(Row(Product));
+        long? atRelease = null;
+        buyerTest.World.OnRelease = () => atRelease = buyer.Currency.Meret;
+        buyerTest.FailSave = WalletSave;
+
+        Buy(0, receiverName, PayMeret, premiumId: Product);
+        buyerTest.FailSave = null;
+
+        AssertRefused(1);
+        Assert.That(atRelease, Is.EqualTo(5000));
+    }
+
     [Test]
     public void APremiumGiftWhoseWalletIsNotStored_GivesNothing() {
         SetMarket(Row(Product));

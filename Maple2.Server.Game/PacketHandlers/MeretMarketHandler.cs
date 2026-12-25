@@ -311,9 +311,10 @@ public class MeretMarketHandler : FieldPacketHandler {
         };
 
         UgcMarketItem? listed = null;
-        if (!session.TrySavePurchase(db => (listed = db.CreateUgcMarketItem(marketItem)) != null) || listed == null) {
+        // Nothing listed: the fee goes back before the account lock is given back.
+        if (!session.TrySavePurchase(db => (listed = db.CreateUgcMarketItem(marketItem)) != null, undo: () =>
+                Settle(session, listingFee, MeretMarketCurrencyType.Meret, stored: false, mesoSends: 0)) || listed == null) {
             Logger.Error("Failed to create UGC market item: {ItemUid}", itemUid);
-            Settle(session, listingFee, MeretMarketCurrencyType.Meret, stored: false, mesoSends: 0); // nothing was listed: the fee goes back
             Refuse(MeretMarketError.Common);
             return;
         }
@@ -451,10 +452,11 @@ public class MeretMarketHandler : FieldPacketHandler {
         item.Description = description;
         item.Tags = tags;
 
-        // Not stored: the listing is put back as it was (before the account lock is given back) and the fee goes back.
-        if (!session.TrySavePurchase(db => db.SaveUgcMarketItem(item), undo: () =>
-                (item.Price, item.PromotionEndTime, item.ListingEndTime, item.Status, item.RelistKind, item.FreeRelistUsed, item.Description, item.Tags) = before)) {
-            Settle(session, listingFee, MeretMarketCurrencyType.Meret, stored: false, mesoSends: 0);
+        // Not stored: the listing is put back as it was and the fee goes back, before the account lock is given back.
+        if (!session.TrySavePurchase(db => db.SaveUgcMarketItem(item), undo: () => {
+                (item.Price, item.PromotionEndTime, item.ListingEndTime, item.Status, item.RelistKind, item.FreeRelistUsed, item.Description, item.Tags) = before;
+                Settle(session, listingFee, MeretMarketCurrencyType.Meret, stored: false, mesoSends: 0);
+            })) {
             Refuse(MeretMarketError.Common);
             return;
         }
@@ -1049,9 +1051,8 @@ public class MeretMarketHandler : FieldPacketHandler {
         bool stored = session.TrySavePurchase(save => {
             mail = WriteGiftMail(save, receiverId, session.PlayerName, message, item);
             return mail != null && recordSale(save);
-        });
+        }, undo: () => Settle(session, price, currency, stored: false, mesoSends)); // before the account lock is given back
         if (!stored || mail == null) {
-            Settle(session, price, currency, stored: false, mesoSends);
             Logger.Error("Unable to deliver gift {Product} to {CharacterId}", ugcItemId > 0 ? ugcItemId : premium!.Id, receiverId);
             return PurchaseErrorUnknown;
         }
