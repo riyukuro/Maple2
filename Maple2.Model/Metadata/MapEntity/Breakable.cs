@@ -21,7 +21,9 @@ public record Breakable(
     float MoveDuration = 0,
     float MoveStopStart = 0,
     float MoveStopEnd = 0,
-    int MoveRoundType = 0)
+    int MoveRoundType = 0,
+    // individualDropBoxId: the box rolled for the player who breaks it, besides the global one.
+    int IndividualDropBoxId = 0)
 : MapBlock;
 
 public record BreakableActor(
@@ -38,5 +40,6 @@ public record BreakableActor(
     float MoveDuration = 0,
     float MoveStopStart = 0,
     float MoveStopEnd = 0,
-    int MoveRoundType = 0)
+    int MoveRoundType = 0,
+    int IndividualDropBoxId = 0)
 : MapBlock;

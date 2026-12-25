@@ -38,7 +38,8 @@ public class BreakableCastTests {
     private static readonly SkillMetadataArrow NoArrow = new(false, false, false, SkillTargetType.None, BounceType.None, 0, 0,
         false, default, default, 0);
 
-    private static Scene Start(long magicPathId = 0, float moveDistance = 0, Vector3 shapeDimensions = default, params MagicPath[] paths) {
+    private static Scene Start(long magicPathId = 0, float moveDistance = 0, Vector3 shapeDimensions = default,
+                               int individualDropBoxId = 0, params MagicPath[] paths) {
         var test = new TestGameSession();
         test.Start();
         FieldManager field = test.Session.Field!;
@@ -48,7 +49,7 @@ public class BreakableCastTests {
         }
         typeof(FieldManager).GetField("triggerBreakable", Any)!.SetValue(field, new ConcurrentDictionary<int, FieldBreakable>());
         FieldBreakable box = field.AddBreakable("box", new BreakableActor(true, 0, 1000, 1000, 0, Vector3.Zero, Vector3.Zero,
-            MoveDistance: moveDistance, ShapeDimensions: shapeDimensions))!;
+            MoveDistance: moveDistance, ShapeDimensions: shapeDimensions, IndividualDropBoxId: individualDropBoxId))!;
 
         // Attack point 0 has a brokenOffence, attack point 1 has none: the client makes a breakable area of 0 only.
         var attack = (SkillMetadataAttack) RuntimeHelpers.GetUninitializedObject(typeof(SkillMetadataAttack)) with {
@@ -111,6 +112,27 @@ public class BreakableCastTests {
         Scene scene = Start();
         AttackPoint(scene, tags: 0);
         Assert.That(Hit(scene), Is.Not.EqualTo(BreakableState.Break));
+    }
+
+    // individualDropBoxId of the map's block (the presents and pots of the bonus maps): its items fall from the box for
+    // the player who broke it, once. Made-up ids.
+    [TestCase(99940001, ExpectedResult = 1)]
+    [TestCase(0, ExpectedResult = 0)]
+    public int TheBlocksOwnBoxDropsForThePlayer(int individualDropBoxId) {
+        const int itemId = 20099941;
+        Scene scene = Start(individualDropBoxId: individualDropBoxId);
+        TestGameSession test = scene.Test;
+        test.Register(TestGameSession.Metadata(itemId));
+        test.SetServerTable(new IndividualDropItemTable(new Dictionary<int, IDictionary<int, IndividualDropItemTable.Entry>> {
+            [99940001] = TestGameSession.DropBox([(itemId, 1)]),
+        }));
+        AttackPoint(scene);
+        Hit(scene);
+        Hit(scene);
+        var ground = (ConcurrentDictionary<int, FieldItem>) typeof(FieldManager).GetField("fieldItems", Any)!.GetValue(test.Session.Field)!;
+        Assert.That(ground.Values, Is.All.Matches<FieldItem>(drop => drop.Value.Id == itemId && drop.Owner == scene.Box
+            && drop.ReceiverId == test.Session.CharacterId));
+        return ground.Count;
     }
 
     // A region skill's tags carry uid 0 and the region's skill (scenestategame.cpp:5567): taken while the player's

@@ -219,9 +219,10 @@ public class MapEntityMapper : TypeMapper<MapEntity> {
                 // Breakable packet, so set_breakable / set_visible_breakable_object and a hit reach it only from here.
                 case IMS2BreakableNIF nif: {
                         int.TryParse(nif.additionGlobalDropBoxId, out int globalDropBoxId);
+                        int.TryParse(nif.individualDropBoxId, out int individualDropBoxId);
                         yield return new MapEntity(xblock, new Guid(entity.EntityId), entity.EntityName) {
                             Block = new Breakable(nif.IsVisible, (int) nif.TriggerBreakableID, nif.hideTimer, nif.resetTimer, globalDropBoxId, nif.moveTimeOffset, nif.Position, nif.Rotation,
-                                nif.moveDistance, nif.ShapeDimensions, nif.moveDuration, nif.moveStopDurationS, nif.moveStopDurationE, nif.moveRoundType),
+                                nif.moveDistance, nif.ShapeDimensions, nif.moveDuration, nif.moveStopDurationS, nif.moveStopDurationE, nif.moveRoundType, individualDropBoxId),
                         };
                         continue;
                     }
@@ -285,10 +286,11 @@ public class MapEntityMapper : TypeMapper<MapEntity> {
                         switch (actor) {
                             case IMS2BreakableActor breakable:
                                 int.TryParse(breakable.additionGlobalDropBoxId, out int globalDropBoxId);
+                                int.TryParse(breakable.individualDropBoxId, out int individualDropBoxId);
                                 yield return new MapEntity(xblock, new Guid(entity.EntityId), entity.EntityName) {
                                     Block = new BreakableActor(actor.IsVisible, (int) breakable.TriggerBreakableID, breakable.hideTimer, breakable.resetTimer, globalDropBoxId, breakable.Position, breakable.Rotation, breakable.moveTimeOffset,
                                         breakable.moveDistance, breakable.ShapeDimensions, breakable.moveDuration, breakable.moveStopDurationS,
-                                        breakable.moveStopDurationE, breakable.moveRoundType),
+                                        breakable.moveStopDurationE, breakable.moveRoundType, individualDropBoxId),
                                 };
                                 continue;
                         }

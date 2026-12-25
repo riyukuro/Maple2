@@ -93,6 +93,12 @@ public class BreakableHandler : FieldPacketHandler {
                     session.Field.DropItem(breakable.Position, breakable.Rotation, item, owner: breakable, characterId: session.CharacterId);
                 }
             }
+            // Rolled for the player at the player's level, as an interact object's individual boxes (InteractObjectHandler).
+            if (breakable.Value.IndividualDropBoxId != 0) {
+                foreach (Item item in session.Field.ItemDrop.GetIndividualDropItems(session, session.Player.Value.Character.Level, breakable.Value.IndividualDropBoxId)) {
+                    session.Field.DropItem(breakable.Position, breakable.Rotation, item, owner: breakable, characterId: session.CharacterId);
+                }
+            }
             session.ConditionUpdate(ConditionType.breakable_object);
             session.Field.Survival?.Breakable(session.Player);
             breakable.UpdateState(BreakableState.Break);

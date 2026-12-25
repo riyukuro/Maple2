@@ -715,7 +715,8 @@ public partial class FieldManager {
             AddBreakable(guid.ToString("N"), new BreakableActor(breakable.Visible, breakable.Id, breakable.HideTime, breakable.ResetTime,
                 breakable.GlobalDropBoxId, breakable.Position, breakable.Rotation, MoveDistance: breakable.MoveDistance,
                 ShapeDimensions: breakable.ShapeDimensions, MoveDuration: breakable.MoveDuration, MoveStopStart: breakable.MoveStopStart,
-                MoveStopEnd: breakable.MoveStopEnd, MoveRoundType: breakable.MoveRoundType), BreakableCycle.Ms(breakable.MoveTimeOffset));
+                MoveStopEnd: breakable.MoveStopEnd, MoveRoundType: breakable.MoveRoundType,
+                IndividualDropBoxId: breakable.IndividualDropBoxId), BreakableCycle.Ms(breakable.MoveTimeOffset));
         }
     }
 
