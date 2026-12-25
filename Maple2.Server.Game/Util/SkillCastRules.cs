@@ -33,7 +33,9 @@ public static class SkillCastRules {
         if (skill.LinkId == 0) {
             return skill.Level;
         }
-        short? learned = caster is FieldPlayer player ? player.Session.Config.Skill.SkillInfo.GetMainSkill(skill.LinkId)?.Level : null;
+        // The level the caster has it at, with the levels its items give (SkillManager.RaisedLevel).
+        short? learned = caster is FieldPlayer player && player.Session.Config.Skill.SkillInfo.GetMainSkill(skill.LinkId) != null
+            ? player.Session.Config.Skill.RaisedLevel(skill.LinkId) : null;
         return learned is > 0 ? learned.Value : skill.Level;
     }
 
@@ -911,7 +913,8 @@ public static class SkillCastRules {
 
     // A cast of a skill that is in a job's skill tree is refused when the caster's own tree lacks it or holds
     // it at a lower level. A skill in no tree (mount, lift-up, a skill a buff gives or changes to) is not checked.
-    // learnedLevel: the level in the caster's tree (a sub skill's is its main skill's), null when not in it.
+    // learnedLevel: the level in the caster's tree (a sub skill's is its main skill's) with the levels the worn items
+    // give it (SkillManager.RaisedLevel), null when not in it.
     public static bool TreeRefuses(bool inAnyTree, short? learnedLevel, short castLevel) => TreeRefuses(inAnyTree, learnedLevel, castLevel, 0);
 
     // The hold attack (the constants' HoldAttackSkillID, level 1) is a skill the client casts by id from a hold, whatever

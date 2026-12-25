@@ -118,12 +118,14 @@ public class SkillManager {
         var effects = new List<(int SkillId, SkillEffectMetadata Effect)>();
         // Add job passive skills to Player.
         foreach (SkillInfo.Skill skill in session.Config.Skill.SkillInfo.GetSkills(SkillType.Passive, SkillRank.Both)) {
-            if (skill.Level <= 0) {
+            // A passive that the worn items raise acts at the raised level, which the skill book shows for it.
+            short skillLevel = SkillTierTable.Level(skill.Level, TierBonus(skill.Id), skill.MaxLevel);
+            if (skillLevel <= 0) {
                 continue;
             }
 
-            if (!session.SkillMetadata.TryGet(skill.Id, skill.Level, out SkillMetadata? metadata)) {
-                logger.Error("Invalid skill: {SkillId},{Level}", skill.Id, skill.Level);
+            if (!session.SkillMetadata.TryGet(skill.Id, skillLevel, out SkillMetadata? metadata)) {
+                logger.Error("Invalid skill: {SkillId},{Level}", skill.Id, skillLevel);
                 continue;
             }
 
@@ -142,6 +144,49 @@ public class SkillManager {
         RemoveStalePassives(wanted);
         foreach ((int skillId, SkillEffectMetadata effect) in effects) {
             session.Player.ApplyEffect(session.Player, session.Player, effect, session.Player.Field.FieldTick, EventConditionType.Activate, skillId: skillId, notifyField: notifyField);
+        }
+    }
+
+    // The totals of the skill level tiers (skill_levelup_tier_1 to 14) the worn items, sets and buffs give, as the last
+    // stats rebuild sent them, and what they were a moment before (RecentHighest).
+    private int[] tierLevels = new int[SkillTierTable.Count];
+    private readonly RecentHighest[] recentTierLevels = Enumerable.Range(0, SkillTierTable.Count).Select(_ => new RecentHighest()).ToArray();
+
+    // The levels the tiers give a skill (JobSystemCli::vfunc_5, jobsystemcli.cpp:131): its own, else its main skill's.
+    private int TierBonus(int skillId, IReadOnlyList<int> levels) {
+        SkillTierTable table = session.TableMetadata.SkillTierTable;
+        int bonus = table.Bonus(skillId, levels);
+        return bonus > 0 || SkillInfo.MainOf(skillId) is not (> 0 and var main) ? bonus : table.Bonus(main, levels);
+    }
+
+    public int TierBonus(int skillId) => TierBonus(skillId, tierLevels);
+
+    // The level the client casts an own tree's skill at (JobSystem::vfunc_1, guess/jobsystem.cpp:193): the learned level,
+    // 0 for one not learned (JobSystemCli::vfunc_2 takes a raised one as held), and the tiers' levels, up to the skill's
+    // highest. null for a skill the own tree lacks.
+    public short? RaisedLevel(int skillId) => RaisedLevel(skillId, tierLevels);
+
+    // The same for a cast sent at the tick: the client casts at the old level until the packet that takes it down came.
+    public short? RaisedLevel(int skillId, long tick) => RaisedLevel(skillId, recentTierLevels.Select(level => (int) Math.Max(0, level.Highest(tick))).ToArray());
+
+    private short? RaisedLevel(int skillId, IReadOnlyList<int> levels) =>
+        SkillInfo.TreeLevel(skillId) is { } learned ? SkillTierTable.Level(learned, TierBonus(skillId, levels), SkillInfo.MaxLevel(skillId)) : null;
+
+    // After a stats rebuild: takes the tiers' new totals, and puts the passives on again when one of them changed level.
+    public void RefreshTierLevels() {
+        int[] before = tierLevels;
+        int[] now = Enumerable.Range(0, SkillTierTable.Count)
+            .Select(i => (int) session.Player.Stats.Values[(SpecialAttribute) ((int) SpecialAttribute.SkillLevelUpTier1 + i)].Total)
+            .ToArray();
+        if (now.AsSpan().SequenceEqual(before)) {
+            return;
+        }
+        tierLevels = now;
+        for (int i = 0; i < now.Length; i++) {
+            recentTierLevels[i].Set(now[i], session.Player.Field.FieldTick);
+        }
+        if (SkillInfo.GetSkills(SkillType.Passive, SkillRank.Both).Any(skill => TierBonus(skill.Id, before) != TierBonus(skill.Id, now))) {
+            UpdatePassiveBuffs();
         }
     }
 

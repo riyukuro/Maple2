@@ -234,6 +234,21 @@ public class SkillInfo : IByteSerializable {
     // The level the own tree holds the skill at (a sub skill: its main skill's level); null when not in it.
     public short? TreeLevel(int skillId) => mainOf.TryGetValue(skillId, out int main) ? GetMainSkill(main)?.Level : null;
 
+    // The main skill of an own tree's skill (itself for a main skill), 0 when the own tree lacks it.
+    public int MainOf(int skillId) => mainOf.GetValueOrDefault(skillId);
+
+    // The highest level of an own tree's skill, main or sub, by its own data.
+    public short MaxLevel(int skillId) {
+        foreach (IDictionary<int, Skill>[,] ranks in new[] { Skills, SubSkills }) {
+            foreach (IDictionary<int, Skill> skills in ranks) {
+                if (skills.TryGetValue(skillId, out Skill? skill)) {
+                    return skill.MaxLevel;
+                }
+            }
+        }
+        return 0;
+    }
+
     public void WriteTo(IByteWriter writer) {
         // JobSystem's rank, which decides which skills the client shows as learned (rank >= the skill's
         // job level). The client computes it as JobTable::GetJobRank: the last digit of the job + 1,

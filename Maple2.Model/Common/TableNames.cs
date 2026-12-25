@@ -112,6 +112,7 @@ public static class TableNames {
 
     // Skills
     public const string SKILL_SET = "skillset.xml";
+    public const string SKILL_TIER = "itemoptionskilltier.xml";
     // The object data's trap and npc cubes (object/<id>.xml), not a table file.
     public const string CUBE_TRAP = "cubetrap";
 

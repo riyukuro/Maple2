@@ -140,6 +140,7 @@ public class TableMapper : TypeMapper<TableMetadata> {
         yield return new TableMetadata { Name = TableNames.PAYBACK, Table = ParsePayback() };
         yield return new TableMetadata { Name = TableNames.MENTORING_CONFIG, Table = ParseMentoringConfig() };
         yield return new TableMetadata { Name = TableNames.SKILL_SET, Table = ParseSkillSetTable() };
+        yield return new TableMetadata { Name = TableNames.SKILL_TIER, Table = ParseSkillTierTable() };
 
         // Marriage/Wedding
         yield return new TableMetadata { Name = TableNames.WEDDING, Table = ParseWeddingTable() };
@@ -416,6 +417,40 @@ public class TableMapper : TypeMapper<TableMetadata> {
 
     // The parser has no reader for this table either; the played client's file wins, as it is the one the client
     // loads (the KR file has sets 99911001-99911011 and the wedding sets the data pack's lacks).
+    // The skills each skill level tier raises, from the played client's file, else the data pack's.
+    private SkillTierTable ParseSkillTierTable() {
+        foreach (M2dReader? reader in new[] { playedReader, xmlReader }) {
+            Maple2.File.IO.Crypto.Common.PackFileEntry? entry = reader?.Files.FirstOrDefault(file => file.Name == $"table/{TableNames.SKILL_TIER}");
+            if (reader == null || entry == null) {
+                continue;
+            }
+            SkillTierTable table = ReadSkillTiers(reader.GetXmlDocument(entry));
+            Console.WriteLine($"{TableNames.SKILL_TIER}: {table.Tiers.Count} tiers ({(reader == playedReader ? "the played client's" : "the data pack's")})");
+            return table;
+        }
+        return SkillTierTable.Empty;
+    }
+
+    // LoadItemOptionSkillTier (skilltieroptionmanager.cpp:154): rows the feature and locale filter keep
+    // (IsElementAvailable) that name a skill, a later row of an id replacing an earlier one (CAtlMap::SetAt).
+    public static SkillTierTable ReadSkillTiers(XmlDocument document, Func<XmlElement, bool>? available = null) {
+        available ??= node => FeatureLocaleFilter.FeatureEnabled(node.GetAttribute("feature")) && FeatureLocaleFilter.HasLocale(node.GetAttribute("locale"));
+        var tiers = new Dictionary<int, int[]>();
+        foreach (XmlElement node in (document.SelectNodes("/ms2/skillTier")?.OfType<XmlElement>() ?? [])) {
+            if (!available(node) || !int.TryParse(node.GetAttribute("id"), NumberStyles.Integer, CultureInfo.InvariantCulture, out int id)) {
+                continue;
+            }
+            int[] skills = node.GetAttribute("skillIDs").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Select(skill => int.TryParse(skill, NumberStyles.Integer, CultureInfo.InvariantCulture, out int skillId) ? skillId : 0)
+                .Where(skillId => skillId > 0)
+                .ToArray();
+            if (skills.Length > 0) {
+                tiers[id] = skills;
+            }
+        }
+        return new SkillTierTable(tiers);
+    }
+
     private SkillSetTable ParseSkillSetTable() {
         foreach (M2dReader? reader in new[] { playedReader, xmlReader }) {
             Maple2.File.IO.Crypto.Common.PackFileEntry? entry = reader?.Files.FirstOrDefault(file => file.Name == $"table/{TableNames.SKILL_SET}");

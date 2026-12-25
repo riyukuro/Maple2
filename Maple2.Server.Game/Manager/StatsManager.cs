@@ -254,6 +254,7 @@ public class StatsManager {
         // Last, once this rebuild is sent: an effect given or taken here that carries a status rebuilds on its own,
         // after this one rather than inside it (the KR line effects carry none).
         RefreshLineEffects(player);
+        player.Session.Config?.Skill?.RefreshTierLevels();
     }
 
     // Passes of one refresh when its rebuild keeps asking for another (server-side bound; the client sums the gear

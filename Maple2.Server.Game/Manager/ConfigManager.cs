@@ -212,7 +212,7 @@ public class ConfigManager {
 
         foreach (HotBar hotBar in hotBars) {
             foreach (QuickSlot quickSlot in hotBar.Slots) {
-                if (quickSlot.SkillId > 0 && !skills.ContainsKey(quickSlot.SkillId)) {
+                if (quickSlot.SkillId > 0 && !skills.ContainsKey(quickSlot.SkillId) && Skill.RaisedLevel(quickSlot.SkillId) is not > 0) {
                     hotBar.RemoveQuickSlot(quickSlot.SkillId, 0);
                 }
             }
@@ -379,7 +379,7 @@ public class ConfigManager {
         if (recordId == skill.Id) {
             return (skill.Id, skill.Level, skill.State.CooldownGroupId, lengthMs);
         }
-        short level = Skill?.SkillInfo.TreeLevel(recordId) is { } learned and > 0 ? learned : skill.Level;
+        short level = Skill?.RaisedLevel(recordId) is { } learned and > 0 ? learned : skill.Level;
         if (!session.SkillMetadata.TryGet(recordId, level, out SkillMetadata? origin)) {
             return (recordId, skill.Level, skill.State.CooldownGroupId, lengthMs);
         }

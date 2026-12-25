@@ -113,5 +113,6 @@ public class TableMetadata {
 [JsonDerivedType(typeof(PaybackTable), typeDiscriminator: "payback")]
 [JsonDerivedType(typeof(MentoringConfigTable), typeDiscriminator: "mentoringconfig")]
 [JsonDerivedType(typeof(SkillSetTable), typeDiscriminator: "skillset")]
+[JsonDerivedType(typeof(SkillTierTable), typeDiscriminator: "skilltier")]
 [JsonDerivedType(typeof(CubeTrapTable), typeDiscriminator: "cubetrap")]
 public abstract record Table;

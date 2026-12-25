@@ -77,6 +77,7 @@ public class TableMetadataStorage {
     private readonly Lazy<PaybackTable> paybackTable;
     private readonly Lazy<MentoringConfigTable> mentoringConfigTable;
     private readonly Lazy<SkillSetTable> skillSetTable;
+    private readonly Lazy<SkillTierTable> skillTierTable;
 
     private readonly Lazy<EnchantScrollTable> enchantScrollTable;
     private readonly Lazy<ItemRemakeScrollTable> itemRemakeScrollTable;
@@ -173,6 +174,8 @@ public class TableMetadataStorage {
     public PaybackTable PaybackTable => paybackTable.Value;
     public MentoringConfigTable MentoringConfigTable => mentoringConfigTable.Value;
     public SkillSetTable SkillSetTable => skillSetTable.Value;
+    // Empty in a database ingested before the table: no item raises a skill then, as before.
+    public SkillTierTable SkillTierTable => skillTierTable.Value;
 
     public EnchantScrollTable EnchantScrollTable => enchantScrollTable.Value;
     public ItemRemakeScrollTable ItemRemakeScrollTable => itemRemakeScrollTable.Value;
@@ -296,6 +299,7 @@ public class TableMetadataStorage {
         mentoringConfigTable = Retrieve(context, TableNames.MENTORING_CONFIG, MentoringConfigTable.Kms2);
         // A metadata db ingested before this table has no row: no skill set gives a skill.
         skillSetTable = Retrieve(context, TableNames.SKILL_SET, SkillSetTable.Empty);
+        skillTierTable = Retrieve(context, TableNames.SKILL_TIER, SkillTierTable.Empty);
         // A metadata db ingested before this table has no row: no home cube has a trap skill or an npc.
         cubeTrapTable = Retrieve(context, TableNames.CUBE_TRAP, CubeTrapTable.Empty);
 

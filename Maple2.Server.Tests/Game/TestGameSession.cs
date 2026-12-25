@@ -194,6 +194,8 @@ public sealed class TestGameSession {
         SetTable(ClientItemOptionTable.Empty);
         // No portal has a table quest mask until a test sets one.
         SetTable(QuestMaskPortalTable.Empty);
+        // Every cast of a tree skill asks for the tier bonus; a test of the tiers sets its own rows.
+        SetTable(SkillTierTable.Empty);
         SetTable(CubeTrapTable.Empty);
         SetTable(new UgcCubeCategoryTable(new Dictionary<int, int>()));
         // Beauty saves look up the palette row of every picked color (BeautyHandler.PaletteLocked).
