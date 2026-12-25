@@ -64,21 +64,28 @@ public class DungeonRoomRecord {
     // The players of the room: the field of the room each one stands in, or loads after a move. From the start of a move
     // to its end no field's Players holds the player, and a result taken in between looked for it in vain: the run was
     // cleared, and the player got no result, no reward and no clear condition.
-    private readonly Dictionary<long, object> members = [];
+    // Again: the player moves into the field it already stands in, so that field is left once more without the player
+    // going out of the room.
+    private readonly Dictionary<long, (object Field, bool Again)> members = [];
     // The results not handed over yet, one per player: whoever takes one hands it over, so it is given once.
     private readonly Dictionary<long, DungeonOwedResult> owedResults = [];
 
     /// <summary>The player moves into a field of the room; called before it leaves the field it stands in.</summary>
     public void Join(long characterId, object field) {
         lock (members) {
-            members[characterId] = field;
+            members[characterId] = (field, members.TryGetValue(characterId, out (object Field, bool) joined) && ReferenceEquals(joined.Field, field));
         }
     }
 
-    /// <summary>The player left the field: out of the room, unless it is on the way to another field of it (Join).</summary>
+    /// <summary>The player left the field: out of the room, unless it is on the way to a field of it (Join).</summary>
     public void Leave(long characterId, object field) {
         lock (members) {
-            if (members.TryGetValue(characterId, out object? joined) && ReferenceEquals(joined, field)) {
+            if (!members.TryGetValue(characterId, out (object Field, bool Again) joined) || !ReferenceEquals(joined.Field, field)) {
+                return;
+            }
+            if (joined.Again) {
+                members[characterId] = (field, false);
+            } else {
                 members.Remove(characterId);
             }
         }

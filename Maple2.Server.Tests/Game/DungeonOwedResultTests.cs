@@ -161,14 +161,37 @@ public class DungeonOwedResultTests {
     // GameSession.MoveToField tells the room of the new field before it leaves the old one.
     [Test]
     public void AMoveInsideTheRoomKeepsThePlayerAMember() {
-        try {
-            typeof(GameSession).GetMethod("MoveToField", Any)!.Invoke(Session,
-                [stage, -1, default(System.Numerics.Vector3), default(System.Numerics.Vector3)]);
-        } catch (TargetInvocationException) {
-            // The spawn needs a field with a map; the room was told before it.
-        }
+        MoveToField(stage);
 
         Assert.That(record.IsMember(test.CharacterId), Is.True);
         Assert.That(lobby.Players.Count, Is.Zero);
+    }
+
+    // A move to the field the player stands in (a script's or a quest's move to its own map) loads like any other: the
+    // leave of that field took the player out of the room, so a result during the loading was lost.
+    [Test]
+    public void AMoveToTheSameFieldKeepsThePlayerAMember() {
+        MoveToField(lobby);
+
+        Assert.That(record.IsMember(test.CharacterId), Is.True);
+        Assert.That(lobby.Players.Count, Is.Zero);
+        stage.ChangeState(DungeonState.Clear);
+        Assert.That(record.TakeOwed(test.CharacterId), Is.Not.Null);
+    }
+
+    [Test]
+    public void AfterAMoveToTheSameFieldTheNextLeaveEndsTheMembership() {
+        StartMove(lobby);
+        StartMove(null);
+
+        Assert.That(record.IsMember(test.CharacterId), Is.False);
+    }
+
+    private void MoveToField(DungeonFieldManager to) {
+        var stopped = Assert.Throws<TargetInvocationException>(() => typeof(GameSession).GetMethod("MoveToField", Any)!.Invoke(Session,
+            [to, -1, default(System.Numerics.Vector3), default(System.Numerics.Vector3)]));
+        // The test player cannot be disposed and spawned again; all of the move before that has run.
+        Assert.That(stopped!.InnerException!.StackTrace, Does.Not.Contain("LeaveField").And.Contain("MoveToField"));
+        Assert.That(Session.Field, Is.SameAs(to));
     }
 }
