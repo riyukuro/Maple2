@@ -22,6 +22,7 @@ using System.Globalization;
 using System.Numerics;
 using System.Reflection;
 using System.Xml;
+using System.Xml.Linq;
 using System.Xml.Serialization;
 using DayOfWeek = System.DayOfWeek;
 using ExpType = Maple2.Model.Enum.ExpType;
@@ -3212,16 +3213,52 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
     }
 
     private MeretMarketTable ParseMeretCustomShop() {
+        string xml = Sanitizer.RemoveEmpty(xmlReader.GetString(xmlReader.GetEntry("table/Server/shop_merat_custom.xml")));
+        return MapMeretCustomShop(parser.ParseShopMeretCustom(), MeretCustomLimits(xml));
+    }
+
+    // The buy limit of a shop_merat_custom.xml row: optional attributes of this server, which the parser's row type does
+    // not have (no shipped row has one). buyLimit: 1 per account, 2 per character; buyLimitMax: how many; buyLimitReset:
+    // 0 never, 1 daily, 2 weekly, 3 monthly. The limit of an item also counts the buys of its additionalQuantity rows,
+    // which have none of their own.
+    public readonly record struct MeretCustomLimit(CashBuyLimitType BuyLimitType, int BuyLimitMax, ResetType BuyLimitReset);
+
+    public static Dictionary<int, MeretCustomLimit> MeretCustomLimits(string xml) {
+        var limits = new Dictionary<int, MeretCustomLimit>();
+        foreach (XElement item in XDocument.Parse(xml).Root!.Elements("item")) {
+            int id = Number(item, "id");
+            // A limit that cannot be read must not become an unlimited product.
+            int type = Number(item, "buyLimit");
+            int max = Number(item, "buyLimitMax");
+            int reset = Number(item, "buyLimitReset");
+            if (type is < 0 or > (int) CashBuyLimitType.Character || reset is < 0 or > (int) ResetType.Month || max < 0 || (type != 0) != (max > 0)) {
+                throw new InvalidDataException($"shop_merat_custom.xml: item {id} has a buy limit that is not one: buyLimit {type}, buyLimitMax {max}, buyLimitReset {reset}");
+            }
+            if (type != 0) {
+                limits[id] = new MeretCustomLimit((CashBuyLimitType) type, max, (ResetType) reset);
+            }
+        }
+        return limits;
+
+        static int Number(XElement item, string name) => (int?) item.Attribute(name) ?? 0;
+    }
+
+    public static MeretMarketTable MapMeretCustomShop(IEnumerable<(int Id, ShopMeretCustom Entry)> rows, IReadOnlyDictionary<int, MeretCustomLimit> limits) {
         var results = new Dictionary<int, MeretMarketItemMetadata>();
-        foreach ((int id, ShopMeretCustom entry) in parser.ParseShopMeretCustom()) {
+        foreach ((int id, ShopMeretCustom entry) in rows) {
             foreach (ShopMeretCustom addQuantity in entry.additionalQuantity) {
                 results.Add(addQuantity.id, ParseMarketItemMetadata(addQuantity, entry));
             }
-            results.Add(id, ParseMarketItemMetadata(entry));
+            MeretCustomLimit limit = limits.GetValueOrDefault(id);
+            results.Add(id, ParseMarketItemMetadata(entry) with {
+                BuyLimitType = limit.BuyLimitType,
+                BuyLimitMax = limit.BuyLimitMax,
+                BuyLimitReset = limit.BuyLimitReset,
+            });
         }
         return new MeretMarketTable(results);
 
-        MeretMarketItemMetadata ParseMarketItemMetadata(ShopMeretCustom item, ShopMeretCustom? parent = null) {
+        static MeretMarketItemMetadata ParseMarketItemMetadata(ShopMeretCustom item, ShopMeretCustom? parent = null) {
             string saleStartTime = string.IsNullOrEmpty(parent?.saleStartTime) ? item.saleStartTime : parent.saleStartTime;
             string saleEndTime = string.IsNullOrEmpty(parent?.saleEndTime) ? item.saleEndTime : parent.saleEndTime;
             string promoStartTime = string.IsNullOrEmpty(parent?.promoSaleStartTime) ? item.promoSaleStartTime : parent.promoSaleStartTime;

@@ -73,6 +73,7 @@ public sealed class Ms2Context(DbContextOptions options) : DbContext(options) {
     internal DbSet<Mentoring> Mentoring { get; set; } = null!;
     internal DbSet<NurturingDaily> NurturingDaily { get; set; } = null!;
     internal DbSet<PromotionCount> PromotionCount { get; set; } = null!;
+    internal DbSet<MeretMarketBuyCount> MeretMarketBuyCount { get; set; } = null!;
     internal DbSet<StoreMark> StoreMark { get; set; } = null!;
     internal DbSet<UploadToken> UploadToken { get; set; } = null!;
     internal DbSet<CashInventoryItem> CashInventory { get; set; } = null!;
@@ -156,6 +157,7 @@ public sealed class Ms2Context(DbContextOptions options) : DbContext(options) {
         modelBuilder.Entity<Mentoring>(Maple2.Database.Model.Mentoring.Configure);
         modelBuilder.Entity<NurturingDaily>(Maple2.Database.Model.NurturingDaily.Configure);
         modelBuilder.Entity<PromotionCount>(Maple2.Database.Model.PromotionCount.Configure);
+        modelBuilder.Entity<MeretMarketBuyCount>(Maple2.Database.Model.MeretMarketBuyCount.Configure);
         modelBuilder.Entity<StoreMark>(Maple2.Database.Model.StoreMark.Configure);
         modelBuilder.Entity<UploadToken>(Maple2.Database.Model.UploadToken.Configure);
         modelBuilder.Entity<CashInventoryItem>(Maple2.Database.Model.CashInventoryItem.Configure);

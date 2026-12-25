@@ -246,7 +246,7 @@ public static class MeretMarketPacket {
         return pWriter;
     }
 
-    public static ByteWriter LoadItems(ICollection<MarketItem> marketItems, int totalItems, int page, Func<int, RandomSalePick?>? randomPick = null) {
+    public static ByteWriter LoadItems(ICollection<MarketItem> marketItems, int totalItems, int page, Func<int, RandomSalePick?>? randomPick = null, Func<PremiumMarketItem, MeretMarketCounts>? counts = null) {
         var pWriter = Packet.Of(SendOp.MeretMarket);
         pWriter.Write<Command>(Command.LoadItems);
         pWriter.WriteInt(marketItems.Count);
@@ -254,7 +254,7 @@ public static class MeretMarketPacket {
         pWriter.WriteInt(page);
         foreach (MarketItem entry in marketItems) {
             pWriter.WriteBool(true);
-            pWriter.WriteMarketItem(entry, randomPick);
+            pWriter.WriteMarketItem(entry, randomPick, counts);
         }
 
         return pWriter;
@@ -262,12 +262,12 @@ public static class MeretMarketPacket {
 
     // Client readers: meratmarketman.cpp:2735 (0x20, premium) and 2742 (0x21, UGC), both OnSearchResultPage, so the
     // body is the one of LoadItems: count, total, page, then per product a byte (0 skips it) and the product.
-    public static ByteWriter PremiumById(ICollection<MarketItem> marketItems, Func<int, RandomSalePick?>? randomPick = null) =>
-        ById(Command.PremiumById, marketItems, randomPick);
+    public static ByteWriter PremiumById(ICollection<MarketItem> marketItems, Func<int, RandomSalePick?>? randomPick = null, Func<PremiumMarketItem, MeretMarketCounts>? counts = null) =>
+        ById(Command.PremiumById, marketItems, randomPick, counts);
 
     public static ByteWriter UgcById(ICollection<MarketItem> marketItems) => ById(Command.UgcById, marketItems);
 
-    private static ByteWriter ById(Command command, ICollection<MarketItem> marketItems, Func<int, RandomSalePick?>? randomPick = null) {
+    private static ByteWriter ById(Command command, ICollection<MarketItem> marketItems, Func<int, RandomSalePick?>? randomPick = null, Func<PremiumMarketItem, MeretMarketCounts>? counts = null) {
         var pWriter = Packet.Of(SendOp.MeretMarket);
         pWriter.WriteByte((byte) command);
         pWriter.WriteInt(marketItems.Count);
@@ -275,13 +275,13 @@ public static class MeretMarketPacket {
         pWriter.WriteInt(1);
         foreach (MarketItem entry in marketItems) {
             pWriter.WriteByte(1);
-            pWriter.WriteMarketItem(entry, randomPick);
+            pWriter.WriteMarketItem(entry, randomPick, counts);
         }
 
         return pWriter;
     }
 
-    public static ByteWriter LoadBlueprints(ICollection<MarketItem> marketItems, int totalItems, byte itemsPerPage, int page, Func<int, RandomSalePick?>? randomPick = null) {
+    public static ByteWriter LoadBlueprints(ICollection<MarketItem> marketItems, int totalItems, byte itemsPerPage, int page, Func<int, RandomSalePick?>? randomPick = null, Func<PremiumMarketItem, MeretMarketCounts>? counts = null) {
         var pWriter = Packet.Of(SendOp.MeretMarket);
         pWriter.Write<Command>(Command.LoadBlueprints);
         pWriter.WriteInt(marketItems.Count);
@@ -290,21 +290,21 @@ public static class MeretMarketPacket {
         pWriter.WriteInt(page);
         foreach (MarketItem entry in marketItems) {
             pWriter.WriteBool(true);
-            pWriter.WriteMarketItem(entry, randomPick);
+            pWriter.WriteMarketItem(entry, randomPick, counts);
         }
 
         return pWriter;
     }
 
     public static ByteWriter Purchase(byte kind, int flag, int childMarketItemId, long bookmarkId, int totalQuantity, int itemIndex, int unknown, long price, int premiumMarketId, long ugcMarketItemId,
-                                      bool gift = false, string receiver = "", string message = "", byte payType = 0) {
+                                      bool gift = false, string receiver = "", string message = "", byte payType = 0, MeretMarketCounts counts = default) {
         var pWriter = Packet.Of(SendOp.MeretMarket);
         pWriter.WriteByte((byte) Command.Purchase);
         WriteBuyRecord(pWriter, kind, flag, childMarketItemId, bookmarkId, totalQuantity, itemIndex, unknown, price, premiumMarketId, ugcMarketItemId, gift, receiver, message, payType);
         // The client reads four more ints after the echoed request: the buyer's buy count,
-        // the sold count, and two counts of a design item. The fork tracks none of them.
-        pWriter.WriteInt();
-        pWriter.WriteInt();
+        // the sold count, and two counts of a design item (not tracked).
+        pWriter.WriteInt(counts.Bought);
+        pWriter.WriteInt(counts.Sold);
         pWriter.WriteInt();
         pWriter.WriteInt();
         return pWriter;
@@ -360,7 +360,7 @@ public static class MeretMarketPacket {
         return pWriter;
     }
 
-    public static ByteWriter FeaturedPremium(byte section, byte tabId, byte marketSlots, IList<MarketItem> marketItems, Func<int, RandomSalePick?>? randomPick = null) {
+    public static ByteWriter FeaturedPremium(byte section, byte tabId, byte marketSlots, IList<MarketItem> marketItems, Func<int, RandomSalePick?>? randomPick = null, Func<PremiumMarketItem, MeretMarketCounts>? counts = null) {
         var pWriter = Packet.Of(SendOp.MeretMarket);
         pWriter.Write<Command>(Command.FeaturedPremium);
         pWriter.WriteByte(section);
@@ -378,7 +378,7 @@ public static class MeretMarketPacket {
             MarketItem? item = marketItems.ElementAtOrDefault(i);
             pWriter.WriteBool(item != null);
             if (item != null) {
-                pWriter.WriteMarketItem(item, randomPick);
+                pWriter.WriteMarketItem(item, randomPick, counts);
             }
         }
         return pWriter;
@@ -400,7 +400,7 @@ public static class MeretMarketPacket {
     }
 
     #region Helper
-    internal static void WriteMarketItem(this IByteWriter pWriter, MarketItem item, Func<int, RandomSalePick?>? randomPick = null) {
+    internal static void WriteMarketItem(this IByteWriter pWriter, MarketItem item, Func<int, RandomSalePick?>? randomPick = null, Func<PremiumMarketItem, MeretMarketCounts>? counts = null) {
         pWriter.WriteBool(item is UgcMarketItem);
         switch (item) {
             case PremiumMarketItem premium:
@@ -423,7 +423,8 @@ public static class MeretMarketPacket {
                     pWriter.WriteInt(pick.EffectLevel);
                     pWriter.WriteLong(pick.SaleDay);
                 }
-                pWriter.WriteInt(); // buy count
+                MeretMarketCounts bought = counts?.Invoke(premium) ?? default;
+                pWriter.WriteInt(bought.Bought);
                 // CMeratMarketPremiumProduct::Read (meratmarketbasketinfo.cpp:1127): only type 1 reads sub-products.
                 if (premium.ProductType == 1) {
                     pWriter.WriteByte((byte) premium.AdditionalQuantities.Count);

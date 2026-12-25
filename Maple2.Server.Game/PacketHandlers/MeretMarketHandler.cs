@@ -41,6 +41,22 @@ public class MeretMarketHandler : FieldPacketHandler {
         return productId => CashTestCatalog.GetRandomSalePick(session.AccountId, productId, now);
     }
 
+    // The buy counts sent with a product; the stored ones are read once, and only for a page with a limited product.
+    private Func<PremiumMarketItem, MeretMarketCounts> CountLookup(GameSession session) {
+        DateTimeOffset now = Clock();
+        IReadOnlyList<MeretMarketBuys>? stored = null;
+        return item => {
+            if (!MeretMarketLimits.IsLimited(item.Metadata)) {
+                return default;
+            }
+            if (stored == null) {
+                using GameStorage.Request db = session.GameStorage.Context();
+                stored = db.GetMeretMarketBuys(session.AccountId, session.CharacterId);
+            }
+            return MeretMarketLimits.Counts(item.Metadata, stored, now);
+        };
+    }
+
     private enum Command : byte {
         LoadPersonalListings = 11,
         LoadSales = 12,
@@ -502,7 +518,7 @@ public class MeretMarketHandler : FieldPacketHandler {
 
         (ICollection<MarketItem> entries, int totalItems) = AnswerSearch(session, meretMarketSearch, MeretMarketSection.All);
 
-        session.Send(MeretMarketPacket.LoadItems(entries, totalItems, meretMarketSearch.Page, RandomPickLookup(session)));
+        session.Send(MeretMarketPacket.LoadItems(entries, totalItems, meretMarketSearch.Page, RandomPickLookup(session), CountLookup(session)));
     }
 
     private void HandlePurchase(GameSession session, IByteReader packet) {
@@ -575,7 +591,12 @@ public class MeretMarketHandler : FieldPacketHandler {
         bool paybackCounted = !Equals(paybackBefore, session.Player.Value.Account.Payback);
         Item? bagRow = null;
         Mail? mailed = null;
+        MeretMarketTake? full = null;
         bool stored = session.TrySavePurchase(db => {
+            // The counts of a limited product, again: another buy may have taken the last one since they were read.
+            if (buy.Takes.Count > 0 && !db.TakeMeretMarketBuys(buy.Takes, Clock().ToEpochSeconds(), out full)) {
+                return false;
+            }
             if (!buy.RecordSale(db) || (paybackCounted && !db.SavePayback(session.Player))) {
                 return false;
             }
@@ -586,11 +607,15 @@ public class MeretMarketHandler : FieldPacketHandler {
             }
             mailed = WriteBoughtMail(db, session.CharacterId, buy.Item);
             return mailed != null;
-        }, undo: () => {
+        }, refused: () => full != null, undo: () => {
             session.Player.Value.Account.Payback = paybackBefore;
             Settle(session, buy.Price, buy.Currency, stored: false, mesoSends);
             buy.ReleaseStock?.Invoke();
-        });
+        }, out _);
+        if (full is { } reached) {
+            Fail(LimitError(reached));
+            return;
+        }
         if (!stored) {
             Logger.Error("Meret market buy of {Product} not stored, nothing given or charged CharacterId={CharacterId}",
                 ugcItemId > 0 ? ugcItemId : premiumMarketId, session.CharacterId);
@@ -618,7 +643,7 @@ public class MeretMarketHandler : FieldPacketHandler {
         }
 
         session.Send(MeretMarketPacket.Purchase(kind, flag, childMarketItemId, unk1, totalQuantity, itemIndex, unk2, price, premiumMarketId, ugcItemId,
-            false, playerName, message, payType));
+            false, playerName, message, payType, buy.Product != null ? CountLookup(session)(buy.Product) : default));
         return;
 
         // Without a 0x1F answer the client's purchase queue waits for good.
@@ -644,6 +669,7 @@ public class MeretMarketHandler : FieldPacketHandler {
     private const int PurchaseErrorOwnProduct = 0x90; // s_meratmarket_error_result_buy_own_product
     internal const int PurchaseErrorNotSale = 0x6A; // s_meratmarket_error_result_buy_not_sale
     internal const int PurchaseErrorPriceChanged = 0x95; // s_meratmarket_error_result_buy_change_price
+    internal const int PurchaseErrorBuyLimit = 0x9D; // the player's own limit of the product is reached
     internal const int PurchaseErrorSoldOut = 0x9F; // s_meratmarket_error_result_buy_sold_out_limitedbundle
     internal const int PurchaseErrorRandomCouponNotExist = 0xA3; // s_meratmarket_error_random_coupon_not_exist
     internal const int PurchaseErrorNotSaleExpired = 0xAC; // s_meratmarket_error_not_sale_expired
@@ -660,7 +686,14 @@ public class MeretMarketHandler : FieldPacketHandler {
         bool Payback,
         Func<GameStorage.Request, bool> RecordSale,
         Func<bool>? ReserveStock = null,
-        Action? ReleaseStock = null);
+        Action? ReleaseStock = null) {
+        // A limited product and the counts one buy of it takes.
+        public PremiumMarketItem? Product { get; init; }
+        public IReadOnlyList<MeretMarketTake> Takes { get; init; } = [];
+    }
+
+    private static int LimitError(MeretMarketTake reached) =>
+        reached.Owner == CashBuyLimitType.None ? PurchaseErrorSoldOut : PurchaseErrorBuyLimit;
 
     private PreparedBuy? PreparePremiumBuy(GameSession session, int premiumMarketId, int childMarketItemId, long shownPrice, out int error) {
         error = PurchaseErrorUnknown;
@@ -716,6 +749,19 @@ public class MeretMarketHandler : FieldPacketHandler {
             return null;
         }
 
+        // The limits are the product's, for its bigger packs too. The purchase save takes the counts and compares again.
+        PremiumMarketItem product = childMarketItemId == 0 ? entry : session.GetPremiumMarketItem(premiumMarketId) ?? entry;
+        IReadOnlyList<MeretMarketTake> takes = MeretMarketLimits.Takes(product.Metadata, session.AccountId, session.CharacterId, now);
+        if (takes.Count > 0) {
+            MeretMarketCounts counts = CountLookup(session)(product);
+            foreach (MeretMarketTake take in takes) {
+                if ((take.Owner == CashBuyLimitType.None ? counts.Sold : counts.Bought) >= take.Limit) {
+                    error = LimitError(take);
+                    return null;
+                }
+            }
+        }
+
         // The item is made before anything is paid: a product whose item cannot be made costs nothing.
         Item? item = session.Field?.ItemDrop.CreateItem(entry.ItemMetadata.Id, entry.Metadata.Rarity, entry.Metadata.Quantity + entry.Metadata.BonusQuantity);
         if (item == null) {
@@ -768,7 +814,10 @@ public class MeretMarketHandler : FieldPacketHandler {
                 return false;
             }
             return true;
-        }, reserveStock, releaseStock);
+        }, reserveStock, releaseStock) {
+            Product = takes.Count > 0 ? product : null,
+            Takes = takes,
+        };
     }
 
     // A listing on sale with its design entry, and the item it sells (made, not yet paid for).
@@ -993,7 +1042,7 @@ public class MeretMarketHandler : FieldPacketHandler {
 
         // Featured page needs a multiple of 2 slots. Add to the entries total if odd number.
         byte marketSlots = (byte) (entries.Count % 2 == 0 ? entries.Count : (byte) (entries.Count + 1));
-        session.Send(MeretMarketPacket.FeaturedPremium(section, tabId, marketSlots, entries, RandomPickLookup(session)));
+        session.Send(MeretMarketPacket.FeaturedPremium(section, tabId, marketSlots, entries, RandomPickLookup(session), CountLookup(session)));
     }
 
     private void HandleOpenUgcShop(GameSession session) {
@@ -1041,8 +1090,8 @@ public class MeretMarketHandler : FieldPacketHandler {
         // UIBlueprintMarketDialog::ShowSearchResult) and the dialog offers a next page.
         Func<int, RandomSalePick?> randomPick = RandomPickLookup(session);
         session.Send(blueprintDialog
-            ? MeretMarketPacket.LoadBlueprints([marketItem], 1, BlueprintPageSize, 1, randomPick)
-            : MeretMarketPacket.LoadItems([marketItem], 1, 1, randomPick));
+            ? MeretMarketPacket.LoadBlueprints([marketItem], 1, BlueprintPageSize, 1, randomPick, CountLookup(session))
+            : MeretMarketPacket.LoadItems([marketItem], 1, 1, randomPick, CountLookup(session)));
     }
 
     private void HandleSearch(GameSession session, IByteReader packet) {
@@ -1052,7 +1101,7 @@ public class MeretMarketHandler : FieldPacketHandler {
 
         (ICollection<MarketItem> entries, int totalItems) = AnswerSearch(session, meretMarketSearch, section);
 
-        session.Send(MeretMarketPacket.LoadItems(entries, totalItems, meretMarketSearch.Page, RandomPickLookup(session)));
+        session.Send(MeretMarketPacket.LoadItems(entries, totalItems, meretMarketSearch.Page, RandomPickLookup(session), CountLookup(session)));
     }
 
     private void HandleBlueprintSearch(GameSession session, IByteReader packet) {
@@ -1339,7 +1388,7 @@ public class MeretMarketHandler : FieldPacketHandler {
                 items.Add(item);
             }
         }
-        session.Send(MeretMarketPacket.PremiumById(items, RandomPickLookup(session)));
+        session.Send(MeretMarketPacket.PremiumById(items, RandomPickLookup(session), CountLookup(session)));
     }
 
     private void HandleLoadUgcById(GameSession session, IByteReader packet) {

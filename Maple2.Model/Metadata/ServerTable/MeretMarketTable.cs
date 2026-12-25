@@ -1,4 +1,5 @@
 ﻿using Maple2.Model.Enum;
+using Maple2.Model.Game;
 
 namespace Maple2.Model.Metadata;
 
@@ -33,4 +34,9 @@ public record MeretMarketItemMetadata(
     string PromoName,
     long PromoStartTime,
     long PromoEndTime,
-    byte ProductType = 1);
+    byte ProductType = 1,
+    // The limits (MeretMarketLimits): the stock of a limited set, and the buys of one account or character.
+    int LimitCount = 0,
+    CashBuyLimitType BuyLimitType = CashBuyLimitType.None,
+    int BuyLimitMax = 0,
+    ResetType BuyLimitReset = ResetType.Default);
