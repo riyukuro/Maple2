@@ -898,7 +898,7 @@ public class ConfigManager {
 
     // The penalty as it stands to the player, and a changed one to the others of the field: their clients keep the count
     // and the end of every character they show (CSceneStateGame::OnRevivalConfirm finds any of them by its id,
-    // scenestategame.cpp:7356; the character's own data brings both when it appears, pc.cpp:2646) and read the count
+    // scenestategame.cpp:7356; FieldAddUser brings both when it appears, pc.cpp:2644) and read the count
     // for the tombstone's bar and the pet's revive (PC::IsRevivalBlocked, pc.cpp:2009).
     private void SendPenalty((long EndTick, int Count) before) {
         ByteWriter packet = RevivalPacket.UpdatePenalty(session.Player.ObjectId, (int) DeathPenaltyEndTick, DeathCount);

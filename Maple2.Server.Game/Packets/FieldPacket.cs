@@ -121,10 +121,11 @@ public static class FieldPacket {
             pWriter.WriteClass<Buff>(buff);
         }
 
-        #region sub_BF6440
-        pWriter.WriteInt();
-        pWriter.WriteInt();
-        #endregion
+        // The death penalty's end tick and count (PC::FUN_141661b20, pc.cpp:2644), 0 and 0 when none runs: a player who
+        // enters later sees a tombstone dark, and a pet's revive refused, as those already there do.
+        bool penalty = !RevivalRules.PenaltyLapsed(session.Field?.FieldTick ?? 0, player.Character.DeathTick, player.Character.DeathCount);
+        pWriter.WriteInt(penalty ? (int) player.Character.DeathTick : 0);
+        pWriter.WriteInt(penalty ? player.Character.DeathCount : 0);
 
         pWriter.WriteByte();
 

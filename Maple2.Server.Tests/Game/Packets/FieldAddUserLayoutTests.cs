@@ -119,7 +119,7 @@ public class FieldAddUserLayoutTests {
 
             int buffs = reader.ReadShort(); // 18: u16 n, n x (3 x i32, i32, i32, i32, i16, i32, u8, i64)
             reader.Skip(buffs * (3 * 4 + 4 + 4 + 4 + 2 + 4 + 1 + 8));
-            reader.Skip(8); // 19: i32, i32
+            Assert.That((reader.ReadInt(), reader.ReadInt()), Is.EqualTo((0, 0))); // 19: the death penalty's end and count
             reader.ReadByte(); // 20
             reader.Skip(4 + 1 + 1); // 21: PointTeamMode
             Assert.That(reader.ReadInt(), Is.EqualTo(0x01020304)); // 22: title
@@ -133,6 +133,30 @@ public class FieldAddUserLayoutTests {
             reader.ReadShort();
             Assert.That(reader.Available, Is.Zero);
         });
+    }
+
+    // PC::FUN_141661b20 (pc.cpp:2644), after the buffs: i32 end tick, i32 count of the death penalty. A player who enters
+    // the field later reads the others' penalty here; one that is over is sent as none.
+    [TestCase(60000, 2, true)]
+    [TestCase(-1, 2, false)]
+    [TestCase(60000, 0, false)]
+    public void TheDeathPenaltyOfThatMoment(int msRemaining, int count, bool shown) {
+        var test = new TestGameSession();
+        GameSession session = Prepare(test);
+        byte[] without = FieldPacket.AddPlayer(session).ToArray();
+        Character character = session.Player.Value.Character;
+        character.DeathTick = session.Field!.FieldTick + msRemaining;
+        character.DeathCount = (short) count;
+
+        byte[] packet = FieldPacket.AddPlayer(session).ToArray();
+
+        // From the end: i16, u8, i32, i64, bool (no pet), i32, bool, i16, i32 title, PointTeamMode 6, u8, then the count
+        // and the end tick.
+        const int tail = 2 + 1 + 4 + 8 + 1 + 4 + 1 + 2 + 4 + 6 + 1;
+        Assert.That(packet, Has.Length.EqualTo(without.Length));
+        Assert.That(BitConverter.ToInt32(packet, packet.Length - tail - 4), Is.EqualTo(shown ? count : 0), "count");
+        Assert.That(BitConverter.ToInt32(packet, packet.Length - tail - 8),
+            Is.EqualTo(shown ? (int) character.DeathTick : 0), "end tick");
     }
 
     // The worn items block of OnAddUser (scenestategame.cpp:11226-11262): u8 count x (i32 id, i64 uid, u8 slot, i32 rank,
