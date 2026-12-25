@@ -46,7 +46,9 @@ public partial class ChannelService {
         }
 
         if (!server.GetSessionOrClosing(request.CharacterId, out GameSession? session)) {
-            logger.Error("Unable to find session for character: {CharacterId}", request.CharacterId);
+            // Expected: with no session where its record says, the World server asks every channel (DisconnectElsewhere),
+            // and it logs the outcome itself.
+            logger.Debug("Disconnect: no session of character {CharacterId} here", request.CharacterId);
             return Task.FromResult(new DisconnectResponse {
                 Success = false,
             });
