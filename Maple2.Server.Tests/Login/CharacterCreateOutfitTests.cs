@@ -3,8 +3,10 @@ using System.Collections.Generic;
 using System.Linq;
 using Maple2.Database.Context;
 using Maple2.Database.Storage;
+using Maple2.Model.Common;
 using Maple2.Model.Enum;
 using Maple2.Model.Metadata;
+using Maple2.Model.Validators;
 using Maple2.Server.Core.Helpers;
 using Maple2.Server.Core.Packets;
 using Maple2.Server.Login.PacketHandlers;
@@ -33,6 +35,7 @@ public class CharacterCreateOutfitTests {
     [SetUp]
     public void SetUp() {
         colorIndex = 3;
+        skin = default;
         test = new TestLoginSession();
         var words = new MetadataContext(new DbContextOptionsBuilder().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
         var tutorial = new JobTable.Tutorial(2000023, 0, 0, [], [], [], []);
@@ -67,6 +70,7 @@ public class CharacterCreateOutfitTests {
     }
 
     private int colorIndex;
+    private SkinColor skin;
 
     private static void Color(Maple2.PacketLib.Tools.ByteWriter writer, int index) {
         writer.WriteInt(unchecked((int) 0xFF102030));
@@ -83,8 +87,7 @@ public class CharacterCreateOutfitTests {
             writer.WriteByte((byte) gender);
             writer.WriteShort((short) job);
             writer.WriteUnicodeString(name);
-            writer.WriteInt(0);
-            writer.WriteInt(0);
+            writer.Write<SkinColor>(skin);
             writer.WriteShort(1);
             writer.WriteByte((byte) items.Length);
             foreach ((int id, EquipSlot slot) in items) {
@@ -124,6 +127,46 @@ public class CharacterCreateOutfitTests {
         try {
             LookCheckSetting.Refuse = refuse;
             Create(JobCode.Knight, "Fresh", Gender.Male, (Hair, EquipSlot.HR));
+        } finally {
+            LookCheckSetting.Refuse = before;
+        }
+
+        Assert.That(Count("Fresh"), Is.EqualTo(offered ? 1 : 0));
+        Assert.That(test.TakeSent().Any(packet => Convert.ToHexString(packet) == Error(s_char_err_invalid_def_item)), Is.EqualTo(!offered));
+    }
+
+    private const int Palette = 9001;
+    private static readonly Color Light = new(200, 210, 220, 255), Shade = new(100, 110, 120, 255);
+    private static readonly Color Dark = new(60, 70, 80, 255), DarkShade = new(30, 40, 50, 255), LightThird = new(150, 160, 170, 255);
+
+    private static IEnumerable<TestCaseData> Skins() {
+        yield return new TestCaseData(new SkinColor(Light, Shade), true, true, true).SetArgDisplayNames("a row");
+        yield return new TestCaseData(new SkinColor(new Color(201, 209, 220, 255), Shade), true, true, true).SetArgDisplayNames("a row, rounded by the client");
+        yield return new TestCaseData(new SkinColor(Dark, DarkShade), true, true, true).SetArgDisplayNames("a row a trophy opens");
+        yield return new TestCaseData(new SkinColor(Light, LightThird), true, true, true).SetArgDisplayNames("a row's first and third color, as MS2Godot sends it");
+        yield return new TestCaseData(new SkinColor(Dark, LightThird), true, true, false).SetArgDisplayNames("the third color of another row");
+        yield return new TestCaseData(new SkinColor(Light, DarkShade), true, true, false).SetArgDisplayNames("colors of two rows");
+        yield return new TestCaseData(new SkinColor(new Color(1, 255, 3, 255), Shade), true, true, false).SetArgDisplayNames("no row");
+        yield return new TestCaseData(default(SkinColor), true, true, false).SetArgDisplayNames("no color");
+        yield return new TestCaseData(default(SkinColor), true, false, true).SetArgDisplayNames("checks only logged");
+        yield return new TestCaseData(default(SkinColor), false, true, true).SetArgDisplayNames("palettes of an older ingest");
+    }
+
+    // The creation page starts with a row of the skin item's palette and offers its other rows, without a trophy check
+    // (TCreateCharInfo; UICharacterCreateDialog::BuildColors, uicameraeditdialog.cpp:1977).
+    [TestCaseSource(nameof(Skins))]
+    [NonParallelizable]
+    public void ASkinColor_IsARowOfThePalette(SkinColor sent, bool clientRows, bool refuse, bool offered) {
+        test.Rows.SetTable(new ColorPaletteTable(new Dictionary<int, IReadOnlyDictionary<int, ColorPaletteTable.Entry>> {
+            [Palette] = new Dictionary<int, ColorPaletteTable.Entry> { [0] = new(Light, Shade, LightThird, 0, 0), [1] = new(Dark, DarkShade, default, 23000001, 1) },
+        }) { ClientRows = clientRows });
+        test.Rows.Register(TestGameSession.Metadata(LookRules.SkinItemId) with { Customize = new ItemMetadataCustomize(Palette, 0) });
+        skin = sent;
+
+        bool before = LookCheckSetting.Refuse;
+        try {
+            LookCheckSetting.Refuse = refuse;
+            Create(JobCode.Knight, "Fresh", Gender.Male, (Top, EquipSlot.CL));
         } finally {
             LookCheckSetting.Refuse = before;
         }

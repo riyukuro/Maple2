@@ -348,7 +348,16 @@ public class CharacterManagementHandler : PacketHandler<LoginSession> {
         }
 
         var skinColor = packet.Read<SkinColor>();
-        packet.Skip(2); // Unknown
+        packet.Skip(2); // The length of the items below (CCCharacterManagementPacket::Create)
+
+        // The creation page starts with a row of the skin item's palette and offers the other rows, a trophy's too; it
+        // mixes no color (TCreateCharInfo; UICharacterCreateDialog::BuildColors, uicameraeditdialog.cpp:1977).
+        ItemMetadata.TryGet(LookRules.SkinItemId, out ItemMetadata? skinItem);
+        if (!LookRules.IsSkinOffered(skinColor, null, skinItem, TableMetadata.ColorPaletteTable, out _)
+            && LookCheckSetting.RefusesSkin(session.AccountId)) {
+            session.Send(CharacterListPacket.CreateError(s_char_err_invalid_def_item));
+            return;
+        }
 
         var outfits = new List<Item>();
         int equipCount = packet.ReadByte();

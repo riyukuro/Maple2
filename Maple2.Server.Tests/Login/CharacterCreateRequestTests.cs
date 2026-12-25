@@ -44,7 +44,7 @@ public class CharacterCreateRequestTests {
         }));
         handler = new CharacterManagementHandler {
             World = test.World, GameStorage = test.Storage, BanWordStorage = new BanWordStorage(words),
-            ItemMetadata = null!, TableMetadata = test.Rows.TableMetadata, ServerTableMetadata = test.Rows.ServerTableMetadata,
+            ItemMetadata = test.Rows.ItemMetadata, TableMetadata = test.Rows.TableMetadata, ServerTableMetadata = test.Rows.ServerTableMetadata,
         };
         session = test.Start();
         using (var context = new Ms2Context(test.Rows.Options)) {
