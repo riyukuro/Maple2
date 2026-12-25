@@ -1266,6 +1266,12 @@ public class HousingManager {
             Refuse(taken);
             return false;
         }
+        // A put-down liftable is no cube of the plot. Two cubes on one cell: the liftable's end took both off the clients'
+        // map. A layout's or package's cube goes down all the same, or it would be missing for good.
+        if (byPlayer && session.Field.HasPutDownLift(position)) {
+            Refuse(UgcMapError.s_ugcmap_create_on_non_empty_area);
+            return false;
+        }
 
         UgcMapError bounds = outdoor ? CubeEditRules.PlotHeight(position.Z - groundHeight, plot.Metadata.Limit.Height) : HomeBounds(position);
         if (bounds != UgcMapError.s_ugcmap_ok) {

@@ -2527,6 +2527,9 @@ public partial class FieldManager {
     // CubeMapInformationService::FUN_1410cf5c0, cubemapinformationservice_3.cpp:5689).
     private static string PutDownLiftId(in Vector3B position) => $"4_{position.ConvertToInt()}";
 
+    // Whether a liftable that a player put down stands on a cell.
+    internal bool HasPutDownLift(in Vector3B position) => fieldLiftables.ContainsKey(PutDownLiftId(position));
+
     // The cubes of the field's plots for a player's map load, and the put-down liftables among them. The client ties a
     // liftable to its cube only while it makes that cube, so the liftables go out before the cubes. A liftable's cube
     // whose liftable is gone is left out. What is put down or taken from here on reaches the player in EnterLifts.

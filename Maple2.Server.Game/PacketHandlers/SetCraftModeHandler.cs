@@ -52,6 +52,11 @@ public class SetCraftModeHandler : FieldPacketHandler {
         if (firstCubeItem == null || session.Field == null || session.GuideObject != null) {
             return;
         }
+        // The home windows ask for the build mode with a liftable in hand too (uihomeinfodialog.cpp:627,
+        // uihomemenudialog.cpp:435); the tool's cube took its place and the liftable was lost. It is put down first.
+        if (session.HeldCube is LiftableCube) {
+            return;
+        }
         // The client asks for the build mode only where it may build (MyPC::FUN_14152feb0): not while dead, and on
         // the cells of a plot of its own, of the home it owns or of a home whose owner lets it build
         // (CubeMapInformationService::FUN_1410cd440), or on a massive construction field: the owner's design lab room
