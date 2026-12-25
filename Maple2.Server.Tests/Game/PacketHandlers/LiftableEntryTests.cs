@@ -167,6 +167,38 @@ public class LiftableEntryTests {
             Field.RemoveLiftable(Id(Cell));
         }
     }
+
+    [Test]
+    public void TwoPlayersAtOneLiftable_OnlyOneLiftsIt() {
+        for (int i = 0; i < 2000; i++) {
+            FieldLiftable lift = PutDown(Cell);
+            LiftableCube?[] taken = new LiftableCube?[2];
+            using var start = new System.Threading.Barrier(2);
+            Parallel.Invoke(new ParallelOptions { MaxDegreeOfParallelism = 2 }, () => Take(0), () => Take(1));
+            void Take(int player) {
+                start.SignalAndWait(1000);
+                taken[player] = lift.Pickup();
+            }
+
+            Assert.That(taken.Count(cube => cube != null), Is.EqualTo(1), $"try {i}");
+            test.TakeSent();
+        }
+    }
+
+    // A liftable that is gone runs out: the one put down on its cell since stays.
+    [Test]
+    public void ATakenLiftableRunningOut_LeavesTheNextOneOnItsCell() {
+        FieldLiftable lift = PutDown(Cell);
+        lift.Pickup();
+        FieldLiftable next = PutDown(Cell);
+
+        lift.Update(lift.FinishTick + 1);
+
+        Assert.Multiple(() => {
+            Assert.That(Field.TryGetLiftable(Id(Cell), out FieldLiftable? standing) ? standing : null, Is.SameAs(next));
+            Assert.That(Field.Plots[0].Cubes, Does.ContainKey(Cell));
+        });
+    }
 }
 
 internal static class LittleHex {
