@@ -8,6 +8,7 @@ using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Packets;
 using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Game.Manager.Field;
+using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
@@ -33,13 +34,7 @@ public class LoadUgcMapHandler : FieldPacketHandler {
             return;
         }
 
-        List<PlotCube> plotCubes = [];
-        foreach (Plot plot in session.Field.Plots.Values) {
-            foreach (PlotCube cube in plot.Cubes.Values) {
-                cube.PlotId = plot.Number;
-                plotCubes.Add(cube);
-            }
-        }
+        List<PlotCube> plotCubes = session.Field.CubesToLoad(session.Player, out List<FieldLiftable> lifts);
 
         if (session.Field is not HomeFieldManager homeFieldManager) {
             // A design lab room's cubes count too; LoadPlots sends them after the plots' cubes.
@@ -50,7 +45,7 @@ public class LoadUgcMapHandler : FieldPacketHandler {
                 session.Send(GameEventPacket.Reload(DesignLabRules.ConstructionEvent(GameServer.GetChannel(), session.AccountId)));
             }
 
-            LoadPlots(session, plotCubes);
+            LoadPlots(session, plotCubes, lifts);
             return;
         }
 
@@ -88,14 +83,20 @@ public class LoadUgcMapHandler : FieldPacketHandler {
         // but you would already know passcode if you entered the map.
         session.Send(LoadUgcMapPacket.LoadHome(plotCubes.Count, home, session.AccountId));
 
-        LoadPlots(session, plotCubes);
+        LoadPlots(session, plotCubes, lifts);
     }
 
-    private static void LoadPlots(GameSession session, List<PlotCube> plotCubes) {
+    private static void LoadPlots(GameSession session, List<PlotCube> plotCubes, List<FieldLiftable> lifts) {
         if (session.Field is null) return;
         lock (session.Field.Plots) {
             List<Plot> allPlots = session.Field.Plots.Values.ToList();
             session.Send(LoadCubesPacket.PlotOwners(allPlots.Where(x => x.State is PlotState.Taken).ToList()));
+            // Before the cubes: the client looks a cube's liftable up once, when it makes the cube
+            // (CubeMapInformationService::FUN_1410cf5c0, cubemapinformationservice_3.cpp:5689), and it asks for the field
+            // only when all of them are made.
+            foreach (FieldLiftable lift in lifts) {
+                session.Send(LiftablePacket.Add(lift));
+            }
             session.Send(LoadCubesPacket.Load(plotCubes));
             // A design lab room's cubes (plot 0): a player who enters sees what the script and the owner built. Their own
             // LoadCubes (a load adds) under the layer's lock, so a cube removed while this player loads is not sent.

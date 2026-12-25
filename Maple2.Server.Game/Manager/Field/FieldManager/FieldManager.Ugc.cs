@@ -406,46 +406,56 @@ public partial class FieldManager {
                 session.Exp.AddConstructExp();
                 break;
             case LiftableCube liftable:
-                plot = session.Field!.Plots[0];
-
-                FieldLiftable? fieldLiftable = session.Field.AddLiftable($"4_{position.ConvertToInt()}", liftable.Liftable);
-                if (fieldLiftable == null) {
+                if (!PutDownLift(session, liftable, cubeItem, itemMetadata, position, rotation)) {
                     return;
                 }
-
-                session.HeldCube = null;
-                fieldLiftable.Count = 1;
-                fieldLiftable.State = LiftableState.Default;
-                fieldLiftable.Position = position;
-                fieldLiftable.Rotation = new Vector3(0, 0, rotation);
-                fieldLiftable.FinishTick = session.Field.FieldTick + fieldLiftable.Value.ItemLifetime + fieldLiftable.Value.FinishTime;
-
-                if (session.Field.Entities.LiftableTargetBoxes.TryGetValue(position, out LiftableTargetBox? liftableTarget)) {
-                    session.ConditionUpdate(ConditionType.item_move, codeLong: cubeItem.ItemId, targetLong: liftableTarget.LiftableTarget);
-                }
-
-                Broadcast(LiftablePacket.Add(fieldLiftable));
-                var cube = new PlotCube(itemMetadata, liftable.Id) {
-                    Type = PlotCube.CubeType.Liftable,
-                    Position = position,
-                    Rotation = rotation,
-                };
-                bool placed;
-                lock (plot.EditLock) {
-                    placed = plot.Cubes.TryAdd(position, cube);
-                    if (placed) {
-                        plot.MarkCubesChanged();
-                    }
-                }
-                if (placed) {
-                    Broadcast(CubePacket.PlaceLiftable(session.Player.ObjectId, liftable, position, rotation));
-                }
-                Broadcast(SetCraftModePacket.Stop(session.Player.ObjectId));
-                Broadcast(LiftablePacket.Update(fieldLiftable));
                 break;
         }
 
         session.ConditionUpdate(ConditionType.install_item, codeLong: cubeItem.ItemId);
+    }
+
+    // A carried liftable put down: a liftable of the field with a cube on plot 0, for its lifetime. Every player gets the
+    // liftable before its cube, which the client ties it to.
+    private bool PutDownLift(GameSession session, LiftableCube liftable, HeldCube cubeItem, ItemMetadata itemMetadata, in Vector3B position, float rotation) {
+        Plot plot = Plots[0];
+        lock (LiftLock) {
+            FieldLiftable? fieldLiftable = AddLiftable(PutDownLiftId(position), liftable.Liftable);
+            if (fieldLiftable == null) {
+                return false;
+            }
+
+            session.HeldCube = null;
+            fieldLiftable.Count = 1;
+            fieldLiftable.State = LiftableState.Default;
+            fieldLiftable.Position = position;
+            fieldLiftable.Rotation = new Vector3(0, 0, rotation);
+            fieldLiftable.FinishTick = FieldTick + fieldLiftable.Value.ItemLifetime + fieldLiftable.Value.FinishTime;
+
+            Broadcast(LiftablePacket.Add(fieldLiftable));
+            var cube = new PlotCube(itemMetadata, liftable.Id) {
+                Type = PlotCube.CubeType.Liftable,
+                Position = position,
+                Rotation = rotation,
+            };
+            bool placed;
+            lock (plot.EditLock) {
+                placed = plot.Cubes.TryAdd(position, cube);
+                if (placed) {
+                    plot.MarkCubesChanged();
+                }
+            }
+            if (placed) {
+                Broadcast(CubePacket.PlaceLiftable(session.Player.ObjectId, liftable, position, rotation));
+            }
+            Broadcast(SetCraftModePacket.Stop(session.Player.ObjectId));
+            Broadcast(LiftablePacket.Update(fieldLiftable));
+        }
+
+        if (Entities.LiftableTargetBoxes.TryGetValue(position, out LiftableTargetBox? liftableTarget)) {
+            session.ConditionUpdate(ConditionType.item_move, codeLong: cubeItem.ItemId, targetLong: liftableTarget.LiftableTarget);
+        }
+        return true;
     }
 
     public void UpdateAllPlots(int plotNumber = 0) {
