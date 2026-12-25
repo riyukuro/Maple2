@@ -466,12 +466,15 @@ public abstract partial class Session : IDisposable {
 
                 try {
                     bytesRead = await socket.ReceiveAsync(memory, SocketFlags.None);
-                } catch (SocketException sockEx) when (sockEx.ErrorCode == 995 || sockEx.ErrorCode == 10004) {
-                    // 995: Operation aborted (thread exit/app request)
-                    // 10004: Interrupted system call
-                    // These are expected when closing the session
+                } catch (SocketException sockEx) when (sockEx.SocketErrorCode is SocketError.OperationAborted or SocketError.Interrupted) {
+                    // Expected when the session is closed here. SocketErrorCode names it on every system; ErrorCode is the
+                    // system's own number (995 and 10004 on Windows, 125 and 4 on Linux).
                     Logger.Debug("Socket closed during receive (code {ErrorCode}) account={AccountId} char={CharacterId}",
                         sockEx.ErrorCode, AccountId, CharacterId);
+                    break;
+                } catch (ObjectDisposedException) when (disposed) {
+                    // The same, closed just before the receive began
+                    Logger.Debug("Socket closed before receive account={AccountId} char={CharacterId}", AccountId, CharacterId);
                     break;
                 }
 
