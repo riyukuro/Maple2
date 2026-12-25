@@ -46,6 +46,7 @@ public class CarriedLiftableTests {
         Field.Plots[1] = NewPlot(1, 990001); // another player's
         Field.Plots[1].Cubes[Taken] = furniture;
         Session.HeldCube = Carried(Item);
+        Session.Player.Position = new Vector3B(4, 4, 1); // beside both cells
         test.TakeSent();
     }
 
@@ -147,6 +148,34 @@ public class CarriedLiftableTests {
         Put(10, Free);
 
         AssertStillCarried(CubePacket.Edit.Place, UgcMapError.s_ugcmap_cant_create_on_place);
+    }
+
+    // The client aims one block ahead of the character. Any cell of the map took the liftable: a target box of a quest
+    // from the far end of the map.
+    [TestCase(0, 545, 0)]
+    [TestCase(400, 400, 0)]
+    [TestCase(0, 0, -3000)]
+    public void ACellOutOfReach_IsRefused(float x, float y, float z) {
+        Session.Player.Position = (Vector3) Free + new Vector3(x, y, z);
+
+        Put(10, Free);
+
+        AssertStillCarried(CubePacket.Edit.Place, UgcMapError.s_ugcmap_cant_create_on_place);
+        Assert.That(Field.EnumerateLiftables(), Is.Empty);
+    }
+
+    // The farthest cell the client can aim at (256 on the ground, 300 in height), and that far off again with the
+    // position the server holds one block behind.
+    [TestCase(0, 211, 1)]
+    [TestCase(181, 181, 300)]
+    [TestCase(287, 287, 300)]
+    public void ACellTheClientCanAimAt_TakesTheLiftable(float x, float y, float z) {
+        Session.Player.Position = (Vector3) Free + new Vector3(x, y, z);
+
+        Put(10, Free);
+
+        Assert.That(Session.HeldCube, Is.Null);
+        Assert.That(Field.EnumerateLiftables(), Has.Count.EqualTo(1));
     }
 
     // The plot was given up or ran out while the player held a cube.

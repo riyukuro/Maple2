@@ -1307,6 +1307,7 @@ public class QuestConditionWiringTests : TriggerTestBase {
         void Put(int itemId, Vector3B position) {
             var cube = new LiftableCube(new Liftable(itemId, 1, 0, 0, 0, "", "", "", "", false, Vector3.Zero, Vector3.Zero));
             test.Session.HeldCube = cube;
+            test.Session.Player.Position = position;
             Field.PlaceCube(test.Session, cube, position, 0);
         }
 

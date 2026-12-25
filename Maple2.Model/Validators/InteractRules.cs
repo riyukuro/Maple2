@@ -37,6 +37,12 @@ public static class InteractRules {
     // KR xblocks set 120 (100 objects) or 150 (6); the server keeps no per-object value, so it allows the largest.
     public const float LiftReach = 150f;
 
+    // RequestCube 10 with a liftable in hand: the client aims at the cell one block ahead of the character
+    // (Unk_PCCubeCraft::Update, cubecraft_2.cpp:1512, GetCellInFrontOfActor), rounded to the cell (at most 75 along x and
+    // along y: 256 on the ground), and takes a cell up to one block higher or lower (FUN_1410aeec0), up to 300 in height
+    // with the rounding. Together 394. In KMS2 and GMS2 play the cell was at most 211 from the character.
+    public const float PutDownReach = 394f;
+
     // NpcTalk 1: the client talks only to an npc FindNearestNpc finds (MyPC::FindTalkableNpc, mypc.cpp:2827): one whose
     // 3D distance is within the TalkableDistance constant (default 400) plus the npc's capsule radius
     // (worldservice_1.cpp:6438). The action key and the mouse pick of an npc both go through it.

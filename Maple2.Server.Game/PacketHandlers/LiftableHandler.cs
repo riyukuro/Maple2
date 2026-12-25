@@ -27,7 +27,8 @@ public class LiftableHandler : FieldPacketHandler {
     private void HandlePickup(GameSession session, IByteReader packet) {
         string entityId = packet.ReadString();
 
-        if (session.Field == null || session.HeldCube != null) {
+        // A lift under way when the character died: death takes what it carries (FieldPlayer.OnDeath).
+        if (session.Field == null || session.HeldCube != null || session.Player.IsDead) {
             return;
         }
         if (!session.Field.TryGetLiftable(entityId, out FieldLiftable? liftable)) {

@@ -424,8 +424,8 @@ public partial class FieldManager {
 
     // A carried liftable put down: a liftable of the field with a cube on plot 0, for its lifetime. Every player gets the
     // liftable before its cube, which the client ties it to. Refused, and still carried: another item than the carried one
-    // (it counted for the quests of the item it named), a map that keeps no put-down liftables (a home), and a cell that a
-    // plot's cube or another liftable takes.
+    // (it counted for the quests of the item it named), a map that keeps no put-down liftables (a home), a cell out of the
+    // character's reach, and a cell that a plot's cube or another liftable takes.
     private UgcMapError PutDownLift(GameSession session, LiftableCube liftable, HeldCube cubeItem, ItemMetadata itemMetadata, in Vector3B position, float rotation) {
         if (cubeItem.ItemId != liftable.ItemId) {
             return UgcMapError.s_ugcmap_null_cube_item_info;
@@ -433,31 +433,38 @@ public partial class FieldManager {
         if (!float.IsFinite(rotation) || !Plots.TryGetValue(0, out Plot? plot)) {
             return UgcMapError.s_ugcmap_cant_create_on_place;
         }
+        if (!InteractRules.InReach(session.Player.Position, position, InteractRules.PutDownReach)) {
+            logger.Warning("Liftable {ItemId} not put down at {Cell} of map {MapId}: character {CharacterId} is {Distance:F0} away",
+                liftable.ItemId, position, MapId, session.CharacterId, Vector3.Distance(session.Player.Position, position));
+            return UgcMapError.s_ugcmap_cant_create_on_place;
+        }
 
+        var cube = new PlotCube(itemMetadata, liftable.Id) {
+            Type = PlotCube.CubeType.Liftable,
+            Position = position,
+            Rotation = rotation,
+        };
         lock (LiftLock) {
             foreach (Plot other in Plots.Values) {
                 if (other.Cubes.ContainsKey(position)) {
                     return UgcMapError.s_ugcmap_create_on_non_empty_area;
                 }
             }
-            FieldLiftable? fieldLiftable = AddLiftable(PutDownLiftId(position), liftable.Liftable);
-            if (fieldLiftable == null) {
+            // Complete before the field has it: a player who enters meanwhile gets the map's own liftables, those without a
+            // finish tick, outside this lock.
+            var fieldLiftable = new FieldLiftable(this, NextLocalId(), PutDownLiftId(position), liftable.Liftable) {
+                Count = 1,
+                State = LiftableState.Default,
+                Position = position,
+                Rotation = new Vector3(0, 0, rotation),
+                FinishTick = FieldTick + liftable.Liftable.ItemLifetime + liftable.Liftable.FinishTime,
+            };
+            if (!fieldLiftables.TryAdd(fieldLiftable.EntityId, fieldLiftable)) {
                 return UgcMapError.s_ugcmap_create_on_non_empty_area;
             }
 
             session.HeldCube = null;
-            fieldLiftable.Count = 1;
-            fieldLiftable.State = LiftableState.Default;
-            fieldLiftable.Position = position;
-            fieldLiftable.Rotation = new Vector3(0, 0, rotation);
-            fieldLiftable.FinishTick = FieldTick + fieldLiftable.Value.ItemLifetime + fieldLiftable.Value.FinishTime;
-
             Broadcast(LiftablePacket.Add(fieldLiftable));
-            var cube = new PlotCube(itemMetadata, liftable.Id) {
-                Type = PlotCube.CubeType.Liftable,
-                Position = position,
-                Rotation = rotation,
-            };
             // Only liftables stand on plot 0, and they come and go under LiftLock: the cell is still free.
             lock (plot.EditLock) {
                 plot.Cubes[position] = cube;

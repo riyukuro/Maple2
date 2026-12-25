@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
 using System.Reflection;
+using System.Threading;
 using System.Threading.Tasks;
 using Maple2.Model.Common;
 using Maple2.Model.Game;
@@ -42,6 +43,7 @@ public class LiftableEntryTests {
             new Dictionary<Vector3B, LiftableTargetBox>());
         Field.Plots[0] = new Plot(new UgcMapGroup(0, 0, 0, new UgcMapGroup.Cost(0, 0, 0), new UgcMapGroup.Cost(0, 0, 0),
             new UgcMapGroup.Limits(0, 0, 0, 0, 0, 0)));
+        Session.Player.Position = new Vector3B(4, 4, 1); // beside both cells
         test.TakeSent();
     }
 
@@ -168,12 +170,34 @@ public class LiftableEntryTests {
         }
     }
 
+    // The entry sends the state of the map's own liftables, those that never run out. One put down at that moment had no
+    // time to run out yet and went with them, to a client that had not got it.
+    [Test]
+    public void ALiftablePutDown_IsNeverSeenWithoutItsTime() {
+        bool done = false;
+        int unfinished = 0;
+        Task look = Task.Run(() => {
+            while (!Volatile.Read(ref done)) {
+                unfinished += Field.EnumerateLiftables().Count(lift => lift.FinishTick == 0 || lift.Count != 1);
+            }
+        });
+        for (int i = 0; i < 20000; i++) {
+            PutDown(Cell);
+            Field.RemoveLiftable(Id(Cell));
+            test.TakeSent();
+        }
+        Volatile.Write(ref done, true);
+        look.Wait();
+
+        Assert.That(unfinished, Is.Zero);
+    }
+
     [Test]
     public void TwoPlayersAtOneLiftable_OnlyOneLiftsIt() {
         for (int i = 0; i < 2000; i++) {
             FieldLiftable lift = PutDown(Cell);
             LiftableCube?[] taken = new LiftableCube?[2];
-            using var start = new System.Threading.Barrier(2);
+            using var start = new Barrier(2);
             Parallel.Invoke(new ParallelOptions { MaxDegreeOfParallelism = 2 }, () => Take(0), () => Take(1));
             void Take(int player) {
                 start.SignalAndWait(1000);

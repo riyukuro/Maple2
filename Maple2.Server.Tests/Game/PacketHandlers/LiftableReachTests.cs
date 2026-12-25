@@ -62,6 +62,18 @@ public class LiftableReachTests {
         });
     }
 
+    // Death takes what a character carries; a lift that was under way came after it.
+    [Test]
+    public void ADeadCharacter_LiftsNothing() {
+        (TestGameSession test, FieldLiftable liftable) = Start(new Vector3(900, 0, 0));
+        typeof(FieldPlayer).GetField("isDead", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(test.Session.Player, true);
+        Pickup(test);
+        Assert.Multiple(() => {
+            Assert.That(test.Session.HeldCube, Is.Null);
+            Assert.That(liftable.Count, Is.EqualTo(3));
+        });
+    }
+
     // The last one taken from a map liftable (a live case: map 2000084, the object at 4500,2850,3300) only sets its
     // state to Removed (Liftable 2, state 1). A cube remove at its cell (30,19,22) made the client log "[ERROR] No
     // cube on that position = 30, 19, 22" in chat: the object is no cube the client holds.
