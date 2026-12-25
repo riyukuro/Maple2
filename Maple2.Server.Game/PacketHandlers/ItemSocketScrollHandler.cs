@@ -1,4 +1,5 @@
 ﻿using Maple2.Database.Storage;
+using Maple2.Model;
 using Maple2.Model.Enum;
 using Maple2.Model.Error;
 using Maple2.Model.Game;
@@ -51,6 +52,11 @@ public class ItemSocketScrollHandler : FieldPacketHandler {
 
             Item? scroll = session.Item.Inventory.Get(scrollUid);
             if (scroll?.Metadata.Function?.Type != ItemFunction.ItemSocketScroll || !int.TryParse(scroll.Metadata.Function.Parameters, out int scrollId)) {
+                session.Send(ItemSocketScrollPacket.Error(s_itemsocket_scroll_error_invalid_scroll));
+                return;
+            }
+            // The bag refuses the use of an expired scroll; this is one that ran out while the dialog was open.
+            if (scroll.IsExpired()) {
                 session.Send(ItemSocketScrollPacket.Error(s_itemsocket_scroll_error_invalid_scroll));
                 return;
             }

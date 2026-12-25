@@ -187,4 +187,17 @@ public class ItemSocketScrollHandlerTests {
             Assert.That(reader.ReadByte(), Is.EqualTo(2));
         });
     }
+
+    // A scroll that ran out while the dialog was open opens nothing and is not taken (the bag refuses its use already).
+    [Test]
+    public void ExpiredScroll_IsRefused() {
+        GameSession session = Start();
+        scroll.ExpiryTime = System.DateTimeOffset.UtcNow.ToUnixTimeSeconds() - 60;
+        Use(session);
+        Assert.Multiple(() => {
+            Assert.That(SentError(), Is.EqualTo((int) ItemSocketScrollError.s_itemsocket_scroll_error_invalid_scroll));
+            Assert.That(gear.Socket!.UnlockSlots, Is.Zero);
+            Assert.That(ScrollHeld(session), Is.True);
+        });
+    }
 }
