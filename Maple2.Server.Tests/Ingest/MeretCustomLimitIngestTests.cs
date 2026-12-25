@@ -36,6 +36,22 @@ public class MeretCustomLimitIngestTests {
         Assert.Throws<InvalidDataException>(() => Limits(attributes));
     }
 
+    // Two rows of one id (for two locales) that differ: which of them the shop's row is made from is not known here. A
+    // limit on a bigger pack would be read by nobody.
+    [TestCase("<item id=\"1\" buyLimit=\"1\" buyLimitMax=\"5\" /><item id=\"1\" />")]
+    [TestCase("<item id=\"1\" /><item id=\"1\" productType=\"3\" />")]
+    [TestCase("<item id=\"1\"><additionalQuantity id=\"2\" buyLimit=\"1\" buyLimitMax=\"5\" /></item>")]
+    [TestCase("<item id=\"1\"><additionalQuantity id=\"2\" limitCount=\"5\" /></item>")]
+    public void ALimitThatIsNotTheProducts_StopsTheIngest(string rows) {
+        Assert.Throws<InvalidDataException>(() => ServerTableMapper.MeretCustomLimits($"<ms2>{rows}</ms2>"));
+    }
+
+    [Test]
+    public void TwoRowsOfOneIdWithTheSameLimit_AreRead() {
+        const string row = "<item id=\"1\" buyLimit=\"1\" buyLimitMax=\"5\" />";
+        Assert.That(ServerTableMapper.MeretCustomLimits($"<ms2>{row}{row}</ms2>"), Has.Count.EqualTo(1));
+    }
+
     [TestCase("productType=\"3\"", 0)]
     [TestCase("productType=\"3\" limitCount=\"50\"", 50)]
     public void ASet_IsRead(string attributes, int count) {

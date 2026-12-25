@@ -3228,6 +3228,7 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
 
     public static Dictionary<int, MeretCustomLimit> MeretCustomLimits(string xml) {
         var limits = new Dictionary<int, MeretCustomLimit>();
+        var read = new Dictionary<int, MeretCustomLimit>();
         foreach (XElement item in XDocument.Parse(xml).Root!.Elements("item")) {
             int id = Number(item, "id");
             // A limit that cannot be read must not become an unlimited product.
@@ -3242,8 +3243,16 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
             if (productType is not (1 or SetProductType) || count < 0 || (count > 0 && productType != SetProductType)) {
                 throw new InvalidDataException($"shop_merat_custom.xml: item {id} has a product type or a stock this shop does not have: productType {productType}, limitCount {count}");
             }
+            if (item.Elements("additionalQuantity").FirstOrDefault(row => LimitAttributes.Any(name => row.Attribute(name) != null)) is { } pack) {
+                throw new InvalidDataException($"shop_merat_custom.xml: item {id} has a limit on its additionalQuantity {(int?) pack.Attribute("id")}; it belongs on the item");
+            }
+            // The shop's rows are picked by locale and feature, these are not: two rows of one id have to agree.
+            var limit = new MeretCustomLimit((CashBuyLimitType) type, max, (ResetType) reset, (byte) productType, count);
+            if (!read.TryAdd(id, limit) && read[id] != limit) {
+                throw new InvalidDataException($"shop_merat_custom.xml: item {id} has two rows with different limits");
+            }
             if (type != 0 || productType != 1) {
-                limits[id] = new MeretCustomLimit((CashBuyLimitType) type, max, (ResetType) reset, (byte) productType, count);
+                limits[id] = limit;
             }
         }
         return limits;
@@ -3252,6 +3261,7 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
     }
 
     private const int SetProductType = 3;
+    private static readonly string[] LimitAttributes = ["buyLimit", "buyLimitMax", "buyLimitReset", "productType", "limitCount"];
 
     public static MeretMarketTable MapMeretCustomShop(IEnumerable<(int Id, ShopMeretCustom Entry)> rows, IReadOnlyDictionary<int, MeretCustomLimit> limits) {
         var results = new Dictionary<int, MeretMarketItemMetadata>();
