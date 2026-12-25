@@ -44,6 +44,9 @@ public class MeretMarketSaleEventTests {
         test.TakeSent();
     }
 
+    private Maple2.Server.Game.GameServer Server =>
+        (Maple2.Server.Game.GameServer) typeof(GameSession).GetField("server", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(session)!;
+
     private void SetPremium(MeretMarketCurrencyType currency, long price, long salePrice, int tabId = Category) {
         var entry = new MeretMarketItemMetadata(Product, 0, tabId, string.Empty, MeretMarketBannerTag.None, Item, 1, 1, 0, 0,
             MeretMarketItemSaleTag.None, currency, price, salePrice, 0, 0, (JobFilterFlag) ~0,
@@ -147,6 +150,35 @@ public class MeretMarketSaleEventTests {
 
         Buy(current);
         AssertBought(5000 - current, 5000);
+    }
+
+    // The client learns of an event's start or end a moment after it, and an open bill keeps its price: for a minute the
+    // price from before is taken too, and the lower one is paid. A price no event gave is refused all the same.
+    [TestCase(false, 400L)]
+    [TestCase(true, 200L)]
+    public void Buy_AtThePriceFromJustBeforeTheEventEdge_PaysTheLowerPrice(bool ended, long old) {
+        Start();
+        DateTime edge = DateTime.Now.AddSeconds(-20);
+        test.AddEvent(7400, GameEventType.PremiumMarketSale, Sale(5000, 100000, Category), start: ended ? null : edge, end: ended ? edge : null);
+        SetPremium(MeretMarketCurrencyType.Meret, 1000, 400);
+
+        Buy(199);
+        Assert.That(test.TakeSent().Single(p => TestGameSession.Op(p) == SendOp.MeretMarket)[2], Is.EqualTo(0x1F));
+        Buy(old);
+        AssertBought(5000 - 200, 5000);
+    }
+
+    // The World takes an ended event out of the channel's list, or an operator does before its end: the price from
+    // before is known all the same.
+    [Test]
+    public void Buy_AtThePriceOfAnEventJustRemoved_IsTaken() {
+        Start((7400, Sale(5000, 100000, Category), false));
+        SetPremium(MeretMarketCurrencyType.Meret, 1000, 400);
+        Server.RemoveEvent(7400);
+        test.TakeSent();
+
+        Buy(200);
+        AssertBought(5000 - 200, 5000);
     }
 
     // The client multiplies price and rate in 32 bits, so what it shows for this row is a wrapped number: not compared.

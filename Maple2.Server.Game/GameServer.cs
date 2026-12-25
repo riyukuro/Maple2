@@ -256,6 +256,11 @@ public class GameServer : Server<GameSession> {
         return GameEvents.Active(DateTime.Now).Where(gameEvent => gameEvent.Metadata.Type == type).ToList();
     }
 
+    // The events of a type that were on at a moment of the last minutes (ChannelGameEvents.ActiveAt).
+    public IList<GameEvent> FindEventAt(GameEventType type, DateTime moment) {
+        return GameEvents.ActiveAt(moment).Where(gameEvent => gameEvent.Metadata.Type == type).ToList();
+    }
+
     public GameEvent? FindEvent(int eventId) {
         return GameEvents.Find(eventId, DateTime.Now);
     }

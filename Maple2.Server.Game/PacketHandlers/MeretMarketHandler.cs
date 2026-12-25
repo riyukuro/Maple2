@@ -811,7 +811,9 @@ public class MeretMarketHandler : FieldPacketHandler {
         if (price < 0) {
             return null;
         }
-        if (price != shownPrice && ShowsPrice(entry, price)) {
+        if (price != shownPrice && WasRecentPrice(session, entry, shownPrice)) {
+            price = Math.Min(price, shownPrice);
+        } else if (price != shownPrice && ShowsPrice(entry, price)) {
             error = PurchaseErrorPriceChanged;
             return null;
         }
@@ -905,6 +907,26 @@ public class MeretMarketHandler : FieldPacketHandler {
     private static bool ShowsPrice(PremiumMarketItem entry, long price) {
         long salePrice = entry.Metadata.SalePrice;
         return salePrice > 0 && (price == salePrice || entry.ProductType == 8 || salePrice <= int.MaxValue / 10000);
+    }
+
+    // How long the price from before a sale event's start or end is still taken. The client changes its price when it is
+    // told of the edge, a moment after it, and an open bill keeps the price it was opened with (CMeratMarketBuy::FUN_140d604c0).
+    // Chosen here: a minute, and the lower of the two prices is paid, so nobody pays more than the bill or the market says.
+    private const int PriceGraceSeconds = 60;
+
+    private static bool WasRecentPrice(GameSession session, PremiumMarketItem entry, long shownPrice) {
+        // Only an event changes a price by itself: not a random sale's or a set's, nor a row without a sale price.
+        if (entry.ProductType == 8 || entry.IsSet || entry.Metadata.SalePrice <= 0) {
+            return false;
+        }
+        DateTime now = DateTime.Now;
+        for (int seconds = 1; seconds <= PriceGraceSeconds; seconds++) {
+            if (shownPrice == EventSaleRules.PremiumMarketPrice(entry.Metadata.SalePrice, entry.Metadata.CurrencyType, entry.TabId,
+                    session.FindEventAt(GameEventType.PremiumMarketSale, now.AddSeconds(-seconds)))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private PreparedBuy? PrepareUgcBuy(GameSession session, long id, long shownPrice, out int error) {
