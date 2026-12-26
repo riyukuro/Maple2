@@ -3,6 +3,7 @@ using System.Linq;
 using Maple2.Database.Context;
 using Maple2.Database.Storage;
 using Maple2.Model.Game;
+using Maple2.Model.Validators;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.PacketHandlers;
@@ -101,7 +102,7 @@ public class SkillBookTreeModesTests {
     [Test]
     public void Expand_PaidInMerets_AddsATab() {
         session.Currency.Meret = 1500;
-        Expand(0x4f2d, coupon: false);
+        Expand(SkillBookRules.DialogId, coupon: false);
 
         byte[][] sent = Sent();
         Assert.That(sent, Has.Length.EqualTo(1));
@@ -114,12 +115,12 @@ public class SkillBookTreeModesTests {
     }
 
     // Short of the price with no coupon held, or another UI id: nothing is taken or added.
-    [TestCase(0x4f2d, false, 999)]
-    [TestCase(0x4f2d, true, 999)]
-    [TestCase(0x4f2c, false, 1500)]
-    public void Expand_Unpaid_AddsNothing(int dialogId, bool coupon, long meret) {
+    [TestCase(0, false, 999)]
+    [TestCase(0, true, 999)]
+    [TestCase(-1, false, 1500)]
+    public void Expand_Unpaid_AddsNothing(int offset, bool coupon, long meret) {
         session.Currency.Meret = meret;
-        Expand(dialogId, coupon);
+        Expand(SkillBookRules.DialogId + offset, coupon);
         Assert.Multiple(() => {
             Assert.That(Sent(), Is.Empty);
             Assert.That(session.Config.Skill.SkillBook.MaxSkillTabs, Is.EqualTo(1));

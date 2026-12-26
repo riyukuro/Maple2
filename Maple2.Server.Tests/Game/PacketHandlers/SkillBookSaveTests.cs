@@ -14,13 +14,15 @@ using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Manager.Config;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Session;
+using Maple2.Tools;
 using Maple2.Tools.Extensions;
 using Microsoft.EntityFrameworkCore;
 
 namespace Maple2.Server.Tests.Game.PacketHandlers;
 
 // The skill book's Save Skills: the Job 9 answer that carries the client's "learned" notice, and the SkillBookTree
-// save's rank, which the client sends in its own numbering (0 every rank, 1 base job, 2 awakening).
+// save's rank, which the client sends in its own numbering (0 every rank, 1 base job, 2 awakening; the global
+// client 0 base job, 1 awakening, 2 every rank).
 public class SkillBookSaveTests {
     private const BindingFlags Any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
     private const int SkillId = 10500001;
@@ -96,7 +98,18 @@ public class SkillBookSaveTests {
     [TestCase(0, true)]
     [TestCase(1, true)]
     [TestCase(2, false)]
-    public void Save_ReadsTheClientRank(int clientRank, bool stored) {
+    [KmsClientOnly]
+    public void Save_ReadsTheClientRank(int clientRank, bool stored) => SaveReadsRank(clientRank, stored);
+
+    [TestCase(0, true)]
+    [TestCase(1, false)]
+    [TestCase(2, true)]
+    public void Save_ReadsTheGlobalClientRank(int clientRank, bool stored) {
+        if (!ClientVersion.IsGms2) Assert.Ignore("CLIENT_VERSION=12 needed");
+        SaveReadsRank(clientRank, stored);
+    }
+
+    private static void SaveReadsRank(int clientRank, bool stored) {
         var test = new TestGameSession();
         GameSession session = Setup(test);
         session.Config.Skill.SkillBook.SkillTabs.Add(new SkillTab("tab") { Id = 7 });
@@ -144,7 +157,20 @@ public class SkillBookSaveTests {
     [TestCase(2, false, false)]
     [TestCase(0, false, true)]
     [TestCase(9, true, false)]
-    public void Reset_OneRankNeedsJobChange(int clientRank, bool on, bool reset) {
+    [KmsClientOnly]
+    public void Reset_OneRankNeedsJobChange(int clientRank, bool on, bool reset) => ResetOfRank(clientRank, on, reset);
+
+    [TestCase(0, true, true)]
+    [TestCase(0, false, false)]
+    [TestCase(1, false, false)]
+    [TestCase(2, false, true)]
+    [TestCase(9, true, false)]
+    public void Reset_OneRankOfTheGlobalClient(int clientRank, bool on, bool reset) {
+        if (!ClientVersion.IsGms2) Assert.Ignore("CLIENT_VERSION=12 needed");
+        ResetOfRank(clientRank, on, reset);
+    }
+
+    private static void ResetOfRank(int clientRank, bool on, bool reset) {
         var test = new TestGameSession();
         GameSession session = Setup(test);
         if (!on) {

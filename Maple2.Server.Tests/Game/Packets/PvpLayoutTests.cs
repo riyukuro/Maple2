@@ -67,7 +67,7 @@ public class PvpLayoutTests {
     }
 
     // Unk_PvpTimer::OnMessage: 0x67 i64, i32 x4; 0x68 i32; 0x69 i32, wstr; 0x6a i64, i32.
-    [Test]
+    [Test, KmsClientOnly]
     public void Ranking() {
         Assert.That(Hex(PvpPacket.RankRow(0x0102030405060708, 10, 3, 2)),
             Is.EqualTo("B600" + "67" + Id + "0A000000" + "03000000" + "02000000" + "00000000"));
@@ -81,7 +81,7 @@ public class PvpLayoutTests {
     // Unk_PvpEntryBlock::OnMessage: 0x6b nothing; 0x6c, 0x6e, 0x6f, 0x70 i32, i32; 0x6d i64 then
     // CPvPInfo::ReadRecordFromPacket's three ints (read only for a known player; they are the packet's end);
     // 0x71 wstr, u8.
-    [Test]
+    [Test, KmsClientOnly]
     public void Team() {
         Assert.That(Hex(PvpPacket.TeamReset()), Is.EqualTo("B600" + "6B"));
         Assert.That(Hex(PvpPacket.TeamScore(3, 4)), Is.EqualTo("B600" + "6C" + "03000000" + "04000000"));

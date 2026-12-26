@@ -5,6 +5,7 @@ using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Packets;
 using Maple2.Server.Game.Model.Skill;
+using Maple2.Tools;
 using Maple2.Tools.Extensions;
 
 namespace Maple2.Server.Game.Packets;
@@ -37,6 +38,9 @@ public static class SkillDamagePacket {
         pWriter.Write<Vector3S>(record.Position); // Impact
         pWriter.Write<Vector3>(record.Direction); // Impact
         pWriter.WriteBool(fromServer);
+        if (ClientVersion.IsGms2) {
+            pWriter.WriteInt(record.ServerTick);
+        }
 
         pWriter.WriteByte((byte) targets.Count);
         foreach (TargetRecord target in targets) {
@@ -63,9 +67,10 @@ public static class SkillDamagePacket {
         foreach (DamageRecordTarget target in record.Targets.Values) {
             pWriter.WriteInt(target.ObjectId);
             pWriter.WriteByte((byte) target.Damage.Count);
+            long total = 0;
             foreach ((DamageType type, long amount) in target.Damage) {
                 pWriter.Write<DamageType>(type);
-                pWriter.WriteLong(target.HealthTaken ? HealthTaken(amount) : amount);
+                pWriter.WriteLong(Sent(target.HealthTaken ? HealthTaken(amount) : amount, ref total));
             }
         }
 
@@ -78,6 +83,18 @@ public static class SkillDamagePacket {
     // amount is already the health change.
     public static long HealthTaken(long amount) => -amount;
 
+    // The amount as the client can show it. The global client reads 64 bits but cuts a hit, and a target's total, to 32
+    // for its damage numbers (PCBase, pcbase.cpp:4370-4455), so a bigger one would show as another number or as a heal:
+    // there the total stays in an int. The health itself comes with the stat packet.
+    public static long Sent(long amount, ref long total) {
+        if (!ClientVersion.IsGms2) {
+            return amount;
+        }
+        long before = total;
+        total = Math.Clamp(before + Math.Clamp(amount, -int.MaxValue, int.MaxValue), -int.MaxValue, int.MaxValue);
+        return total - before;
+    }
+
     public static ByteWriter DotDamage(DotDamageRecord record) {
         var pWriter = Packet.Of(SendOp.SkillDamage);
         pWriter.Write<Command>(Command.DotDamage);
@@ -85,7 +102,11 @@ public static class SkillDamagePacket {
         pWriter.WriteInt(record.Target.ObjectId);
         pWriter.WriteInt(record.BuffObjectId); // the client looks the buff up in the target's buff list by this key
         pWriter.Write<DamageType>(record.Type);
-        pWriter.WriteLong(record.HpAmount);
+        if (ClientVersion.IsGms2) {
+            pWriter.WriteInt(record.HpAmount);
+        } else {
+            pWriter.WriteLong(record.HpAmount);
+        }
 
         return pWriter;
     }
@@ -129,9 +150,10 @@ public static class SkillDamagePacket {
             pWriter.WriteShort((short) position.Y);
             pWriter.WriteShort((short) position.Z);
             pWriter.Write<Vector3>(target.Direction);
+            long total = 0;
             foreach ((DamageType type, long amount) in target.Damage) {
                 pWriter.Write<DamageType>(type);
-                pWriter.WriteLong(target.HealthTaken ? HealthTaken(amount) : amount);
+                pWriter.WriteLong(Sent(target.HealthTaken ? HealthTaken(amount) : amount, ref total));
             }
         }
 
@@ -165,9 +187,10 @@ public static class SkillDamagePacket {
         pWriter.WriteShort(CutToShort(target.Position.Y));
         pWriter.WriteShort(CutToShort(target.Position.Z));
         pWriter.Write<Vector3>(target.Direction);
+        long total = 0;
         foreach ((DamageType type, long amount) in target.Damage) {
             pWriter.Write<DamageType>(type);
-            pWriter.WriteLong(target.HealthTaken ? HealthTaken(amount) : amount);
+            pWriter.WriteLong(Sent(target.HealthTaken ? HealthTaken(amount) : amount, ref total));
         }
 
         return pWriter;
