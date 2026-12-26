@@ -83,6 +83,8 @@ public sealed class DesignLabRoom : IDisposable {
 
     // The wall clock of the clear reward's daily mark (tests replace it).
     public Func<DateTime> WallClock { get; set; } = () => DateTime.Now;
+    // What a request's run time is measured with (tests replace it, so a slow machine changes no pace).
+    internal TimeProvider RunClock { get; set; } = TimeProvider.System;
 
     private long nextHandle;
     private long playStart;
@@ -167,9 +169,9 @@ public sealed class DesignLabRoom : IDisposable {
             return tooFast;
         }
         bool play = text.Contains('\n');
-        long start = Stopwatch.GetTimestamp();
+        long start = RunClock.GetTimestamp();
         LabResult result = play ? Play(text) : Execute(text);
-        long ranMs = (long) Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        long ranMs = (long) RunClock.GetElapsedTime(start).TotalMilliseconds;
         requestNext = now + Math.Max(play ? PlayGapMs : LineGapMs, RequestShare * ranMs);
         return result;
     }
@@ -229,12 +231,12 @@ public sealed class DesignLabRoom : IDisposable {
         if (TooSoon(now, out _)) {
             return false;
         }
-        long start = Stopwatch.GetTimestamp();
+        long start = RunClock.GetTimestamp();
         project = fetch();
         if (project != null) {
             put = Load(project);
         }
-        long ranMs = (long) Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        long ranMs = (long) RunClock.GetElapsedTime(start).TotalMilliseconds;
         requestNext = now + Math.Max(PlayGapMs, RequestShare * ranMs);
         return true;
     }
@@ -264,7 +266,7 @@ public sealed class DesignLabRoom : IDisposable {
         }
         // A new run: the guests kicked from the last one may come back.
         field.DesignLabGuests?.NewRun();
-        long start = Stopwatch.GetTimestamp();
+        long start = RunClock.GetTimestamp();
         StopScript();
         Cubes.Reset(Project.Cubes, field.DesignLabActorId, out _);
         Script = Project.Script;
@@ -276,7 +278,7 @@ public sealed class DesignLabRoom : IDisposable {
             result = Play(Script);
         }
         projectRun = !string.IsNullOrWhiteSpace(Script) && script.IsRunning;
-        long ranMs = (long) Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        long ranMs = (long) RunClock.GetElapsedTime(start).TotalMilliseconds;
         requestNext = now + Math.Max(PlayGapMs, RequestShare * ranMs);
         return result;
     }

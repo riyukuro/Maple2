@@ -77,7 +77,7 @@ public partial class DesignLabRoomTests : NpcCastFixture {
         typeof(FieldManager).GetField("<DesignLabCubes>k__BackingField", Any)!.SetValue(Field, cubes);
         now = Field.FieldTick;
         room = new DesignLabRoom(Field, test.Session.CharacterId, banned ?? (text => text.Contains("darn")), () => now, null,
-            budget, new LabCooldowns(LabBudget.Default), scriptClock);
+            budget, new LabCooldowns(LabBudget.Default), scriptClock) { RunClock = new FakeTicks() };
         typeof(FieldManager).GetField("<DesignLab>k__BackingField", Any)!.SetValue(Field, room);
         test.Session.Player.Position = new Vector3(0, 0, 150);
         test.TakeSent();
@@ -1368,6 +1368,17 @@ public partial class DesignLabRoomTests : NpcCastFixture {
         now += 1;
         Assert.That(room.Run("x = 34").Status, Is.EqualTo(LabStatus.Ok));
         True("x == 34");
+    }
+
+    // A request that ran t ms holds the next for 4 t, when that is longer than its gap: here each run measures 700 ms.
+    [Test]
+    public void Requests_WaitFourTimesTheirRunTime() {
+        Lab().RunClock = new FakeTicks { StepMs = 700 };
+        Assert.That(room.Run("x = 1\n").Status, Is.EqualTo(LabStatus.Ok));
+        now += 2799;
+        Assert.That(room.Run("x = 2").Status, Is.EqualTo(LabStatus.Error));
+        now += 1;
+        Assert.That(room.Run("x = 3").Status, Is.EqualTo(LabStatus.Ok));
     }
 
     // Every shown markup text (notice, caption, balloon, log, error) reaches the client encoded once; a banner is plain
