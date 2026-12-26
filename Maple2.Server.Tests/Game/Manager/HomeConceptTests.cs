@@ -79,6 +79,24 @@ public class HomeConceptTests {
         Assert.That(session.Player.Value.Home.Area, Is.EqualTo(20));
     }
 
+    // The owner of an outdoor plot names a home that was never made: it is made, not only named.
+    [Test]
+    public void NamingAnUnmadeHome_MakesIt() {
+        GameSession session = Start();
+        test.EnterMap(TestGameSession.Map(2000001));
+
+        session.Housing.SetName("my house");
+
+        using GameStorage.Request db = test.Storage.Context();
+        Home stored = db.GetHome(session.AccountId)!;
+        Assert.Multiple(() => {
+            Assert.That((stored.Indoor.Name, stored.Indoor.ExpiryTime), Is.EqualTo(("my house", Home.HomeExpiryTime.ToUnixTimeSeconds())));
+            Assert.That((stored.Area, stored.Height, stored.DecorationLevel), Is.EqualTo(((byte) 10, (byte) 4, 1L)));
+            Assert.That(stored.Message, Is.Not.Empty);
+            Assert.That(test.Errors, Is.Empty);
+        });
+    }
+
     // An unnamed indoor home that holds a cube keeps it: no model house, no name, the cube row stays.
     [Test]
     public void UnnamedHomeWithCubes_IsLeftAlone() {

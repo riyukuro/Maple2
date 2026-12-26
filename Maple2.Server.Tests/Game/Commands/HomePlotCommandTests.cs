@@ -146,6 +146,18 @@ public class HomePlotCommandTests {
         return (cubeCount, expiryCount);
     }
 
+    // The client takes the owner of a plot for the owner of a home, so the command makes the home as a purchase does.
+    [Test]
+    public void HomePlot_OfAnAccountWithoutAHome_MakesTheHome() {
+        PlotInfo indoor = session.Player.Value.Home.Indoor;
+        indoor.ClearName();
+        indoor.ExpiryTime = 0;
+
+        Assert.That(HomeCommand.GrantPlot(session, 1, 30, out string message), Is.True, message);
+
+        Assert.That((indoor.Name, indoor.ExpiryTime), Is.EqualTo((session.PlayerName, Home.HomeExpiryTime.ToUnixTimeSeconds())));
+    }
+
     [Test]
     public void WithoutCommand_TriaPlotOwnersListIsEmptyAndNothingChanges() {
         Assert.That(session.Player.Value.Home.Outdoor, Is.Null);

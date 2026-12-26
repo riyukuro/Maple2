@@ -58,6 +58,13 @@ public class HousingManager {
             return;
         }
 
+        // The home takes its outdoor plot's name (Home.Name), so the owner of a plot can name a home that was never
+        // made. It is made here: with a name alone it would count as made, without its size, level and expiry. The
+        // cubes an unnamed home holds stay in it.
+        if (string.IsNullOrEmpty(Home.Indoor.Name) && !InitNewHome(name, null)) {
+            return;
+        }
+
         string indoorBefore = Home.Indoor.Name;
         Home.Indoor.Name = name;
         PlotInfo? plot = Home.Outdoor;

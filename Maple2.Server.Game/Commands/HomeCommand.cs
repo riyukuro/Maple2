@@ -195,6 +195,9 @@ public class HomeCommand : GameCommand {
 
         session.Field.Broadcast(CubePacket.BuyPlot(plotInfo));
         session.Housing.SetPlot(plotInfo);
+        // As a purchase does with the empty house of its dialog (RequestCube 2): the client takes the owner of a plot for
+        // the owner of a home, and never asks to make one.
+        session.Housing.InitHomeForConcept(-1);
         session.World.TellPlotChange(new FieldPlotRequest {
             IgnoreChannel = GameServer.GetChannel(),
             MapId = session.Field.MapId,
