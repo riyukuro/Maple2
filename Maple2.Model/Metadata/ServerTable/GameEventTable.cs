@@ -651,13 +651,15 @@ public record NpcShopResetPriceSale(
 // The special attribute bonus (GameEventSAHotTime, commonfiles/gameevent.cpp:664): value1 is a comma list of
 // special attribute ids, value2 the list of their values, value4 the text of the event icon's tooltip. While the
 // event runs the client adds each value to the character's total of the attribute (CEquipment::GetAbilityTotal,
-// equipment.cpp:740). Value is what is added: a rate in thousandths, a plain value as it is.
+// equipment.cpp:740). Value is what is added: a rate in thousandths, a plain value as it is. IsRate tells them apart for
+// the global client, which takes them in two lists (a row stored without it is a rate, as every KR row is).
 public record SAHotTime(
     SAHotTimeBonus[] Bonus) : GameEventData;
 
 public record SAHotTimeBonus(
     SpecialAttribute Attribute,
-    int Value);
+    int Value,
+    bool IsRate = true);
 
 // The dungeon clear bonus (GameEventDungeonBonusReward, commonfiles/gameevent.cpp:976): value1 is
 // <ms2><v dungeonID groupType mesoRate expRate itemRolls customDropBoxIds/></ms2>, of which the client reads the

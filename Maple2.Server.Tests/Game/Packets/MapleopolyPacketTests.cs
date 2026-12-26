@@ -12,6 +12,8 @@ namespace Maple2.Server.Tests.Game.Packets;
 public class MapleopolyPacketTests {
     // Client: UIBlueMarbleGameDialog::vfunc_79 (client/ms2/uibluemarblegamedialog.cpp:189) and the board reader
     // FUN_140f227a0 (:327): a tile is short kind, int arg, int count; an item tile is kind 10.
+    // Only for the Korean client: the tile and the result of the Korean client; the global ones are read in ClientReaderTests.
+    [KmsClientOnly]
     [Test]
     public void MapleopolyBoardTileIsTenBytes() {
         BlueMarble.Slot[] slots = [
@@ -38,6 +40,8 @@ public class MapleopolyPacketTests {
 
     // Kind 2: byte action, int position, 2 dice, int free dice. Kind 4: short kind, int position, int free dice,
     // int arg, int count.
+    // Only for the Korean client: the tile and the result of the Korean client; the global ones are read in ClientReaderTests.
+    [KmsClientOnly]
     [Test]
     public void MapleopolyRollAndResult() {
         ByteWriter roll = MapleopolyPacket.Roll(31, 4, 4, 1);

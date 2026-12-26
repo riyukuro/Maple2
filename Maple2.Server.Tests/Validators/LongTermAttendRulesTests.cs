@@ -9,6 +9,7 @@ using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Packets;
+using Maple2.Tools;
 
 namespace Maple2.Server.Tests.Validators;
 
@@ -129,7 +130,8 @@ public class LongTermAttendRulesTests {
         Assert.That(reader.ReadInt(), Is.EqualTo(120));
         Assert.That(reader.ReadInt(), Is.EqualTo(30));
         Assert.That(reader.Position, Is.EqualTo(writer.Length));
-        Assert.That(gameEvent.SentToClient, Is.True);
+        // The global client has no class for it.
+        Assert.That(gameEvent.SentToClient, Is.EqualTo(!ClientVersion.IsGms2));
     }
 
     private static void AssertItem(ByteReader reader, int itemId, short rarity, int amount) {

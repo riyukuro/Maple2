@@ -1,5 +1,6 @@
 ﻿using Maple2.Model.Game;
 using Maple2.Model.Metadata;
+using Maple2.Tools;
 
 namespace Maple2.Model.Validators;
 
@@ -56,6 +57,10 @@ public static class PcBangRules {
         }
         if (IsClaimed(today, index)) {
             return ClaimError.Claimed;
+        }
+        // The global client is told only how many it received, so it takes the rows in their order (0x140a46260).
+        if (ClientVersion.IsGms2 && index > 0 && !IsClaimed(today, index - 1)) {
+            return ClaimError.NotReached;
         }
         return today.PlayMs < RequiredMs(rows[index]) ? ClaimError.NotReached : ClaimError.None;
     }

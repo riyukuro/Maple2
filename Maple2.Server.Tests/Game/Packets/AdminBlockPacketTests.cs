@@ -8,6 +8,7 @@ using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Service;
 using Maple2.Server.World.Service;
+using Maple2.Tools;
 
 namespace Maple2.Server.Tests.Game.Packets;
 
@@ -71,7 +72,7 @@ public class AdminBlockPacketTests {
         int[] kinds = Enumerable.Range(AccountBlockRules.MinKind, AccountBlockRules.MaxKind).ToArray();
         Assert.That(kinds.Where(kind => AccountBlockRules.BlocksAction(kind, AccountBlockRules.ActionChat)), Is.EqualTo(new[] { 2, 6 }));
         Assert.That(kinds.Where(kind => AccountBlockRules.BlocksAction(kind, AccountBlockRules.ActionLogin)), Is.EqualTo(new[] { 1, 9 }));
-        Assert.That(kinds.Where(AccountBlockRules.GmKind), Is.EqualTo(new[] { 2, 3, 4, 5, 6, 7, 8, 10 }));
+        Assert.That(kinds.Where(AccountBlockRules.GmKind), Is.EqualTo(ClientVersion.IsGms2 ? new[] { 2, 3, 4, 5, 6, 7, 8 } : [2, 3, 4, 5, 6, 7, 8, 10]));
         Assert.That(AccountBlockRules.BlocksAction(11, AccountBlockRules.ActionChat), Is.False);
     }
 

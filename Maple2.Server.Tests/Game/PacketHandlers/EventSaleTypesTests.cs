@@ -239,6 +239,8 @@ public class EventSaleTypesTests {
     }
 
     #region SAHotTime
+    // Only for the Korean client: the Korean client's two columns; the global ones are tested in ClientReaderTests.
+    [KmsClientOnly]
     [Test]
     public void SAHotTime_WritesTheFourValuesAsTheyAre() {
         var gameEvent = new GameEvent(new GameEventMetadata(EventId, GameEventType.SAHotTime, DateTime.Now.AddDays(-3), DateTime.Now.AddDays(30),
@@ -254,7 +256,7 @@ public class EventSaleTypesTests {
         SAHotTime? read = EventSaleReader.HotTime("1, 59,61", "2,1,0.1", id => id != 1);
         Assert.That(read, Is.Not.Null);
         Assert.That(read!.Bonus, Is.EqualTo(new[] {
-            new SAHotTimeBonus((SpecialAttribute) 1, 2),
+            new SAHotTimeBonus((SpecialAttribute) 1, 2, IsRate: false),
             new SAHotTimeBonus((SpecialAttribute) 59, 1000),
             new SAHotTimeBonus((SpecialAttribute) 61, 100),
         }));

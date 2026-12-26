@@ -1,4 +1,5 @@
-﻿using Maple2.Model.Enum;
+﻿using System.Globalization;
+using Maple2.Model.Enum;
 using Maple2.Model.Metadata;
 using Maple2.Model.Validators;
 using Maple2.PacketLib.Tools;
@@ -28,8 +29,9 @@ public class GameEvent : IByteSerializable {
         or ReverseRaidDungeonOpen or ReverseOxQuiz)
         && (RestoredSurvivalClient || Metadata.Data is not (ShutdownMapleSurvival or ShutdownMapleSurvivalSquad
             or ShutdownMapleSurvivalPass or ShutdownSurvivalObserver or MapleSurvivalPassBundle))
-        // The global client has no class for these two, and an unknown name ends its reading of the packet.
-        && !(ClientVersion.IsGms2 && Metadata.Data is LongTermAttendGift or ShutdownSkillItem);
+        // The global client has no class for these four, and an unknown name ends its reading of the packet.
+        && !(ClientVersion.IsGms2 && (Metadata.Data is LongTermAttendGift or ShutdownSkillItem
+            || Metadata.Type is GameEventType.GuildEventFund or GameEventType.SaleLapenshardUpgradeRGB));
 
     // The server serves the restored client's Maple Survival unless MS2_SURVIVAL_CLIENT=0 (an operator with stock clients).
     public static bool RestoredSurvivalClient => Environment.GetEnvironmentVariable("MS2_SURVIVAL_CLIENT") != "0";
@@ -606,6 +608,9 @@ public class GameEvent : IByteSerializable {
                 writer.WriteInt(shopResetSale.ShopId);
                 writer.WriteInt(shopResetSale.Rate);
                 break;
+            case SAHotTime hotTime when ClientVersion.IsGms2:
+                WriteGlobalHotTime(writer, hotTime);
+                break;
             case SAHotTime:
                 // The client reads the two lists and the tooltip text itself; value3 is read and not used.
                 writer.WriteInt(Id);
@@ -737,6 +742,21 @@ public class GameEvent : IByteSerializable {
                 writer.WriteUnicodeString(instrument.ContentType);
                 break;
         }
+    }
+
+    // The abilities the global client has room for: two arrays of 0xb4 floats, its reader does not check the id.
+    private const int GlobalAbilities = 0xb4;
+
+    // The global client (0x1402bb170) takes three lists of one length, else nothing, the notice neither: the ability
+    // ids, their rates and their plain values. The server's rows have the ids and one mixed list.
+    private void WriteGlobalHotTime(IByteWriter writer, SAHotTime hotTime) {
+        SAHotTimeBonus[] bonus = hotTime.Bonus.Where(entry => (int) entry.Attribute < GlobalAbilities).ToArray();
+        writer.WriteInt(Id);
+        writer.WriteUnicodeString(string.Join(',', bonus.Select(entry => (int) entry.Attribute)));
+        writer.WriteUnicodeString(string.Join(',', bonus.Select(entry => entry.IsRate
+            ? (entry.Value / 1000m).ToString("0.###", CultureInfo.InvariantCulture) : "0")));
+        writer.WriteUnicodeString(string.Join(',', bonus.Select(entry => entry.IsRate ? 0 : entry.Value)));
+        writer.WriteUnicodeString(Metadata.Value4);
     }
 
     // The rank byte of a reward the event lists carry (GameEventBlueMarble::vfunc_4 reads it into the reward's
