@@ -309,7 +309,8 @@ public class ChangeAttributesHandler : FieldPacketHandler {
 
         if (!ItemChange.Store(session, item, pending.PutOn(item), waiting: (pending.Kind, null))) {
             session.Send(ChangeAttributesPacket.Error(s_itemremake_error_server_fail_apply_option));
-            if (session.PendingItem.Get(pending.Kind) is { } waiting && session.PendingItem.Held(waiting) is { } still) {
+            // The global client has no answer that offers the choice again: its window keeps both results open.
+            if (!ClientVersion.IsGms2 && session.PendingItem.Get(pending.Kind) is { } waiting && session.PendingItem.Held(waiting) is { } still) {
                 session.Send(ChangeAttributesPacket.PendingItem(waiting.PutOn(still)));
             }
             return;

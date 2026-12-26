@@ -8,6 +8,7 @@ using Maple2.Model.Validators;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
+using Maple2.Tools;
 using Serilog;
 
 namespace Maple2.Server.Game.Manager;
@@ -782,9 +783,11 @@ public class ItemEnchantManager {
             limitBreakItemUpgrade.Enchant.Enchants = 0;
         }
         // The newest KMS2 build has no meso field: the fee is a fifth ingredient, crystal fragments (the fee in
-        // thousands), and the client shows 1000 meso for each fragment the player lacks.
-        session.Send(LimitBreakPacket.StageItem(item, limitBreakItemUpgrade,
-            [.. catalysts, new IngredientInfo(ItemTag.CrystalPiece, LimitBreakRules.Fragments(mesoCost))]));
+        // thousands), and the client shows 1000 meso for each fragment the player lacks. The global client has the field.
+        session.Send(ClientVersion.IsGms2
+            ? LimitBreakPacket.StageItem(item, limitBreakItemUpgrade, catalysts, fee: mesoCost)
+            : LimitBreakPacket.StageItem(item, limitBreakItemUpgrade,
+                [.. catalysts, new IngredientInfo(ItemTag.CrystalPiece, LimitBreakRules.Fragments(mesoCost))]));
 
         return true;
     }

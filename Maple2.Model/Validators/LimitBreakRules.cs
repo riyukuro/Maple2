@@ -1,3 +1,5 @@
+using Maple2.Tools;
+
 namespace Maple2.Model.Validators;
 
 // LimitBreak modes 0 and 1: u8 mode, i64 item uid. The client runs the same item check before either.
@@ -31,8 +33,12 @@ public static class LimitBreakRules {
         return (int) Math.Clamp(mesoCost / FragmentPrice, 0, int.MaxValue);
     }
 
-    // What is taken for the fee: the fragments the player owns, and meso for each one that lacks.
+    // What is taken for the fee: the fragments the player owns, and meso for each one that lacks. The global client is
+    // sent the fee in mesos and shows it so.
     public static (int Fragments, long Meso) Fee(long mesoCost, long ownedFragments) {
+        if (ClientVersion.IsGms2) {
+            return (0, mesoCost);
+        }
         int needed = Fragments(mesoCost);
         int fragments = (int) Math.Clamp(ownedFragments, 0, needed);
         return (fragments, (needed - fragments) * FragmentPrice);

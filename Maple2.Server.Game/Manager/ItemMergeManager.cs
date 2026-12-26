@@ -8,6 +8,7 @@ using Maple2.Server.Game.LuaFunctions;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
+using Maple2.Tools;
 using Serilog;
 
 namespace Maple2.Server.Game.Manager;
@@ -67,6 +68,10 @@ public sealed class ItemMergeManager {
     // (FUN_1419d0ef0, :799), which ends the wait: the choice again when one waits, else the start.
     private void Refuse(ItemMergeError error) {
         session.Send(ItemMergePacket.Error(error));
+        // The global client has no choice step and no such answer: the error is all it reads.
+        if (ClientVersion.IsGms2) {
+            return;
+        }
         session.Send(Pending is { } pending && session.PendingItem.Held(pending) != null
             ? ItemMergePacket.PendingChoice(pending.ItemId, pending.ItemUid, pending.Roll)
             : ItemMergePacket.NoPendingChoice());
@@ -177,13 +182,19 @@ public sealed class ItemMergeManager {
         PendingItemResult result = PendingItemResult.Merge(item, Roll(mergeSlot, Random.Shared), crystalId);
         // An item that already has a merge option keeps it until the player has seen the new one and
         // picked (the client dialog waits in its choice phase after mode 4).
-        bool choice = item.Stats is { HasMergeOption: true };
+        // The global client merges in one step: the new option replaces the old one at once.
+        bool choice = !ClientVersion.IsGms2 && item.Stats is { HasMergeOption: true };
         // A merge that leaves no choice still ends the one of an item that is gone (Info told the player so).
         if (!ItemChange.Store(session, item, choice ? null : result.PutOn(item), take,
                 waiting: (PendingItemKind.Merge, choice ? result : null),
                 undo: () => session.Currency.ReturnHeldMeso(price, sends))) {
             Refuse(ItemMergeError.s_item_merge_option_error_unknown);
             return;
+        }
+        // The window of the global client picks the item again for the next merge (its button resets it after a result),
+        // and has no choice step that stops a request sent twice.
+        if (ClientVersion.IsGms2) {
+            Clear();
         }
         session.Currency.NotifyMeso();
 
