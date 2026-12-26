@@ -2,6 +2,7 @@ using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Game.Event;
 using Maple2.Model.Metadata;
+using Maple2.Tools;
 
 namespace Maple2.Model.Validators;
 
@@ -10,10 +11,31 @@ namespace Maple2.Model.Validators;
 public static class EventSaleRules {
     public const int FullRate = 10000;
 
+    // Of several running events the one that started last, the one with the higher id of two that start together: the
+    // order in which a channel sends its events to a client.
+    public static GameEvent? LastStarted(IEnumerable<GameEvent> events) =>
+        events.OrderBy(gameEvent => gameEvent.Metadata.StartTime).ThenBy(gameEvent => gameEvent.Id).LastOrDefault();
+
+    // The event types of one rate for which the global client keeps a single value, set by each event as it starts
+    // (the OnStart of these events), where the Korean client keeps one per event and reads the highest.
+    private static bool GlobalKeepsLast(GameEventType type) => type is GameEventType.SaleEnchant
+        or GameEventType.PetBattleExp or GameEventType.PetComposeSale or GameEventType.AdventureLevelBonusExpRate;
+
+    // The rate that counts of the running events of one EventRate type, as the client of this server shows it.
+    public static int RunningRate(IEnumerable<GameEvent> events) => RunningRate(events, ClientVersion.IsGms2);
+
+    public static int RunningRate(IEnumerable<GameEvent> events, bool global) {
+        List<GameEvent> running = events.ToList();
+        if (global && running.Count > 1 && GlobalKeepsLast(running[0].Metadata.Type)) {
+            return LastStarted(running)?.Metadata.Data is EventRate { Rate: > 0 } last ? last.Rate : 0;
+        }
+        return HighestRate(running);
+    }
+
     // The rate of the running events of one EventRate type: the client keeps each event's rate under its id and reads
     // the highest (Unk_GameRuleRateMap::Recompute, gamerule.h:85; CGameRule::GetSaleGemStoneUpgradeRate and
     // GetPetComposeSaleRate read entry 0), 0 when none runs.
-    public static int HighestRate(IEnumerable<GameEvent> events) {
+    private static int HighestRate(IEnumerable<GameEvent> events) {
         int rate = 0;
         foreach (GameEvent gameEvent in events) {
             if (gameEvent.Metadata.Data is EventRate eventRate && eventRate.Rate > rate) {
@@ -90,8 +112,14 @@ public static class EventSaleRules {
     }
 
     // The running PetMastery events' highest rate of each kind (GameEventPetMastery::OnStart sets the capture rate and
-    // the other rate under the event's id; CGameRule reads the highest of each), 0 when none runs.
-    public static (int Capture, int Other) PetMasteryRates(IEnumerable<GameEvent> events) {
+    // the other rate under the event's id; CGameRule reads the highest of each), 0 when none runs. The global client
+    // keeps one pair, the last started event's.
+    public static (int Capture, int Other) PetMasteryRates(IEnumerable<GameEvent> events) => PetMasteryRates(events, ClientVersion.IsGms2);
+
+    public static (int Capture, int Other) PetMasteryRates(IEnumerable<GameEvent> events, bool global) {
+        if (global) {
+            return LastStarted(events)?.Metadata.Data is PetMastery last ? (Math.Max(last.CaptureRate, 0), Math.Max(last.OtherRate, 0)) : (0, 0);
+        }
         int capture = 0;
         int other = 0;
         foreach (GameEvent gameEvent in events) {
@@ -142,8 +170,15 @@ public static class EventSaleRules {
 
     // The black market fee rate of the running BlackMarketFeeDiscount events in 1/10000, -1 when none runs (the
     // client's "no event" value, CGameRule::GetBlackMarketFeeDiscountRate). The client keeps the last started event's
-    // rate; the server takes the lowest, so overlapping rows never charge more than one of them says.
-    public static int BlackMarketFeeRate(IEnumerable<GameEvent> events) {
+    // rate; the server takes the lowest, so overlapping rows never charge more than one of them says. In global mode it
+    // takes the last started one, the rate that client shows.
+    public static int BlackMarketFeeRate(IEnumerable<GameEvent> events) => BlackMarketFeeRate(events, ClientVersion.IsGms2);
+
+    public static int BlackMarketFeeRate(IEnumerable<GameEvent> events, bool global) {
+        if (global) {
+            GameEvent? last = LastStarted(events.Where(gameEvent => gameEvent.Metadata.Data is BlackMarketFeeDiscount { Rate: >= 0 and <= FullRate }));
+            return last?.Metadata.Data is BlackMarketFeeDiscount lastFee ? lastFee.Rate : -1;
+        }
         int rate = -1;
         foreach (GameEvent gameEvent in events) {
             if (gameEvent.Metadata.Data is BlackMarketFeeDiscount fee && fee.Rate is >= 0 and <= FullRate && (rate < 0 || fee.Rate < rate)) {
@@ -205,6 +240,15 @@ public static class EventSaleRules {
         return (long) Math.Ceiling((float) (price * (FullRate - rate)) / 10000f);
     }
 
+    // The rate of the running SaleUgcDesign events: the highest, as the client keeps it (gamerule.h:85); the global
+    // client keeps the last started event's rate. 0 when none runs.
+    public static int UgcDesignRate(IEnumerable<GameEvent> events) => UgcDesignRate(events, ClientVersion.IsGms2);
+
+    public static int UgcDesignRate(IEnumerable<GameEvent> events, bool global) {
+        IEnumerable<GameEvent> counting = global && LastStarted(events) is { } last ? [last] : events;
+        return counting.Select(gameEvent => gameEvent.Metadata.Data is SaleUgcDesign sale ? sale.Rate : 0).DefaultIfEmpty(0).Max();
+    }
+
     // The price of a design under a SaleUgcDesign rate, as the design window computes it
     // (uiugcitemeditdialog.cpp:1007): no rate, the price; the full rate, 0; else price * (10000 - rate) / 10000 in
     // whole numbers. A rate above the full one is free as well (chosen here; the client does not test it).
@@ -217,6 +261,11 @@ public static class EventSaleRules {
         }
         return price * (FullRate - rate) / FullRate;
     }
+
+    // The event of a plot sale that counts: the global client keeps the last started one's rate.
+    public static GameEvent? PlotSale(IEnumerable<GameEvent> events) => PlotSale(events, ClientVersion.IsGms2);
+
+    public static GameEvent? PlotSale(IEnumerable<GameEvent> events, bool global) => global ? LastStarted(events) : events.FirstOrDefault();
 
     // A plot's contract or extension cost under a UGCMapContractSale or UGCMapExtensionSale rate:
     // ceil(cost * (10000 - rate) / 10000) in whole numbers. In single floats a cost that comes out even was one too high
@@ -455,8 +504,13 @@ public static class EventSaleRules {
     // The world and channel chat rates of the running SaleChat events. The client keeps each event's rates under its id
     // and reads the highest (CGameRule::SetChatMeratRates and GetWorldChatMeratCost / GetChannelChatMeratCost,
     // gamerule.cpp:728-771; Unk_GameRuleRateMap::Recompute, gamerule.h:85), 0 when none runs. Chosen here: a rate
-    // under 0 counts as 0.
-    public static (int World, int Channel) SaleChatRates(IEnumerable<GameEvent> events) {
+    // under 0 counts as 0. The global client keeps one pair, the last started event's.
+    public static (int World, int Channel) SaleChatRates(IEnumerable<GameEvent> events) => SaleChatRates(events, ClientVersion.IsGms2);
+
+    public static (int World, int Channel) SaleChatRates(IEnumerable<GameEvent> events, bool global) {
+        if (global) {
+            return LastStarted(events)?.Metadata.Data is SaleChat last ? (Math.Max(last.WorldChatDiscount, 0), Math.Max(last.ChannelChatDiscount, 0)) : (0, 0);
+        }
         int world = 0;
         int channel = 0;
         foreach (GameEvent gameEvent in events) {

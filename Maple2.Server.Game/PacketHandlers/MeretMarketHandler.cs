@@ -17,6 +17,7 @@ using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
 using Maple2.Server.Game.Util.Sync;
+using Maple2.Tools;
 using Maple2.Tools.Extensions;
 
 namespace Maple2.Server.Game.PacketHandlers;
@@ -287,7 +288,7 @@ public class MeretMarketHandler : FieldPacketHandler {
         // The fee is held (taken, not yet shown) and stored with the listing's row in one transaction (TrySavePurchase).
         // Before, the row was stored first and the wallet after it, so a crash in between kept the listing and gave the
         // fee back.
-        long listingFee = UgcMarketRules.RegisterFee(session.UgcMarket.ActiveListingCount(), score, promote, Constants.UGCShopAdFeeMerat, Target.LOCALE == "CN");
+        long listingFee = UgcMarketRules.RegisterFee(session.UgcMarket.ActiveListingCount(), score, promote, Constants.UGCShopAdFeeMerat, Target.LOCALE == "CN", ClientVersion.IsGms2);
         if (Pay(session, listingFee, MeretMarketCurrencyType.Meret, notify: false) != StringCode.s_empty_string) {
             Refuse(MeretMarketError.LackMerat);
             return;
@@ -433,7 +434,7 @@ public class MeretMarketHandler : FieldPacketHandler {
 
         bool score = new ItemType(item.ItemMetadata.Id).IsMusicScore;
         // Held and stored with the listing's row, as for a new listing.
-        long listingFee = UgcMarketRules.RegisterFee(session.UgcMarket.ActiveListingCount(), score, promote, Constants.UGCShopAdFeeMerat, Target.LOCALE == "CN");
+        long listingFee = UgcMarketRules.RegisterFee(session.UgcMarket.ActiveListingCount(), score, promote, Constants.UGCShopAdFeeMerat, Target.LOCALE == "CN", ClientVersion.IsGms2);
         if (Pay(session, listingFee, MeretMarketCurrencyType.Meret, notify: false) != StringCode.s_empty_string) {
             Refuse(MeretMarketError.LackMerat);
             return;
@@ -472,7 +473,7 @@ public class MeretMarketHandler : FieldPacketHandler {
     private (long Min, long Max) SellPriceRange(int itemId) {
         TableMetadata.UgcDesignTable.Entries.TryGetValue(itemId, out UgcDesignTable.Entry? design);
         return UgcMarketRules.PriceRange(Constants.UGCShopSellMinPrice, Constants.UGCShopSellMaxPrice,
-            design?.MarketMinPrice ?? 0, design?.MarketMaxPrice ?? 0, new ItemType(itemId).IsMusicScore, Target.LOCALE == "CN");
+            design?.MarketMinPrice ?? 0, design?.MarketMaxPrice ?? 0, new ItemType(itemId).IsMusicScore, Target.LOCALE == "CN", ClientVersion.IsGms2);
     }
 
     private void HandleCollectProfit(GameSession session, IByteReader packet) {

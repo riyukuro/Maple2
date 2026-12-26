@@ -58,7 +58,7 @@ public class UgcMarketSaleTests {
     // Two sales at 3,000 while the seller is online, then the seller's save: the total stays 6,000, so the third
     // sale is on the second step (60%).
     [Test]
-    [KmsClientOnly]
+    [KmsClientOnly] // The global table has one step for every seller.
     public void SellerSave_KeepsTheSalesOfTheBuyers() {
         var test = new TestGameSession();
         long id = List(test, 3000).Id;

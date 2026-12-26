@@ -156,7 +156,7 @@ public partial class ClientReaderTests {
             Is.EqualTo((81L, 82L, 2, 3000L, true, "Member", "Second")));
     }
 
-    private static IEnumerable<TestCaseData> PremiumClubAnswers() {
+    private static IEnumerable<TestCaseData> PremiumClubCases() {
         static TestCaseData Case(string name, Func<ByteWriter> packet, Func<PremiumClub, object> value, object expected) =>
             new TestCaseData(packet, value, expected).SetName($"PremiumClubAnswer_{name}");
         yield return Case("Activate", () => PremiumCubPacket.Activate(7, 9000), p => (p.PlayerId, p.EndTime), (7, 9000L));
@@ -166,7 +166,7 @@ public partial class ClientReaderTests {
         yield return Case("PurchasePackage", () => PremiumCubPacket.PurchasePackage(6), p => p.PurchasedGoodsId, 6);
     }
 
-    [TestCaseSource(nameof(PremiumClubAnswers))]
+    [TestCaseSource(nameof(PremiumClubCases))]
     public void PremiumClubAnswer(Func<ByteWriter> packet, Func<PremiumClub, object> value, object expected) {
         ByteReader reader = Wire(packet(), Inbound.PremiumClub);
         PremiumClub read = PremiumClub.Read(reader, Client);

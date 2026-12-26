@@ -415,7 +415,7 @@ public sealed class ExperienceManager {
         // The bonus is added before the daily factor below: the client has no part of this sum (the server sends the
         // total), so the order is the server's choice; the event then widens the gain the factor sees, as a bigger
         // gain would.
-        amount += EventSaleRules.EventBonus(amount, EventSaleRules.HighestRate(session.FindEvent(GameEventType.AdventureLevelBonusExpRate)));
+        amount += EventSaleRules.EventBonus(amount, EventSaleRules.RunningRate(session.FindEvent(GameEventType.AdventureLevelBonusExpRate)));
         // The day's first level's worth counts in full, the rest at AdventureLevelFactor (a gain that crosses it is split).
         long gainedToday = PrestigeCurrentExp - PrestigeExp + (PrestigeLevelsGained * (long) Constants.AdventureLevelLvUpExp);
         amount = PrestigeRules.Gain(amount, gainedToday, Constants.AdventureLevelLvUpExp, Constants.AdventureLevelFactor);

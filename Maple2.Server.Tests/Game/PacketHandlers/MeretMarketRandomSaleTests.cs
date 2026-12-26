@@ -16,6 +16,7 @@ using Maple2.Server.Game.Model;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Maple2.Tools;
 using Microsoft.EntityFrameworkCore;
 
 namespace Maple2.Server.Tests.Game.PacketHandlers;
@@ -219,7 +220,7 @@ public class MeretMarketRandomSaleTests {
     [Test]
     public void Off_HomeDoesNotListRow_Mode114IsSilent_BuyIsRefused() {
         byte[] home = RequestHome().Single();
-        Assert.That(home[9], Is.Zero); // 0 slots
+        Assert.That(home[ClientVersion.IsGms2 ? 6 : 9], Is.Zero); // 0 slots
 
         Assert.That(RequestPick(RandomProductId, RandomDiscountType), Is.Empty);
         Assert.That(Buy(RandomProductId), Is.EqualTo(((byte) 0x1F, MeretMarketHandler.PurchaseErrorNotSale)));
@@ -234,7 +235,7 @@ public class MeretMarketRandomSaleTests {
 
     // ---- mode 114 -> 0x72 and home listing wire layout ----
 
-    [KmsClientOnly]
+    [KmsClientOnly] // The global Meret Market has no random sale.
     [Test]
     public void On_Mode114_Replies0x72AndHomeListsRandomSaleRow() {
         Target.CashTestCatalog = true;
@@ -261,7 +262,7 @@ public class MeretMarketRandomSaleTests {
         Assert.That(after, Is.EqualTo((RandomProductId, RandomDiscountType, 16, 25, 2, expectedDay, 0)));
     }
 
-    [KmsClientOnly]
+    [KmsClientOnly] // The global Meret Market has no random sale.
     [Test]
     public void On_Mode114_DuplicateSameDayRefused_NextDayCreatesNewPick() {
         Target.CashTestCatalog = true;
@@ -323,7 +324,7 @@ public class MeretMarketRandomSaleTests {
 
     // ---- purchase money and stock safety ----
 
-    [KmsClientOnly]
+    [KmsClientOnly] // The global Meret Market has no random sale.
     [Test]
     public void On_BuyBeforePick_RefusedWithRandomCouponNotExist_NothingTaken() {
         Target.CashTestCatalog = true;
@@ -340,7 +341,7 @@ public class MeretMarketRandomSaleTests {
 
     // A pick taken at 23:59:50 expires at 00:00:05 the next day: buying refuses with 0xA3, takes nothing, leaves
     // stock untouched, and prunes the stale entry.
-    [KmsClientOnly]
+    [KmsClientOnly] // The global Meret Market has no random sale.
     [Test]
     public void On_BuyAfterMidnightExpiry_RefusedWithRandomCouponNotExist() {
         Target.CashTestCatalog = true;
@@ -359,7 +360,7 @@ public class MeretMarketRandomSaleTests {
         });
     }
 
-    [KmsClientOnly]
+    [KmsClientOnly] // The global Meret Market has no random sale.
     [Test]
     public void On_BuyAfterPick_ChargesDiscountedPriceAndDeliversItem() {
         Target.CashTestCatalog = true;
@@ -380,7 +381,7 @@ public class MeretMarketRandomSaleTests {
 
     // CDBPremiumProduct::GetSalePrice (meratmarketbasketinfo.cpp:685-695) bypasses CShopEventManager for type 8:
     // a running PremiumMarketSale event must not stack onto the random discount coupon.
-    [KmsClientOnly]
+    [KmsClientOnly] // The global Meret Market has no random sale.
     [Test]
     public void On_BuyType8DuringPremiumMarketSale_DoesNotStackEventSaleDiscount() {
         Target.CashTestCatalog = true;
@@ -400,7 +401,7 @@ public class MeretMarketRandomSaleTests {
     }
 
     // The bill of a coupon that has changed since (here the price without it): 0x95, nothing taken, the pick kept.
-    [KmsClientOnly]
+    [KmsClientOnly] // The global Meret Market has no random sale.
     [Test]
     public void On_BuyAtAnotherPrice_IsRefusedAndTakesNothing() {
         Target.CashTestCatalog = true;
@@ -415,7 +416,7 @@ public class MeretMarketRandomSaleTests {
         Assert.That(Buy(RandomProductId).Sub, Is.EqualTo(0x1E));
     }
 
-    [KmsClientOnly]
+    [KmsClientOnly] // The global Meret Market has no random sale.
     [Test]
     public void On_BuyWithTooFewMerets_RefusedAndRestoresStock() {
         Target.CashTestCatalog = true;
@@ -432,7 +433,7 @@ public class MeretMarketRandomSaleTests {
         });
     }
 
-    [KmsClientOnly]
+    [KmsClientOnly] // The global Meret Market has no random sale.
     [Test]
     public void On_BuyWhenSoldOut_RefusedAndTakesNothing() {
         Target.CashTestCatalog = true;
@@ -449,7 +450,7 @@ public class MeretMarketRandomSaleTests {
     }
 
     // Store failure: both merets and stock are restored inside TrySavePurchase's undo, before the account lock is released.
-    [KmsClientOnly]
+    [KmsClientOnly] // The global Meret Market has no random sale.
     [Test]
     public void On_BuyStoreFailure_RestoresMeretsAndStockBeforeAccountLockRelease() {
         Target.CashTestCatalog = true;
@@ -522,7 +523,7 @@ public class MeretMarketRandomSaleTests {
 
     // Two sessions racing for the last 1 piece of test random-sale stock: exactly one succeeds (0x1E) and pays,
     // and the other is refused as sold out (0x9F) without taking merets or giving an item.
-    [KmsClientOnly]
+    [KmsClientOnly] // The global Meret Market has no random sale.
     [Test]
     public void On_ConcurrentBuyForLastStock_ExactlyOneSucceeds() {
         Target.CashTestCatalog = true;
@@ -633,7 +634,7 @@ public class MeretMarketRandomSaleTests {
         r.ReadLong();
         r.ReadLong();
         r.ReadByte();
-        r.ReadUnicodeString();
+        if (!ClientVersion.IsGms2) r.ReadUnicodeString();
         Assert.That(r.ReadBool(), Is.False); // showSaleTime
         // No 20-byte random-sale tail for type 1: next field is immediately BuyCount then sub-product count.
         Assert.That(r.ReadInt(), Is.Zero);  // buy count
@@ -647,7 +648,7 @@ public class MeretMarketRandomSaleTests {
         SkipPremiumRemainderAfterParentId(r);
         Assert.That(r.ReadBool(), Is.False); // child no event
         r.ReadByte();
-        r.ReadUnicodeString();
+        if (!ClientVersion.IsGms2) r.ReadUnicodeString();
         Assert.That(r.ReadBool(), Is.False); // child showSaleTime
         Assert.That(r.Available, Is.Zero);
     }

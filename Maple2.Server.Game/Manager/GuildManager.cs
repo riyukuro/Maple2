@@ -528,7 +528,7 @@ public class GuildManager : IDisposable {
 
         UpdateProperties();
         bool hasEffect = row != null && session.Player.Buffs.HasBuff(row.Id, row.Level);
-        int saleRate = EventSaleRules.HighestRate(session.FindEvent(GameEventType.GuildPersonalSkillSale));
+        int saleRate = EventSaleRules.RunningRate(session.FindEvent(GameEventType.GuildPersonalSkillSale));
         GuildError error = GuildRules.PersonalSkillCharge(buffId, row, Properties.Level, session.Currency.Meso, hasEffect, out long charge, saleRate);
         if (error != GuildError.none) {
             return error;

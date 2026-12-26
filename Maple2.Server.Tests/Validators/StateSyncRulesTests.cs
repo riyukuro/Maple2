@@ -3,6 +3,7 @@ using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Validators;
 using Maple2.PacketLib.Tools;
+using Maple2.Tools;
 using Maple2.Tools.Extensions;
 
 namespace Maple2.Server.Tests.Validators;
@@ -37,7 +38,7 @@ public class StateSyncRulesTests {
 
     [TestCase((byte) 0, true)]
     [TestCase((byte) 2, true)]
-    [TestCase((byte) 0x13, true)]
+    [TestCase((byte) 0x12, true)]
     [TestCase((byte) 0x14, false)]
     [TestCase((byte) 0xFF, false)]
     public void ByteAfterSpeedOfARecord(byte value, bool expected) {
@@ -49,6 +50,13 @@ public class StateSyncRulesTests {
         Assert.That(sync.SyncNumber, Is.EqualTo(7));
         Assert.That(sync.Unknown1, Is.EqualTo(value));
         Assert.That(StateSyncRules.IsRelayable(sync.Unknown1), Is.EqualTo(expected));
+    }
+
+    // The last value the client reads: 0x13, in the global client 0x12.
+    [Test]
+    public void LastByteAfterSpeed() {
+        Assert.That(StateSyncRules.IsRelayable(0x13), Is.EqualTo(!ClientVersion.IsGms2));
+        Assert.That(StateSyncRules.IsRelayable(0, 0x13), Is.EqualTo(!ClientVersion.IsGms2));
     }
 
     [TestCase((byte) 0, true)]
@@ -84,7 +92,7 @@ public class StateSyncRulesTests {
     }
 
     // RideSync 0x0041 and GuideObjectSync 0x0035 carry the same record; the ride handler reads it with ReadClass.
-    [TestCase((byte) 178, (byte) 0x13, true)]
+    [TestCase((byte) 178, (byte) 0x12, true)]
     [TestCase((byte) 179, (byte) 2, false)]
     [TestCase((byte) 0, (byte) 0x14, false)]
     public void RecordOfRideAndGuideObjectSync(byte subState, byte afterSpeed, bool expected) {

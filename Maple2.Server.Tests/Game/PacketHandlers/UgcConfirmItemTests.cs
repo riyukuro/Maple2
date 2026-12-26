@@ -9,6 +9,7 @@ using Maple2.PacketLib.Tools;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Tests.Game.Manager;
+using Maple2.Tools;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using StoredItem = Maple2.Model.Game.Item;
@@ -40,7 +41,7 @@ public class UgcConfirmItemTests {
         writer.WriteUnicodeString("");
         writer.WriteByte(0);
         writer.WriteByte(0);
-        writer.WriteUnicodeString("");
+        if (!ClientVersion.IsGms2) writer.WriteUnicodeString(""); // path
         if (mode == 1) {
             writer.WriteLong(0);
             writer.WriteInt(itemId);

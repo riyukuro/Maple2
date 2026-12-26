@@ -14,6 +14,7 @@ using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Tools.Extensions;
+using Maple2.Tools;
 using Microsoft.EntityFrameworkCore;
 
 namespace Maple2.Server.Tests.Game.PacketHandlers;
@@ -118,20 +119,18 @@ public class MeretMarketSetTests {
         });
     }
 
-    [KmsClientOnly]
     [Test]
     public void ASoldOutSet_IsRefusedAndPaysNothing() {
         SetMarket(limitCount: 1);
         Assert.That(Buy().Sub, Is.EqualTo(0x1E));
 
-        Assert.That(Buy(), Is.EqualTo(((byte) 0x1F, 0x9F, 0, 0)));
+        Assert.That(Buy(), Is.EqualTo(((byte) 0x1F, ClientCodes.OfMeretMarket(0x9F), 0, 0)));
 
         Assert.That(session.Currency.Meret, Is.EqualTo(4600));
         Assert.That(Bag()[FirstItem], Is.EqualTo(3));
     }
 
     // The stock is all buyers' (the last one may have gone to another account).
-    [KmsClientOnly]
     [Test]
     public void AnotherAccountsBuy_TakesTheStock() {
         SetMarket(limitCount: 1);
@@ -140,7 +139,7 @@ public class MeretMarketSetTests {
                 DateTimeOffset.Now), 1, out _), Is.True);
         }
 
-        Assert.That(Buy(), Is.EqualTo(((byte) 0x1F, 0x9F, 0, 0)));
+        Assert.That(Buy(), Is.EqualTo(((byte) 0x1F, ClientCodes.OfMeretMarket(0x9F), 0, 0)));
     }
 
     // Without a number of sets there is no end to them.
@@ -153,13 +152,12 @@ public class MeretMarketSetTests {
     }
 
     // The bill never sends a content's id, and its price is the set's sale price.
-    [KmsClientOnly]
     [TestCase(First, 400, 0x6A)]
     [TestCase(0, 500, 0x95)]
     public void AContentAloneOrAnOldPrice_IsRefused(int childId, long price, int code) {
         SetMarket(limitCount: 5);
 
-        Assert.That(Buy(childId, price), Is.EqualTo(((byte) 0x1F, code, 0, 0)));
+        Assert.That(Buy(childId, price), Is.EqualTo(((byte) 0x1F, ClientCodes.OfMeretMarket(code), 0, 0)));
 
         Assert.That(session.Currency.Meret, Is.EqualTo(5000));
         Assert.That(Bag(), Is.Empty);
@@ -212,7 +210,7 @@ public class MeretMarketSetTests {
             tail.WriteClass<PremiumMarketItem>(content);
             tail.WriteBool(false);
             tail.WriteByte();
-            tail.WriteUnicodeString();
+            if (!ClientVersion.IsGms2) tail.WriteUnicodeString();
             tail.WriteBool(false);
         }
         Assert.That(Convert.ToHexString(writer.ToArray()), Does.EndWith(Convert.ToHexString(tail.ToArray())));

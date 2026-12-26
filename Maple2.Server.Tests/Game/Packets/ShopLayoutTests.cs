@@ -1,3 +1,4 @@
+using Maple2.Tools;
 using System.Collections.Generic;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
@@ -62,7 +63,7 @@ public class ShopLayoutTests {
             Assert.That(reader.ReadInt(), Is.EqualTo(17));
             Assert.That(reader.ReadBool(), Is.True); // wear for preview
             Assert.That(reader.ReadBool(), Is.False); // no buy period
-            Assert.That(reader.ReadBool(), Is.False); // no item life
+            if (!ClientVersion.IsGms2) Assert.That(reader.ReadBool(), Is.False); // no item life, a field the global client lacks
         });
     }
 

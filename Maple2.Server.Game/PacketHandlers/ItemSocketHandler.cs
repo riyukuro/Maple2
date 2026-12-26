@@ -346,7 +346,7 @@ public class ItemSocketHandler : FieldPacketHandler {
     // (FUN_140627b80).
     private static IEnumerable<SocketCost> GemstoneUpgradeCosts(GameSession session, GemstoneUpgradeTable.Entry entry) {
         int rate = (ItemSocketRules.GemMask(entry.EquipPart) & 8) != 0 ? 0
-            : EventSaleRules.RemakeDiscount(EventSaleRules.HighestRate(session.FindEvent(GameEventType.SaleGemStoneUpgrade)),
+            : EventSaleRules.RemakeDiscount(EventSaleRules.RunningRate(session.FindEvent(GameEventType.SaleGemStoneUpgrade)),
                 session.Player.Stats.Values[SpecialAttribute.ReduceGemstoneUpgradeFee].Total);
         float limit = session.ServerTableMetadata.ConstantsTable.IngredientFeeReduceLimit;
         // An ingredient named by id is a copy of that item's rank (GetItemRank, commonfiles/itemdata.cpp:2084, the rarity
