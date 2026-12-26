@@ -1,6 +1,7 @@
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
+using Maple2.Tools;
 
 namespace Maple2.Server.Core.Helpers;
 
@@ -9,10 +10,13 @@ namespace Maple2.Server.Core.Helpers;
 // notice (3) mail as that id and takes the sender, subject and text (with its $maview link) from the table
 // (CMailInfo::Read).
 public static class EventMailRules {
+    // These mails are nothing but their text: one the global client's table lacks is not sent to it.
+    private static bool HasText(int contentId) => !ClientVersion.IsGms2 || GlobalMailText.HasRow(contentId);
+
     // The mails a new character gets from the running CharacterFirstConnect rows.
     public static IEnumerable<Mail> FirstConnect(IEnumerable<GameEventMetadata> running, long characterId) {
         foreach (GameEventMetadata meta in running) {
-            if (meta.Data is CharacterFirstConnectMail row) {
+            if (meta.Data is CharacterFirstConnectMail row && HasText(row.ContentId)) {
                 yield return new Mail {
                     Type = MailType.System,
                     ReceiverId = characterId,
@@ -29,7 +33,7 @@ public static class EventMailRules {
             yield break;
         }
         foreach (GameEventMetadata meta in running) {
-            if (meta.Data is SendMailEvent { Target: "ReturnUser" } row && now - lastOnline >= row.Days * 86400L) {
+            if (meta.Data is SendMailEvent { Target: "ReturnUser" } row && now - lastOnline >= row.Days * 86400L && HasText(row.ContentId)) {
                 yield return new Mail {
                     Type = row.Kind,
                     ReceiverId = characterId,

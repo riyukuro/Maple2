@@ -6,8 +6,10 @@ using Maple2.Model.Error;
 using Maple2.Model.Game;
 using Maple2.Model.Game.GroupChat;
 using Maple2.Model.Game.Party;
+using Maple2.Model.Metadata;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Core.Helpers;
 using Maple2.Server.Core.Network;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Packets;
@@ -312,6 +314,54 @@ public partial class ClientReaderTests {
         MailMessage read = MailMessage.Read(reader, Client);
         AtEnd(reader);
         Assert.That(value(read), Is.EqualTo(expected));
+    }
+
+    private static Mail SystemMail(string content, long meso = 0, bool item = false, params (string, string)[] args) {
+        var mail = new Mail { Id = 62, ReceiverId = 22, Type = MailType.System, Content = content, ContentArgs = args.ToList(), Meso = meso };
+        if (item) {
+            mail.Items.Add(Gear());
+        }
+        return mail;
+    }
+
+    // A system mail whose id the global client's table has goes out with the id; one it has not, with a sender, title and text.
+    [TestCase("50000000", false, 0, "", "", "50000000")]
+    [TestCase("53000092", false, 0, "", "", "53000092")]
+    [TestCase("own text", false, 0, "", "", "own text")]
+    [TestCase("200926008", true, 0, "MapleStory 2 Team", "An item has arrived!", "Please make some room in your inventory and collect your item.")]
+    [TestCase("53000093", false, 5, "MapleStory 2 Team", "A payment has arrived!", "Please collect it before this mail expires.")]
+    [TestCase("", true, 0, "MapleStory 2 Team", "An item has arrived!", "Please make some room in your inventory and collect your item.")]
+    [TestCase("40000007", false, 0, "MapleStory 2 Team", "Divorce cancelled", "{0} has cancelled the divorce. You are still married.")]
+    public void SystemMail_HasATextTheClientCanShow(string content, bool item, long meso, string sender, string title, string text) {
+        ByteReader reader = Wire(MailPacket.Load([SystemMail(content, meso, item, ("str", "Second"))]), Inbound.Mail);
+        MailInfo read = ((MailMessage.Listed) MailMessage.Read(reader, Client)).Mails[0];
+        AtEnd(reader);
+        Assert.That((read.Sender, read.Title, read.Content), Is.EqualTo((sender, title, text)));
+        Assert.That(read.ContentArgs, Does.Contain("Second"));
+    }
+
+    [Test]
+    public void SystemMail_RowsAndWeddingTexts() {
+        Assert.That(new[] { 18051001, 19101804, 50000009, 190919004 }.All(GlobalMailText.HasRow)); // rows of systemmailcontentna.xml
+        Assert.That(new[] { 0, 19101807, 50000011, 160331001, 180524005 }.Any(GlobalMailText.HasRow), Is.False);
+        foreach (int id in new[] { 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 13 }.Select(kind => 40000000 + kind)) {
+            Assert.That(GlobalMailText.Of(SystemMail(id.ToString())).Title, Is.Not.EqualTo("A message for you"), $"{id}");
+        }
+    }
+
+    // A mail that is only its text is not sent when the global client has none.
+    [Test]
+    public void EventMail_OnlyWithAText() {
+        static GameEventMetadata Row(GameEventType type, GameEventData data) =>
+            new(1, type, DateTime.MinValue, DateTime.MaxValue, TimeSpan.Zero, TimeSpan.Zero, [], data, "", "", "", "");
+        GameEventMetadata[] running = [
+            Row(GameEventType.CharacterFirstConnect, new CharacterFirstConnectMail(160331001)),
+            Row(GameEventType.CharacterFirstConnect, new CharacterFirstConnectMail(190207001)),
+            Row(GameEventType.SendMail, new SendMailEvent("ReturnUser", 170531002, MailType.Notice, 90)),
+            Row(GameEventType.SendMail, new SendMailEvent("ReturnUser", 190919001, MailType.Notice, 90)),
+        ];
+        Assert.That(EventMailRules.FirstConnect(running, 22).Select(mail => mail.Content), Is.EqualTo(new[] { "190207001" }));
+        Assert.That(EventMailRules.ReturnUser(running, 22, 1, 91 * 86400).Select(mail => mail.Content), Is.EqualTo(new[] { "190919001" }));
     }
 
     private static IEnumerable<TestCaseData> MentorAnswers() {

@@ -81,6 +81,7 @@ public class EventMailTests {
 
     // One system mail per CharacterFirstConnect row, its content the table id; other types mail nothing.
     [Test]
+    [KmsClientOnly] // the ids are rows of its systemmailcontent; the global client has no text for them (GlobalMailText)
     public void FirstConnect_MailsTheContentId() {
         GameEventMetadata[] running = [
             Row(110000, GameEventType.CharacterFirstConnect, new CharacterFirstConnectMail(160331001)),
@@ -93,6 +94,7 @@ public class EventMailTests {
 
     // 90 days away mails the notice; 89 days and a bit, another target or a character never saved does not.
     [Test]
+    [KmsClientOnly] // the ids are rows of its systemmailcontent; the global client has no text for them (GlobalMailText)
     public void ReturnUser_AfterTheDays() {
         GameEventMetadata[] running = [
             Row(10100100, GameEventType.SendMail, new SendMailEvent("ReturnUser", 170531002, MailType.Notice, 90)),
@@ -112,6 +114,7 @@ public class EventMailTests {
     // is stored with the entry's stamp (the channel) in one save.
     [TestCase(120, 1)]
     [TestCase(10, 0)]
+    [KmsClientOnly] // the ids are rows of its systemmailcontent; the global client has no text for them (GlobalMailText)
     public void ReturnUser_LoadPlayer(int daysAway, int mails) {
         var test = new TestGameSession();
         DateTime lastSave = DateTime.UtcNow.AddDays(-daysAway);
