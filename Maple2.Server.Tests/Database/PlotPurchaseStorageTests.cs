@@ -304,6 +304,35 @@ public class PlotPurchaseStorageTests(bool mysql) {
         });
     }
 
+    // The owner's forfeit gives the cubes back in the same transaction (HousingManager.StoreForfeit): both are kept, or
+    // neither.
+    [TestCase(true)]
+    [TestCase(false)]
+    public void ForfeitInTheCallersTransaction_IsStoredWithTheReturnedCubes(bool commit) {
+        RequireMySql();
+        Bought();
+        using (GameStorage.Request db = storage.Context()) {
+            db.BeginTransaction(System.Data.IsolationLevel.ReadCommitted);
+            var back = new CubeReturn { AccountId = owner, CharacterId = 0 };
+            Assert.That(db.SaveCubes(Info(owner), [], 0, null, cubes => {
+                back.NewStacks.Add(new CubeReturn.Add(new Maple2.Model.Game.Item(cubes.Single().Metadata, 1, 1), 0));
+                return back;
+            }), Is.Not.Null);
+            Assert.That(db.ForfeitPlot(owner, Info())?.OwnerId, Is.EqualTo(0));
+            Assert.That(Row().Owner, Is.EqualTo(owner), "not before the caller's commit");
+            if (commit) {
+                Assert.That(db.Commit(), Is.True);
+            }
+        }
+
+        using var check = new Ms2Context(plain);
+        Assert.Multiple(() => {
+            Assert.That(Row().Owner, Is.EqualTo(commit ? 0 : owner));
+            Assert.That(Rows(), Is.EqualTo((commit ? 0 : 1, 0)));
+            Assert.That(check.Item.Count(item => item.OwnerId == owner && item.ItemId == CubeItemId), Is.EqualTo(commit ? 1 : 0));
+        });
+    }
+
     // A cube of an unknown item is on no field and in no list, so nobody gave it up: its row and its maid stay.
     [Test]
     public void ForfeitKeepsTheCubeOfAnUnknownItem() {

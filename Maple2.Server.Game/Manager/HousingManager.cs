@@ -283,8 +283,7 @@ public class HousingManager {
             return null;
         }
 
-        using GameStorage.Request db = session.GameStorage.Context();
-        plotInfo = db.ForfeitPlot(session.AccountId, plot);
+        plotInfo = StoreForfeit(plot);
         if (plotInfo == null) {
             logger.Warning("Failed to forfeit plot: {PlotId}, {OwnerId}", plot.Id, plot.OwnerId);
             session.Send(CubePacket.Error(UgcMapError.s_ugcmap_db));
@@ -313,14 +312,49 @@ public class HousingManager {
         return plotInfo;
     }
 
+    // The plot without its owner, stored together with its furnishings on their way back: to furnishing storage, the
+    // ones storage does not take by mail, as when a plot runs out (GameStorage.ExpirePlot). The client's contract
+    // window says it: "the outdoor materials will be returned" (s_realestate_sell_desc). Null when nothing is stored.
+    private PlotInfo? StoreForfeit(Plot plot) {
+        // Each stack that changes has its packet: in the bulk build bracket the client prints no line per cube.
+        bool bulk = plot.Cubes.Count > 0;
+        if (bulk) {
+            session.Send(CubePacket.BulkBuild(true));
+        }
+        try {
+            FurnishingManager furnishing = session.Item.Furnishing;
+            PlotInfo? forfeited = null;
+            CubeReturn? back = null;
+            List<long> returned = [];
+            List<(long CharacterId, long MailId)> mailed = [];
+            bool stored = StoreHolding(plot.EditLock, session.Item, db => db.SaveCubes(plot, [], session.CharacterId, mailed, cubes => {
+                returned = cubes.Select(cube => cube.Id).ToList();
+                return back = furnishing.PlanReturn(cubes, session.CharacterId);
+            }) != null && (forfeited = db.ForfeitPlot(session.AccountId, plot)) != null, () => false, () => {
+                if (back != null) {
+                    furnishing.ApplyReturn(back, returned);
+                }
+            }, new Stack<Action>(), unknown: () => plot.Unsettled = true);
+            if (!stored) {
+                return null;
+            }
+            FieldManager.NotifyMailed(session, mailed);
+            return forfeited;
+        } finally {
+            if (bulk) {
+                session.Send(CubePacket.BulkBuild(false));
+            }
+        }
+    }
+
     // Puts a stored forfeit on the field of the plot. Not when the field has read the rows of a new owner since.
     private void ForfeitPlotOnField(FieldManager field, Plot plot, PlotInfo forfeited, long previousOwnerId) {
         if (plot.OwnerId != 0 && plot.OwnerId != previousOwnerId) {
             return;
         }
         UpdatePlotOnField(field, forfeited);
-        // The forfeit deleted the rows of the plot's cubes and their maids: they leave the plot here as well, or its next
-        // owner would have them.
+        // The plot's cubes are back with their owner (StoreForfeit): they leave the plot here as well, or its next owner
+        // would have them.
         field.ForfeitPlotOnField(plot, previousOwnerId);
         field.Broadcast(CubePacket.ForfeitPlot(forfeited));
     }
