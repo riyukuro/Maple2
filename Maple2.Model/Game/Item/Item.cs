@@ -304,6 +304,10 @@ public class Item : IByteSerializable, IByteDeserializable {
         if (metadata.Option?.ConstantId is > 0 and < 7) {
             return metadata.Option.ConstantId;
         }
+        // The global client's item data names no rank, and its option table has rows of a gem for this grade only.
+        if (ClientVersion.IsGms2 && metadata.Property.Type is 13) {
+            return Constant.GemstoneGrade;
+        }
         return metadata.Property.Rank is > 0 and < 7 ? metadata.Property.Rank.Value : 1;
     }
 

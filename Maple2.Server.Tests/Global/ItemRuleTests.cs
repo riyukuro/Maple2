@@ -231,7 +231,7 @@ public class ItemRuleTests {
         return request.Available;
     }
 
-    // UnlimitedEnchant is off in the NA client (table/feature.xml): its window cannot be opened, so a request is refused.
+    // A server that has the UnlimitedEnchant feature off (table/feature.xml) refuses the window's requests.
     [TestCase((byte) 0)]
     [TestCase((byte) 1)]
     public void LimitBreak_FeatureOffIsRefused(byte command) {
@@ -451,6 +451,14 @@ public class ItemRuleTests {
     #endregion
 
     // The upgrade window of the global client has no sale: the counts of the table are taken under a running event.
+    // The global item data has no rank, and every gem's options are listed for grade 4 only.
+    [TestCase(40200001, 13, 4)]
+    [TestCase(40300001, 14, 1)]
+    [TestCase(GearId, 1, 1)]
+    public void DefaultRarity_GemIsOfTheGemGrade(int itemId, int type, int rarity) {
+        Assert.That(Item.DefaultRarity(TestGameSession.Metadata(itemId, type: type)), Is.EqualTo(rarity));
+    }
+
     [Test]
     public void LapenshardUpgrade_NoSale() {
         const int ShardId = 41000001, NextId = 41000002;
