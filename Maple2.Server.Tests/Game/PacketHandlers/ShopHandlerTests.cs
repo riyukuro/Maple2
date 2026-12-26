@@ -17,6 +17,7 @@ using Maple2.Model.Metadata;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Model;
+using Maple2.Tools;
 using Maple2.Tools.VectorMath;
 using Maple2.Server.World.Service;
 using Maple2.Server.Game.PacketHandlers;
@@ -141,7 +142,7 @@ public class ShopHandlerTests {
             writer.WriteByte(4);
             writer.WriteInt(productId);
             writer.WriteInt(quantity);
-            writer.WriteInt(shopId);
+            if (!ClientVersion.IsGms2) writer.WriteInt(shopId);
         }));
     }
 
@@ -498,6 +499,7 @@ public class ShopHandlerTests {
     // The client sends its window's shop id with a buy (UIShopDialog::SendPurchase). The buy is refused with no
     // notice, which unlocks the window (UIShopDialog::ReadShopError).
     [Test]
+    [KmsClientOnly] // The global client sends no shop id with a buy.
     public void Buy_ForAnotherShopIsRefusedWithNoNotice() {
         GameSession session = Login();
 
