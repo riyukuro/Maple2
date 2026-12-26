@@ -11,6 +11,7 @@ using Maple2.Server.Game.LuaFunctions;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
+using Maple2.Tools;
 using static Maple2.Model.Error.ChangeAttributesError;
 
 namespace Maple2.Server.Game.PacketHandlers;
@@ -34,8 +35,22 @@ public class ChangeAttributesHandler : FieldPacketHandler {
     // ReSharper restore All
     #endregion
 
+    // The global client works out the price itself and keeps no pending choice: it has no 3, 4 and 6, and its GM
+    // buttons are 5 and 6.
+    private static Command ReadCommand(IByteReader packet) {
+        byte mode = packet.ReadByte();
+        if (!ClientVersion.IsGms2) return (Command) mode;
+        return mode switch {
+            0 => Command.Change,
+            2 => Command.Select,
+            5 => Command.Debug,
+            6 => Command.ForceFill,
+            _ => (Command) byte.MaxValue,
+        };
+    }
+
     public override void Handle(GameSession session, IByteReader packet) {
-        var command = packet.Read<Command>();
+        Command command = ReadCommand(packet);
         switch (command) {
             case Command.Change:
                 HandleChange(session, packet);

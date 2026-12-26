@@ -26,7 +26,7 @@ public static class ChangeAttributesPacket {
     // again (c2s kind 4), as it does by itself when the SaleRemake game event changes.
     public static ByteWriter RefreshCost() {
         var pWriter = Packet.Of(SendOp.ChangeAttributes);
-        pWriter.Write<Command>(Command.RefreshCost);
+        pWriter.WriteCommand(Command.RefreshCost);
 
         return pWriter;
     }
@@ -107,10 +107,19 @@ public static class ChangeAttributesPacket {
 
     public static ByteWriter Error(ChangeAttributesError error, bool flag = false) {
         var pWriter = Packet.Of(SendOp.ChangeAttributes);
-        pWriter.Write<Command>(Command.Error);
+        pWriter.WriteCommand(Command.Error);
         pWriter.WriteBool(flag); // false: the dialog leaves its waiting state
         pWriter.WriteInt((int) error);
 
         return pWriter;
+    }
+
+    // The global client has no price question (4) and no pending choice (6), and counts without them.
+    private static void WriteCommand(this IByteWriter writer, Command command) {
+        byte mode = (byte) command;
+        if (ClientVersion.IsGms2) {
+            mode -= (byte) (command > Command.Pending ? 2 : command > Command.StageItem ? 1 : 0);
+        }
+        writer.WriteByte(mode);
     }
 }
