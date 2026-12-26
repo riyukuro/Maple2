@@ -12,6 +12,7 @@ using Maple2.PacketLib.Crypto;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Network;
+using Maple2.Tools;
 using CoreSession = Maple2.Server.Core.Network.Session;
 
 namespace Maple2.Server.Tests.Core;
@@ -19,7 +20,7 @@ namespace Maple2.Server.Tests.Core;
 // How a session's packets reach its socket: what waits together in one write, in order, and nothing waits for more.
 public class SendWriteTests {
     private const int HeaderSize = 6;
-    private const uint BlockIv = 23;
+    private static readonly uint BlockIv = ClientVersion.IsGms2 ? 12u : 23u;
 
     private sealed class LinkSession(TcpClient client) : CoreSession(client) {
         protected override PatchType Type => PatchType.Ignore;

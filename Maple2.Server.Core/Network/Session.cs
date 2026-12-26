@@ -695,8 +695,8 @@ public abstract partial class Session : IDisposable {
                         AddBatch();
                         bytes = 0;
                     }
-                    byte[]? wire = ClientVersion.IsGms2 ? WireNumbers.ForGms2(next.packet) : next.packet;
-                    if (wire == null) {
+                    byte[] wire = ClientVersion.IsGms2 ? WireNumbers.ForGms2(next.packet)! : next.packet;
+                    if (ClientVersion.IsGms2 && wire == null) {
                         // a packet the client does not know
                     } else if (takes) {
                         batch.Add(wire);
