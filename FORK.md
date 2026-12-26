@@ -155,7 +155,7 @@ How it is built:
   trades, capsules and exchanges with an npc, the guild record (it has the guild battle season and no event fund), a found dungeon party, the answer
   to a sent mail, the nine kinds of a restriction, and homes, life skills and events (below). The dungeon window: a room's record has
   its expiry first, the room's stage has one int more, and the modes from 9 (asked) and 10 (sent) on are one higher. Quests, npc talk, results,
-  missions, room timers and revival have the same form in both. Mushking Royale and the PC bang bonus still have the Korean layout.
+  missions, room timers and revival have the same form in both. The PC bang bonus is done too; its rows are taken in their order there. Mushking Royale still has the Korean layout.
 - **Packets the global client lacks** are never sent. `WireNumbers.Lacks(op, mode)` marks one in the packet's own class; a packet whose number has no
   global counterpart is found by itself. The connection drops it before it is counted for a resumed session, with one log line per kind.
 - **Error codes** of the shop, the beauty shop and the Meret Market are numbered differently (`ClientCodes`). The numbered texts (`StringCode`) are the
@@ -181,7 +181,9 @@ How it is built:
   A host who switches the three on in the data of the server (with a new ingest) and of the client, and marks products as giftable, gets gifts as in
   the Korean mode; that is covered by tests and was not tried with the client.
 - **Database.** The World stores the version at the first start. A server of the other version does not start on that database and says so; a used
-  database without a stored version is a Korean server's. If it cannot be written, a Korean server warns and starts, a global one stops. Values that differ (stats, bag tabs, texts) are kept in the global numbering in either case.
+  database without a stored version is a Korean server's. If it cannot be written, a Korean server warns and starts, a global one stops. The ingest
+  marks its database in the same way (a row `CLIENT_VERSION` of the `checksum` table, nothing to migrate): the servers and the next ingest stop on one
+  made for the other client, and `--drop-data` fills it anew. `LOCALE` must be `NA`, or the ingest and the servers stop. Values that differ (stats, bag tabs, texts) are kept in the global numbering in either case.
 - **Tests.** The whole suite runs in a third process with `CLIENT_VERSION=12`. A test that compares a packet with the Korean client's form has the mark
   `[KmsClientOnly]` and is left out there. Tests for the global form are in `Maple2.Server.Tests/Global`.
 - **Mail of the server.** The Korean client has the texts of system mail in its own files; the global client's files lack some of them, and it shows a bare number then.
@@ -216,7 +218,8 @@ How it is built:
 - **Item rules** that differ in the global client itself, behind the switch:
   - Transfer: bound or tradable and the number of trades left follow the global client's own function (CItemTransfer::ComputeRule, 0x140635ae0):
     the item's transfer type, rarity and trade count decide. Dropping, trading and repackaging go by the result.
-  - Missing crystal fragments cannot be paid with mesos (enchanting, limit break, attribute change, sockets): the client has no such offer.
+  - Missing crystal fragments cannot be paid with mesos (enchanting, attribute change, sockets): the client has no such offer. A limit break asks for no
+    fragments there; its fee is in mesos.
   - Attribute change: a result the player neither took nor left is not shown again later. The Korean mode shows it again; the global client has no packet for it.
   - Limit break is on (`UnlimitedEnchant`), option merge is off (`ItemMerge` has a level above the live one in the client's data). A merge request is
     refused while it is off. With the feature on, a merge is one step; the client's steps 2 to 5 are
@@ -274,7 +277,7 @@ After all of it was put together, two clients played one evening on it, from two
 dungeon with its boss and result, shop, a home with the first two furnishing quests, a visit, and a new login. When a guild's member logs in, the client says
 by itself that the guild can take part in the guild battle; no guild battle runs, so that line means nothing.
 
-Not looked at in this mode: Mushking Royale and the PC bang bonus. Not tried by hand: the PvP fields, the arcade and the games of a map. A window of
+Not looked at in this mode: Mushking Royale. Not tried by hand: the PC bang bonus, the PvP fields, the arcade and the games of a map. A window of
 these may stay empty, or the client may lose the connection.
 
 Some quests cannot be finished there; no other quest that can be taken needs one of them:
