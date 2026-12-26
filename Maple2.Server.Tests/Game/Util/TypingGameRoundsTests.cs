@@ -2,6 +2,7 @@ using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Util;
+using Maple2.Tools;
 
 namespace Maple2.Server.Tests.Game.Util;
 
@@ -139,7 +140,7 @@ public class TypingGameRoundsTests {
         var reader = new ByteReader(writer.Buffer, 0);
         Assert.Multiple(() => {
             Assert.That(reader.Read<SendOp>(), Is.EqualTo(SendOp.Trigger));
-            Assert.That(reader.ReadByte(), Is.EqualTo(9));
+            Assert.That(reader.ReadByte(), Is.EqualTo(ClientVersion.IsGms2 ? 8 : 9));
             Assert.That(reader.ReadByte(), Is.EqualTo(0xc));
             Assert.That(reader.ReadInt(), Is.EqualTo(7));
             Assert.That(reader.ReadInt(), Is.EqualTo(6000));

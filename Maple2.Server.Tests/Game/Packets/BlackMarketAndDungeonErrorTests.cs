@@ -2,6 +2,7 @@
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Packets;
+using Maple2.Server.Tests.Core;
 
 namespace Maple2.Server.Tests.Game.Packets;
 
@@ -30,7 +31,7 @@ public class BlackMarketAndDungeonErrorTests {
         var reader = new ByteReader(writer.Buffer, 0);
         Assert.Multiple(() => {
             Assert.That(reader.Read<SendOp>(), Is.EqualTo(SendOp.RoomDungeon));
-            Assert.That(reader.ReadByte(), Is.EqualTo(TestRequests.DungeonReply(18)));
+            Assert.That(reader.ReadByte(), Is.EqualTo(WireModes.RoomDungeon(18)));
             Assert.That(reader.ReadInt(), Is.EqualTo(4));
             Assert.That(reader.ReadInt(), Is.EqualTo(23000001));
             Assert.That(writer.Length, Is.EqualTo(2 + 1 + 4 + 4));
@@ -44,7 +45,7 @@ public class BlackMarketAndDungeonErrorTests {
         var reader = new ByteReader(writer.Buffer, 0);
         Assert.Multiple(() => {
             Assert.That(reader.Read<SendOp>(), Is.EqualTo(SendOp.RoomDungeon));
-            Assert.That(reader.ReadByte(), Is.EqualTo(TestRequests.DungeonReply(18)));
+            Assert.That(reader.ReadByte(), Is.EqualTo(WireModes.RoomDungeon(18)));
             Assert.That(reader.ReadInt(), Is.EqualTo(5));
             Assert.That(reader.ReadInt(), Is.EqualTo(1234));
             Assert.That(writer.Length, Is.EqualTo(2 + 1 + 4 + 4));
@@ -59,7 +60,7 @@ public class BlackMarketAndDungeonErrorTests {
         var reader = new ByteReader(writer.Buffer, 0);
         Assert.Multiple(() => {
             Assert.That(reader.Read<SendOp>(), Is.EqualTo(SendOp.RoomDungeon));
-            Assert.That(reader.ReadByte(), Is.EqualTo(TestRequests.DungeonReply(18)));
+            Assert.That(reader.ReadByte(), Is.EqualTo(WireModes.RoomDungeon(18)));
             Assert.That(reader.ReadInt(), Is.EqualTo(0x1b));
             Assert.That(reader.ReadInt(), Is.EqualTo(1234));
             Assert.That(writer.Length, Is.EqualTo(2 + 1 + 4 + 4));
@@ -74,7 +75,7 @@ public class BlackMarketAndDungeonErrorTests {
         var reader = new ByteReader(writer.Buffer, 0);
         Assert.Multiple(() => {
             Assert.That(reader.Read<SendOp>(), Is.EqualTo(SendOp.RoomDungeon));
-            Assert.That(reader.ReadByte(), Is.EqualTo(TestRequests.DungeonReply(18)));
+            Assert.That(reader.ReadByte(), Is.EqualTo(WireModes.RoomDungeon(18)));
             Assert.That(reader.ReadInt(), Is.EqualTo(0x21));
             Assert.That(reader.ReadInt(), Is.EqualTo(0));
             Assert.That(writer.Length, Is.EqualTo(2 + 1 + 4 + 4));

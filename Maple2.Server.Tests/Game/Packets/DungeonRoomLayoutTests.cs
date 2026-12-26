@@ -10,6 +10,7 @@ using Maple2.PacketLib.Tools;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Model.Skill;
 using Maple2.Server.Game.Packets;
+using Maple2.Server.Tests.Core;
 using NUnit.Framework;
 
 namespace Maple2.Server.Tests.Game.Packets;
@@ -161,13 +162,13 @@ public class DungeonRoomLayoutTests {
         Assert.That(Body(DungeonRoomPacket.Modify(DungeonRoomModify.ChangeToExpert, 0x51)), Is.EqualTo(modify.ToArray()));
 
         var error = new ByteWriter();
-        error.WriteByte(0x12);
+        error.WriteByte(WireModes.RoomDungeon(0x12));
         error.WriteInt((int) DungeonRoomError.s_room_party_err_cooldown);
         error.WriteInt(0x52);
         Assert.That(Body(DungeonRoomPacket.Error(DungeonRoomError.s_room_party_err_cooldown, 0x52)), Is.EqualTo(error.ToArray()));
 
         var rewards = new ByteWriter();
-        rewards.WriteByte(0x13);
+        rewards.WriteByte(WireModes.RoomDungeon(0x13));
         rewards.WriteInt(1);
         rewards.WriteInt(0x53);
         rewards.WriteInt(0x53);
@@ -186,7 +187,7 @@ public class DungeonRoomLayoutTests {
             MissionRank = DungeonMissionRank.S,
         };
         var expected = new ByteWriter();
-        expected.WriteByte(10);
+        expected.WriteByte(WireModes.RoomDungeon(10));
         expected.WriteByte((byte) DungeonState.Clear);
         expected.WriteInt(1);
         expected.WriteLong(0x0102030405060708);

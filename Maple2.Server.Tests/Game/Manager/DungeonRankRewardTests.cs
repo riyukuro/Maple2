@@ -8,6 +8,7 @@ using Maple2.Model.Game.Dungeon;
 using Maple2.Model.Metadata;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Session;
+using Maple2.Server.Tests.Core;
 using Microsoft.EntityFrameworkCore;
 
 namespace Maple2.Server.Tests.Game.Manager;
@@ -65,7 +66,7 @@ public class DungeonRankRewardTests {
     private static string[] MailIds(params int[] ranks) => ranks.Select(rank => (FirstMail + rank - 1).ToString()).ToArray();
 
     private static byte[][] RankRewardPackets(TestGameSession test) =>
-        test.TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.RoomDungeon && packet[2] == TestRequests.DungeonReply(20)).ToArray();
+        test.TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.RoomDungeon && packet[2] == WireModes.RoomDungeon(20)).ToArray();
 
     [Test]
     public void AClear_MailsEachRankUpToItsOwn_AndTellsTheClient() {
