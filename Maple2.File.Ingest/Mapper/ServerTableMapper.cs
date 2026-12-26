@@ -1453,7 +1453,6 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
         var results = new Dictionary<int, GameEventMetadata>();
         DateTime now = AttendGiftReplay.IngestNow();
         var ended = new List<GameEventMetadata>();
-        IReadOnlySet<int>? mailTexts = EventMailReader.PlayedTexts(playedReader, FeatureLocaleFilter.Locale);
         foreach ((int id, GameEvent data) in overlay.GameEvents(ServerRegionTables.GameEvents(xmlReader, parser, FeatureLocaleFilter.Locale))) {
             if (!Enum.TryParse(data.eventType, out GameEventType eventType)) {
                 Console.WriteLine($"Unknown GameEventType: {data.eventType}");
@@ -1465,11 +1464,6 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
 
             GameEventData? eventData = ParseGameEventData(eventType, data.value1, data.value2, data.value3, data.value4);
             if (eventData == null) {
-                continue;
-            }
-
-            if (!EventMailReader.HasText(eventData, mailTexts)) {
-                Console.WriteLine($"{data.eventType} {id}: the played client has no text for system mail {EventMailReader.ContentId(eventData)}, row dropped");
                 continue;
             }
 

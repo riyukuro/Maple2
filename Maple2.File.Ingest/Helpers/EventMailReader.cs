@@ -1,6 +1,3 @@
-using System.Globalization;
-using System.Xml;
-using Maple2.File.IO;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
@@ -57,45 +54,5 @@ public static class EventMailReader {
         }
         int wait = days.Length > 1 && int.TryParse(days[1], out int parsed) && parsed > 0 ? parsed : 0;
         return new ReturnUserYearRound(contentId, new RewardItem(itemId: itemId, rarity: rank, amount: count), away, wait);
-    }
-
-    // The systemmailcontent id a row mails, or 0 for a row that mails none.
-    public static int ContentId(GameEventData? data) {
-        return data switch {
-            CharacterFirstConnectMail mail => mail.ContentId,
-            SendMailEvent mail => mail.ContentId,
-            ReturnUserYearRound gift => gift.MailId,
-            _ => 0,
-        };
-    }
-
-    // The ids the played client has a text for in the region: string/<language>/systemmailcontent<locale>.xml, every
-    // language it ships. Null without a played client or without such a file.
-    public static IReadOnlySet<int>? PlayedTexts(M2dReader? playedReader, string locale) {
-        string name = $"/systemmailcontent{locale.ToLowerInvariant()}.xml";
-        XmlDocument[] documents = playedReader?.Files
-            .Where(file => file.Name.StartsWith("string/", StringComparison.OrdinalIgnoreCase) && file.Name.EndsWith(name, StringComparison.OrdinalIgnoreCase))
-            .Select(playedReader.GetXmlDocument).ToArray() ?? [];
-        return documents.Length == 0 ? null : TextIds(documents);
-    }
-
-    public static IReadOnlySet<int> TextIds(IEnumerable<XmlDocument> documents) {
-        var ids = new HashSet<int>();
-        foreach (XmlDocument document in documents) {
-            foreach (XmlElement mail in document.GetElementsByTagName("mail").OfType<XmlElement>()) {
-                if (int.TryParse(mail.GetAttribute("id"), NumberStyles.None, CultureInfo.InvariantCulture, out int id)) {
-                    ids.Add(id);
-                }
-            }
-        }
-        return ids;
-    }
-
-    // Whether the played client can show the row's mail. Without the text it lists a mail with no sender and no
-    // subject whose text is the bare number: the last global client has none for the Korean welcome and returner mails
-    // (and no name for the returner item).
-    public static bool HasText(GameEventData? data, IReadOnlySet<int>? texts) {
-        int contentId = ContentId(data);
-        return contentId == 0 || texts == null || texts.Contains(contentId);
     }
 }

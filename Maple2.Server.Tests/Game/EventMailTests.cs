@@ -1,10 +1,7 @@
 ﻿using System;
-using System.Collections.Generic;
 using System.Linq;
-using System.Xml;
 using Maple2.Database.Context;
 using Maple2.Database.Storage;
-using Maple2.File.IO;
 using Maple2.File.Ingest.Helpers;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
@@ -69,42 +66,6 @@ public class EventMailTests {
     [TestCase("ReturnUser", "170531002,3", "0")]
     public void SendMailReader_Unusable(string? value1, string? value2, string? value3) {
         Assert.That(EventMailReader.SendMail(value1, value2, value3), Is.Null);
-    }
-
-    private static readonly GameEventData[] MailRows = [
-        new CharacterFirstConnectMail(160331001),
-        new SendMailEvent("ReturnUser", 170531002, MailType.Notice, 90),
-        new ReturnUserYearRound(170531001, new RewardItem(20303031, 1, 1), 30, 90),
-    ];
-
-    // A row whose system mail text the played client lacks is not stored; no played client keeps every row, and a row
-    // that mails nothing is not asked.
-    [Test]
-    public void HasText_OnlyWithThePlayedClientsText() {
-        var document = new XmlDocument();
-        document.LoadXml("""<ms2><mail id="50000000" subject="a" /><mail id="170531002" subject="b" /><mail id="x" /></ms2>""");
-        IReadOnlySet<int> texts = EventMailReader.TextIds([document]);
-        Assert.Multiple(() => {
-            Assert.That(texts, Is.EquivalentTo(new[] { 50000000, 170531002 }));
-            Assert.That(MailRows.Select(row => EventMailReader.HasText(row, texts)), Is.EqualTo(new[] { false, true, false }));
-            Assert.That(MailRows.Select(row => EventMailReader.HasText(row, null)), Is.All.True);
-            Assert.That(EventMailReader.HasText(new PlayGift(1, []), texts), Is.True);
-            Assert.That(EventMailReader.PlayedTexts(null, "NA"), Is.Null);
-        });
-    }
-
-    // The Korean client has the text of all three mails, the last global client of none. Needs MS2_PLAYED_CLIENT_XML.
-    [Test]
-    public void HasText_PlayedClient() {
-        string? path = Environment.GetEnvironmentVariable("MS2_PLAYED_CLIENT_XML");
-        if (string.IsNullOrEmpty(path) || !System.IO.File.Exists(path)) {
-            Assert.Ignore("MS2_PLAYED_CLIENT_XML is not set to the played client's Xml.m2d");
-        }
-        using var played = new M2dReader(path!);
-        Assert.That(Maple2.Tools.Locale.TryRead(out string locale, out string error), Is.True, error);
-        IReadOnlySet<int>? texts = EventMailReader.PlayedTexts(played, locale);
-        Assert.That(texts, Is.Not.Null.And.Not.Empty);
-        Assert.That(MailRows.Select(row => EventMailReader.HasText(row, texts)), Is.All.EqualTo(locale == "KR"));
     }
 
     // The client has no class for either type: the event list leaves both out.
