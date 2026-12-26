@@ -40,8 +40,9 @@ public sealed class ItemLimitBreak : IByteSerializable, IByteDeserializable {
                 writer.Write<BasicOption>(option);
             }
         }
-        writer.WriteInt(SpecialOptions.Count);
+        writer.WriteInt(ClientVersion.IsGms2 ? SpecialOptions.Keys.Count(SpecialAttributeIds.IsInGms2) : SpecialOptions.Count);
         foreach ((SpecialAttribute type, SpecialOption option) in SpecialOptions) {
+            if (ClientVersion.IsGms2 && !type.IsInGms2()) continue;
             writer.WriteShort((short) type);
             if (ClientVersion.IsGms2) {
                 option.WriteGms2(writer, type);

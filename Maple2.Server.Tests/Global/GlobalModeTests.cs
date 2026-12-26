@@ -1,0 +1,113 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Numerics;
+using Maple2.Model.Enum;
+using Maple2.Model.Error;
+using Maple2.Model.Game;
+using Maple2.PacketLib.Tools;
+using Maple2.Server.Core.Constants;
+using Maple2.Server.Core.Network;
+using Maple2.Server.Game.Packets;
+using Maple2.Server.Tests.Game;
+using Maple2.Tools;
+using Maple2.Tools.Extensions;
+
+namespace Maple2.Server.Tests.Global;
+
+// What the packet classes write for the global client. Run with CLIENT_VERSION=12 in the environment.
+public class GlobalModeTests {
+    [OneTimeSetUp]
+    public void OneTimeSetUp() {
+        if (!ClientVersion.IsGms2) Assert.Ignore("CLIENT_VERSION=12 needed");
+    }
+
+    private static readonly MergeRoll Roll = new(BasicAttribute.Strength, SpecialAttribute.None, 5);
+
+    // The modes only the Korean client has: the packet class says so, and Send lets none through.
+    private static readonly (string Name, Func<ByteWriter> Packet)[] Lacking = [
+        ("Trigger mode 6", () => TriggerPacket.LookCenterCamera(Vector3.One, 1, 2)),
+        ("Trigger mode 6", () => TriggerPacket.LookCenterCameraInnerCheck(true)),
+        ("Trigger mode 6", () => TriggerPacket.LookCenterCameraYaw(true, 1)),
+        ("Party mode 56", () => PartyPacket.DungeonRoomCreate(1)),
+        ("MeretMarket mode 114", () => MeretMarketPacket.RandomCouponPick(1, default!)),
+        ("GuideObject mode 3", () => GuideObjectPacket.Release(null!)),
+        ("ResponseRide mode 6", () => RidePacket.RideAlone(1, true)),
+        ("HideAndSeek mode 1", () => HideAndSeekPacket.HideProps([1])),
+        ("ItemMerge mode 0", ItemMergePacket.NoPendingChoice),
+        ("ItemMerge mode 0", () => ItemMergePacket.PendingChoice(1, 2, Roll)),
+        ("ItemMerge mode 0", () => ItemMergePacket.PendingItemMissing(1)),
+        ("ItemMerge mode 4", () => ItemMergePacket.Choice(Roll)),
+        ("ChangeAttributes mode 4", () => ChangeAttributesPacket.StageItem(1, [])),
+        ("ChangeAttributes mode 6", ChangeAttributesPacket.NoPending),
+        ("ChangeAttributes mode 6", () => ChangeAttributesPacket.PendingItemGone(1)),
+        ("ChangeAttributes mode 6", () => ChangeAttributesPacket.PendingItem(null!)),
+        ("EventReward mode 25", EventRewardPacket.ClaimLongTermAttendReward),
+        ("EventReward mode 26", EventRewardPacket.LongTermAttend),
+        ("EventReward mode 27", EventRewardPacket.LongTermAttendPoint),
+    ];
+
+    [Test]
+    public void AModeTheClientLacks_IsNotSent() {
+        Assert.Multiple(() => {
+            foreach ((string name, Func<ByteWriter> packet) in Lacking) {
+                Assert.That(WireNumbers.HasGms2(packet().ToArray(), out string lacked), Is.False, name);
+                Assert.That(lacked, Is.EqualTo(name));
+            }
+        });
+    }
+
+    [Test]
+    public void APrivateHome_IsAFailedVisit() {
+        Assert.That(EnterUgcMapPacket.Private().ToArray(), Is.EqualTo(EnterUgcMapPacket.VisitFailed().ToArray()));
+    }
+
+    [Test]
+    public void ErrorCodes_AreTheClients() {
+        Assert.That(ShopPacket.Error(ShopError.s_err_lack_meso).ToArray()[3], Is.EqualTo(10));
+        Assert.That(BeautyPacket.Error(BeautyError.s_beauty_msg_error_color).ToArray()[3], Is.EqualTo(11));
+        Assert.That(MeretMarketPacket.Error(0, MeretMarketError.BanWord).ToArray()[4], Is.EqualTo(0xA9));
+        Assert.That(MeretMarketPacket.FailPurchase(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x95).ToArray()[^4], Is.EqualTo(0x94));
+    }
+
+    // The enum is the global client's own list of texts.
+    [Test]
+    public void ServerTexts_KeepTheirNumber() {
+        foreach (StringCode code in Enum.GetValues<StringCode>()) {
+            Assert.That(StringCodeMap.ToClient(code), Is.EqualTo((int) code));
+        }
+        var writer = new ByteWriter();
+        writer.WriteClass<InterfaceText>(new InterfaceText(StringCode.s_item_err_drop));
+        Assert.That(new ByteReader(writer.ToArray(), 5).ReadInt(), Is.EqualTo((int) StringCode.s_item_err_drop));
+    }
+
+    // An ability behind the client's last one is left out, and the count says so.
+    [Test]
+    public void AnAbilityTheClientLacks_IsLeftOut() {
+        Dictionary<SpecialAttribute, SpecialOption> known = new() { [SpecialAttribute.ReduceGameItemSocketUnlockFee] = new SpecialOption(3) };
+        Dictionary<SpecialAttribute, SpecialOption> more = new(known) { [SpecialAttribute.CriticalRateIgnoreLimit] = new SpecialOption(7), [SpecialAttribute.HealDoneReduction] = new SpecialOption(8) };
+        Assert.That(Bytes(new ItemStats([], [[], more])), Is.EqualTo(Bytes(new ItemStats([], [[], known]))));
+        Assert.That(Bytes(new ItemLimitBreak(1, new Dictionary<BasicAttribute, BasicOption>(), more)),
+            Is.EqualTo(Bytes(new ItemLimitBreak(1, new Dictionary<BasicAttribute, BasicOption>(), known))));
+    }
+
+    private static byte[] Bytes<T>(T part) where T : IByteSerializable {
+        var writer = new ByteWriter();
+        writer.WriteClass<T>(part);
+        return writer.ToArray();
+    }
+
+    // The servers' own bytes of an item (a guild storage gift on its way to the World) have one layout with either client:
+    // they are read again by this server.
+    [Test]
+    public void ItemRolls_ComeBack() {
+        const int itemId = 11300001;
+        var rolled = new Item(TestGameSession.Metadata(itemId), 4, 1) {
+            Stats = new ItemStats([[], [], new() { [BasicAttribute.Strength] = new BasicOption(17), [BasicAttribute.Piercing] = new BasicOption(16) }],
+                [[], [], new() { [SpecialAttribute.BossNpcDamage] = new SpecialOption(25) }]),
+        };
+        var bare = new Item(TestGameSession.Metadata(itemId), 4, 1);
+        Assert.That(ItemRolls.Apply(bare, ItemRolls.Write(rolled)), Is.True);
+        Assert.That(bare.Stats![ItemStats.Type.Random].ToString(), Is.EqualTo(rolled.Stats[ItemStats.Type.Random].ToString()));
+    }
+}

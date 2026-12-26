@@ -12,6 +12,11 @@ namespace Maple2.Server.Tests.Validators;
 // or more ids below where the KMS2 client's common string table (CommonString m_strings) has them. StringCodeMap
 // turns the enum into the client's index by name; these ids are read from the client's table.
 public class StringCodeMapTests {
+    [OneTimeSetUp]
+    public void OneTimeSetUp() {
+        if (Maple2.Tools.ClientVersion.IsGms2) Assert.Ignore("the Korean client's numbers");
+    }
+
     [TestCase(StringCode.s_empty_string, 0)]
     [TestCase(StringCode.s_err_input_whisper_target, 78)]
     [TestCase(StringCode.s_item_err_twohand, 214)]

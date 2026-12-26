@@ -103,6 +103,11 @@ public sealed class ItemStats : IByteSerializable, IByteDeserializable {
             WriteGms2(writer);
             return;
         }
+        WriteKms(writer);
+    }
+
+    // The Korean client's record, and the one ReadFrom takes: the servers' own bytes have it with either client.
+    public void WriteKms(IByteWriter writer) {
         for (int i = 0; i < TYPE_COUNT; i++) {
             Option option = options[i];
             writer.WriteShort((short) option.Basic.Count);
@@ -137,8 +142,9 @@ public sealed class ItemStats : IByteSerializable, IByteDeserializable {
                 writer.WriteShort(type.ClientStat());
                 basicOption.WriteGms2(writer, BasicOption.IsGroupRate(type));
             }
-            writer.WriteShort((short) option.Special.Count);
+            writer.WriteShort((short) option.Special.Keys.Count(SpecialAttributeIds.IsInGms2));
             foreach ((SpecialAttribute type, SpecialOption specialOption) in option.Special) {
+                if (!type.IsInGms2()) continue;
                 writer.WriteShort((short) type);
                 specialOption.WriteGms2(writer, type);
             }
