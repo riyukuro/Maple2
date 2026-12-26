@@ -66,7 +66,10 @@ public class RequestCubeAnswerTests {
     [Test]
     public void ABlueprintNoLongerListed_IsAnswered() {
         test.EnterHome();
-        Assert.That(Answers(66, writer => writer.WriteLong(5)), Is.EqualTo(Only(CubePacket.Error(UgcMapError.s_ugcmap_db))));
+        Assert.That(Answers(66, writer => {
+            writer.WriteLong(5);
+            writer.WriteBool(true);
+        }), Is.EqualTo(Only(CubePacket.Error(UgcMapError.s_ugcmap_db))));
     }
 
     // The home's settings in another player's home (moved there with the window open).
