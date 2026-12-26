@@ -157,6 +157,18 @@ public partial class ClientReaderTests {
         Assert.That((save.Mode, save.Shop.ShopId), Is.EqualTo((2, 508)));
     }
 
+    // Recorded global shop heads: the field behind the returned voucher is the item tag of the shop's own voucher.
+    [TestCase(505, 28, ItemTag.beauty_makeup, 20)]
+    [TestCase(504, 17, ItemTag.beauty_hair, 17)]
+    [TestCase(510, 20, ItemTag.None, 0)]
+    public void BeautyShopVoucherTag(int shopId, int kmsNumber, ItemTag tag, int expected) {
+        var shop = new BeautyShop(new BeautyShopMetadata(shopId, BeautyShopCategory.Hair, kmsNumber, BeautyCost, BeautyCost, false, false, 0, 20300037, tag, [], []), []);
+        var writer = new ByteWriter();
+        shop.WriteTo(writer);
+        const int tagOffset = 1 + 4 + 4 + 4 + 1 + 4; // type, shop id, category, voucher, random, returned voucher
+        Assert.That(BitConverter.ToInt32(writer.Buffer, tagOffset), Is.EqualTo(expected));
+    }
+
     [TestCase(BeautyError.lack_currency, 2)]
     [TestCase(BeautyError.s_beauty_msg_error_color, 11)]
     [TestCase(BeautyError.s_beauty_msg_error_style_slot_max, 18)]

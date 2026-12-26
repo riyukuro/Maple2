@@ -14,7 +14,7 @@ public class BeautyShopHeaderTests {
     private static BeautyShop Shop(bool random) {
         var cost = new BeautyShopCostMetadata(ShopCurrencyType.Meret, 170, "", 0);
         return new BeautyShop(new BeautyShopMetadata(508, BeautyShopCategory.Hair, 17, cost, cost, random, false,
-            20300246, 20300244, ItemTag.None, [], []), []);
+            20300246, 20300244, ItemTag.beauty_hair, [], []), []);
     }
 
     [TestCase(true, 30, 0)]
