@@ -582,6 +582,10 @@ public static class Lua {
     }
 
     // calcQuestRewardFamePoint, as the client's own script has it (the client shows this amount, FUN_140762c80): the
+    // The global client's scripts for an alliance mission's exp and fame points give alliances 1 to 5 the larger table in KR
+    // and CN only; the Korean client's have no locale test.
+    public static bool SmallAllianceTables => ClientVersion.IsGms2 && Locale is not (LocaleKr or LocaleCn);
+
     // fame points a quest's complete reward gives when its useMainFamePoint is set, by the quest's rank (S 0 .. D 4,
     // none 5) and alliance; the grade is not read. The first five alliances get the larger table and a
     // useMainFamePoint of 2 or more doubles it; a later alliance gets the small table and ten times. The client's
@@ -590,8 +594,7 @@ public static class Lua {
     public static int CalcQuestRewardFamePoint(int rank, int grade, int useMainFamePoint, int alliance) {
         int[] points = [230, 200, 140, 100, 90, 0];
         int[] multipliers = [1, 10];
-        bool regional = ClientVersion.IsGms2 && Locale is not (LocaleKr or LocaleCn);
-        if (alliance <= 5 && !regional) {
+        if (alliance <= 5 && !SmallAllianceTables) {
             points = [2000, 1500, 1000, 800, 700, 0];
             multipliers = [1, 2];
         }

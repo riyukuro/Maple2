@@ -1222,7 +1222,8 @@ public sealed class QuestManager {
         // The exp the reward line shows: the fixed exp or the relativeExp curve at the player's level, whichever is
         // larger, with the rank factor of field and alliance quests.
         QuestMetadataBasic basic = quest.Metadata.Basic;
-        long exp = QuestExpRules.Exp(reward.Exp, session.Exp.TypeValue(reward.RelativeExp), basic.Type, basic.Rank, (int) basic.Alliance);
+        long exp = QuestExpRules.Exp(reward.Exp, session.Exp.TypeValue(reward.RelativeExp), basic.Type, basic.Rank, (int) basic.Alliance,
+            Lua.SmallAllianceTables);
         if (guildFactor != null) {
             exp = GuildRules.QuestRewardBonus(exp, guildFactor.UserExp);
         }

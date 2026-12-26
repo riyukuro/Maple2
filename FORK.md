@@ -164,7 +164,8 @@ How it is built:
   - The room table of the global client names a room's play type (reward limited, entry limited or free) and its reset by day number; the ingest
     writes both into the form the server counts with.
   - An alliance mission gives 230/200/140/100/90 reputation by its rank (S to D), and ten times that for a weekly one, for every alliance: the
-    global client's script has the larger table of the first five alliances in KR and CN only.
+    global client's script has the larger table of the first five alliances in KR and CN only. The factor on its exp follows the same test
+    (1.4/1.3/1.2/1.1/1.0).
 - **Closed there**, since nothing shows what the server has to do: the paid extra reward of a dungeon (no room of the global data names an item for it),
   the daily mission window (its feature is off for every region), and skipping the tutorial (its window opens for no job of the global data).
   The third number of a finished quest is read and not used: no quest of the global data lets the player choose a reward.
