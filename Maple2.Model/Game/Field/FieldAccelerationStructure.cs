@@ -340,7 +340,9 @@ public class FieldAccelerationStructure : IByteSerializable, IByteDeserializable
         });
     }
 
-    private static void GenerateSpawnLocations(Dictionary<Vector3S, List<FieldEntity>> gridAlignedEntities, Vector3S minIndex, Vector3S maxIndex, List<FieldEntity> unalignedEntities) {
+    // A spawn tile is a free cell on a cube, where the map's collision leaves room to stand: what is not a whole cell
+    // (half blocks, slopes, rocks, walls) is in the collision with its real shape, not in the occupied cells.
+    private void GenerateSpawnLocations(Dictionary<Vector3S, List<FieldEntity>> gridAlignedEntities, Vector3S minIndex, Vector3S maxIndex) {
         Dictionary<Vector3S, (bool isOccupied, bool isGround)> occupancyMap = new();
         List<(Vector3S index, FieldSpawnTile tile)> spawnTiles = [];
 
@@ -350,39 +352,12 @@ public class FieldAccelerationStructure : IByteSerializable, IByteDeserializable
             }
 
             foreach (FieldEntity entity in entityList) {
-                if (entity is FieldBoxColliderEntity boxEntity && !boxEntity.IsWhiteBox) {
-                    occupancyMap[coord] = (true, true);
-
-                    continue;
-                }
-
                 if (entity is FieldVibrateEntity) {
                     continue;
                 }
 
-                occupancyMap[coord] = (true, occupancy.isGround);
-
-            }
-        }
-
-        foreach (FieldEntity entity in unalignedEntities) {
-            Vector3 minPosition = (1 / BLOCK_SIZE) * entity.Bounds.Min;
-            Vector3 maxPosition = (1 / BLOCK_SIZE) * entity.Bounds.Max;
-            Vector3S minCubeIndex = PointToCell(minPosition);
-            Vector3S maxCubeIndex = PointToCell(maxPosition);
-
-            for (short x = minCubeIndex.X; x <= maxCubeIndex.X; x++) {
-                for (short y = minCubeIndex.Y; y <= maxCubeIndex.Y; y++) {
-                    for (short z = minCubeIndex.Z; z <= maxCubeIndex.Z; z++) {
-                        var coord = new Vector3S(x, y, z);
-
-                        if (!occupancyMap.TryGetValue(coord, out (bool isOccupied, bool isGround) occupancy)) {
-                            occupancy = (false, false);
-                        }
-
-                        occupancyMap[coord] = (true, occupancy.isGround);
-                    }
-                }
+                occupancy = (true, occupancy.isGround || entity is FieldBoxColliderEntity { IsWhiteBox: false });
+                occupancyMap[coord] = occupancy;
             }
         }
 
@@ -400,7 +375,7 @@ public class FieldAccelerationStructure : IByteSerializable, IByteDeserializable
                         groundOccupancy = (false, false);
                     }
 
-                    if (!occupancy.isGround && !occupancy.isOccupied && groundOccupancy.isGround) {
+                    if (!occupancy.isOccupied && groundOccupancy.isGround && Collision.HasRoom(BLOCK_SIZE * coord.Vector3)) {
                         if (!gridAlignedEntities.TryGetValue(coord, out List<FieldEntity>? entities)) {
                             entities = [];
 
@@ -605,6 +580,7 @@ public class FieldAccelerationStructure : IByteSerializable, IByteDeserializable
         }
     }
 
+    /// <summary>Fills the structure. <see cref="Collision"/> is set before it: the spawn tiles are read off it.</summary>
     public void AddEntities(Dictionary<Vector3S, List<FieldEntity>> gridAlignedEntities, Vector3S minIndex, Vector3S maxIndex, List<FieldEntity> unalignedEntities, int vibrateCount) {
         hasFluids = null;
         if (minIndex.X == short.MaxValue) {
@@ -624,7 +600,7 @@ public class FieldAccelerationStructure : IByteSerializable, IByteDeserializable
                 VibrateIndex: i));
         }
 
-        GenerateSpawnLocations(gridAlignedEntities, minIndex, maxIndex, unalignedEntities);
+        GenerateSpawnLocations(gridAlignedEntities, minIndex, maxIndex);
         TrimGridSize(gridAlignedEntities, ref minIndex, ref maxIndex, unalignedEntities);
 
         GridSize = maxIndex - minIndex + new Vector3S(1, 1, 1);

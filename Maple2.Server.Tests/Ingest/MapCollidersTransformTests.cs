@@ -93,6 +93,36 @@ public class MapCollidersTransformTests {
         Assert.That(tiles.Select(tile => tile.Position).Distinct(), Is.EqualTo(new[] { new Vector3(150, 0, 150) }));
     }
 
+    private static List<Vector3> SpawnTiles(params IMapEntity[] entities) =>
+        MapDataMapper.Colliders(entities).QuerySpawnsList(new Vector3(1500, 0, 150), 3000).Select(tile => tile.Position).Distinct()
+            .OrderBy(at => at.X).ToList();
+
+    // A wall that is not a whole cell (two and a half cells wide, off the grid) stands in the cells its shape fills. Its
+    // bounds were divided by the block size twice, so it took the cells next to the map's origin instead and its own
+    // stayed places to spawn.
+    [Test]
+    public void AWallOffTheGridTakesItsOwnCellsAndNoOthers() {
+        List<IMapEntity> entities = Enumerable.Range(0, 20).Select(x => Floor(new Vector3(150 * x, 0, 0))).ToList();
+        entities.Add((IMapEntity) Whitebox(new Vector3(1487.5f, 0, 300), new Vector3(375, 150, 300))); // x 1300 to 1675
+        Assert.That(SpawnTiles([.. entities]).Select(at => (int) at.X / 150), Is.EqualTo(Enumerable.Range(0, 20).Except([9, 10, 11])));
+    }
+
+    // What leaves room for a body takes no tile: a wall over the head, a plate on the floor lower than a step.
+    [Test]
+    public void AWallOverTheHeadOrAStepTakesNoTile() {
+        Assert.That(SpawnTiles(Floor(new Vector3(0, 0, 0)), Floor(new Vector3(150, 0, 0)),
+            (IMapEntity) Whitebox(new Vector3(0, 0, 350), new Vector3(140, 140, 100)),
+            (IMapEntity) Whitebox(new Vector3(190, 0, 175), new Vector3(140, 140, 50))), Has.Count.EqualTo(2));
+    }
+
+    // A cube with a second entity in its cell is a floor in either order; the last of the two decided it.
+    [TestCase(false)]
+    [TestCase(true)]
+    public void ACubeSharingItsCellIsAFloorInEitherOrder(bool wallFirst) {
+        IMapEntity floor = Floor(new Vector3(0, 0, 0)), wall = (IMapEntity) Whitebox(new Vector3(0, 0, 75), new Vector3(150, 150, 150));
+        Assert.That(SpawnTiles(wallFirst ? [wall, floor] : [floor, wall]), Is.EqualTo(new[] { new Vector3(0, 0, 150) }));
+    }
+
     private static IPhysXWhitebox Whitebox(Vector3 position, Vector3 size) {
         IPhysXWhitebox whitebox = DispatchProxy.Create<IPhysXWhitebox, Entity>();
         ((Entity) (object) whitebox).Values = new Dictionary<string, object> {

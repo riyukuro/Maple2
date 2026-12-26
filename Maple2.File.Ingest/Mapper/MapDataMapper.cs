@@ -66,10 +66,10 @@ public class MapDataMapper : TypeMapper<MapDataMetadata> {
         }
     }
 
-    private FieldAccelerationStructure ParseMapEntities(IEnumerable<IMapEntity> entities) => Colliders(entities, invalidLlids, missingLlids);
+    private FieldAccelerationStructure ParseMapEntities(IReadOnlyList<IMapEntity> entities) => Colliders(entities, invalidLlids, missingLlids);
 
-    // The colliders of a map's entities, as the field stores them. The sets take the NIF assets already told of.
-    internal static FieldAccelerationStructure Colliders(IEnumerable<IMapEntity> entities, ISet<string>? invalidLlids = null, ISet<uint>? missingLlids = null) {
+    // The colliders of a map's entities and its npc collision, as the field stores them. The sets take the NIF assets already told of.
+    internal static FieldAccelerationStructure Colliders(IReadOnlyList<IMapEntity> entities, ISet<string>? invalidLlids = null, ISet<uint>? missingLlids = null) {
         var gridAlignedEntities = new Dictionary<Vector3S, List<FieldEntity>>();
         var unalignedEntities = new List<FieldEntity>();
         var minIndex = new Vector3S(short.MaxValue, short.MaxValue, short.MaxValue);
@@ -124,7 +124,7 @@ public class MapDataMapper : TypeMapper<MapDataMetadata> {
 
         maxIndex += new Vector3S(0, 0, 1); // make room for potential spawn tiles
 
-        var fieldData = new FieldAccelerationStructure();
+        var fieldData = new FieldAccelerationStructure { Collision = MapCollisionBuilder.Build(entities) };
 
         fieldData.AddEntities(gridAlignedEntities, minIndex, maxIndex, unalignedEntities, vibrateObjectId);
 
@@ -153,7 +153,6 @@ public class MapDataMapper : TypeMapper<MapDataMetadata> {
 
         List<IMapEntity> entities = map.entities.ToList();
         FieldAccelerationStructure mapData = ParseMapEntities(entities);
-        mapData.Collision = MapCollisionBuilder.Build(entities);
 
         var writer = new ByteWriter();
 

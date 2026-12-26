@@ -381,6 +381,19 @@ public sealed class FieldCollision {
     }
 
     /// <summary>
+    /// Whether a body of a character's height can stand on the floor at <paramref name="spot"/>: nothing solid in it, and
+    /// no other floor in it that is higher than a step.
+    /// </summary>
+    public bool HasRoom(Vector3 spot) =>
+        !Inside(spot with { Z = spot.Z + 0.5f * Block })
+        && !Inside(spot with { Z = spot.Z + 0.8f * Block })
+        && !(GroundAt(spot.X, spot.Y, spot.Z, StandHeight, 0) > spot.Z + ClimbHeight);
+
+    // The height and the climb of the navmesh's agent.
+    private const float StandHeight = 140;
+    private const float ClimbHeight = 70;
+
+    /// <summary>
     /// Whether a point lies inside a solid: a span of its column or a solid box (meshes have no inside), more than
     /// <paramref name="skin"/> under the solid's surface.
     /// </summary>

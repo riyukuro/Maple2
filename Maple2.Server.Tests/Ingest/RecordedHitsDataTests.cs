@@ -295,7 +295,7 @@ public class RecordedHitsDataTests : TriggerTestBase {
             Note($"no colliders of map {id}");
             return colliders[id] = null;
         }
-        return colliders[id] = MapDataMapper.Colliders(entities.Where(entity => entity is not (IMS2Vibrate { Enabled: true } or IMS2TriggerMesh or IMS2TriggerRope or IMS2TriggerLadder)));
+        return colliders[id] = MapDataMapper.Colliders(entities.Where(entity => entity is not (IMS2Vibrate { Enabled: true } or IMS2TriggerMesh or IMS2TriggerRope or IMS2TriggerLadder)).ToList());
     }
 
     // The arrows an attack point packet declares.
