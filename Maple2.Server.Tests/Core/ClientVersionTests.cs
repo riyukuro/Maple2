@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using Maple2.Model.Error;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Network;
@@ -87,6 +88,35 @@ public class ClientVersionTests {
         byte[] empty = [(byte) number, 0, sent];
         WireNumbers.ReadGms2(empty, 2);
         Assert.That(empty[2], Is.EqualTo(sent), "a packet without a mode ends before it");
+    }
+
+    // Every mode: one the global client lacks is not sent, and the others keep their order without a gap or a number twice.
+    // A guild request comes back to the mode its answer has.
+    [TestCase(SendOp.Guild, new[] { 49, 52, 98 })]
+    [TestCase(SendOp.Party, new[] { 54 })]
+    [TestCase(SendOp.Club, new int[0])]
+    public void EveryMode(SendOp op, int[] lacking) {
+        ushort request = 0;
+        while (WireNumbers.FromGms2(request) != RecvOp.Guild) request++;
+        int next = 0;
+        Assert.Multiple(() => {
+            for (int mode = 0; mode <= byte.MaxValue; mode++) {
+                byte[] packet = [(byte) op, (byte) ((ushort) op >> 8), (byte) mode, 99];
+                bool has = WireNumbers.HasGms2(packet, out string name);
+                Assert.That(has, Is.EqualTo(!lacking.Contains(mode)), $"{op} {mode}");
+                if (!has) {
+                    Assert.That(name, Is.EqualTo($"{op} mode {mode}"));
+                    continue;
+                }
+                Assert.That(WireNumbers.ForGms2(packet)![2], Is.EqualTo(next), $"{op} {mode}");
+                if (op is SendOp.Guild) {
+                    byte[] sent = [(byte) request, (byte) (request >> 8), (byte) next, 99];
+                    WireNumbers.ReadGms2(sent, sent.Length);
+                    Assert.That(sent[2], Is.EqualTo(mode), $"request {next}");
+                }
+                next++;
+            }
+        });
     }
 
     // A number the global client never sends is no packet of this server, and the log can tell which it was. Without this

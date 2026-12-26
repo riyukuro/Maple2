@@ -72,9 +72,15 @@ public static class WireNumbers {
             name = packet.Length < 5 ? "a packet without a number" : LackedName(MODE | packet[4] << 16 | BinaryPrimitives.ReadUInt16LittleEndian(packet[2..]));
             return false;
         }
-        if (ToGms2((SendOp) number) != NONE) return true;
-        name = LackedName(number);
-        return false;
+        if (ToGms2((SendOp) number) == NONE) {
+            name = LackedName(number);
+            return false;
+        }
+        if (packet.Length > sizeof(ushort) && LacksMode((SendOp) number, packet[sizeof(ushort)])) {
+            name = LackedName(MODE | packet[sizeof(ushort)] << 16 | number);
+            return false;
+        }
+        return true;
     }
 
     // The packet with the global client's number, as a copy: the same bytes may wait for a resumed connection. Null for a
@@ -90,6 +96,13 @@ public static class WireNumbers {
         }
         return copy;
     }
+
+    // The modes the numbering below leaves out: sent on, each would arrive as the message that has its number there.
+    private static bool LacksMode(SendOp op, byte mode) => op switch {
+        SendOp.Guild => mode is 49 or 52 or 98,
+        SendOp.Party => mode is 54,
+        _ => false,
+    };
 
     // Guild and Party answers are numbered on without the modes only the Korean client has: 49, 52 (the event fund) and 98
     // of Guild (140a91fd0), 54 of Party (140b86ae0). The other packets' modes are the same or differ in their packet class.
