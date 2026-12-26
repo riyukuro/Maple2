@@ -3,6 +3,7 @@ using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Maple2.Tools;
 
 namespace Maple2.Server.Game.PacketHandlers;
 
@@ -24,8 +25,22 @@ public class ItemMergeHandler : FieldPacketHandler {
     // from the revert scroll's use (InvenSlot, invenslot.cpp:1082) and is not tied to the feature.
     public const string Feature = "ItemMerge";
 
+    // The global client asks for no pending choice (0) and makes none (4), and counts without them.
+    private static Command ReadCommand(IByteReader packet) {
+        byte mode = packet.ReadByte();
+        if (!ClientVersion.IsGms2) return (Command) mode;
+        return mode switch {
+            0 => Command.Stage,
+            1 => Command.SelectCrystal,
+            2 => Command.Empower,
+            4 => Command.Revert,
+            5 => Command.SelectMaterial,
+            _ => (Command) byte.MaxValue,
+        };
+    }
+
     public override void Handle(GameSession session, IByteReader packet) {
-        var command = packet.Read<Command>();
+        Command command = ReadCommand(packet);
         if (command != Command.Revert && !session.ServerTableMetadata.FeatureTable.IsOn(Feature)) {
             return;
         }
