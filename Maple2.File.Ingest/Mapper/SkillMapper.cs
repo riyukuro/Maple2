@@ -10,6 +10,7 @@ using Maple2.File.Parser.Xml.Skill;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
+using Maple2.Tools;
 
 namespace Maple2.File.Ingest.Mapper;
 
@@ -174,7 +175,8 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
     // it outside the job trees. Nothing is marked without a played client or without the item ingest's items.
     protected override IEnumerable<StoredSkillMetadata> Map() {
         List<StoredSkillMetadata> skills = MapSkills().ToList();
-        if (playedReader == null || played.Count == 0 || ItemMapper.ItemMetadataById.Count == 0) {
+        // The global client is the pack's own: its kinds stand on the skills already and no played client is needed.
+        if ((!ClientVersion.IsGms2 && (playedReader == null || played.Count == 0)) || ItemMapper.ItemMetadataById.Count == 0) {
             return skills;
         }
         foreach ((int id, (System.Xml.XmlElement skill, _)) in playedSkills) {
@@ -185,7 +187,7 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
         var skillSets = new Dictionary<int, HashSet<int>>();
         var rideSetIds = new HashSet<int>();
         var effectSetIds = new HashSet<int>();
-        foreach (M2dReader reader in new[] { xmlReader, playedReader }) {
+        foreach (M2dReader reader in ClientVersion.IsGms2 ? [xmlReader] : new[] { xmlReader, playedReader! }) {
             foreach (Maple2.File.IO.Crypto.Common.PackFileEntry file in reader.Files.Where(file => file.Name.StartsWith("table/"))) {
                 switch (Path.GetFileName(file.Name)) {
                     case "job.xml":
@@ -226,9 +228,13 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
                 granted.Add(itemSkill.WeaponId);
             }
         }
-        Dictionary<int, int> mainTypes = played.ToDictionary(entry => entry.Key, entry => entry.Value.MainType);
-        HashSet<int> castable = PlayerSkillSources.Castable(mainTypes, castEdges, granted.Concat(rideSets.Values.SelectMany(setSkills => setSkills)));
-        Dictionary<int, int[]> rideOnly = PlayerSkillSources.RideOnlySkills(mainTypes, castEdges, granted, rideSets);
+        // The skills that need no learning. A global normal attack (sub type 1) is cast by id from the weapon held.
+        HashSet<int> free = ClientVersion.IsGms2
+            ? skills.Where(skill => GlobalSkillKinds.NeedsNoLearning(skill.Property) || skill.Property is { Type: SkillType.Active, SubType: SkillSubType.Type1 })
+                .Select(skill => skill.Id).ToHashSet()
+            : PlayerSkillSources.NoLearnSkills(played.ToDictionary(entry => entry.Key, entry => entry.Value.MainType));
+        HashSet<int> castable = PlayerSkillSources.Castable(free, castEdges, granted.Concat(rideSets.Values.SelectMany(setSkills => setSkills)));
+        Dictionary<int, int[]> rideOnly = PlayerSkillSources.RideOnlySkills(free, castEdges, granted, rideSets);
         int marked = 0;
         int rideMarked = 0;
         for (int i = 0; i < skills.Count; i++) {
@@ -288,7 +294,7 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
                         NotEffectGroups = played.NotEffectGroups,
                         CooldownShownInUi = played.CooldownShownInUi,
                     }
-                        : level.beginCondition.Convert()),
+                        : ClientVersion.IsGms2 ? level.beginCondition.Convert().WithGlobalNeeds(level.beginCondition) : level.beginCondition.Convert()),
                     Change: level.changeSkill?.Convert(),
                     AutoTargeting: level.autoTargeting?.Convert(),
                     Consume: new SkillMetadataConsume(
@@ -338,20 +344,21 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
             // (PlayedClientActionAdditionals.Merge).
             AddClientEffects(id, levels, ref clientAdded, ref clientUnmatched, ref clientSkills, ref clientRowsChanged);
 
+            ActorState skillState = string.IsNullOrEmpty(data.basic.kinds.state)
+                ? ActorState.None
+                : Enum.GetValues<ActorState>()
+                    .FirstOrDefault(enumValue =>
+                        enumValue.GetType()
+                            .GetField(enumValue.ToString())
+                            ?.GetCustomAttribute<DescriptionAttribute>()
+                            ?.Description == data.basic.kinds.state);
             var property = new SkillMetadataProperty(
                 Type: (SkillType) data.basic.kinds.type,
                 SubType: (SkillSubType) data.basic.kinds.subType,
                 RangeType: (RangeType) data.basic.kinds.rangeType,
                 AttackType: (AttackType) data.basic.ui.attackType,
                 Element: (Element) data.basic.kinds.element,
-                State: string.IsNullOrEmpty(data.basic.kinds.state)
-                    ? ActorState.None
-                    : Enum.GetValues<ActorState>()
-                        .FirstOrDefault(enumValue =>
-                            enumValue.GetType()
-                                .GetField(enumValue.ToString())
-                                ?.GetCustomAttribute<DescriptionAttribute>()
-                                ?.Description == data.basic.kinds.state),
+                State: skillState,
                 ContinueSkill: data.basic.kinds.continueSkill,
                 SpRecoverySkill: data.basic.kinds.spRecoverySkill,
                 ImmediateActive: data.basic.kinds.immediateActive,
@@ -361,7 +368,9 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
                 Emotion: data.basic.kinds.emotion,
                 SkillGroup: data.basic.kinds.groupIDs.FirstOrDefault(),
                 MaxLevel: levels.Keys.Max(),
-                MainType: client?.MainType ?? 0,
+                MainType: ClientVersion.IsGms2
+                    ? GlobalSkillKinds.MainType((SkillType) data.basic.kinds.type, data.basic.kinds.subType, skillState, data.basic.kinds.emotion, data.basic.kinds.emotionType)
+                    : client?.MainType ?? 0,
                 DisableWater: data.basic.kinds.disableWater,
                 MagicControl: client is { } clientEntry ? clientEntry.MagicControl : PackMagicControl(data.level),
                 JumpSkillId: data.basic.kinds.jump);
@@ -380,7 +389,8 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
                 ClearCooldownOnPvpZone: data.basic.stateAttr.clearCooldownFromPVPZone != 0,
                 SuperArmorApplyField: data.basic.stateAttr.superArmorApplyFieldType,
                 SplashMaxCount: client?.SplashMaxCount ?? data.basic.stateAttr.splashMaxCount,
-                ChargingSkill: client?.ChargingSkill ?? false,
+                // The global data has it on each level's combo, the same on all levels of a skill.
+                ChargingSkill: ClientVersion.IsGms2 ? data.level.Any(level => level.combo is { chargingSkill: not 0 }) : client?.ChargingSkill ?? false,
                 RechargeOriginId: rechargeOrigin);
             if (playedSkills.TryGetValue(id, out var playedBasic)) {
                 property = WithClientProperty(property, PlayedClientSkills.BuildProperty(playedBasic.Skill, property.MaxLevel));

@@ -44,7 +44,15 @@ public record BeginCondition(
     // useCoolDownShowUI: the client refuses a cast on cooldown of a skill with the flag 0 only when the cast does not
     // come from a skill state picking its next record (CSkillSystem::FUN_14176a530, m_nCastAllowed), so it can send one
     // on cooldown; with the flag 1 it never does. True when the data says nothing.
-    bool CooldownShownInUi = true);
+    bool CooldownShownInUi = true,
+    // Global data only: the items the caster must have in the bag (item) and the trophies they must have reached
+    // (requireAchieveCodes with requireAchieveGrades; grade 0 is the trophy's highest). Both are tested, not used up.
+    BeginConditionItem[]? NeedItems = null,
+    BeginConditionTrophy[]? NeedTrophies = null);
+
+public record BeginConditionItem(int Id, int Rarity, int Amount);
+
+public record BeginConditionTrophy(int Id, int Grade);
 
 public record BeginConditionWeapon(
     ItemType LeftHand,

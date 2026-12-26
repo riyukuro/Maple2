@@ -9,6 +9,7 @@ using Maple2.Server.Game.Manager.Config;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
+using Maple2.Tools;
 using Serilog;
 
 namespace Maple2.Server.Game.Manager;
@@ -523,6 +524,10 @@ public class SkillManager {
     // The client's own check of a tree (JobSkillRules.Check) against the character's level, extra points and
     // rewarded quests now.
     public JobSkillError Check(IReadOnlyCollection<JobSkillState> tree) {
+        // The global client refuses a level its skill data has no row for (CSkillPointSimulator::CheckRequirements).
+        if (ClientVersion.IsGms2 && JobSkillRules.LacksLevel(tree, (skillId, level) => session.SkillMetadata.TryGet(skillId, level, out _))) {
+            return JobSkillError.MaxLevel;
+        }
         return JobSkillRules.Check(tree, session.Player.Value.Character.Level,
             Constants.SkillPointLimitLevel1, Constants.SkillPointLimitLevel2, session.Config.ExtraSkillPoints(),
             (skillId, level) => session.SkillMetadata.TryGet(skillId, level, out SkillMetadata? metadata) ? metadata.Data.Upgrade : null,

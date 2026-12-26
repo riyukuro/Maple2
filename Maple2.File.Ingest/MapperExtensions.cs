@@ -353,6 +353,23 @@ public static class MapperExtensions {
             CooldownShownInUi: beginCondition.useCoolDownShowUI);
     }
 
+    // What the global client's cast check reads of a level's beginCondition on top of Convert (CSkillSystem::CheckConditions,
+    // 0x140c42c60). The KMS client reads its own from the skill (PlayedClientSkills). A list without an element is null.
+    public static BeginCondition WithGlobalNeeds(this BeginCondition condition, Maple2.File.Parser.Xml.Skill.BeginCondition data) {
+        int[] effects = (data.requireEffect ?? []).Select(effect => effect.code).Where(code => code != 0).ToArray();
+        int[] groups = (data.hasNotAdditionalEffectGroup ?? []).Select(group => group.id).Where(id => id != 0).ToArray();
+        BeginConditionItem[] items = (data.item ?? []).Where(item => item.id != 0).Select(item => new BeginConditionItem(item.id, item.rank, item.count)).ToArray();
+        BeginConditionTrophy[] trophies = (data.requireAchieveCodes ?? [])
+            .Select((code, i) => new BeginConditionTrophy(code.id, i < data.requireAchieveGrades?.Count ? data.requireAchieveGrades[i].grade : 0))
+            .Where(trophy => trophy.Id != 0).ToArray();
+        return condition with {
+            RequireEffects = effects.Length > 0 ? effects : null,
+            NotEffectGroups = groups.Length > 0 ? groups : null,
+            NeedItems = items.Length > 0 ? items : null,
+            NeedTrophies = trophies.Length > 0 ? trophies : null,
+        };
+    }
+
     // We use this default to avoid writing useless checks
     private static readonly BeginConditionTarget DefaultBeginConditionTarget = new([], new BeginConditionTarget.EventCondition(EventConditionType.Activate, false, [], [], []), [], [], [], new Dictionary<MasteryType, int>(), [], []);
     private static BeginConditionTarget? Convert(SubConditionTarget? target) {

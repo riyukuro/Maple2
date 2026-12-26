@@ -79,6 +79,11 @@ public static class JobSkillRules {
         return result;
     }
 
+    // Whether the tree holds a learned skill at a level the skill data has no row for.
+    public static bool LacksLevel(IEnumerable<JobSkillState> tree, Func<int, short, bool> hasLevel) {
+        return tree.Any(skill => skill.Level > 0 && !hasLevel(skill.Id, skill.Level));
+    }
+
     // SkillPointSimulator::Validate on the tree: in each rank the points spent are within the rank's points
     // (from the level, plus the extra points of that rank); each learned skill is within its max level and meets
     // what its level's upgrade element asks: the character level, other skills of the tree at a level and
