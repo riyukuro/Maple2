@@ -155,12 +155,21 @@ public class HomeCubesMySqlTests {
         });
     }
 
+    // A function cube the session and the storage know.
+    private FunctionCubeMetadata Function(int id, ConfigurableCubeType type) {
+        var function = new FunctionCubeMetadata(id, 0, type, InteractCubeState.Available, InteractCubeControlType.None, [], 0, null);
+        ((IDictionary<int, FunctionCubeMetadata>) typeof(FunctionCubeMetadataStorage).GetField("FunctionCubeMetadata", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .GetValue(session.FunctionCubeMetadata)!)[id] = function;
+        typeof(GameStorage).GetField("functionCubeMetadata", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(test.Storage, session.FunctionCubeMetadata);
+        return function;
+    }
+
     // 3,000 cubes with a full notice are 21 MB of rows, more than a database with room for 16 MB takes in one statement.
     [Test]
     public void ALayoutLargerThanAPacket_IsStored() {
         const int count = 3000;
         string notice = new('\uAC00', HomeEditRules.MaxNoticeLength);
-        var function = new FunctionCubeMetadata(FirstItem, 0, ConfigurableCubeType.UGCNotice, default, default, [], 0, null);
+        FunctionCubeMetadata function = Function(FirstItem, ConfigurableCubeType.UGCNotice);
         var cubes = new List<PlotCube>();
         for (int i = 0; i < count; i++) {
             var position = new Vector3B(-(i % 25), -(i / 25 % 25), 1 + i / (25 * 25));
@@ -693,10 +702,7 @@ public class HomeCubesMySqlTests {
     public void StoredTogether_EachCubeHasTheIdOfItsRow() {
         const int homes = 4, rounds = 3;
         const int functionCube = 50420006;
-        var function = new FunctionCubeMetadata(functionCube, 0, ConfigurableCubeType.UGCPortal, InteractCubeState.Available, InteractCubeControlType.None, [], 0, null);
-        ((IDictionary<int, FunctionCubeMetadata>) typeof(FunctionCubeMetadataStorage).GetField("FunctionCubeMetadata", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .GetValue(session.FunctionCubeMetadata)!)[functionCube] = function;
-        typeof(GameStorage).GetField("functionCubeMetadata", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(test.Storage, session.FunctionCubeMetadata);
+        FunctionCubeMetadata function = Function(functionCube, ConfigurableCubeType.UGCPortal);
         long[] plots = MakePlots(homes + 1);
         List<PlotCube> cubes = FullHome().Cubes.Select((cube, i) => new PlotCube(furniture[i % Kinds], 0,
             i % 3 == 0 ? new UgcItemLook { Id = i + 1, FileName = $"file{i}", Name = $"it's \"{i}\" @p1; \\", AccountId = 5, Author = "author", Url = "a/b" } : null) {
