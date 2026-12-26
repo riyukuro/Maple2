@@ -146,8 +146,8 @@ How it is built:
   global counterpart is found by itself. The connection drops it before it is counted for a resumed session, with one log line per kind.
 - **Error codes** of the shop, the beauty shop and the Meret Market are numbered differently (`ClientCodes`). The numbered texts (`StringCode`) are the
   global client's own, so it needs no map; special abilities above 179 do not exist there and are left out.
-- **Database.** The World stores the version at the first start. A server of the other version does not start on that database and says so; accounts
-  without a stored version are a Korean server's. Values that differ (stats, bag tabs, texts) are kept in the global numbering in either case.
+- **Database.** The World stores the version at the first start. A server of the other version does not start on that database and says so; a used
+  database without a stored version is a Korean server's. If it cannot be written, a Korean server warns and starts, a global one stops. Values that differ (stats, bag tabs, texts) are kept in the global numbering in either case.
 - **Tests.** The whole suite runs in a third process with `CLIENT_VERSION=12`. A test that compares a packet with the Korean client's form has the mark
   `[KmsClientOnly]` and is left out there. Tests for the global form are in `Maple2.Server.Tests/Global`.
 
