@@ -75,6 +75,9 @@ public class ClientVersionTests {
         Assert.That(name, Is.EqualTo("DpsStat"));
         Assert.That(WireNumbers.HasGms2(WireNumbers.Lacks(SendOp.ItemMerge, 4).ToArray(), out name), Is.False);
         Assert.That(name, Is.EqualTo("ItemMerge mode 4"));
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 100; i++) WireNumbers.HasGms2([0x86, 0x00, 7], out _);
+        Assert.That(GC.GetAllocatedBytesForCurrentThread() - before, Is.Zero, "one goes out with every hit: its name is made once");
         Assert.That(WireNumbers.HasGms2([0x86], out _), Is.False);
         Assert.That(WireNumbers.HasGms2([0xFF, 0xFF], out _), Is.False);
     }
