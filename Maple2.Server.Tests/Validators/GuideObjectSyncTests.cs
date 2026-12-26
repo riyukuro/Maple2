@@ -16,6 +16,7 @@ public class GuideObjectSyncTests {
         foreach (byte direction in directions) {
             writer.WriteByte((byte) ActorState.Idle);
             writer.WriteByte(0);
+            writer.WriteSyncFlagsFirst();
             writer.WriteShort(10);
             writer.WriteShort(20);
             writer.WriteShort((short) (30 + number));
@@ -31,9 +32,9 @@ public class GuideObjectSyncTests {
             writer.WriteByte(2);
             writer.WriteShort(0);
             writer.WriteShort(0);
-            writer.WriteByte(0);
+            writer.WriteSyncFlagsLast();
             writer.WriteInt(number++);
-            writer.WriteInt(123456); // the one tick after each record
+            writer.WriteSyncTick(123456); // the one tick after each record
         }
         return writer.ToArray();
     }

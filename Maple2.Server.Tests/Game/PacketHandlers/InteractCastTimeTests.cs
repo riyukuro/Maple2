@@ -53,8 +53,7 @@ public class InteractCastTimeTests {
     private void Send(GameSession session, byte command, string name) {
         ByteReader packet = TestGameSession.Packet(writer => {
             writer.WriteByte(command);
-            writer.WriteInt(1);
-            writer.WriteString(name);
+            writer.WriteInteractNames(name);
         });
         handler.Handle(session, arrival is not { } at ? packet : new FieldPacketReader(packet.Buffer, packet.Length, 0) {
             ArrivedMs = at.Tick,

@@ -12,6 +12,7 @@ using Grpc.Core;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
+using Maple2.Server.Core.Packets.Helper;
 using Maple2.Server.Core.Sync;
 using Maple2.Server.Game;
 using Maple2.Server.Game.Manager;
@@ -152,7 +153,7 @@ public class PlayerInfoNonBlockingSyncTests {
             Task equipTask = Task.Run(() => equipHandler.Handle(session, TestGameSession.Packet(w => {
                 w.WriteByte(0);
                 w.WriteLong(weapon.Uid);
-                w.WriteByte((byte) EquipSlot.RH);
+                w.WriteSlot(EquipSlot.RH);
                 w.WriteByte(0);
             })));
             bool finishedWithoutWorld = equipTask.Wait(TimeSpan.FromMilliseconds(200));

@@ -24,14 +24,15 @@ public class TriggerHandlerWidgetTests {
 
     private void Send(params byte[] bytes) =>
         new TriggerHandler().Handle(test.Session, TestGameSession.Packet(writer => {
-            foreach (byte b in bytes) {
+            writer.WriteTriggerMode(bytes[0]);
+            foreach (byte b in bytes[1..]) {
                 writer.WriteByte(b);
             }
         }));
 
     private void SendWidget(byte type, int arg) =>
         new TriggerHandler().Handle(test.Session, TestGameSession.Packet(writer => {
-            writer.WriteByte(9);
+            writer.WriteTriggerMode(9);
             writer.WriteByte(type);
             writer.WriteInt(arg);
         }));
@@ -153,7 +154,7 @@ public class TriggerHandlerWidgetTests {
     [Test]
     public void TheCubeScriptSave_IsReadWhole() {
         var packet = TestGameSession.Packet(writer => {
-            writer.WriteByte(13);
+            writer.WriteTriggerMode(13);
             writer.WriteInt(1048577);
             writer.WriteString("<ms2><state name=\"a\" /></ms2>");
         });

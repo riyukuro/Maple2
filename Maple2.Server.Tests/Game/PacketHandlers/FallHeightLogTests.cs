@@ -66,6 +66,7 @@ public class FallHeightLogTests {
                 writer.WriteByte(1);
                 writer.WriteByte((byte) ActorState.Walk);
                 writer.WriteByte(0);
+                writer.WriteSyncFlagsFirst();
                 writer.WriteShort(0);
                 writer.WriteShort(0);
                 writer.WriteShort(z);
@@ -77,9 +78,9 @@ public class FallHeightLogTests {
                 writer.WriteByte(2);
                 writer.WriteShort(0);
                 writer.WriteShort(0);
-                writer.WriteByte(0);
+                writer.WriteSyncFlagsLast();
                 writer.WriteInt(0);
-                writer.WriteInt(tick);
+                writer.WriteSyncTick(tick);
             }));
         } catch (NullReferenceException e) when (e.StackTrace?.Contains("OnStateSync") == true) {
             // The test field has no bounds for the move itself; the watch runs before it.

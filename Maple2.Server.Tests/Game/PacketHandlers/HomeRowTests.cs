@@ -89,7 +89,7 @@ public class HomeRowTests {
             writer.WriteByte((byte) RideOnType.Default);
             writer.WriteInt(1);
             writer.WriteInt(0);
-            writer.WriteBool(false);
+            writer.WriteRideFlag(false);
             writer.WriteInt(0);
             writer.WriteLong(12345);
         }));

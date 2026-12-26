@@ -98,6 +98,7 @@ public class JobSubSkillsTests {
     }
 
     // The job 100 book (SkillInfo.WriteTo, sent with the job packet) holds the sub skills only the played client lists.
+    [KmsClientOnly]
     [Test]
     public void StrikerBook_HoldsThePlayedClientsSubSkills() {
         Dictionary<int, int[]> played = JobSubSkills.Played(PlayedJobs(), _ => true)[100];

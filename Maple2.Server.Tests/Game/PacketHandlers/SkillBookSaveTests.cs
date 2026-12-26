@@ -59,6 +59,7 @@ public class SkillBookSaveTests {
 
     // Job 9 with the skill at level 1: the answer marks it changed once, which is what the client shows the
     // "learned" notice for (CSceneStateGame::OnJob, modes 9 and 11); the same tree again is not a new skill.
+    [KmsClientOnly]
     [Test]
     public void Update_FirstPointMarksTheSkillChangedOnce() {
         var test = new TestGameSession();

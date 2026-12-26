@@ -6,6 +6,7 @@ using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Packets;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Model.Skill;
+using Maple2.Tools;
 using Maple2.Tools.Extensions;
 
 namespace Maple2.Server.Game.Packets;
@@ -66,13 +67,15 @@ public static class SkillPacket {
     }
 
     // Client: CSceneStateGame::OnStateSkill mode 6 reads int object id, long cast uid, int skill id, int state.
-    public static ByteWriter StateSkill(FieldPlayer player, int skillId, long skillCastUid) {
+    public static ByteWriter StateSkill(FieldPlayer player, int skillId, long skillCastUid, int fieldTick) {
         var pWriter = Packet.Of(SendOp.StateSkill);
         pWriter.WriteByte(0x06);
         pWriter.WriteInt(player.ObjectId);
+        if (ClientVersion.IsGms2) pWriter.WriteInt(); // 0 in every recorded one
         pWriter.WriteLong(skillCastUid);
         pWriter.WriteInt(skillId);
         pWriter.WriteInt((int) player.State);
+        if (ClientVersion.IsGms2) pWriter.WriteInt(fieldTick);
 
         return pWriter;
     }

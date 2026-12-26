@@ -81,8 +81,7 @@ public class InteractGateTests {
         session.InteractStartTick = session.Field!.FieldTick - 2000; // the row's cast is over
         new InteractObjectHandler().Handle(session, TestGameSession.Packet(writer => {
             writer.WriteByte(12);
-            writer.WriteInt(1);
-            writer.WriteString("ab");
+            writer.WriteInteractNames("ab");
         }));
         var results = new List<byte>();
         foreach (byte[] packet in test.TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.InteractObject)) {

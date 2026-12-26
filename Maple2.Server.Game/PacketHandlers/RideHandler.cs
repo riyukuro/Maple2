@@ -11,6 +11,7 @@ using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
+using Maple2.Tools;
 
 namespace Maple2.Server.Game.PacketHandlers;
 
@@ -69,7 +70,7 @@ public class RideHandler : FieldPacketHandler {
         var type = packet.Read<RideOnType>();
         int rideId = packet.ReadInt();
         packet.ReadInt(); // ObjectId, Unset
-        bool flag = packet.ReadBool(); // KMS2: RideOnAction byte +0x28 (ride option flag)
+        bool flag = !ClientVersion.IsGms2 && packet.ReadBool(); // KMS2: RideOnAction byte +0x28 (ride option flag), not in the global client
         packet.ReadInt(); // ItemId, Unset
         long itemUid = packet.ReadLong();
         // client doesn't set this data?

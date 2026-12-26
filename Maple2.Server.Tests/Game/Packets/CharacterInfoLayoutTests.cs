@@ -64,6 +64,7 @@ public class CharacterInfoLayoutTests {
         return (id, uid, slot);
     }
 
+    [KmsClientOnly]
     [Test]
     public void Load_ReadsEachBufferToItsEnd() {
         var test = new TestGameSession();

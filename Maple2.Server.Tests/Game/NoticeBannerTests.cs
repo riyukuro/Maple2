@@ -112,6 +112,7 @@ public class NoticeBannerTests {
 
     // OnServerEnter ends with the maview url, the web api url and the allowed url patterns; the banner page is
     // "maview:/Game/Banner", so the maview url is the web server's (no path, no trailing slash).
+    [KmsClientOnly]
     [Test]
     public void ServerEnterGivesTheWebServerAsTheMaviewUrl() {
         Assert.Multiple(() => {

@@ -12,6 +12,7 @@ using Maple2.Model.Metadata;
 using Maple2.Model.Validators;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Packets;
+using Maple2.Server.Core.Packets.Helper;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.PacketHandlers;
@@ -271,7 +272,7 @@ public class FittingDollDestroyTests {
         new FittingDollHandler().Handle(session, TestGameSession.Packet(writer => {
             writer.WriteByte(7);
             writer.WriteLong(doll.Uid);
-            writer.WriteByte((byte) EquipSlot.CL);
+            writer.WriteSlot(EquipSlot.CL);
         }));
         return test.TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.FittingDoll).Select(Convert.ToHexString).ToList();
     }

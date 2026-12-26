@@ -60,6 +60,7 @@ public class SkillBookLayoutTests {
         Assert.That(reader.Available, Is.EqualTo(0));
     }
 
+    [KmsClientOnly]
     [Test]
     public void SkillPointSourcesAreIntKeyed() {
         var points = new SkillPoint();

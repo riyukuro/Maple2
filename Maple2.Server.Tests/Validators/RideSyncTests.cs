@@ -28,6 +28,7 @@ public class RideSyncTests {
     // RideSync 0x0041 (client/ms2/state.cpp:546-553): u8, i32 server tick, i32 elapsed, u8 count, then per record
     // the virtual record writer (statesyncobject.cpp:186-222) and its i32 tick. The couple emotion record
     // (statesyncobject.cpp:294-301) adds i32, i32, u8 and two float vectors after the base record.
+    [KmsClientOnly] // the global one: ClientReaderTests.MovementOfTheClient
     [Test]
     public void ReadsACoupleEmotionRecordToTheEnd() {
         var writer = new ByteWriter();

@@ -7,6 +7,7 @@ namespace Maple2.Server.Tests.Game.Packets;
 // The layout is the tail of the client's CPCData::Read (commonfiles/pcdata.cpp:142): short status, 2 names,
 // long promise time, long marriage time.
 public class MarriageInfoTests {
+    [KmsClientOnly]
     [TestCase(MaritalStatus.Single, 0, 0)]
     [TestCase(MaritalStatus.Engaged, 1000, 0)]
     [TestCase(MaritalStatus.Married, 0, 1000)]

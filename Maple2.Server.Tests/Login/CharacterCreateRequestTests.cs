@@ -7,6 +7,7 @@ using Maple2.Model.Enum;
 using Maple2.Model.Error;
 using Maple2.Model.Metadata;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Core.Packets.Helper;
 using Maple2.Server.Core.Packets;
 using Maple2.Server.Login.PacketHandlers;
 using Maple2.Server.Login.Session;
@@ -177,7 +178,7 @@ public class CharacterCreateRequestTests {
             writer.WriteByte((byte) equips.Length);
             foreach ((int id, byte slot) in equips) {
                 writer.WriteInt(id);
-                writer.WriteByte(slot);
+                writer.WriteSlot((EquipSlot) slot);
             }
             writer.WriteInt(0);
         }));
