@@ -1,7 +1,10 @@
+using System.Diagnostics.CodeAnalysis;
+using Maple2.Database.Storage;
 using Maple2.Model;
 using Maple2.Model.Enum;
 using Maple2.Model.Metadata;
 using Maple2.Model.Validators;
+using Maple2.Tools;
 
 namespace Maple2.Server.Game.Util;
 
@@ -29,6 +32,20 @@ public static class GlobalCastRules {
         if ((int) property.SubType == 5) {
             yield return HomePermission.Potion;
         }
+    }
+
+    // The skill an effect places on the field. The global client takes the next lower level a skill has when it lacks the
+    // one asked for (CSkill::Init, 0x140c346f0); a skill and an effect of its data ask for such a level.
+    public static bool TryGetSkill(SkillMetadataStorage skills, int id, short level, [NotNullWhen(true)] out SkillMetadata? skill) =>
+        TryGetSkill(ClientVersion.IsGms2, skills, id, level, out skill);
+
+    internal static bool TryGetSkill(bool global, SkillMetadataStorage skills, int id, short level, [NotNullWhen(true)] out SkillMetadata? skill) {
+        while (!skills.TryGet(id, level, out skill)) {
+            if (!global || --level < 0) {
+                return false;
+            }
+        }
+        return true;
     }
 
     // The most objects a player's region attack hits, less what the effects held take off it (type 57, by value and by

@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
+using Maple2.Database.Context;
+using Maple2.Database.Storage;
 using Maple2.File.Ingest;
 using Maple2.File.Ingest.Utils;
 using Maple2.Model;
@@ -8,6 +11,8 @@ using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
 using Maple2.Server.Game.Util;
+using Maple2.Server.Tests.Game;
+using Microsoft.EntityFrameworkCore;
 using ParserCondition = Maple2.File.Parser.Xml.Skill.BeginCondition;
 
 namespace Maple2.Server.Tests.Global;
@@ -155,6 +160,23 @@ public class GlobalCastRulesTests {
         });
         BeginCondition none = Open.WithGlobalNeeds(new ParserCondition());
         Assert.That((none.NeedItems, none.RequireEffects, none.NotEffectGroups, none.NeedTrophies), Is.EqualTo(((BeginConditionItem[]?) null, (int[]?) null, (int[]?) null, (BeginConditionTrophy[]?) null)));
+    }
+
+    // A level the skill lacks: the global client takes the next lower one, the Korean rule places nothing.
+    [Test]
+    public void AMissingLevelTakesTheNextLowerOne() {
+        var skills = new SkillMetadataStorage(new MetadataContext(new DbContextOptionsBuilder().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options));
+        object cache = typeof(SkillMetadataStorage).BaseType!.GetField("Cache", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(skills)!;
+        SkillMetadata one = QuestConditionWiringTests.CastSkill(40600231);
+        cache.GetType().GetMethod("AddReplace")!.Invoke(cache, [(one.Id, (short) 1), one]);
+        Assert.Multiple(() => {
+            Assert.That(GlobalCastRules.TryGetSkill(true, skills, one.Id, 3, out SkillMetadata? lower), Is.True);
+            Assert.That(lower, Is.SameAs(one));
+            Assert.That(GlobalCastRules.TryGetSkill(true, skills, one.Id, 0, out _), Is.False);
+            Assert.That(GlobalCastRules.TryGetSkill(true, skills, one.Id + 1, 1, out _), Is.False);
+            Assert.That(GlobalCastRules.TryGetSkill(false, skills, one.Id, 1, out _), Is.True);
+            Assert.That(GlobalCastRules.TryGetSkill(false, skills, one.Id, 2, out _), Is.False);
+        });
     }
 
     // A skill that needs no learning, and all it turns into, can be cast without a grant.
