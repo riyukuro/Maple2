@@ -22,8 +22,9 @@ namespace Maple2.Server.Tests.Game;
 
 // The pay choice of a maid's talk. The choice goes to the thanking script, whose function takes the salary
 // (table maidsalary.xml), extends the contract and gives mood and closeness; its gotoFail is the script for an owner
-// short of money. An owner who cannot pay gets that one and nothing changes. The ids are made up but for the scripts'
-// numbers, which are the data's (8000 thanks, 8900 is short of money).
+// short of money. An owner who cannot pay gets that one and nothing changes. The choice lists one more script, for a
+// salary that is not due (it is paid). The ids are made up but for the scripts' numbers, which are the data's
+// (8000 thanks, 8901 is paid already, 8900 is short of money).
 // Run a second time on MySQL when MS2_TEST_GAME_DB holds the connection string of a scratch game database: the contract
 // end is stored by a statement of its own there (SetMaidExpiry), which the in-memory database has not.
 [TestFixture(false)]
@@ -33,7 +34,7 @@ public class MaidPayTalkTests(bool mySql) {
     private const int MaidCube = 50400001;
     private const int MaidId = 3;
     private const int NpcId = 11900031;
-    private const int Ask = 80, Thanks = 8000, Short = 8900, Chat = 81;
+    private const int Ask = 80, Thanks = 8000, Paid = 8901, Short = 8900, Chat = 81;
     private const int PayFunction = 1, ChatFunction = 2;
     private const int Mood = 50, MoodUp = 5, ExpUp = 10, Days = 30;
     private const long Salary = 300;
@@ -81,6 +82,10 @@ public class MaidPayTalkTests(bool mySql) {
             new ScriptConditionMetadata.WeddingData(null, default, null, 0, ""), [], new Dictionary<int, bool>(), new Dictionary<int, bool>(), [],
             default, default, default, default, false, false);
 
+    // npcScriptCondition maid_auth="1" maid_ready_to_pay="!1" maid_expired="!1".
+    private static ScriptConditionMetadata NotDue(int scriptId) =>
+        ReadyToPay(scriptId) with { Maid = new ScriptConditionMetadata.MaidData(true, false, false, 0, default, default, default) };
+
     private static ScriptState State(int id, int functionId, params CinematicDistractor[] choices) =>
         new(id, ScriptStateType.Script, false, null, [new CinematicContent("", NpcTalkButton.None, functionId, choices, [])]);
 
@@ -92,7 +97,7 @@ public class MaidPayTalkTests(bool mySql) {
         test.Register(TestGameSession.Metadata(MaidCube));
         test.SetServerTable(test.ServerTableMetadata.ConstantsTable with { MaidAffinityMax = 3, PeriodOfMaidEmployment = Days, MaidReadyToPay = 7 });
         test.SetServerTable(new ScriptConditionTable(new Dictionary<int, Dictionary<int, ScriptConditionMetadata>> {
-            [NpcId] = new() { [Thanks] = ReadyToPay(Thanks) },
+            [NpcId] = new() { [Thanks] = ReadyToPay(Thanks), [Paid] = NotDue(Paid), [Short] = ReadyToPay(Short) },
         }));
         test.SetServerTable(new ScriptFunctionTable(new Dictionary<int, Dictionary<int, Dictionary<int, ScriptFunctionMetadata>>> {
             [NpcId] = new() {
@@ -142,8 +147,8 @@ public class MaidPayTalkTests(bool mySql) {
     // The owner opens the talk, on the page that asks for the salary.
     private NpcScriptManager NewTalk() {
         ScriptState[] states = [
-            State(Ask, 0, new CinematicDistractor([Thanks], [Short]), new CinematicDistractor([Chat], [Short])),
-            State(Thanks, PayFunction), State(Short, 0), State(Chat, ChatFunction),
+            State(Ask, 0, new CinematicDistractor([Thanks, Paid], [Short]), new CinematicDistractor([Chat], [Short])),
+            State(Thanks, PayFunction), State(Paid, 0), State(Short, 0), State(Chat, ChatFunction),
         ];
         var opened = new NpcScriptManager(session, npc, new ScriptMetadata(NpcId, ScriptType.Npc, states.ToDictionary(state => state.Id)), states[0], NpcTalkType.Talk);
         session.NpcScript = opened;
@@ -154,6 +159,13 @@ public class MaidPayTalkTests(bool mySql) {
         Assert.That(talk.Continue(choice), Is.True);
         test.RunFieldQueue();
         return talk.State!.Id;
+    }
+
+    // The pages sent since the last call.
+    private int[] SentPages() {
+        byte[] Page(int id) => NpcTalkPacket.Continue(NpcTalkType.Talk, new NpcDialogue(id, 0, NpcTalkButton.Close)).ToArray();
+        int[] pages = [Ask, Thanks, Paid, Short, Chat];
+        return test.TakeSent().Select(packet => pages.FirstOrDefault(id => packet.SequenceEqual(Page(id)))).Where(id => id != 0).ToArray();
     }
 
     private Maid Stored() {
@@ -211,7 +223,8 @@ public class MaidPayTalkTests(bool mySql) {
         AssertNothingChanged(1, 1);
     }
 
-    // The salary is not stored: nothing is paid, and nothing of the talk is given or shown.
+    // The salary is not stored: nothing is paid, nothing of the talk is given or shown, and the page is the one for a salary
+    // that was not paid, not the thanks.
     [TestCase(0)]
     [TestCase(1)]
     public void ASalaryThatIsNotStored_GivesNothing(int salaryType) {
@@ -219,9 +232,10 @@ public class MaidPayTalkTests(bool mySql) {
         long moodTime = maid.MoodTime, affinityTime = maid.AffinityTime;
         test.FailSave = _ => true;
 
-        Pick(0);
+        int page = Pick(0);
         test.FailSave = null;
 
+        Assert.That(page, Is.EqualTo(Short));
         AssertNothingChanged(Salary, Salary);
         Assert.Multiple(() => {
             Assert.That((maid.MoodTime, maid.AffinityTime), Is.EqualTo((moodTime, affinityTime)), "the talk's waits");
@@ -241,7 +255,7 @@ public class MaidPayTalkTests(bool mySql) {
 
         Maid stored = Stored();
         Assert.Multiple(() => {
-            Assert.That(second.State!.Id, Is.EqualTo(Short));
+            Assert.That(second.State!.Id, Is.EqualTo(Paid), "already paid");
             Assert.That(session.Currency.Meret, Is.EqualTo(Salary));
             Assert.That((stored.ExpiryTime, stored.Mood), Is.EqualTo((expiry + Days * 86400, Mood + MoodUp)));
         });
@@ -258,13 +272,41 @@ public class MaidPayTalkTests(bool mySql) {
             context.SaveChanges();
         }
 
-        Pick(0);
+        int page = Pick(0);
 
         Assert.Multiple(() => {
+            Assert.That(page, Is.EqualTo(Paid), "already paid");
+            Assert.That(SentPages(), Is.EqualTo(new[] { Paid }), "the one page sent");
             Assert.That(session.Currency.Meret, Is.EqualTo(Salary));
             Assert.That((maid.ExpiryTime, maid.Mood), Is.EqualTo((paid, Mood)), "the maid in the field");
             Assert.That((Stored().ExpiryTime, Stored().Mood), Is.EqualTo((paid, Mood)), "the stored maid");
         });
+    }
+
+    // The one page the client is sent: the thanks for a salary paid, else the answer to the refusal.
+    [TestCase(false, Thanks)]
+    [TestCase(true, Short)]
+    public void OnePageIsSent(bool notStored, int page) {
+        Talk(1, 0, Salary);
+        test.FailSave = notStored ? _ => true : null;
+
+        Pick(0);
+        test.FailSave = null;
+
+        Assert.That(SentPages(), Is.EqualTo(new[] { page }));
+    }
+
+    // The maid left the home while the page that asks for the salary was open: nothing is paid, no thanks, the talk ends.
+    [Test]
+    public void AMaidThatIsGone_IsNotPaid() {
+        Talk(1, 0, Salary);
+        object maids = typeof(FieldManager).GetField("maids", Any)!.GetValue(session.Field!)!;
+        maids.GetType().GetMethod("Clear")!.Invoke(maids, []);
+
+        Assert.That(talk.Continue(0), Is.False);
+
+        Assert.That(SentPages(), Is.Empty);
+        Assert.That(session.Currency.Meret, Is.EqualTo(Salary));
     }
 
     // Two channels store the end of the same contract at the same moment: one of them does, however often it is tried.

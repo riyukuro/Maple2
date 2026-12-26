@@ -32,6 +32,9 @@ public sealed class NpcScriptManager {
     // from that npc's script on its first enchant event.
     private CinematicEventScript[] eventScripts = [];
 
+    // The salary the entered page's function asks for was not paid (MaidFunction): the page is not shown.
+    private bool maidPayRefused;
+
     public ScriptState? State { get; set; }
     public int Index { get; private set; } = 0;
     private readonly ILogger logger = Log.Logger.ForContext<NpcScriptManager>();
@@ -193,8 +196,14 @@ public sealed class NpcScriptManager {
         session.ConditionUpdate(ConditionType.dialogue, targetLong: State.Id, codeLong: Npc.Value.Id);
     }
 
-    public bool Continue(int pick) {
-        ScriptState? nextState = NextState(pick);
+    public bool Continue(int pick) => ShowPage(pick, NextState(pick));
+
+    // The page's function runs before the page is sent. A maid's thanking page is for a salary that was paid: when it was
+    // not, the pick is made again without the pages that take one. The pay choice lists the answers itself: 8901 "you
+    // already paid me for this month" for a salary that is no longer due (paid in another channel), else the gotoFail
+    // pages (8900, 8910). The client shows the page the packet names.
+    private bool ShowPage(int pick, ScriptState? nextState) {
+        (ScriptState? from, int fromIndex) = (State, Index);
         if (nextState == null) {
             session.Send(NpcTalkPacket.Close());
             if (State?.Type == ScriptStateType.Job) {
@@ -224,10 +233,19 @@ public sealed class NpcScriptManager {
         Button = GetButton();
 
         var dialogue = new NpcDialogue(State.Id, Index, Button);
-        if (Index == 0) {
+        bool paysMaid = PaysMaid(State);
+        if (Index == 0 && !paysMaid) {
             TalkReached();
         }
+        maidPayRefused = false;
         ProcessScriptFunction();
+        if (maidPayRefused) {
+            (State, Index) = (from, fromIndex);
+            return ShowPage(pick, NextState(pick, paying: false));
+        }
+        if (Index == 0 && paysMaid) {
+            TalkReached();
+        }
         session.Send(NpcTalkPacket.Continue(TalkType, dialogue, questId));
         return true;
     }
@@ -270,18 +288,24 @@ public sealed class NpcScriptManager {
     // of money (8900, 8910). The thanking scripts' npcScriptCondition rows ask nothing about money and one of them always
     // passes while a salary is due, so the price is checked here (worked out from the data; no client code shows it).
     private bool CanPayMaidOf(ScriptState script) {
-        if (Npc is not { MaidUid: not 0 }
-            || !session.ServerTableMetadata.ScriptFunctionTable.Entries.TryGetValue(metadata!.Id, out Dictionary<int, Dictionary<int, ScriptFunctionMetadata>>? scripts)
-            || !scripts.TryGetValue(script.Id, out Dictionary<int, ScriptFunctionMetadata>? functions)
-            || !script.Contents.Any(content => functions.TryGetValue(content.FunctionId, out ScriptFunctionMetadata? function) && function.MaidPay)) {
+        if (!PaysMaid(script)) {
             return true;
         }
-        return session.Field?.GetMaid(Npc.MaidUid) is not { } maid
+        return session.Field?.GetMaid(Npc!.MaidUid) is not { } maid
                || !session.TableMetadata.MaidTable.Entries.TryGetValue(maid.MaidId, out MaidTable.Entry? salary)
                || HasSalary(salary);
     }
 
-    private ScriptState? NextState(int pick) {
+    // A script of a maid's talk with a maidPay function.
+    private bool PaysMaid(ScriptState script) {
+        return Npc is { MaidUid: not 0 }
+               && session.ServerTableMetadata.ScriptFunctionTable.Entries.TryGetValue(metadata!.Id, out Dictionary<int, Dictionary<int, ScriptFunctionMetadata>>? scripts)
+               && scripts.TryGetValue(script.Id, out Dictionary<int, ScriptFunctionMetadata>? functions)
+               && script.Contents.Any(content => functions.TryGetValue(content.FunctionId, out ScriptFunctionMetadata? function) && function.MaidPay);
+    }
+
+    // paying: false leaves out the scripts that take a maid's salary (one was just refused).
+    private ScriptState? NextState(int pick, bool paying = true) {
         if (State == null) {
             return null;
         }
@@ -300,7 +324,7 @@ public sealed class NpcScriptManager {
 
             IList<ScriptState> goToScripts = new List<ScriptState>();
             foreach (int goToScriptId in distractor.Goto) {
-                if (!metadata!.States.TryGetValue(goToScriptId, out ScriptState? goToScript) || !CanPayMaidOf(goToScript)) {
+                if (!metadata!.States.TryGetValue(goToScriptId, out ScriptState? goToScript) || !(paying ? CanPayMaidOf(goToScript) : !PaysMaid(goToScript))) {
                     continue;
                 }
 
@@ -340,10 +364,10 @@ public sealed class NpcScriptManager {
         }
 
         if (Index >= State.Contents.Length - 1) {
-            return choices.Length == 0 ? GotoConditionState() : null;
+            return choices.Length == 0 ? GotoConditionState(paying) : null;
         }
 
-        return State;
+        return paying || !PaysMaid(State) ? State : null;
     }
 
     // A <script> with gotoConditionTalkID has no last page in the client (CTalkScript::GetTalkButtonSet,
@@ -351,14 +375,14 @@ public sealed class NpcScriptManager {
     // Command.Continue with pick 0. The talk then goes to the first listed script whose npcScriptCondition row passes;
     // the lists are written in priority order (maid 11000512 script 11: 40 mood talk, 50 affinity talk, 60 neither,
     // and 40 and 50 can both pass). No passing script closes the talk; the script's own id is skipped.
-    private ScriptState? GotoConditionState() {
+    private ScriptState? GotoConditionState(bool paying) {
         if (State?.GotoConditionTalkIds is not { Length: > 0 } ids) {
             return null;
         }
 
         foreach (int scriptId in ids) {
             // A script listing itself would restart on its last page; no KR script does, so it is skipped.
-            if (scriptId == State.Id || !metadata!.States.TryGetValue(scriptId, out ScriptState? script)) {
+            if (scriptId == State.Id || !metadata!.States.TryGetValue(scriptId, out ScriptState? script) || (!paying && PaysMaid(script))) {
                 continue;
             }
             if (scriptConditions == null || !scriptConditions.TryGetValue(script.Id, out ScriptConditionMetadata? condition)
@@ -794,6 +818,7 @@ public sealed class NpcScriptManager {
         FieldManager? field = session.Field;
         Maid? maid = field?.GetMaid(maidUid);
         if (field == null || maid == null || maid.OwnerId != session.AccountId) {
+            maidPayRefused = scriptFunction.MaidPay;
             return;
         }
         MaidTable table = session.TableMetadata.MaidTable;
@@ -826,6 +851,7 @@ public sealed class NpcScriptManager {
 
         if (salary != null) {
             if (!PaySalary(field, maid, salary, now, constants.PeriodOfMaidEmployment, TakeBack)) {
+                maidPayRefused = true;
                 return;
             }
         } else if ((mood != 0 || exp != 0) && !field.SaveMaid(maid)) {
