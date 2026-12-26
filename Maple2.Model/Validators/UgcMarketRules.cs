@@ -38,10 +38,15 @@ public static class UgcMarketRules {
 
     // The fee of putting a design on sale, as the register dialog works it out before it sends the request
     // (GetRegisterFee): the client script calcMarketRegisterFee by the seller's listings on sale that are not music
-    // scores, nothing for a music score, plus the constant UGCShopAdFeeMerat when the listing is promoted.
-    public static long RegisterFee(int activeCount, bool score, bool promote, int adFee, bool cn) {
+    // scores, nothing for a music score, plus the constant UGCShopAdFeeMerat when the listing is promoted. The global
+    // client's script has prices of its own, and none of them is free.
+    public static long RegisterFee(int activeCount, bool score, bool promote, int adFee, bool cn, bool global) {
         long fee = 0;
-        if (!score && activeCount > 0) {
+        if (global) {
+            if (!score) {
+                fee = activeCount <= 0 ? 190 : activeCount == 1 ? 290 : 390;
+            }
+        } else if (!score && activeCount > 0) {
             if (cn) {
                 fee = activeCount >= 9 ? 300 : activeCount >= 2 ? 200 : 120;
             } else {
@@ -57,12 +62,15 @@ public static class UgcMarketRules {
     // The price range of the register dialog (GetSellPriceRange): the constants UGCShopSellMinPrice and
     // UGCShopSellMaxPrice; a design item's own range from the design table where that is above 0; a music score's
     // lowest price from the client script calcMarketSellPriceMinMaxMusicScore (15, and 100 under CN; its highest is
-    // 0 there, which keeps the constant). Never below 0, and the highest is at least the lowest.
-    public static (long Min, long Max) PriceRange(long constantMin, long constantMax, long designMin, long designMax, bool score, bool cn) {
+    // 0 there, which keeps the constant; the global script names neither, so both constants stay). Never below 0, and
+    // the highest is at least the lowest.
+    public static (long Min, long Max) PriceRange(long constantMin, long constantMax, long designMin, long designMax, bool score, bool cn, bool global) {
         long min = constantMin;
         long max = constantMax;
         if (score) {
-            min = cn ? 100 : 15;
+            if (!global) {
+                min = cn ? 100 : 15;
+            }
         } else {
             if (designMin > 0) {
                 min = designMin;

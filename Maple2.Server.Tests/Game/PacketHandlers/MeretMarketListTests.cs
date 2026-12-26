@@ -12,6 +12,7 @@ using Maple2.Server.Core.Packets;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Maple2.Tools;
 using Maple2.Database.Extensions;
 using Microsoft.EntityFrameworkCore;
 
@@ -212,7 +213,7 @@ public class MeretMarketListTests {
     [Test]
     public void FeeOverTheMeretsIsLackMerat() {
         Start(listings: 1);
-        session.Currency.Meret = 10; // one listing on sale: the fee is 30
+        session.Currency.Meret = 10; // one listing on sale: the fee is 30, the global client's 290
         List<byte[]> sent = Send(13, itemUid, 500);
         Assert.That(sent.Select(Convert.ToHexString), Is.EqualTo(new[] { Error(13, 0x88, itemUid) }));
         Assert.That(session.Currency.Meret, Is.EqualTo(10));
@@ -292,7 +293,7 @@ public class MeretMarketListTests {
 
     [Test]
     public void ListingTheDatabaseRefusesIsCommonAndRefunded() {
-        Start(listings: 1); // one listing on sale: the fee is 30
+        Start(listings: 1); // one listing on sale: the fee is 30, the global client's 290
         FailMarketSaves();
         AssertRefused(Send(13, itemUid, 500), 13, 0x68, itemUid);
         AssertBalanceShown();
@@ -334,16 +335,19 @@ public class MeretMarketListTests {
         return context.UgcMarketItem.AsNoTracking().Count();
     }
 
+    // The wallet's 5000 less the fee of a second listing.
+    private static int WalletAfterFee => ClientVersion.IsGms2 ? 4710 : 4970;
+
     // The fee and the listing are stored together: the stored wallet has the fee taken once the listing is there.
     [Test]
     public void ListingFeeIsStoredWithTheListing() {
-        Start(listings: 1); // one listing on sale: the fee is 30
+        Start(listings: 1); // one listing on sale: the fee is 30, the global client's 290
 
         Send(13, itemUid, 500);
 
         Assert.Multiple(() => {
-            Assert.That(session.Currency.Meret, Is.EqualTo(4970));
-            Assert.That(StoredMeret(), Is.EqualTo(4970));
+            Assert.That(session.Currency.Meret, Is.EqualTo(WalletAfterFee));
+            Assert.That(StoredMeret(), Is.EqualTo(WalletAfterFee));
             Assert.That(StoredListings(), Is.EqualTo(2));
         });
     }
@@ -374,8 +378,8 @@ public class MeretMarketListTests {
         Send(18, firstListing, 800);
 
         Assert.Multiple(() => {
-            Assert.That(session.Currency.Meret, Is.EqualTo(4970));
-            Assert.That(StoredMeret(), Is.EqualTo(4970));
+            Assert.That(session.Currency.Meret, Is.EqualTo(WalletAfterFee));
+            Assert.That(StoredMeret(), Is.EqualTo(WalletAfterFee));
             Assert.That(StoredListing(firstListing).Price, Is.EqualTo(800));
         });
     }

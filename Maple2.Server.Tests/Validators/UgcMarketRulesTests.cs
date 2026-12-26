@@ -63,12 +63,31 @@ public class UgcMarketRulesTests {
     [TestCase(1, false, true, false, 130)]
     [TestCase(-3, false, false, false, 0)]
     public void RegisterFee_ByListings(int activeCount, bool score, bool promote, bool cn, long expected) {
-        Assert.That(UgcMarketRules.RegisterFee(activeCount, score, promote, 100, cn), Is.EqualTo(expected));
+        Assert.That(UgcMarketRules.RegisterFee(activeCount, score, promote, 100, cn, global: false), Is.EqualTo(expected));
+    }
+
+    // The NA branch of the global client's calcMarketRegisterFee.
+    [TestCase(0, false, false, 190)]
+    [TestCase(1, false, false, 290)]
+    [TestCase(2, false, false, 390)]
+    [TestCase(40, false, false, 390)]
+    [TestCase(0, false, true, 290)]
+    [TestCase(3, true, false, 0)]
+    [TestCase(3, true, true, 100)]
+    public void RegisterFee_GlobalClient(int activeCount, bool score, bool promote, long expected) {
+        Assert.That(UgcMarketRules.RegisterFee(activeCount, score, promote, 100, cn: false, global: true), Is.EqualTo(expected));
+    }
+
+    // Its music score has no lowest price of its own.
+    [TestCase(150, 10000, 0, 0, true, 150, 10000)]
+    [TestCase(150, 10000, 300, 5000, false, 300, 5000)]
+    public void PriceRange_GlobalClient(long constantMin, long constantMax, long designMin, long designMax, bool score, long min, long max) {
+        Assert.That(UgcMarketRules.PriceRange(constantMin, constantMax, designMin, designMax, score, cn: false, global: true), Is.EqualTo((min, max)));
     }
 
     [Test]
     public void RegisterFee_NeverBelowZero() {
-        Assert.That(UgcMarketRules.RegisterFee(0, false, true, -500, false), Is.EqualTo(0));
+        Assert.That(UgcMarketRules.RegisterFee(0, false, true, -500, false, global: false), Is.EqualTo(0));
     }
 
     [TestCase(100, 10000, 0, 0, false, false, 100, 10000)]
@@ -82,7 +101,7 @@ public class UgcMarketRulesTests {
     [TestCase(-20, 10000, 0, 0, false, false, 0, 10000)]
     [TestCase(500, 100, 0, 0, false, false, 500, 500)]
     public void PriceRange_ByItem(long constantMin, long constantMax, long designMin, long designMax, bool score, bool cn, long min, long max) {
-        Assert.That(UgcMarketRules.PriceRange(constantMin, constantMax, designMin, designMax, score, cn), Is.EqualTo((min, max)));
+        Assert.That(UgcMarketRules.PriceRange(constantMin, constantMax, designMin, designMax, score, cn, global: false), Is.EqualTo((min, max)));
     }
 
     [TestCase(-500, false)]

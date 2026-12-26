@@ -56,6 +56,8 @@ public class MeretMarketMusicScoreTests {
         if (!feature) {
             test.SetFeaturesOff(MeretMarketHandler.MusicScoreFeature);
         }
+        // The global client takes the lowest price of a score from the constants too; the Korean one is always 15.
+        test.SetServerTable(test.ServerTableMetadata.ConstantsTable with { UGCShopSellMinPrice = 15 });
         test.SetTable(new UgcDesignTable(new Dictionary<int, UgcDesignTable.Entry>()));
         test.SetTable(new MeretMarketCategoryTable(new Dictionary<int, IReadOnlyDictionary<int, MeretMarketCategoryTable.Tab>> {
             [(int) MeretMarketSection.Ugc] = new Dictionary<int, MeretMarketCategoryTable.Tab> {
