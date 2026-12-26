@@ -59,10 +59,10 @@ public class MapleopolyHandler : FieldPacketHandler {
     }
 
     // With no live board the client is told it cannot roll right now (its error 5): the notice shows and the dice
-    // button turns back on, where silence would leave the button off.
+    // button turns back on, where silence would leave the button off. The same for a board without a tile.
     private static (GameEvent, BlueMarble)? LiveBoard(GameSession session) {
         GameEvent? gameEvent = session.FindEvent(GameEventType.BlueMarble).FirstOrDefault();
-        if (gameEvent?.Metadata.Data is not BlueMarble blueMarble) {
+        if (gameEvent?.Metadata.Data is not BlueMarble { Slots.Length: > 0 } blueMarble) {
             session.Send(MapleopolyPacket.Error(MapleopolyError.s_bluemarble_result_dice_not_complete));
             return null;
         }

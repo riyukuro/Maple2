@@ -754,7 +754,8 @@ public static class Lua {
     // The client's calcGatheringObjectgSuccessProp (CMasteryTable::LimitState, masterytable.cpp:620), in doubles as the
     // script runs. At another player's home (someoneElsesHome 0) both limits are scaled by 0.2 without rounding. Below the
     // high-rate count the rate is 100; at the recipe's max count it is 0; between, it falls on a parabola whose width
-    // comes from the normal-rate limit with the script's 0.35 factor.
+    // comes from the normal-rate limit with the script's 0.35 factor. The global client's script has a factor of 0.3 and
+    // no case for the max count.
     public static float CalcGatheringObjectSuccessRate(int currentCount, int highPropLimitCount, int normalPropLimit, int someoneElsesHome = 1) {
         double high = highPropLimitCount;
         double normal = normalPropLimit;
@@ -766,10 +767,10 @@ public static class Lua {
         double result;
         if (currentCount < high) {
             result = 100;
-        } else if (currentCount == GatheringObjectMaxCount(high, normal)) {
+        } else if (!ClientVersion.IsGms2 && currentCount == GatheringObjectMaxCount(high, normal)) {
             result = 0;
         } else {
-            double width = (normal / 0.9 * 0.35 - 0.5) / 1.406;
+            double width = (normal / 0.9 * (ClientVersion.IsGms2 ? 0.3 : 0.35) - 0.5) / 1.406;
             double half = (3 * width * 2 - width) / 2;
             double over = currentCount - high;
             result = (1 - 1 / (half * half) / 0.7111 * over * over) * 100;

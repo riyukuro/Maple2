@@ -12,6 +12,7 @@ using Maple2.Model.Common;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
+using Maple2.Model.Validators;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Commands;
@@ -20,6 +21,7 @@ using Maple2.Server.Game.Model;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Maple2.Tools;
 
 namespace Maple2.Server.Tests.Game.Commands;
 
@@ -144,6 +146,18 @@ public class HomePlotCommandTests {
         return (cubeCount, expiryCount);
     }
 
+    // The client takes the owner of a plot for the owner of a home, so the command makes the home as a purchase does.
+    [Test]
+    public void HomePlot_OfAnAccountWithoutAHome_MakesTheHome() {
+        PlotInfo indoor = session.Player.Value.Home.Indoor;
+        indoor.ClearName();
+        indoor.ExpiryTime = 0;
+
+        Assert.That(HomeCommand.GrantPlot(session, 1, 30, out string message), Is.True, message);
+
+        Assert.That((indoor.Name, indoor.ExpiryTime), Is.EqualTo((session.PlayerName, Home.HomeExpiryTime.ToUnixTimeSeconds())));
+    }
+
     [Test]
     public void WithoutCommand_TriaPlotOwnersListIsEmptyAndNothingChanges() {
         Assert.That(session.Player.Value.Home.Outdoor, Is.Null);
@@ -193,6 +207,22 @@ public class HomePlotCommandTests {
 
         List<(int Number, int Apartment, string Name, long OwnerId)> owners = ReadPlotOwnersFromLoadUgcMap();
         Assert.That(owners, Is.EqualTo(new[] { (1, 0, session.PlayerName, session.AccountId) }));
+    }
+
+    // A house of apartments is not sold as one plot in global mode, by the command as little as by the client's request:
+    // the lowest open plot is the next one, and its number asked for is refused. The Korean mode sells it as before.
+    [Test]
+    public void HomePlot_AHouseOfApartments_IsNotGivenInGlobalMode() {
+        session.Field!.Plots[1] = new Plot(Group(1) with { Type = HomeEditRules.ApartmentHouse }) { Id = rowIds[1], MapId = TriaMapId, Number = 1 };
+        CommandRouter router = BuildRouter();
+
+        if (ClientVersion.IsGms2) {
+            Assert.That(router.Invoke("home plot 1"), Is.Not.EqualTo(0));
+            Assert.That(session.Player.Value.Home.Outdoor, Is.Null);
+            Assert.That(session.Field.Plots[1].OwnerId, Is.EqualTo(0));
+        }
+        Assert.That(router.Invoke("home plot"), Is.EqualTo(0));
+        Assert.That(session.Player.Value.Home.Outdoor?.Number, Is.EqualTo(ClientVersion.IsGms2 ? 2 : 1));
     }
 
     [Test]

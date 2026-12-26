@@ -916,18 +916,21 @@ public partial class FieldManager {
             if (ServerTableMetadata.InstanceFieldTable.Entries.TryGetValue(mapId, out InstanceFieldMetadata? metadata)) {
                 switch (metadata.Type) {
                     case InstanceType.ugcMap: // this is both homes and UGD. Currently just doing homes.
-                        if (roomId != 0) { // User wants to go into decorplanner or blueprint designer
+                        // A planner is asked for with a negative room, and each has a room of its own. A room above 0
+                        // is the one a player to go to stands in (PlayerWarpUtil.GoToPlayer): a planner's is found
+                        // above, and the home's is the home that runs, not a second one of it.
+                        if (roomId < 0) {
                             return Create(mapId, ownerId: ownerId, roomId: roomId, instanceFieldMetadata: metadata);
                         }
                         if (!homes.TryGetValue(ownerId, out HomeFieldManager? homeField)) {
-                            return Create(mapId, ownerId: ownerId, roomId: roomId, instanceFieldMetadata: metadata);
+                            return Create(mapId, ownerId: ownerId, instanceFieldMetadata: metadata);
                         }
                         if (homeField.Retired || (Outdated(homeField) && homeField.TryRetire())) {
                             // It closes, or its cubes are not the home's: a model house replaced them in the database
                             // (InitNewHome).
                             homes.TryRemove(new KeyValuePair<long, HomeFieldManager>(ownerId, homeField));
                             retired.Enqueue(homeField);
-                            return Create(mapId, ownerId: ownerId, roomId: roomId, instanceFieldMetadata: metadata);
+                            return Create(mapId, ownerId: ownerId, instanceFieldMetadata: metadata);
                         }
                         return homeField;
                     case InstanceType.DungeonLobby:

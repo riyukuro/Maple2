@@ -193,9 +193,10 @@ public static class EventSaleReader {
                 || !float.TryParse(values[i], NumberStyles.Float, CultureInfo.InvariantCulture, out float value)) {
                 return null;
             }
-            int amount = isRate(id) ? (int) (value * 1000f) : (int) value;
+            bool rate = isRate(id);
+            int amount = rate ? (int) (value * 1000f) : (int) value;
             if (amount != 0) {
-                bonus.Add(new SAHotTimeBonus((SpecialAttribute) id, amount));
+                bonus.Add(new SAHotTimeBonus((SpecialAttribute) id, amount, rate));
             }
         }
         return bonus.Count == 0 ? null : new SAHotTime(bonus.ToArray());

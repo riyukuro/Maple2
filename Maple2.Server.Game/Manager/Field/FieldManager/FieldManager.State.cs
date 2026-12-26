@@ -2125,8 +2125,8 @@ public partial class FieldManager {
     }
 
     // plot: the plot the cube is placed in, which owns a mannequin's items; without it no mannequin is set up.
-    // announce false: the cube's records (its FunctionCube state, a mannequin's items) wait for AnnounceFunctionCube,
-    // sent after the cube's place. The client reads a state record only for a cube it has (CFunctionCubeService::
+    // announce false: the cube's records (its FunctionCube state, a mannequin's doll) wait for ShowPlacedCube, which
+    // sends the state after the cube's place. The client reads a state record only for a cube it has (CFunctionCubeService::
     // ReadCubeState, functioncubeobject.cpp:2603-2625), so a record sent before the place was dropped and a placed
     // nest showed its growth only at the next field entry.
     public FieldFunctionInteract? AddFieldFunctionInteract(PlotCube cube, Plot? plot = null, bool announce = true) {
@@ -2153,14 +2153,19 @@ public partial class FieldManager {
         return fieldInteract;
     }
 
-    // The records of a cube added with announce false, once the field's players have the cube.
-    public void AnnounceFunctionCube(PlotCube cube) {
-        if (cube.Interact == null || !fieldFunctionInteracts.ContainsKey(cube.Interact.Id)) {
-            return;
-        }
-        Broadcast(FunctionCubePacket.AddFunctionCube(cube.Interact));
-        if (cube.Interact.Metadata.FittingDoll is not null && fittingDolls.TryGetValue(cube.Id, out FieldFittingDoll? doll)) {
+    // A cube added with announce false, to the field's players: place is its CubePacket.PlaceCube or ReplaceCube.
+    // A mannequin's doll goes before its cube. The client then makes the doll with the cube (CubeMapInformationService::
+    // CreateCube, 0x1410bd080). With the cube first it makes a stand-in of the animation "Empty", which no client has,
+    // and swaps it for the doll; when the stand-in is gone before the client finds that out, it reads the freed asset and
+    // crashes (AnimationService::HandleCacheResponse). The state record goes after the cube, see AddFieldFunctionInteract.
+    public void ShowPlacedCube(PlotCube cube, ByteWriter place) {
+        bool function = cube.Interact != null && fieldFunctionInteracts.ContainsKey(cube.Interact.Id);
+        if (function && cube.Interact!.Metadata.FittingDoll is not null && fittingDolls.TryGetValue(cube.Id, out FieldFittingDoll? doll)) {
             Broadcast(FittingDollPacket.Load(doll, doll.Items.Values));
+        }
+        Broadcast(place);
+        if (function) {
+            Broadcast(FunctionCubePacket.AddFunctionCube(cube.Interact!));
         }
     }
 

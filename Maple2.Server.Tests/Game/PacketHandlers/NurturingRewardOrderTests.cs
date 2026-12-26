@@ -14,6 +14,7 @@ using Maple2.Server.Game.Model;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Session;
 using Microsoft.EntityFrameworkCore;
+using Maple2.Tools;
 
 namespace Maple2.Server.Tests.Game.PacketHandlers;
 
@@ -52,6 +53,10 @@ public class NurturingRewardOrderTests {
         long ownerId = visitor ? test.AccountId + 1000 : test.AccountId;
         plot.OwnerId = ownerId;
         test.SetServerTable(new ConstantsTable(MasteryObjectInteractionDistance: 300, NurturingQuestTag: Tag));
+        if (ClientVersion.IsGms2) {
+            // The global client asks for a running game event of the tag, not for a term.
+            test.AddEvent(1, GameEventType.QuestTag, new QuestTag(Tag));
+        }
         long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         test.SetServerTable(new TermTagTable(new Dictionary<int, TermTagTable.Entry> {
             [TermId] = new(TermId, Tag, now - 3600, now + 3600),
@@ -80,12 +85,7 @@ public class NurturingRewardOrderTests {
             FunctionCubeMetadataStorage = session.FunctionCubeMetadata,
             ServerTableMetadataStorage = test.ServerTableMetadata,
         };
-        handler.Handle(session, TestGameSession.Packet(writer => {
-            writer.WriteByte(5);
-            writer.WriteInt(1);
-            writer.WriteUnicodeString(nest.InteractCube.Id);
-            writer.WriteByte(0);
-        }));
+        handler.Handle(session, TestGameSession.UseCube(nest.InteractCube.Id, 0));
     }
 
     private Nurturing Stored(long ownerId) {

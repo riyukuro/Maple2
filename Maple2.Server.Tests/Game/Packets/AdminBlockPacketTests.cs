@@ -8,6 +8,7 @@ using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Service;
 using Maple2.Server.World.Service;
+using Maple2.Tools;
 
 namespace Maple2.Server.Tests.Game.Packets;
 

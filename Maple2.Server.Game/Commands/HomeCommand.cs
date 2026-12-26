@@ -4,6 +4,7 @@ using System.CommandLine.IO;
 using Maple2.Database.Storage;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
+using Maple2.Model.Validators;
 using Maple2.Server.Core.Packets;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Packets;
@@ -158,7 +159,8 @@ public class HomeCommand : GameCommand {
         if (plotNumber == 0) {
             // Skip synthetic Plots[0] (liftable-cube placeholder, FieldManager.cs:388-395) and any plot without a DB row.
             plot = session.Field.Plots.Values
-                .Where(candidate => candidate.Number > 0 && candidate.Id > 0 && candidate.OwnerId == 0 && candidate.State == PlotState.Open)
+                .Where(candidate => candidate.Number > 0 && candidate.Id > 0 && candidate.OwnerId == 0 && candidate.State == PlotState.Open
+                    && HomeEditRules.SoldAsOnePlot(candidate.Metadata.Type))
                 .OrderBy(candidate => candidate.Number)
                 .FirstOrDefault();
             if (plot == null) {
@@ -168,6 +170,10 @@ public class HomeCommand : GameCommand {
         } else {
             if (!session.Field.Plots.TryGetValue(plotNumber, out plot) || plot.Id <= 0) {
                 message = $"Plot {plotNumber} does not exist on map {session.Field.MapId}.";
+                return false;
+            }
+            if (!HomeEditRules.SoldAsOnePlot(plot.Metadata.Type)) {
+                message = $"Plot {plotNumber} on map {session.Field.MapId} is a house of apartments, which is not sold.";
                 return false;
             }
             if (plot.OwnerId != 0 || plot.State != PlotState.Open) {
@@ -189,6 +195,9 @@ public class HomeCommand : GameCommand {
 
         session.Field.Broadcast(CubePacket.BuyPlot(plotInfo));
         session.Housing.SetPlot(plotInfo);
+        // As a purchase does with the empty house of its dialog (RequestCube 2): the client takes the owner of a plot for
+        // the owner of a home, and never asks to make one.
+        session.Housing.InitHomeForConcept(-1);
         session.World.TellPlotChange(new FieldPlotRequest {
             IgnoreChannel = GameServer.GetChannel(),
             MapId = session.Field.MapId,

@@ -254,8 +254,7 @@ public partial class FieldManager {
                 AddFieldFunctionInteract(cube, plot, announce: false);
             }
             AddMaid(cube, plot);
-            Broadcast(CubePacket.PlaceCube(FieldActor.ObjectId, plot, cube));
-            AnnounceFunctionCube(cube);
+            ShowPlacedCube(cube, CubePacket.PlaceCube(FieldActor.ObjectId, plot, cube));
             if (cube.Metadata.Install is { IndoorPortal: true } && SpawnFieldToHomePortal(cube, plot.OwnerId) is { } portal) {
                 Broadcast(PortalPacket.Add(portal));
             }
@@ -388,8 +387,7 @@ public partial class FieldManager {
                 if (!plot.IsPlanner) {
                     owner.ConditionUpdate(ConditionType.interior_point, counter: HousingManager.DecorationScore(plot));
                 }
-                session.Field!.Broadcast(CubePacket.PlaceCube(session.Player.ObjectId, plot, plotCube));
-                session.Field.AnnounceFunctionCube(plotCube);
+                session.Field!.ShowPlacedCube(plotCube, CubePacket.PlaceCube(session.Player.ObjectId, plot, plotCube));
 
                 if (plot.MapId is not Constant.DefaultHomeMapId) {
                     session.World.TellPlotChange(new FieldPlotRequest {

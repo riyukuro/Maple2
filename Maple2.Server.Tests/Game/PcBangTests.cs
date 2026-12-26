@@ -13,6 +13,7 @@ using Maple2.Database.Storage;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Packets;
+using Maple2.Tools;
 using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Manager.Items;
@@ -80,17 +81,20 @@ public class PcBangTests {
         Assert.That((next.Day, next.PlayMs, next.Claimed, next.Gifts.Count), Is.EqualTo((20261115, 20 * 60_000L, 0, 0)));
     }
 
+    // Rows 0 and 1 claimed: the global client gives the rows in order only, the Korean one in any.
+    private static readonly int Before = ClientVersion.IsGms2 ? 3 : 0;
+
     [Test]
     public void ClaimRules() {
         PcBangTable table = Kr;
-        var today = new PcBangRecord(20261114, 30 * 60_000L, 0, []);
+        var today = new PcBangRecord(20261114, 30 * 60_000L, Before, []);
         Assert.That(PcBangRules.CanClaim(table, today, 0, 0), Is.EqualTo(PcBangRules.ClaimError.NotPcBang));
         Assert.That(PcBangRules.CanClaim(table, today, 1, 6), Is.EqualTo(PcBangRules.ClaimError.NoRow));
         Assert.That(PcBangRules.CanClaim(table, today, 1, -1), Is.EqualTo(PcBangRules.ClaimError.NoRow));
         Assert.That(PcBangRules.CanClaim(table, today, 1, 2), Is.EqualTo(PcBangRules.ClaimError.None));
         Assert.That(PcBangRules.CanClaim(table, today, 1, 3), Is.EqualTo(PcBangRules.ClaimError.NotReached));
         PcBangRecord claimed = PcBangRules.Claim(today, 2);
-        Assert.That(claimed.Claimed, Is.EqualTo(4));
+        Assert.That(claimed.Claimed, Is.EqualTo(Before | 4));
         Assert.That(PcBangRules.CanClaim(table, claimed, 1, 2), Is.EqualTo(PcBangRules.ClaimError.Claimed));
 
         Assert.That(PcBangRules.CanReceiveGift(table, today, 0, 1), Is.EqualTo(PcBangRules.GiftError.NotPcBang));
@@ -223,7 +227,7 @@ public class PcBangTests {
         Assume.That(DateTime.Now.TimeOfDay, Is.LessThan(new TimeSpan(23, 58, 0)));
         Account account = test.Session.Player.Value.Account;
         int day = PcBangRules.Day(DateTime.Now);
-        account.PcBang = new PcBangRecord(day, 31 * 60_000L, 0, []);
+        account.PcBang = new PcBangRecord(day, 31 * 60_000L, Before, []);
         test.Session.PcBang.SetGrade(1);
         test.TakeSent();
 
@@ -233,7 +237,7 @@ public class PcBangTests {
         Assert.That(PcBangSent().Select(packet => packet[2]), Is.EqualTo(new byte[] { 3, 3 }));
         Assert.That(Count(20302777), Is.Zero);
         Assert.That(Count(70100009), Is.Zero);
-        Assert.That(account.PcBang!.Claimed, Is.Zero);
+        Assert.That(account.PcBang!.Claimed, Is.EqualTo(Before));
         Assert.That(account.PcBang.Gifts, Is.Empty);
         test.Errors.Clear();
 
@@ -245,7 +249,7 @@ public class PcBangTests {
         PcBangRecord? stored = StoredPcBang();
         Assert.That(stored, Is.Not.Null);
         Assert.That(stored!.Day, Is.EqualTo(day));
-        Assert.That(stored.Claimed, Is.EqualTo(4));
+        Assert.That(stored.Claimed, Is.EqualTo(Before | 4));
         Assert.That(stored.Gifts, Is.EqualTo(new[] { 1 }));
     }
 
@@ -417,7 +421,7 @@ public class PcBangTests {
         StartSession();
         Assume.That(DateTime.Now.TimeOfDay, Is.LessThan(new TimeSpan(23, 58, 0)));
         Account account = test.Session.Player.Value.Account;
-        account.PcBang = new PcBangRecord(PcBangRules.Day(DateTime.Now), 31 * 60_000L, 0, []);
+        account.PcBang = new PcBangRecord(PcBangRules.Day(DateTime.Now), 31 * 60_000L, Before, []);
         test.Session.PcBang.SetGrade(1);
         test.TakeSent();
         void ClaimBoth() {
@@ -431,7 +435,7 @@ public class PcBangTests {
 
         Assert.Multiple(() => {
             Assert.That((Count(20302777), Count(70100009)), Is.EqualTo((0, 0)));
-            Assert.That(account.PcBang!.Claimed, Is.Zero);
+            Assert.That(account.PcBang!.Claimed, Is.EqualTo(Before));
             Assert.That(account.PcBang.Gifts, Is.Empty);
         });
         test.Errors.Clear();
@@ -441,7 +445,7 @@ public class PcBangTests {
 
         Assert.Multiple(() => {
             Assert.That((Count(20302777), Count(70100009)), Is.EqualTo((10, 1)));
-            Assert.That(StoredPcBang()!.Claimed, Is.EqualTo(4));
+            Assert.That(StoredPcBang()!.Claimed, Is.EqualTo(Before | 4));
             Assert.That(StoredPcBang()!.Gifts, Is.EqualTo(new[] { 1 }));
         });
     }

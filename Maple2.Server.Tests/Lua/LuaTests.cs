@@ -534,6 +534,8 @@ public class LuaTests {
     // The client's calcGatheringObjectgSuccessProp at KR recipe limits: 30000001 (high 8, normal 10, max count 13) and
     // 30000003 (14, 17, max 22). The upstream server script uses 0.3 where the client uses 0.35, truncates the 0.2 home
     // scaling and has no max-count case; the expected values are the client's.
+    // KmsClientOnly: the global client's script has other numbers, tested below.
+    [KmsClientOnly]
     [TestCase(7, 8, 10, 1, 100f)]
     [TestCase(10, 8, 10, 1, 84.508f)]
     [TestCase(12, 8, 10, 1, 38.032f)]

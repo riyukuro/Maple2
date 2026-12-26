@@ -66,12 +66,7 @@ public class FurnishingFirstEffectTests {
         new FunctionCubeHandler {
             FunctionCubeMetadataStorage = session.FunctionCubeMetadata,
             ServerTableMetadataStorage = test.ServerTableMetadata,
-        }.Handle(session, TestGameSession.Packet(writer => {
-            writer.WriteByte(5);
-            writer.WriteInt(1);
-            writer.WriteUnicodeString(cube.InteractCube.Id);
-            writer.WriteByte(1);
-        }));
+        }.Handle(session, TestGameSession.UseCube(cube.InteractCube.Id));
     }
 
     private (InteractCube, FieldFunctionInteract) AddSwitch(GameSession session, float distance, FunctionCubeMetadata.FirstEffectData? effect) {

@@ -14,6 +14,7 @@ using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
 using Maple2.Server.Game.Util.Sync;
+using Maple2.Tools;
 
 namespace Maple2.Server.Game.PacketHandlers;
 
@@ -39,10 +40,27 @@ public class FunctionCubeHandler : FieldPacketHandler {
         Close = 7,
     }
 
+    // The global client: mode 4 is one cube (wstr cube id, u8) for each cube used, at the end of a harvest or a pet's
+    // care as for furniture (0x1409a68a0, 0x1409af920); it says nothing when they begin. Mode 6 closes.
+    private const byte GlobalUse = 4;
+    private const byte GlobalClose = 6;
+
     // The client only lists the cubes within reach of the character.
     private const int MaxCubesPerRequest = 32;
 
     public override void Handle(GameSession session, IByteReader packet) {
+        if (ClientVersion.IsGms2) {
+            switch (packet.ReadByte()) {
+                case GlobalUse:
+                    HandleUseCube(session, packet.ReadUnicodeString(), packet.ReadByte());
+                    break;
+                case GlobalClose:
+                    HandleClose(session, packet.ReadUnicodeString());
+                    break;
+            }
+            return;
+        }
+
         var command = packet.Read<Command>();
         switch (command) {
             case Command.Begin:
@@ -162,7 +180,15 @@ public class FunctionCubeHandler : FieldPacketHandler {
                 break;
             case InteractCubeControlType.Farming:
             case InteractCubeControlType.Breeding:
-                if (!session.CubeStarted.Remove(interactId)) {
+                // A crop or an animal in the design planner cost nothing; the client locks it there
+                // (CHomemadeCubeObject::FUN_141229000) and asks for no harvest.
+                if (fieldInteract.PlotNumber is { } number && session.Field!.Plots.TryGetValue(number, out Plot? plot) && plot.IsPlanner) {
+                    return;
+                }
+                // The global client names no cube at the start of a harvest, so its reach is tested here.
+                if (ClientVersion.IsGms2
+                        ? !InteractRules.InReach(session.Player.Position, fieldInteract.Position, Constants.MasteryObjectInteractionDistance)
+                        : !session.CubeStarted.Remove(interactId)) {
                     return;
                 }
                 FieldFunctionInteract? fieldFunctionInteract = session.Field?.TryGetFieldFunctionInteract(fieldInteract.InteractCube.Id);
@@ -238,6 +264,12 @@ public class FunctionCubeHandler : FieldPacketHandler {
         session.Player.Buffs.AddBuff(session.Player, session.Player, effect.Id, effect.Level, session.Field.FieldTick);
     }
 
+    // The global client has no term tags: it asks for a running QuestTag game event of the tag (0x1409ab9a0, 0x1402fdf70).
+    private static bool NurturingRuns(GameSession session, string tag) => ClientVersion.IsGms2
+        ? session.FindEvent(GameEventType.QuestTag).Any(entry => entry.Metadata.Data is QuestTag questTag && questTag.Tag == tag)
+        : session.TermTags.Find(session.ServerTableMetadata.TermTagTable, tag) is { } term &&
+          TermTagState.Running(term, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+
     private void HandleNurturing(GameSession session, FieldFunctionInteract fieldCube) {
         if (session.Field is null) return;
         // A nest in a design lab does nothing: its growth, stage gifts and feed/play drops are rewards. Nothing is
@@ -250,14 +282,14 @@ public class FunctionCubeHandler : FieldPacketHandler {
 
         // The client uses a nest only when its quest tag is the NurturingQuestTag constant and that term tag runs
         // (functioncubeobject.cpp:1934-1937), and only within MasteryObjectInteractionDistance of the character
-        // (statenurturing.cpp:200-201); a use of any other nest is not taken.
+        // (statenurturing.cpp:200-201); a use of any other nest is not taken. The global client's reach is a constant of
+        // its own.
         string tag = fieldCube.Value.Nurturing.QuestTag;
-        if (tag != Constants.NurturingQuestTag ||
-            session.TermTags.Find(session.ServerTableMetadata.TermTagTable, tag) is not { } term ||
-            !TermTagState.Running(term, DateTimeOffset.UtcNow.ToUnixTimeSeconds())) {
+        if (tag != Constants.NurturingQuestTag || !NurturingRuns(session, tag)) {
             return;
         }
-        if (!InteractRules.InReach(session.Player.Position, fieldCube.Position, Constants.MasteryObjectInteractionDistance)) {
+        int reach = ClientVersion.IsGms2 ? Constants.NurturingInteractionDistance : Constants.MasteryObjectInteractionDistance;
+        if (!InteractRules.InReach(session.Player.Position, fieldCube.Position, reach)) {
             return;
         }
 

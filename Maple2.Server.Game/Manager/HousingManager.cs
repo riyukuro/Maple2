@@ -23,6 +23,7 @@ using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
 using Maple2.Server.Game.Util.Sync;
 using Serilog;
+using Maple2.Tools;
 
 namespace Maple2.Server.Game.Manager;
 
@@ -54,6 +55,13 @@ public class HousingManager {
         if (session.Field is null) return;
         if (!TrophyReportRules.HomeNameAllowed(name, Constant.HomeNameMaxLength)) {
             session.Send(CubePacket.Error(UgcMapError.s_ugcmap_center));
+            return;
+        }
+
+        // The home takes its outdoor plot's name (Home.Name), so the owner of a plot can name a home that was never
+        // made. It is made here: with a name alone it would count as made, without its size, level and expiry. The
+        // cubes an unnamed home holds stay in it.
+        if (string.IsNullOrEmpty(Home.Indoor.Name) && !InitNewHome(name, null)) {
             return;
         }
 
@@ -211,6 +219,11 @@ public class HousingManager {
             return false;
         }
 
+        if (!HomeEditRules.SoldAsOnePlot(plot.Metadata.Type)) {
+            session.Send(CubePacket.Error(UgcMapError.s_ugcmap_not_a_buyable));
+            return false;
+        }
+
         if (plot.OwnerId != 0 || plot.State != PlotState.Open) {
             session.Send(CubePacket.Error(UgcMapError.s_ugcmap_already_owned));
             return false;
@@ -280,8 +293,7 @@ public class HousingManager {
             return null;
         }
 
-        using GameStorage.Request db = session.GameStorage.Context();
-        plotInfo = db.ForfeitPlot(session.AccountId, plot);
+        plotInfo = StoreForfeit(plot);
         if (plotInfo == null) {
             logger.Warning("Failed to forfeit plot: {PlotId}, {OwnerId}", plot.Id, plot.OwnerId);
             session.Send(CubePacket.Error(UgcMapError.s_ugcmap_db));
@@ -310,14 +322,49 @@ public class HousingManager {
         return plotInfo;
     }
 
+    // The plot without its owner, stored together with its furnishings on their way back: to furnishing storage, the
+    // ones storage does not take by mail, as when a plot runs out (GameStorage.ExpirePlot). The client's contract
+    // window says it: "the outdoor materials will be returned" (s_realestate_sell_desc). Null when nothing is stored.
+    private PlotInfo? StoreForfeit(Plot plot) {
+        // Each stack that changes has its packet: in the bulk build bracket the client prints no line per cube.
+        bool bulk = plot.Cubes.Count > 0;
+        if (bulk) {
+            session.Send(CubePacket.BulkBuild(true));
+        }
+        try {
+            FurnishingManager furnishing = session.Item.Furnishing;
+            PlotInfo? forfeited = null;
+            CubeReturn? back = null;
+            List<long> returned = [];
+            List<(long CharacterId, long MailId)> mailed = [];
+            bool stored = StoreHolding(plot.EditLock, session.Item, db => db.SaveCubes(plot, [], session.CharacterId, mailed, cubes => {
+                returned = cubes.Select(cube => cube.Id).ToList();
+                return back = furnishing.PlanReturn(cubes, session.CharacterId);
+            }) != null && (forfeited = db.ForfeitPlot(session.AccountId, plot)) != null, () => false, () => {
+                if (back != null) {
+                    furnishing.ApplyReturn(back, returned);
+                }
+            }, new Stack<Action>(), unknown: () => plot.Unsettled = true);
+            if (!stored) {
+                return null;
+            }
+            FieldManager.NotifyMailed(session, mailed);
+            return forfeited;
+        } finally {
+            if (bulk) {
+                session.Send(CubePacket.BulkBuild(false));
+            }
+        }
+    }
+
     // Puts a stored forfeit on the field of the plot. Not when the field has read the rows of a new owner since.
     private void ForfeitPlotOnField(FieldManager field, Plot plot, PlotInfo forfeited, long previousOwnerId) {
         if (plot.OwnerId != 0 && plot.OwnerId != previousOwnerId) {
             return;
         }
         UpdatePlotOnField(field, forfeited);
-        // The forfeit deleted the rows of the plot's cubes and their maids: they leave the plot here as well, or its next
-        // owner would have them.
+        // The plot's cubes are back with their owner (StoreForfeit): they leave the plot here as well, or its next owner
+        // would have them.
         field.ForfeitPlotOnField(plot, previousOwnerId);
         field.Broadcast(CubePacket.ForfeitPlot(forfeited));
     }
@@ -895,14 +942,17 @@ public class HousingManager {
             field.Broadcast(CubePacket.UpdateHomeAreaAndHeight(Home.Area, Home.Height));
         }
         foreach (PlotCube cube in created) {
-            field.Broadcast(cube.Position.Z == 0
-                ? CubePacket.ReplaceCube(session.Player.ObjectId, cube)
-                : CubePacket.PlaceCube(session.Player.ObjectId, plot, cube));
-            if (cube.Interact is { Metadata.FittingDoll: null }) {
-                field.AnnounceFunctionCube(cube);
+            // A mannequin's cube waits for its doll, which goes before it (FieldManager.ShowPlacedCube).
+            if (cube.Interact is not { Metadata.FittingDoll: not null }) {
+                field.ShowPlacedCube(cube, PlacePacket(plot, cube));
             }
         }
     }
+
+    // The floor is always there, so a cube on it replaces one.
+    private ByteWriter PlacePacket(Plot plot, PlotCube cube) => cube.Position.Z == 0
+        ? CubePacket.ReplaceCube(session.Player.ObjectId, cube)
+        : CubePacket.PlaceCube(session.Player.ObjectId, plot, cube);
 
     // The mannequins and maids of a stored package: both read or write rows in a request of their own, so they come
     // once the store is done. A cube a build helper took off in between is left out.
@@ -915,7 +965,7 @@ public class HousingManager {
                 }
                 if (cube.Interact is { Metadata.FittingDoll: not null }) {
                     field.AddFieldFunctionInteract(cube, plot, announce: false);
-                    field.AnnounceFunctionCube(cube);
+                    field.ShowPlacedCube(cube, PlacePacket(plot, cube));
                 }
                 field.AddMaid(cube, plot, announce: MoveMaidToCube(sources[i], cube, plot));
             }
@@ -1587,7 +1637,7 @@ public class HousingManager {
     // What follows a placed cube's store, under the plot's edit lock: its function, its portal and its maid. False when
     // the cube went back to storage because its portal could not be made.
     private bool FinishPlace(Plot plot, PlotCube result, FunctionCubeMetadata? functionCubeMetadata, bool outdoor, long storedUid, Action<UgcMapError> refuse) {
-        // The cube's records follow the caller's place or replace (AnnounceFunctionCube): sent now, before it, the
+        // The cube's records follow the caller's place or replace (FieldManager.ShowPlacedCube): sent now, before it, the
         // client dropped them (it has no cube of that id yet).
         if (functionCubeMetadata is not null) {
             session.Field!.AddFieldFunctionInteract(result, plot, announce: false);
@@ -2114,7 +2164,10 @@ public class HousingManager {
             plot.Cubes[position] = cube;
             plot.MarkCubesChanged();
             if (mannequin) {
-                session.Field?.AddFieldFunctionInteract(cube, plot);
+                // Its doll left the clients above, and they give a doll only to a cube they make: the cube is shown anew.
+                session.Field?.AddFieldFunctionInteract(cube, plot, announce: false);
+                session.Field?.Broadcast(CubePacket.RemoveCube(session.Player.ObjectId, cube.Position));
+                session.Field?.ShowPlacedCube(cube, PlacePacket(plot, cube));
             }
             session.Field?.AddMaid(cube, plot, announce: true);
             notify.Send(CubePacket.EditError(CubePacket.Edit.Remove, UgcMapError.s_ugcmap_db, notify.Player.ObjectId));
@@ -2296,7 +2349,12 @@ public class HousingManager {
     // (0x38: 0x35 would put the owner's client in helper mode); helpers already there are told. In a home it
     // may build in, a helper gets 0x35.
     public void EnterBuildField() {
-        if (session.Field is HomeFieldManager homeField && homeField.OwnerId == session.AccountId) {
+        bool ownHome = session.Field is HomeFieldManager homeField && homeField.OwnerId == session.AccountId;
+        if (!(ownHome && inOwnHome)) {
+            ReturnBudget();
+        }
+        inOwnHome = ownHome;
+        if (ownHome) {
             RevokeBuild();
             lock (Home.Builders) {
                 session.Send(CubePacket.LoadBuildPermission(Home.Builders));
@@ -2312,6 +2370,24 @@ public class HousingManager {
             return;
         }
         RevokeBuild();
+    }
+
+    // Whether the field the session entered last is its own home, or a planner of it.
+    private bool inOwnHome;
+
+    // "The budget will be reset to 0 if the owner leaves the home" (s_err_ugcmap_meso_merat_balance_description, the text
+    // of the client's budget window): the owner's next field entry gives what is left of it back to the wallet, also
+    // the first one after a login or a channel change. What a full wallet does not take stays in the budget. Nothing is
+    // sent about the budget: in another field the client shows none, and at home its owner gets it with the entry.
+    private void ReturnBudget() {
+        if (Home is { BuildMeso: <= 0, BuildMerat: <= 0 }) {
+            return;
+        }
+        long meso = session.Currency.CanAddMeso(Math.Max(0, Home.BuildMeso));
+        long merat = session.Currency.CanAddMeret(Math.Max(0, Home.BuildMerat));
+        if (meso > 0 || merat > 0) {
+            SetBuildBudget(Home.BuildMeso - meso, Home.BuildMerat - merat, tell: false);
+        }
     }
 
     // The helpers in the owner's home get the owner and the budget (0x35), or lose them while the home is in
@@ -2339,7 +2415,10 @@ public class HousingManager {
     }
 
     // RequestCube 56.
-    public void SetBuildBudget(long meso, long merat) {
+    public void SetBuildBudget(long meso, long merat) => SetBuildBudget(meso, merat, tell: true);
+
+    // tell: whether the client hears of the budget, or of the refusal; the wallet's packets go out either way.
+    private void SetBuildBudget(long meso, long merat, bool tell) {
         if (!Home.IsHomeSetup) {
             session.Send(CubePacket.UpdateBuildBudget((byte) UgcMapError.s_ugcmap_no_home));
             return;
@@ -2374,7 +2453,9 @@ public class HousingManager {
                     error = HomeBuildRules.Refused;
                 }
                 if (error != UgcMapError.s_ugcmap_ok) {
-                    session.Send(CubePacket.UpdateBuildBudget((byte) error));
+                    if (tell) {
+                        session.Send(CubePacket.UpdateBuildBudget((byte) error));
+                    }
                     return;
                 }
 
@@ -2413,7 +2494,9 @@ public class HousingManager {
             if (!spent) {
                 logger.Error("Failed to save the build budget of home {AccountId}.", session.AccountId);
             }
-            session.Send(CubePacket.UpdateBuildBudget((byte) HomeBuildRules.Refused));
+            if (tell) {
+                session.Send(CubePacket.UpdateBuildBudget((byte) HomeBuildRules.Refused));
+            }
             return;
         }
 
@@ -2424,7 +2507,9 @@ public class HousingManager {
         if (meratCost > 0) {
             session.Currency.NotifyMeretTaken(meratCost);
         }
-        SendBuildBudget();
+        if (tell) {
+            SendBuildBudget();
+        }
     }
 
     private long FindAccountId(string name) {
@@ -2684,13 +2769,9 @@ public class HousingManager {
     }
 
     private void AnnounceLayoutCube(Plot plot, PlotCube placed) {
-        bool floor = placed.Position.Z == 0;
-        session.Field!.Broadcast(floor
-            ? CubePacket.ReplaceCube(session.Player.ObjectId, placed)
-            : CubePacket.PlaceCube(session.Player.ObjectId, plot, placed));
-        session.Field.AnnounceFunctionCube(placed);
+        session.Field!.ShowPlacedCube(placed, PlacePacket(plot, placed));
         // The client reads no notice in the replace (scenestategame.cpp:10105), so it gets it as after an edit.
-        if (floor && placed.Interact?.NoticeSettings is { Notice.Length: > 0 }) {
+        if (placed.Position.Z == 0 && placed.Interact?.NoticeSettings is { Notice.Length: > 0 }) {
             session.Field.Broadcast(HomeActionPacket.SendCubeNoticeSettings(placed));
         }
     }

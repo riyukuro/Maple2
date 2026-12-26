@@ -18,7 +18,7 @@ namespace Maple2.Server.Tests.Game.PacketHandlers;
 
 // FunctionCube 0x002E as the client writes it: mode 4 (StateHomemade::SendFunctionCubeMode4) is an i32 count and
 // then (wstr cube id, u8) per cube, the farming and breeding cubes a gathering state begins on; mode 7 is the cube's
-// id alone, sent when the dialog opened from the cube closes.
+// id alone, sent when the dialog opened from the cube closes. The global client sends no begin (ClientReaderTests.Homes).
 public class FunctionCubeBeginCloseTests {
     private const float Reach = 300;
 
@@ -61,15 +61,13 @@ public class FunctionCubeBeginCloseTests {
     }
 
     private void Close(string id) {
-        handler.Handle(session, TestGameSession.Packet(writer => {
-            writer.WriteByte(7);
-            writer.WriteUnicodeString(id);
-        }));
+        handler.Handle(session, TestGameSession.CloseCube(id));
     }
 
     // The begin keeps the farming and breeding cubes in reach and drops the names of the last begin; a cube out of
     // reach, a cube of another kind and a name the field does not have are not kept.
     [Test]
+    [KmsClientOnly]
     public void Begin_KeepsTheGatheringCubesInReach() {
         Start();
         FieldFunctionInteract farm = Cube(1, InteractCubeControlType.Farming);
@@ -87,6 +85,7 @@ public class FunctionCubeBeginCloseTests {
     // A count over the client's reach list (32) or below 0 is not read and changes nothing.
     [TestCase(-1)]
     [TestCase(33)]
+    [KmsClientOnly]
     public void Begin_CountOutOfRange_IsDropped(int count) {
         Start();
         session.CubeStarted.Add("4_old");
@@ -138,16 +137,11 @@ public class FunctionCubeBeginCloseTests {
     }
 
     private void Use(FieldFunctionInteract cube) {
-        handler.Handle(session, TestGameSession.Packet(writer => {
-            writer.WriteByte(5);
-            writer.WriteInt(1);
-            writer.WriteUnicodeString(cube.InteractCube.Id);
-            writer.WriteByte(1);
-        }));
+        handler.Handle(session, TestGameSession.UseCube(cube.InteractCube.Id));
     }
 
     // FunctionCube 6 (UseFurniture): u8 6, i64 character, wstr cube id, then the flag the client opens the dialog on.
-    private static bool UseFlag(byte[] packet) => packet[2] == 6 && packet[^1] == 1;
+    private static bool UseFlag(byte[] packet) => packet[2] == TestGameSession.CubeMode(6) && packet[^1] == 1;
 
     // A bank cube (FunctionUI, DefaultState 1) used by the action key goes to state 2, held by the user, and the use reply
     // has its flag set: the client opens the dialog only in state 2 (OpenSubKindDialog, FUN_14122e6d0,
@@ -336,5 +330,42 @@ public class FunctionCubeBeginCloseTests {
         lamp.Update(used + 3000);
         Assert.That(lamp.InteractCube.State, Is.EqualTo(InteractCubeState.None));
         Assert.That(test.TakeSent().Count(packet => TestGameSession.Op(packet) == SendOp.FunctionCube), Is.EqualTo(1));
+    }
+
+    // A crop or an animal set down in the design planner cost nothing, and the client locks it: no harvest there, in
+    // the own home or in the home of another. The cube keeps its state. Outside the planner the same request gives it.
+    [TestCase(InteractCubeControlType.Farming, 0, PlotMode.DecorPlanner, false)]
+    [TestCase(InteractCubeControlType.Breeding, 0, PlotMode.BlueprintPlanner, false)]
+    [TestCase(InteractCubeControlType.Farming, 77, PlotMode.DecorPlanner, false)]
+    [TestCase(InteractCubeControlType.Farming, 0, PlotMode.Normal, true)]
+    [TestCase(InteractCubeControlType.Breeding, 77, PlotMode.Normal, true)]
+    public void Harvest_InTheDesignPlanner_GivesNothing(InteractCubeControlType type, long owner, PlotMode mode, bool gives) {
+        const int recipe = 9;
+        const int reward = 30000101;
+        Start();
+        test.Register(TestGameSession.Metadata(reward));
+        test.SetTable(new MasteryRecipeTable(new Dictionary<int, MasteryRecipeTable.Entry> {
+            [recipe] = new(recipe, type == InteractCubeControlType.Farming ? MasteryType.Farming : MasteryType.Breeding, NoRewardExp: true, RequiredMastery: 0,
+                RequiredMeso: 0, RequiredQuests: [], RequiredLevel: 0, RewardExp: 0, RewardMastery: 10, HighRateLimitCount: 5, NormalRateLimitCount: 10,
+                RequiredItems: [], HabitatMapId: [], RewardItems: [new ItemComponent(reward, 1, 1, ItemTag.None)]),
+        }));
+        test.SetTable(new MasteryRewardTable(new Dictionary<MasteryType, IReadOnlyDictionary<int, MasteryRewardTable.Entry>>()));
+        test.SetTable(new MasteryDifferentialFactorTable(new Dictionary<int, MasteryDifferentialFactorTable.Entry> { [0] = new(0, 10000) }));
+        test.SetGatheringCounts();
+        Plot plot = test.EnterHome(owner);
+        plot.SetPlannerMode(mode);
+        var cube = new InteractCube(new Vector3B(13, 0, 0), new FunctionCubeMetadata(50400013, recipe, ConfigurableCubeType.None,
+            InteractCubeState.Available, type, [], 0, null));
+        FieldFunctionInteract crop = test.AddFunctionCube(cube, plot);
+        crop.Position = session.Player.Position;
+        session.CubeStarted.Add(cube.Id);
+        test.TakeSent();
+
+        Use(crop);
+
+        Assert.That(test.Errors, Is.Empty);
+        Assert.That(test.TakeSent().Any(packet => TestGameSession.Op(packet) == SendOp.FieldAddItem), Is.EqualTo(gives));
+        Assert.That(session.Config.GatheringCounts, gives ? Has.Count.EqualTo(1) : Is.Empty);
+        Assert.That(cube.State == InteractCubeState.Available, Is.EqualTo(!gives));
     }
 }

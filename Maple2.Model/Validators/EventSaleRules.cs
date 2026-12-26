@@ -16,13 +16,16 @@ public static class EventSaleRules {
     public static GameEvent? LastStarted(IEnumerable<GameEvent> events) =>
         events.OrderBy(gameEvent => gameEvent.Metadata.StartTime).ThenBy(gameEvent => gameEvent.Id).LastOrDefault();
 
-    // The event types of one rate for which the client keeps a single value, set by each event as it starts (the OnStart
-    // of these events). For the first three both clients do (commonfiles/gameevent.cpp:3202-3594); for the others the
-    // Korean client keeps one per event and reads the highest.
-    private static bool KeepsLast(GameEventType type, bool global) => type switch {
+    // The event types the client keeps one plain value for: the event that starts last sets it, and the end of any of
+    // them clears it. For the first three both clients do (commonfiles/gameevent.cpp:3202-3594); for the others only the
+    // global one does (its CGameRule, constructor 0x1402f9470), where the Korean client keeps one per event id and reads
+    // the highest (the black market fee is one value in both, BlackMarketFeeRate). GameServer.TellOneValue keeps the
+    // online global clients at the last started.
+    public static bool KeepsLast(GameEventType type, bool global) => type switch {
         GameEventType.GuildSkillSale or GameEventType.GuildPersonalSkillSale or GameEventType.MasteryReduce => true,
-        GameEventType.SaleEnchant or GameEventType.PetBattleExp or GameEventType.PetComposeSale
-            or GameEventType.SalePetCrystal or GameEventType.AdventureLevelBonusExpRate => global,
+        GameEventType.AdventureLevelBonusExpRate or GameEventType.SaleUgcDesign or GameEventType.PetMastery
+            or GameEventType.PetBattleExp or GameEventType.PetComposeSale or GameEventType.SalePetCrystal or GameEventType.SaleChat or GameEventType.SaleEnchant
+            or GameEventType.BlackMarketFeeDiscount or GameEventType.UGCMapContractSale or GameEventType.UGCMapExtensionSale => global,
         _ => false,
     };
 

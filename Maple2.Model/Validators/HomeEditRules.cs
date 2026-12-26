@@ -1,5 +1,6 @@
 using Maple2.Model.Common;
 using Maple2.PacketLib.Tools;
+using Maple2.Tools;
 
 namespace Maple2.Model.Validators;
 
@@ -10,6 +11,13 @@ public static class HomeEditRules {
     public const int MaxPortalNameLength = 64;
     public const int MaxPortalTargetLength = 64;
     public const int MaxNoticeLength = 1024;
+
+    // builingType of table/ugcmap: a plot of land (0, 1) or a house of apartments (3), sold by the room.
+    public const int ApartmentHouse = 3;
+
+    // The global client sells a house of apartments by the room, with an address number per room. No map of version 12
+    // has such a house standing in it, so no client asks for one: it is not sold as one plot either.
+    public static bool SoldAsOnePlot(int buildingType) => !ClientVersion.IsGms2 || buildingType != ApartmentHouse;
 
     public const byte MaxPortalMethod = 1; // 0 interact, 1 touch
     public const byte MaxPortalDestination = 2; // 0 portal in the home, 1 selected map, 2 friend's home

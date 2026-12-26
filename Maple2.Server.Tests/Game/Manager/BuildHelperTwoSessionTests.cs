@@ -134,8 +134,68 @@ public class BuildHelperTwoSessionTests {
         owner.Housing.EnterBuildField();
 
         string[] toOwner = SentTo(ownerTest);
-        Assert.That(toOwner, Does.Contain(Hex(CubePacket.UpdateBuildBudget(0, 3000, 0))));
+        Assert.That(toOwner, Does.Contain(Hex(CubePacket.UpdateBuildBudget(0, 0, 0))));
         Assert.That(helper.Housing.BuildOwnerId, Is.EqualTo(owner.AccountId));
+    }
+
+    private (long Meso, long Merat) StoredBudget() {
+        using GameStorage.Request db = ownerTest.Storage.Context();
+        Home home = db.GetHome(owner.AccountId)!;
+        return (home.BuildMeso, home.BuildMerat);
+    }
+
+    // The owner at home with a budget it set there, then in another field.
+    private void LeaveWithBudget(long wallet = 7000) {
+        Home home = owner.Player.Value.Home;
+        home.BuildMeso = 0;
+        (owner.Currency.Meso, owner.Currency.Meret) = (10_000, 500);
+        Enter(owner);
+        owner.Housing.EnterBuildField();
+        owner.Housing.SetBuildBudget(3000, 200);
+        Assert.That((owner.Currency.Meso, owner.Currency.Meret, StoredBudget()), Is.EqualTo((7000L, 300L, (3000L, 200L))));
+        owner.Currency.Meso = wallet;
+        ownerTest.EnterMap(TestGameSession.Map(2000001));
+        ownerTest.TakeSent();
+    }
+
+    // "The budget will be reset to 0 if the owner leaves the home" (the client's budget window).
+    [Test]
+    public void TheOwnerInAnotherField_HasTheBudgetBackInTheWallet() {
+        LeaveWithBudget();
+
+        owner.Housing.EnterBuildField();
+
+        Assert.Multiple(() => {
+            Assert.That((owner.Currency.Meso, owner.Currency.Meret, StoredBudget()), Is.EqualTo((10_000L, 500L, (0L, 0L))));
+            Assert.That((owner.Player.Value.Home.BuildMeso, owner.Player.Value.Home.BuildMerat), Is.EqualTo((0L, 0L)));
+            Assert.That(SentTo(ownerTest), Has.Length.EqualTo(2), "the mesos and the merets, nothing about the budget");
+        });
+        owner.Housing.EnterBuildField();
+        Assert.That((owner.Currency.Meso, SentTo(ownerTest).Length), Is.EqualTo((10_000L, 0)));
+    }
+
+    // What the wallet cannot hold is not lost.
+    [Test]
+    public void AFullWallet_LeavesTheRestInTheBudget() {
+        LeaveWithBudget(wallet: Constant.MaxMeso - 2000);
+
+        owner.Housing.EnterBuildField();
+
+        Assert.That((owner.Currency.Meso, owner.Currency.Meret, StoredBudget()), Is.EqualTo((Constant.MaxMeso, 500L, (1000L, 0L))));
+    }
+
+    // From the home into a planner of it and back the owner is still at home.
+    [Test]
+    public void TheOwnerInItsOwnHome_KeepsTheBudget() {
+        owner.Player.Value.Home.BuildMeso = 0;
+        owner.Currency.Meso = 10_000;
+        Enter(owner);
+        owner.Housing.EnterBuildField();
+        owner.Housing.SetBuildBudget(3000, 0);
+
+        owner.Housing.EnterBuildField();
+
+        Assert.That((owner.Currency.Meso, StoredBudget()), Is.EqualTo((7000L, (3000L, 0L))));
     }
 
     [Test]

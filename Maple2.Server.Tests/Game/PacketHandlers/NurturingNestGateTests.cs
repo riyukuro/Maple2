@@ -14,6 +14,7 @@ using Maple2.Server.Game.Model;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
+using Maple2.Tools;
 
 namespace Maple2.Server.Tests.Game.PacketHandlers;
 
@@ -37,7 +38,12 @@ public class NurturingNestGateTests {
         test = new TestGameSession();
         GameSession session = test.Start();
         Plot plot = test.EnterHome();
-        test.SetServerTable(new ConstantsTable(MasteryObjectInteractionDistance: (int) Reach, NurturingQuestTag: Tag));
+        test.SetServerTable(new ConstantsTable(MasteryObjectInteractionDistance: (int) Reach, NurturingQuestTag: Tag,
+            NurturingInteractionDistance: (int) Reach));
+        if (ClientVersion.IsGms2 && termRunning) {
+            // The global client asks for a running game event of the tag, not for a term.
+            test.AddEvent(1, GameEventType.QuestTag, new QuestTag(Tag));
+        }
         long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         test.SetServerTable(new TermTagTable(new Dictionary<int, TermTagTable.Entry> {
             [TermId] = new(TermId, Tag, now - 3600, termRunning ? now + 3600 : now - 60),
@@ -59,12 +65,7 @@ public class NurturingNestGateTests {
             ServerTableMetadataStorage = test.ServerTableMetadata,
         };
         test.TakeSent();
-        handler.Handle(session, TestGameSession.Packet(writer => {
-            writer.WriteByte(5);
-            writer.WriteInt(1);
-            writer.WriteUnicodeString(nest.InteractCube.Id);
-            writer.WriteByte(0);
-        }));
+        handler.Handle(session, TestGameSession.UseCube(nest.InteractCube.Id, 0));
         return test.TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.FunctionCube).ToList();
     }
 
@@ -77,7 +78,7 @@ public class NurturingNestGateTests {
 
         List<byte[]> sent = Use(session, nest);
 
-        Assert.That(sent.Select(packet => packet[2]), Is.EqualTo(taken ? new byte[] { 13 } : Array.Empty<byte>()));
+        Assert.That(sent.Select(packet => packet[2]), Is.EqualTo(taken ? new[] { TestGameSession.CubeMode(13) } : Array.Empty<byte>()));
     }
 
     // A nest in a design lab (a room that rewards nothing) is not taken: no growth, gift or drop.

@@ -1,4 +1,5 @@
 ﻿using Maple2.Model.Game;
+using Maple2.Model.Validators;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Packets;
@@ -17,7 +18,11 @@ public static class AdminBlockPacket {
 
     // Each record replaces the client's record of its kind. A Penalty (kind 2) shows s_admin_block_velma_add, a
     // Citation (kind 4) s_admin_block_velma_ugc_add, kind 10 s_admin_block_cash_out.
+    // A record of a kind the client does not have (kind 10 in the global one) is left out.
     public static ByteWriter Load(ICollection<AccountBlock> blocks) {
+        if (blocks.Any(block => !AccountBlockRules.ValidKind(block.Kind))) {
+            blocks = blocks.Where(block => AccountBlockRules.ValidKind(block.Kind)).ToList();
+        }
         var pWriter = Packet.Of(SendOp.AdminBlock);
         pWriter.WriteByte((byte) Command.Load);
         pWriter.WriteInt(blocks.Count);

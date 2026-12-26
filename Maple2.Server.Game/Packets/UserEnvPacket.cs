@@ -73,16 +73,23 @@ public static class UserEnvPacket {
     public static ByteWriter GatheringCounts(IDictionary<int, int> gatheringCounts) {
         var pWriter = Packet.Of(SendOp.UserEnv);
         pWriter.Write<Command>(Command.GatheringCounts);
-        pWriter.WriteInt(gatheringCounts.Count);
-        foreach ((int recipeId, int count) in gatheringCounts) {
-            pWriter.WriteInt(recipeId);
-            pWriter.WriteInt(count);
-        }
         if (ClientVersion.IsGms2) {
-            pWriter.WriteInt(); // a second list (id, value) only the global client has
+            // The gathers in other players' homes, kept under the negated recipe id, are a second list.
+            WriteCounts(pWriter, gatheringCounts.Where(entry => entry.Key >= 0).ToList());
+            WriteCounts(pWriter, gatheringCounts.Where(entry => entry.Key < 0).ToList());
+            return pWriter;
         }
+        WriteCounts(pWriter, gatheringCounts);
 
         return pWriter;
+
+        static void WriteCounts(ByteWriter pWriter, ICollection<KeyValuePair<int, int>> counts) {
+            pWriter.WriteInt(counts.Count);
+            foreach ((int recipeId, int count) in counts) {
+                pWriter.WriteInt(Math.Abs(recipeId));
+                pWriter.WriteInt(count);
+            }
+        }
     }
 
     public static ByteWriter LoadClaimedRewards(IDictionary<int, bool> claimedRewards) {

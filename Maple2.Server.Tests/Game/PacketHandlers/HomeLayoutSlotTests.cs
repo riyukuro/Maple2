@@ -74,6 +74,21 @@ public class HomeLayoutSlotTests {
         Assert.That(Sent(), Does.Contain(Convert.ToHexString(CubePacket.SaveLayout(session.AccountId, layout).ToArray())));
     }
 
+    // Both clients say before the save that assistants are not saved (s_err_ugcmap_cant_save_maid).
+    [Test]
+    public void Save_LeavesTheAssistantsOut() {
+        ItemMetadata chair = TestGameSession.Metadata(50400001);
+        ItemMetadata assistant = TestGameSession.Metadata(50800017) with { Housing = new ItemMetadataHousing(0, 0, 0, default, false, MaidId: 11000785) };
+        test.Register(chair, assistant);
+        plot.Cubes[new Vector3B(0, 0, 1)] = new PlotCube(chair) { Id = 1, Position = new Vector3B(0, 0, 1), Type = PlotCube.CubeType.Default };
+        plot.Cubes[new Vector3B(-1, 0, 1)] = new PlotCube(assistant) { Id = 2, Position = new Vector3B(-1, 0, 1), Type = PlotCube.CubeType.Default };
+
+        Save(2, "first");
+
+        Assert.That(session.Player.Value.Home.Layouts.Single().Cubes.Select(cube => cube.ItemId), Is.EqualTo(new[] { 50400001 }));
+        Assert.That(plot.Cubes, Has.Count.EqualTo(2), "the home keeps it");
+    }
+
     [Test]
     public void Save_ToTheSameSlotAgain_ReplacesTheLayout() {
         Save(2, "first");

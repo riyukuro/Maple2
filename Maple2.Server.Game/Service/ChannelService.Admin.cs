@@ -149,6 +149,9 @@ public partial class ChannelService {
                 return added == null ? null : AdminBlockPacket.Load([added]);
             case 1:
                 return AdminBlockPacket.Remove(change.BlockId);
+            // A kind the client has no record of has no expiry to set.
+            case 2 when !AccountBlockRules.ValidKind(change.Kind):
+                return null;
             case 2:
                 return AdminBlockPacket.SetExpiry(change.BlockId, change.Kind, change.ExpiryTime, change.Delta);
             default:

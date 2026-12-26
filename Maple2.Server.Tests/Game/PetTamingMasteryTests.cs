@@ -3,11 +3,13 @@ using System.Collections.Generic;
 using System.Linq;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
+using Maple2.Model.Game.Event;
 using Maple2.Model.Metadata;
 using Maple2.Model.Validators;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Session;
+using Maple2.Tools;
 
 namespace Maple2.Server.Tests.Game;
 
@@ -79,9 +81,9 @@ public class PetTamingMasteryTests {
         GameSession session = Start((731001, new PetMastery(2500, 0), false), (731002, new PetMastery(5000, 1000), false),
             (731003, new PetMastery(0, 3000), false));
 
-        var running = session.FindEvent(GameEventType.PetMastery);
-        Assert.That(EventSaleRules.PetMasteryRates(running, false), Is.EqualTo((5000, 3000)));
-        // The global client keeps the pair of the last started event.
+        // The global client keeps the pair of the last started event, and the event list of its server holds that one only.
+        IList<GameEvent> running = session.FindEvent(GameEventType.PetMastery);
+        Assert.That(EventSaleRules.PetMasteryRates(running), Is.EqualTo(ClientVersion.IsGms2 ? (0, 3000) : (5000, 3000)));
         Assert.That(EventSaleRules.PetMasteryRates(running, true), Is.EqualTo((0, 3000)));
     }
 

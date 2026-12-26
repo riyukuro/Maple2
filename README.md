@@ -19,11 +19,11 @@ Three clients play on it:
 
 The restored and stock clients get retail packets only; outside Mushking Royale the server treats them the same.
 
-**The last global client (GMS2, version 12) can log in, fight, do quests and dungeons, use its items, meet people and shop.** Tried with
-our own build of its program only. With `CLIENT_VERSION=12` a server speaks to that client instead of a Korean one: login, characters,
+**The last global client (GMS2, version 12) can log in, fight, do quests and dungeons, use its items, meet people, live in a home and shop.**
+Tried with our own build of its program only. With `CLIENT_VERSION=12` a server speaks to that client instead of a Korean one: login, characters,
 maps, walking, channels, skills, monsters, quests, dungeons, the bag, the bank, enchanting, gems, item boxes and pets work, and so do
-chat, friends, parties, guilds, clubs, mail, shops, the Meret Market, the black market, beauty shops and trades between players; homes
-and some windows do not. It is there to try, not to play. See [Trying the global client](#trying-the-global-client).
+chat, friends, parties, guilds, clubs, mail, homes, life skills, shops, the Meret Market, the black market, beauty shops and trades between
+players; some windows do not. It is there to try, not to play. See [Trying the global client](#trying-the-global-client).
 
 [FORK.md](FORK.md) is the full record: every change, by system, with the client function it follows.
 
@@ -115,7 +115,9 @@ One server speaks one version, so this is a server of its own, with its own two 
    other version is refused.
 3. **Ingest and start** as above. The ingest needs up to 16 GB of memory. The submodule has no navigation mesh for 374 of
    the global maps. The Game server says so at its start, and these maps cannot be entered until `Maple2.File.Ingest --run-navmesh`
-   has built the missing ones (some hours) and the servers are built again.
+   has been run once and the servers are built again. That first run builds the mesh of every map anew, not only the missing ones,
+   so it takes some hours. The meshes lie in the source folder under the maps' names, and both versions have maps of the same name:
+   give a global server a source folder of its own when you also run a Korean one.
 4. **Client.** The global client has no login dialog: its launcher hands it a text, and the client sends that text. Start it with
    `MapleStory2.exe <login port> --stage=<server address> --nxapp=nxl`, never without `--stage`, and with a launcher library that
    hands over one of these:

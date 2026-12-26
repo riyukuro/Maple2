@@ -9,6 +9,7 @@ using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Maple2.Tools;
 using Serilog;
 
 namespace Maple2.Server.Game.Manager;
@@ -288,17 +289,30 @@ public class MasteryManager {
         return ability == null ? 1 : MasteryRules.DoubleFactor(session.Player.Stats.Values[ability.Value].Total, Random.Shared.NextDouble());
     }
 
+    private bool InOthersHome => session.Field is HomeFieldManager homeField && homeField.OwnerId != session.AccountId;
+
+    // The global client reads breeding and farming in another player's home by a count of their own and with the lower
+    // limits, and everything else as in the open (CMasteryTable::LimitState). That count is kept under the negated
+    // recipe id. The Korean client has one count and lowers the limits of every type.
+    private static bool CountsApart(MasteryType type) => ClientVersion.IsGms2 && type is (MasteryType.Breeding or MasteryType.Farming);
+
+    private int CountKey(MasteryRecipeTable.Entry recipeMetadata) {
+        return CountsApart(recipeMetadata.Type) && InOthersHome ? -recipeMetadata.Id : recipeMetadata.Id;
+    }
+
     public float GatherSuccessRate(MasteryRecipeTable.Entry recipeMetadata) {
-        if (!gatheringCounts.TryGetValue(recipeMetadata.Id, out int currentCount)) {
-            gatheringCounts[recipeMetadata.Id] = 0;
+        int key = CountKey(recipeMetadata);
+        if (!gatheringCounts.TryGetValue(key, out int currentCount)) {
+            gatheringCounts[key] = 0;
         }
         return GatherSuccessRate(recipeMetadata, currentCount);
     }
 
     // The gathers of the recipe that can still be made today, at most max: each one raises the count its rate is read by.
     public int GathersLeft(MasteryRecipeTable.Entry recipeMetadata, int max) {
-        if (!gatheringCounts.TryGetValue(recipeMetadata.Id, out int currentCount)) {
-            gatheringCounts[recipeMetadata.Id] = 0;
+        int key = CountKey(recipeMetadata);
+        if (!gatheringCounts.TryGetValue(key, out int currentCount)) {
+            gatheringCounts[key] = 0;
         }
         int gathers = 0;
         while (gathers < max && GatherSuccessRate(recipeMetadata, currentCount + gathers) > 0) {
@@ -309,8 +323,8 @@ public class MasteryManager {
 
     private float GatherSuccessRate(MasteryRecipeTable.Entry recipeMetadata, int currentCount) {
         int myHome = 1; // For outside gathering, it should be always 1
-        if (session.Field is HomeFieldManager homeField) {
-            myHome = homeField.OwnerId == session.AccountId ? 1 : 0;
+        if (InOthersHome && (!ClientVersion.IsGms2 || CountsApart(recipeMetadata.Type))) {
+            myHome = 0;
         }
         return Lua.CalcGatheringObjectSuccessRate(currentCount, recipeMetadata.HighRateLimitCount, recipeMetadata.NormalRateLimitCount, myHome);
     }
@@ -333,7 +347,7 @@ public class MasteryManager {
                 break;
         }
 
-        gatheringCounts[recipeMetadata.Id] += 1;
+        gatheringCounts[CountKey(recipeMetadata)] += 1;
     }
 
     public void BeforeGather(MasteryRecipeTable.Entry recipeMetadata) {
