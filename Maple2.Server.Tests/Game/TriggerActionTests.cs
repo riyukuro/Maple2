@@ -2505,7 +2505,6 @@ public class TriggerItemTests : TriggerTestBase {
     // create_item (298): each spawn point drops its box's items, and the item_id item too, at its own place for anyone
     // (receiver 0), fixed, as a trigger drop (1062) that lasts the spawn point's lifetime. A spawn point the map lacks
     // drops nothing.
-    [KmsClientOnly]
     [Test]
     public void CreateItem_DropsAtTheSpawnPoints() {
         Action("""<action name="create_item" spawn_ids="9001,9002,9003" />""");
@@ -2567,7 +2566,6 @@ public class TriggerItemTests : TriggerTestBase {
 
     // spawn_item_group (61000035): each group picks random_pick_count of its spawn points and drops their items; a
     // point the map lacks drops nothing, and every group drops on its own.
-    [KmsClientOnly]
     [Test]
     public void SpawnItemGroup_EachGroupDropsItsPick() {
         Action("""<action name="spawn_item_group" group_count="3" group0="9001" group1="9001" group2="9003" random_pick_count="1" life_time="5" />""");

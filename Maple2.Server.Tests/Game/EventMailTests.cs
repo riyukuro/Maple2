@@ -10,6 +10,7 @@ using Maple2.Model.Metadata;
 using Maple2.Server.Core.Helpers;
 using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Util;
+using Maple2.Tools;
 using Microsoft.EntityFrameworkCore;
 
 namespace Maple2.Server.Tests.Game;
@@ -19,6 +20,9 @@ public class EventMailTests {
     private const long CharacterId = 1001;
     private const long Day = 86400;
     private const long Now = 1794484800; // 2026-11-12 12:00 UTC
+
+    // The global client has no text for the Korean rows' ids: its mails are tried with ids of their own.
+    private static int Text(int koreanId) => ClientVersion.IsGms2 ? koreanId + 900 : koreanId;
 
     private static GameEventMetadata Row(int id, GameEventType type, GameEventData data) =>
         new(id, type, DateTime.MinValue, DateTime.MaxValue, TimeSpan.Zero, TimeSpan.Zero, [], data, "", "", "", "");
@@ -83,25 +87,25 @@ public class EventMailTests {
     [Test]
     public void FirstConnect_MailsTheContentId() {
         GameEventMetadata[] running = [
-            Row(110000, GameEventType.CharacterFirstConnect, new CharacterFirstConnectMail(160331001)),
-            Row(10100100, GameEventType.SendMail, new SendMailEvent("ReturnUser", 170531002, MailType.Notice, 90)),
+            Row(110000, GameEventType.CharacterFirstConnect, new CharacterFirstConnectMail(Text(160331001))),
+            Row(10100100, GameEventType.SendMail, new SendMailEvent("ReturnUser", Text(170531002), MailType.Notice, 90)),
         ];
         Mail[] mails = EventMailRules.FirstConnect(running, CharacterId).ToArray();
         Assert.That(mails.Select(mail => (mail.Type, mail.ReceiverId, mail.Content)),
-            Is.EqualTo(new[] { (MailType.System, CharacterId, "160331001") }));
+            Is.EqualTo(new[] { (MailType.System, CharacterId, Text(160331001).ToString()) }));
     }
 
     // 90 days away mails the notice; 89 days and a bit, another target or a character never saved does not.
     [Test]
     public void ReturnUser_AfterTheDays() {
         GameEventMetadata[] running = [
-            Row(10100100, GameEventType.SendMail, new SendMailEvent("ReturnUser", 170531002, MailType.Notice, 90)),
+            Row(10100100, GameEventType.SendMail, new SendMailEvent("ReturnUser", Text(170531002), MailType.Notice, 90)),
             Row(10100101, GameEventType.SendMail, new SendMailEvent("NewUser", 170531003, MailType.Notice, 0)),
-            Row(110000, GameEventType.CharacterFirstConnect, new CharacterFirstConnectMail(160331001)),
+            Row(110000, GameEventType.CharacterFirstConnect, new CharacterFirstConnectMail(Text(160331001))),
         ];
         Assert.Multiple(() => {
             Assert.That(EventMailRules.ReturnUser(running, CharacterId, Now - 90 * Day, Now).Select(mail => (mail.Type, mail.ReceiverId, mail.Content)),
-                Is.EqualTo(new[] { (MailType.Notice, CharacterId, "170531002") }));
+                Is.EqualTo(new[] { (MailType.Notice, CharacterId, Text(170531002).ToString()) }));
             Assert.That(EventMailRules.ReturnUser(running, CharacterId, Now - 90 * Day + 1, Now), Is.Empty);
             Assert.That(EventMailRules.ReturnUser(running, CharacterId, Now - 89 * Day, Now), Is.Empty);
             Assert.That(EventMailRules.ReturnUser(running, CharacterId, 0, Now), Is.Empty);
@@ -121,7 +125,7 @@ public class EventMailTests {
             context.SaveChanges();
         }
         GameEventMetadata[] running = [
-            Row(10100100, GameEventType.SendMail, new SendMailEvent("ReturnUser", 170531002, MailType.Notice, 90)),
+            Row(10100100, GameEventType.SendMail, new SendMailEvent("ReturnUser", Text(170531002), MailType.Notice, 90)),
         ];
         long seen = -1;
         using (GameStorage.Request db = test.Storage.Context()) {
@@ -135,7 +139,7 @@ public class EventMailTests {
             Assert.Multiple(() => {
                 Assert.That(seen, Is.EqualTo(new DateTimeOffset(lastSave).ToUnixTimeSeconds()).Within(1));
                 Assert.That(db.GetAllMail(test.CharacterId).Select(mail => (mail.Type, mail.Content)),
-                    Is.EqualTo(Enumerable.Repeat((MailType.Notice, "170531002"), mails)));
+                    Is.EqualTo(Enumerable.Repeat((MailType.Notice, Text(170531002).ToString()), mails)));
             });
         }
         using (var context = new Ms2Context(test.Options)) {
@@ -173,7 +177,7 @@ public class EventMailTests {
         Assert.That(new GameEvent(Row(180005, GameEventType.ReturnUserYearRound, YearRoundRow)).SentToClient, Is.False);
     }
 
-    private static readonly ReturnUserYearRound YearRoundRow = new(170531001, new RewardItem(20303031, 1, 1), 30, 90);
+    private static readonly ReturnUserYearRound YearRoundRow = new(Text(170531001), new RewardItem(20303031, 1, 1), 30, 90);
 
     // 30 days away gives the box once the account's last gift of the row is 90 days old (or there is none); less
     // away, a gift inside the wait, or a character never saved gets none.
@@ -181,12 +185,12 @@ public class EventMailTests {
     public void YearRound_AwayAndWait() {
         GameEventMetadata[] running = [
             Row(180005, GameEventType.ReturnUserYearRound, YearRoundRow),
-            Row(10100100, GameEventType.SendMail, new SendMailEvent("ReturnUser", 170531002, MailType.Notice, 90)),
+            Row(10100100, GameEventType.SendMail, new SendMailEvent("ReturnUser", Text(170531002), MailType.Notice, 90)),
         ];
         Assert.Multiple(() => {
             EventMailRules.YearRoundGift[] gifts = EventMailRules.YearRound(running, CharacterId, Now - 30 * Day, Now, _ => null).ToArray();
             Assert.That(gifts.Select(gift => (gift.EventId, gift.Mail.Type, gift.Mail.ReceiverId, gift.Mail.Content, gift.Item, gift.WaitDays)),
-                Is.EqualTo(new[] { (180005, MailType.System, CharacterId, "170531001", new RewardItem(20303031, 1, 1), 90) }));
+                Is.EqualTo(new[] { (180005, MailType.System, CharacterId, Text(170531001).ToString(), new RewardItem(20303031, 1, 1), 90) }));
             Assert.That(EventMailRules.YearRound(running, CharacterId, Now - 30 * Day + 1, Now, _ => null), Is.Empty);
             Assert.That(EventMailRules.YearRound(running, CharacterId, 0, Now, _ => null), Is.Empty);
             Assert.That(EventMailRules.YearRound(running, CharacterId, Now - 30 * Day, Now, id => id == 180005 ? Now - 90 * Day : null).Count(), Is.EqualTo(1));
@@ -208,7 +212,7 @@ public class EventMailTests {
         }
         using (GameStorage.Request db = test.Storage.Context()) {
             Mail[] mails = db.GetAllMail(test.CharacterId).ToArray();
-            Assert.That(mails.Select(mail => (mail.Type, mail.Content)), Is.EqualTo(new[] { (MailType.System, "170531001") }));
+            Assert.That(mails.Select(mail => (mail.Type, mail.Content)), Is.EqualTo(new[] { (MailType.System, Text(170531001).ToString()) }));
             GameEventUserValue time = db.GetAccountEventValues(test.AccountId).Single();
             Assert.Multiple(() => {
                 Assert.That((time.EventId, time.Type, time.Value), Is.EqualTo((180005, GameEventUserValueType.ReturnUserGiftTime, now.ToString())));
