@@ -4,6 +4,7 @@ using System.Linq;
 using Maple2.Database.Context;
 using Maple2.Model.Metadata;
 using Maple2.Server.Tests.Game;
+using Maple2.Tools;
 using Microsoft.EntityFrameworkCore;
 
 namespace Maple2.Server.Tests.Database;
@@ -66,7 +67,11 @@ public class MetadataSchemaCheckTests {
 
     [Test]
     public void ClientRankWarning_OnlyForItemsWithoutAnyRank() {
-        Assert.That(MetadataSchemaCheck.ClientRankWarning(35463, 0), Does.Contain("MS2_PLAYED_CLIENT_XML").And.Contain("35463"));
+        if (ClientVersion.IsGms2) {
+            Assert.That(MetadataSchemaCheck.ClientRankWarning(35463, 0), Is.Null);
+        } else {
+            Assert.That(MetadataSchemaCheck.ClientRankWarning(35463, 0), Does.Contain("MS2_PLAYED_CLIENT_XML").And.Contain("35463"));
+        }
         Assert.That(MetadataSchemaCheck.ClientRankWarning(35463, 30048), Is.Null);
         Assert.That(MetadataSchemaCheck.ClientRankWarning(0, 0), Is.Null);
     }
