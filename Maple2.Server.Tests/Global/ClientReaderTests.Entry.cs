@@ -353,6 +353,27 @@ public partial class ClientReaderTests {
         reader = Request(new FittingDollEquipRequest(1, 2, (byte) Ms2.Net.Packets.EquipSlot.CL), RecvOp.FittingDoll);
         Assert.That((reader.ReadByte(), reader.ReadLong(), reader.ReadLong(), reader.ReadSlot()), Is.EqualTo(((byte) 2, 1L, 2L, ModelSlot.CL)));
         AtEnd(reader);
+        // Taken off (global client 1409a02e0): the slot by name here too.
+        var takeOff = new ByteWriter();
+        takeOff.WriteByte(7);
+        takeOff.WriteLong(1);
+        takeOff.WriteUnicodeString("CL");
+        reader = new ByteReader(takeOff.ToArray(), 0);
+        Assert.That((reader.ReadByte(), reader.ReadLong(), reader.ReadSlot()), Is.EqualTo(((byte) 7, 1L, ModelSlot.CL)));
+        AtEnd(reader);
+    }
+
+    // One time behind the two names, that of the state (global client 14041c850); the Korean client reads two.
+    [TestCase(MaritalStatus.Single, 0)]
+    [TestCase(MaritalStatus.Engaged, 1000)]
+    [TestCase(MaritalStatus.Married, 2000)]
+    public void CoupleRecord(MaritalStatus status, long time) {
+        var writer = new ByteWriter();
+        new MarriageInfo { Status = status, CreationTime = 1000, MarriageTime = 2000, Partner1Name = "ab", Partner2Name = "c" }.WriteTo(writer);
+        var reader = new ByteReader(writer.ToArray(), 0);
+        Assert.That((reader.ReadShort(), reader.ReadUnicodeString(), reader.ReadUnicodeString(), reader.ReadLong()),
+            Is.EqualTo(((short) status, "ab", "c", time)));
+        AtEnd(reader);
     }
 
     // Every slot has the same name in both, and a name that is none is no slot.
