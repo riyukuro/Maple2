@@ -21,6 +21,7 @@ public abstract class ResponseVersionHandler<T> : PacketHandler<T> where T : Ses
         }
 
         if (version != Session.VERSION) {
+            Logger.Information("Closing {Session}: its client has version {Version}, this server is for {Own} (CLIENT_VERSION in .env)", session, version, Session.VERSION);
             session.Cut();
             return;
         }
