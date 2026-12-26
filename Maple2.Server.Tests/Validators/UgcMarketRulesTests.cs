@@ -1,4 +1,5 @@
 using Maple2.Model.Validators;
+using Maple2.Tools;
 
 namespace Maple2.Server.Tests.Validators;
 
@@ -15,8 +16,17 @@ public class UgcMarketRulesTests {
     [TestCase(200000, 40)]
     [TestCase(200001, 20)]
     [TestCase(long.MaxValue, 20)]
+    [KmsClientOnly]
     public void SharePercent_ByStep(long salesTotal, int expected) {
         Assert.That(UgcMarketRules.SharePercent(UgcMarketRules.CostRows, salesTotal), Is.EqualTo(expected));
+    }
+
+    // The global service sent one row: 75% whatever the total is.
+    [TestCase(0)]
+    [TestCase(200001)]
+    public void GlobalClient_OneShare(long salesTotal) {
+        if (!ClientVersion.IsGms2) Assert.Ignore("CLIENT_VERSION=12 needed");
+        Assert.That(UgcMarketRules.Profit(UgcMarketRules.CostRows, salesTotal, 300), Is.EqualTo(225));
     }
 
     // KMS2: a design sold at 300 gave its seller 210, on the first sale and at a total of 300.
@@ -33,6 +43,7 @@ public class UgcMarketRulesTests {
     [TestCase(0, 1, 0)]
     [TestCase(0, 0, 0)]
     [TestCase(0, -5, 0)]
+    [KmsClientOnly]
     public void Profit_ByStep(long salesTotal, long price, long expected) {
         Assert.That(UgcMarketRules.Profit(UgcMarketRules.CostRows, salesTotal, price), Is.EqualTo(expected));
     }

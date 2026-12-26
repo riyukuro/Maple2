@@ -9,6 +9,7 @@ using Maple2.Model.Validators;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Maple2.Server.Tests.Core;
 
 namespace Maple2.Server.Tests.Game.PacketHandlers;
 
@@ -106,8 +107,8 @@ public class DungeonUnitedRewardResetTests {
 
     [Test]
     public void PacketBytes() {
-        Assert.That(Hex(DungeonRoomPacket.BoostState(0x0102, 7)), Is.EqualTo(Hex(Raw(0x16, w => { w.WriteLong(0x0102); w.WriteLong(7); }))));
-        Assert.That(Hex(DungeonRoomPacket.UnitedRewardReset()), Is.EqualTo(Hex(Raw(0x17, _ => { }))));
+        Assert.That(Hex(DungeonRoomPacket.BoostState(0x0102, 7)), Is.EqualTo(Hex(Raw(WireModes.RoomDungeon(0x16), w => { w.WriteLong(0x0102); w.WriteLong(7); }))));
+        Assert.That(Hex(DungeonRoomPacket.UnitedRewardReset()), Is.EqualTo(Hex(Raw(WireModes.RoomDungeon(0x17), _ => { }))));
         var gvg = new Maple2.PacketLib.Tools.ByteWriter();
         gvg.Write<ushort>((ushort) Maple2.Server.Core.Constants.SendOp.Gvg);
         gvg.WriteInt(1);
