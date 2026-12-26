@@ -114,7 +114,9 @@ One server speaks one version, so this is a server of its own, with its own two 
    other version is refused.
 3. **Ingest and start** as above. The ingest needs up to 16 GB of memory. The submodule has no navigation mesh for 374 of
    the global maps. The Game server says so at its start, and these maps cannot be entered until `Maple2.File.Ingest --run-navmesh`
-   has built the missing ones (some hours) and the servers are built again.
+   has been run once and the servers are built again. That first run builds the mesh of every map anew, not only the missing ones,
+   so it takes some hours. The meshes lie in the source folder under the maps' names, and both versions have maps of the same name:
+   give a global server a source folder of its own when you also run a Korean one.
 4. **Client.** The global client has no login dialog: its launcher hands it a text, and the client sends that text. Start it with
    `MapleStory2.exe <login port> --stage=<server address> --nxapp=nxl`, never without `--stage`, and with a launcher library that
    hands over one of these:
