@@ -180,6 +180,11 @@ public class FunctionCubeHandler : FieldPacketHandler {
                 break;
             case InteractCubeControlType.Farming:
             case InteractCubeControlType.Breeding:
+                // A crop or an animal in the design planner cost nothing; the client locks it there
+                // (CHomemadeCubeObject::FUN_141229000) and asks for no harvest.
+                if (fieldInteract.PlotNumber is { } number && session.Field!.Plots.TryGetValue(number, out Plot? plot) && plot.IsPlanner) {
+                    return;
+                }
                 // The global client names no cube at the start of a harvest, so its reach is tested here.
                 if (ClientVersion.IsGms2
                         ? !InteractRules.InReach(session.Player.Position, fieldInteract.Position, Constants.MasteryObjectInteractionDistance)

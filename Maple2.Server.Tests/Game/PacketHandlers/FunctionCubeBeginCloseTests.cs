@@ -331,4 +331,41 @@ public class FunctionCubeBeginCloseTests {
         Assert.That(lamp.InteractCube.State, Is.EqualTo(InteractCubeState.None));
         Assert.That(test.TakeSent().Count(packet => TestGameSession.Op(packet) == SendOp.FunctionCube), Is.EqualTo(1));
     }
+
+    // A crop or an animal set down in the design planner cost nothing, and the client locks it: no harvest there, in
+    // the own home or in the home of another. The cube keeps its state. Outside the planner the same request gives it.
+    [TestCase(InteractCubeControlType.Farming, 0, PlotMode.DecorPlanner, false)]
+    [TestCase(InteractCubeControlType.Breeding, 0, PlotMode.BlueprintPlanner, false)]
+    [TestCase(InteractCubeControlType.Farming, 77, PlotMode.DecorPlanner, false)]
+    [TestCase(InteractCubeControlType.Farming, 0, PlotMode.Normal, true)]
+    [TestCase(InteractCubeControlType.Breeding, 77, PlotMode.Normal, true)]
+    public void Harvest_InTheDesignPlanner_GivesNothing(InteractCubeControlType type, long owner, PlotMode mode, bool gives) {
+        const int recipe = 9;
+        const int reward = 30000101;
+        Start();
+        test.Register(TestGameSession.Metadata(reward));
+        test.SetTable(new MasteryRecipeTable(new Dictionary<int, MasteryRecipeTable.Entry> {
+            [recipe] = new(recipe, type == InteractCubeControlType.Farming ? MasteryType.Farming : MasteryType.Breeding, NoRewardExp: true, RequiredMastery: 0,
+                RequiredMeso: 0, RequiredQuests: [], RequiredLevel: 0, RewardExp: 0, RewardMastery: 10, HighRateLimitCount: 5, NormalRateLimitCount: 10,
+                RequiredItems: [], HabitatMapId: [], RewardItems: [new ItemComponent(reward, 1, 1, ItemTag.None)]),
+        }));
+        test.SetTable(new MasteryRewardTable(new Dictionary<MasteryType, IReadOnlyDictionary<int, MasteryRewardTable.Entry>>()));
+        test.SetTable(new MasteryDifferentialFactorTable(new Dictionary<int, MasteryDifferentialFactorTable.Entry> { [0] = new(0, 10000) }));
+        test.SetGatheringCounts();
+        Plot plot = test.EnterHome(owner);
+        plot.SetPlannerMode(mode);
+        var cube = new InteractCube(new Vector3B(13, 0, 0), new FunctionCubeMetadata(50400013, recipe, ConfigurableCubeType.None,
+            InteractCubeState.Available, type, [], 0, null));
+        FieldFunctionInteract crop = test.AddFunctionCube(cube, plot);
+        crop.Position = session.Player.Position;
+        session.CubeStarted.Add(cube.Id);
+        test.TakeSent();
+
+        Use(crop);
+
+        Assert.That(test.Errors, Is.Empty);
+        Assert.That(test.TakeSent().Any(packet => TestGameSession.Op(packet) == SendOp.FieldAddItem), Is.EqualTo(gives));
+        Assert.That(session.Config.GatheringCounts, gives ? Has.Count.EqualTo(1) : Is.Empty);
+        Assert.That(cube.State == InteractCubeState.Available, Is.EqualTo(!gives));
+    }
 }
