@@ -73,9 +73,9 @@ public class ShopHandler : FieldPacketHandler {
     }
 
     private void HandleInstantRestock(GameSession session, IByteReader packet) {
-        packet.ReadInt(); // cost
+        int shownCost = packet.ReadInt();
 
-        session.Shop.InstantRestock();
+        session.Shop.InstantRestock(shownCost);
     }
 
     private void HandleRefresh(GameSession session) {

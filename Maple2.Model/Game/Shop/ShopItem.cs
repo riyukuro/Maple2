@@ -9,6 +9,10 @@ namespace Maple2.Model.Game.Shop;
 public class ShopItem : IByteSerializable {
     public readonly ShopItemMetadata Metadata;
     public int Id => Metadata.Id;
+    /// <summary>
+    /// The product number the client gets and sends back with a buy.
+    /// </summary>
+    public int WireId => WireIdOf(Metadata.ShopId, Id, ClientVersion.IsGms2);
     public int StockPurchased { get; set; }
     public int StockCount { get; set; }
     public required Item Item { get; init; }
@@ -21,6 +25,14 @@ public class ShopItem : IByteSerializable {
     public ShopItem(ShopItemMetadata metadata) {
         Metadata = metadata;
         StockCount = metadata.SellCount;
+    }
+
+    // The global client does not name the shop with a buy (UIShopDialog::SendPurchase), and the shop table counts the
+    // products of every shop from 1: a buy sent just before another shop opens would take that shop's product of the
+    // same number. So its numbers carry the shop, as the recorded global sessions' numbers are different in every shop. A row
+    // that does not fit (a product number from 1000, a shop id above 2147482) keeps its own number.
+    public static int WireIdOf(int shopId, int productId, bool global) {
+        return global && productId is > 0 and < 1000 && shopId is > 0 and <= 2147482 ? shopId * 1000 + productId : productId;
     }
 
     public ShopItem Clone() {
@@ -39,7 +51,7 @@ public class ShopItem : IByteSerializable {
     }
 
     public virtual void WriteTo(IByteWriter writer) {
-        writer.WriteInt(Id);
+        writer.WriteInt(WireId);
         writer.WriteInt(Metadata.ItemId);
         writer.WriteClass<ShopCost>(Metadata.Cost);
         writer.WriteByte(Metadata.Rarity);

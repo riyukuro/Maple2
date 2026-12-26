@@ -72,10 +72,12 @@ public class ChannelGameEventTests {
     }
 
     // Two events of a type the global client keeps one value for: after a change it is told the one that counts again,
-    // as the end of the other one set its value to 0. KMS2 keeps both values.
-    [Test]
-    public void TwoOfOneValue_TheGlobalClientIsToldTheOneThatCounts() {
-        GameEventMetadata Sale(int id, int days, int rate) => new(id, GameEventType.SaleEnchant, DateTime.Now.AddDays(-days),
+    // as the end of the other one set its value to 0. Nothing more is sent to a Korean client.
+    [TestCase(GameEventType.SaleEnchant)]
+    [TestCase(GameEventType.GuildSkillSale)]
+    [TestCase(GameEventType.MasteryReduce)]
+    public void TwoOfOneValue_TheGlobalClientIsToldTheOneThatCounts(GameEventType type) {
+        GameEventMetadata Sale(int id, int days, int rate) => new(id, type, DateTime.Now.AddDays(-days),
             DateTime.Now.AddDays(30), TimeSpan.Zero, TimeSpan.Zero, [], new EventRate(rate), "", "", "", "");
         test.SetServerTable(new GameEventTable(new Dictionary<int, GameEventMetadata> { [1] = Sale(1, 9, 3000), [2] = Sale(2, 2, 1000) }));
         string Added(int id) => Convert.ToHexString(GameEventPacket.Add(server.FindEvent(id)!).ToArray());
@@ -87,7 +89,7 @@ public class ChannelGameEventTests {
         // The one that started before it comes after it.
         Notify(request => request.Add = new GameEventRequest.Types.Add { EventId = 1 });
         Assert.That(Sent(), Is.EqualTo(ClientVersion.IsGms2 ? new[] { Added(1), Removed(2), Added(2) } : new[] { Added(1) }));
-        Assert.That(server.FindEvent(GameEventType.SaleEnchant).Select(gameEvent => gameEvent.Id),
+        Assert.That(server.FindEvent(type).Select(gameEvent => gameEvent.Id),
             Is.EquivalentTo(ClientVersion.IsGms2 ? new[] { 2 } : new[] { 1, 2 }));
 
         Notify(request => request.Remove = new GameEventRequest.Types.Remove { EventId = 2 });

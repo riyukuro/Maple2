@@ -35,7 +35,7 @@ public class ShopLayoutTests {
         ByteReader reader = Reader(ShopPacket.LoadItems([Row(requirements, null)]), 1);
         Assert.That(reader.ReadByte(), Is.EqualTo(1)); // product count
         Assert.Multiple(() => {
-            Assert.That(reader.ReadInt(), Is.EqualTo(7)); // serial
+            Assert.That(reader.ReadInt(), Is.EqualTo(ClientVersion.IsGms2 ? 254007 : 7)); // serial
             Assert.That(reader.ReadInt(), Is.EqualTo(20000001));
             Assert.That(reader.ReadByte(), Is.EqualTo((byte) ShopCurrencyType.Meret)); // price: type, item, int, amount, sale
             Assert.That(reader.ReadInt(), Is.Zero);

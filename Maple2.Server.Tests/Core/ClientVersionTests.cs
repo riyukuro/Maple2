@@ -89,6 +89,7 @@ public class ClientVersionTests {
     [TestCase(ShopError.s_err_lack_guild_require_date, 0x13)]
     [TestCase(ShopError.s_guild_err_buy_no_master, 0x19)]
     [TestCase(ShopError.s_shop_no_star_point_event, 0x1D)]
+    [TestCase(ShopError.s_shop_err_change_reset_price, 0x1E)]
     [TestCase(ShopError.s_err_cannot_sell_petitem_summon, 0x20)]
     public void ShopErrors(ShopError error, int code) => Assert.That(ClientCodes.Gms2(error), Is.EqualTo(code));
 

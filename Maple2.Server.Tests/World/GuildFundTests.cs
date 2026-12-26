@@ -356,8 +356,8 @@ public class GuildFundTests {
         Assert.That(master.TotalContribution, Is.EqualTo(0));
     }
 
-    // Guild 90 under a running GuildSkillSale event: the fund pays the cost less the highest rate
-    // (GetSkillCostWithEventDiscount), checked and taken alike; an ended event is left out.
+    // Guild 90 under a running GuildSkillSale event: the fund pays the cost less the rate of the event that
+    // started last (GetSkillCostWithEventDiscount), checked and taken alike; an ended event is left out.
     [TestCase(0, false, 100, GuildError.none, 20)]
     [TestCase(2500, false, 100, GuildError.none, 40)]
     [TestCase(2500, false, 70, GuildError.none, 10)]
@@ -375,7 +375,7 @@ public class GuildFundTests {
             DateTime end = over ? DateTime.Now.AddDays(-2) : DateTime.Now.AddDays(1);
             events[7400] = new GameEventMetadata(7400, GameEventType.GuildSkillSale, start, end, TimeSpan.Zero, TimeSpan.Zero, [],
                 new EventRate(rate), "", "", "", "");
-            events[7401] = new GameEventMetadata(7401, GameEventType.GuildSkillSale, DateTime.Now.AddDays(-1), DateTime.Now.AddDays(1),
+            events[7401] = new GameEventMetadata(7401, GameEventType.GuildSkillSale, DateTime.Now.AddDays(over ? -1 : -2), DateTime.Now.AddDays(1),
                 TimeSpan.Zero, TimeSpan.Zero, [], new EventRate(rate / 5), "", "", "", "");
         }
         test.SetServerTable(new GameEventTable(events));

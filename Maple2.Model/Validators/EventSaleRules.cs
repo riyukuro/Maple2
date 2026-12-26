@@ -14,39 +14,42 @@ public static class EventSaleRules {
     // Of several running events the one that started last, the one with the higher id of two that start together: the
     // order in which a channel sends its events to a client.
     public static GameEvent? LastStarted(IEnumerable<GameEvent> events) =>
-        events.OrderBy(gameEvent => gameEvent.StartTime).ThenBy(gameEvent => gameEvent.Id).LastOrDefault();
+        events.OrderBy(gameEvent => gameEvent.Metadata.StartTime).ThenBy(gameEvent => gameEvent.Id).LastOrDefault();
+
+    // The event types the client keeps one plain value for: the event that starts last sets it, and the end of any of
+    // them clears it. For the first three both clients do (commonfiles/gameevent.cpp:3202-3594); for the others only the
+    // global one does (its CGameRule, constructor 0x1402f9470), where the Korean client keeps one per event id and reads
+    // the highest (the black market fee is one value in both, BlackMarketFeeRate). GameServer.TellOneValue keeps the
+    // online global clients at the last started.
+    public static bool KeepsLast(GameEventType type, bool global) => type switch {
+        GameEventType.GuildSkillSale or GameEventType.GuildPersonalSkillSale or GameEventType.MasteryReduce => true,
+        GameEventType.AdventureLevelBonusExpRate or GameEventType.SaleUgcDesign or GameEventType.PetMastery
+            or GameEventType.PetBattleExp or GameEventType.PetComposeSale or GameEventType.SaleChat or GameEventType.SaleEnchant
+            or GameEventType.BlackMarketFeeDiscount or GameEventType.UGCMapContractSale or GameEventType.UGCMapExtensionSale => global,
+        _ => false,
+    };
 
     // The rate that counts of the running events of one EventRate type, as the client of this server shows it.
     public static int RunningRate(IEnumerable<GameEvent> events) => RunningRate(events, ClientVersion.IsGms2);
 
+    // The highest is the client's Unk_GameRuleRateMap::Recompute (gamerule.h:85; CGameRule::GetSaleGemStoneUpgradeRate and
+    // GetPetComposeSaleRate read entry 0); 0 when none runs.
     public static int RunningRate(IEnumerable<GameEvent> events, bool global) {
-        List<GameEvent> running = events.ToList();
-        if (global && running.Count > 1 && OneValueInGlobal(running[0].Metadata.Type)) {
-            return LastStarted(running)?.Metadata.Data is EventRate { Rate: > 0 } last ? last.Rate : 0;
-        }
-        return HighestRate(running);
-    }
-
-    // The rate of the running events of one EventRate type: the client keeps each event's rate under its id and reads
-    // the highest (Unk_GameRuleRateMap::Recompute, gamerule.h:85; CGameRule::GetSaleGemStoneUpgradeRate and
-    // GetPetComposeSaleRate read entry 0), 0 when none runs.
-    private static int HighestRate(IEnumerable<GameEvent> events) {
-        int rate = 0;
+        GameEvent? last = null;
+        int highest = 0;
         foreach (GameEvent gameEvent in events) {
-            if (gameEvent.Metadata.Data is EventRate eventRate && eventRate.Rate > rate) {
-                rate = eventRate.Rate;
+            if (last == null || (gameEvent.Metadata.StartTime, gameEvent.Id).CompareTo((last.Metadata.StartTime, last.Id)) > 0) {
+                last = gameEvent;
+            }
+            if (gameEvent.Metadata.Data is EventRate eventRate && eventRate.Rate > highest) {
+                highest = eventRate.Rate;
             }
         }
-        return rate;
+        if (last == null || !KeepsLast(last.Metadata.Type, global)) {
+            return highest;
+        }
+        return last.Metadata.Data is EventRate { Rate: > 0 } lastRate ? lastRate.Rate : 0;
     }
-
-    // The event types the global client keeps one plain value for (its CGameRule, constructor 0x1402f9470), where KMS2
-    // keeps a value per event id: the event that starts last sets it, and the end of any of them clears it (the black
-    // market fee is one value in both clients). GameServer.TellOneValue keeps the online clients at the last started.
-    public static bool OneValueInGlobal(GameEventType type) => type is GameEventType.AdventureLevelBonusExpRate
-        or GameEventType.SaleUgcDesign or GameEventType.PetMastery or GameEventType.PetBattleExp or GameEventType.PetComposeSale
-        or GameEventType.SaleChat or GameEventType.SaleEnchant or GameEventType.BlackMarketFeeDiscount
-        or GameEventType.UGCMapContractSale or GameEventType.UGCMapExtensionSale;
 
     // Whether a running ShutdownSkillItem event lists the item (MyPC::FUN_141525580, client/ms2/mypc.cpp:2507). The
     // client counts the events per id (CShutdownEventKeyCountMap::SetShutdown and ResetShutdown,

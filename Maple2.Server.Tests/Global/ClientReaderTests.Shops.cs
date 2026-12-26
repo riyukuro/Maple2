@@ -73,7 +73,7 @@ public partial class ClientReaderTests {
         Assert.That((read.Command, read.Products.Count), Is.EqualTo((1, 2)));
         foreach (ShopProduct product in read.Products) {
             Assert.That((product.Serial, product.ItemId, (int) product.Price, (int) product.OriginalPrice, (int) product.Rarity),
-                Is.EqualTo((7, 20000001, 250, 300, 3)).Or.EqualTo((7, 20000001, 300, 250, 3)));
+                Is.EqualTo((254007, 20000001, 250, 300, 3)).Or.EqualTo((254007, 20000001, 300, 250, 3)));
             Assert.That(((int) product.Count, (int) product.Limit, (int) product.Bought, (int) product.Bundle), Is.EqualTo((1, 9, 4, 2)));
             Assert.That(product.Item.Id, Is.EqualTo(20000001));
         }

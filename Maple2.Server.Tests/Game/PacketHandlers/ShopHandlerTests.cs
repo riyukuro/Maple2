@@ -137,10 +137,13 @@ public class ShopHandlerTests {
         return session;
     }
 
+    // The product number the client got with the shop's list.
+    private static int Wire(int productId, int shopId = ShopId) => ShopItem.WireIdOf(shopId, productId, ClientVersion.IsGms2);
+
     private void Buy(GameSession session, int productId, int quantity, int shopId = ShopId) {
         new ShopHandler { GameStorage = test.Storage }.Handle(session, TestGameSession.Packet(writer => {
             writer.WriteByte(4);
-            writer.WriteInt(productId);
+            writer.WriteInt(Wire(productId, shopId));
             writer.WriteInt(quantity);
             if (!ClientVersion.IsGms2) writer.WriteInt(shopId);
         }));
@@ -357,7 +360,7 @@ public class ShopHandlerTests {
         Assert.That(sent.Select(packet => (TestGameSession.Op(packet), Sub(packet))), Is.EqualTo(new[] {
             (SendOp.Meso, sent[0][2]), (SendOp.ItemInventory, (byte) 0), (SendOp.ItemInventory, MarkedNew), (SendOp.Shop, (byte) 2), (SendOp.Shop, (byte) 4),
         }));
-        Assert.That(Convert.ToHexString(sent[3]), Is.EqualTo(Hex(ShopPacket.Update(StockProductId, 2))));
+        Assert.That(Convert.ToHexString(sent[3]), Is.EqualTo(Hex(ShopPacket.Update(Wire(StockProductId), 2))));
         Assert.That(session.Currency.Meso, Is.EqualTo(10000 - 40));
         Assert.That(session.Item.Inventory.Find(ProductItemId).Sum(item => item.Amount), Is.EqualTo(2));
     }
@@ -376,7 +379,7 @@ public class ShopHandlerTests {
         Assert.That(sent.Select(packet => (TestGameSession.Op(packet), Sub(packet))), Is.EqualTo(new[] {
             (SendOp.Meso, sent[0][2]), (SendOp.ItemInventory, (byte) 0), (SendOp.ItemInventory, MarkedNew), (SendOp.Shop, (byte) 2), (SendOp.Shop, (byte) 4),
         }));
-        Assert.That(Convert.ToHexString(sent[3]), Is.EqualTo(Hex(ShopPacket.Update(PackProductId, 20))));
+        Assert.That(Convert.ToHexString(sent[3]), Is.EqualTo(Hex(ShopPacket.Update(Wire(PackProductId), 20))));
         Assert.That(session.Currency.Meso, Is.EqualTo(10000 - 80));
         Assert.That(session.Item.Inventory.Find(ProductItemId).Sum(item => item.Amount), Is.EqualTo(20));
         Assert.That(Convert.ToHexString(sent[4]), Does.EndWith("04" + "022D3101" + "14000000" + "50000000" + "01" + "00"));
@@ -1125,6 +1128,46 @@ public class ShopHandlerTests {
         Assert.That(session.Currency.Meso, Is.EqualTo(9970));
     }
 
+    // Two shops count their products alike, and the global client names no shop with a buy: a number of the first shop,
+    // on its way while the second opens, buys nothing there. The Korean client's buy names its shop.
+    [Test]
+    public void Buy_WithTheNumberOfTheShopBefore_BuysNothing() {
+        const int nextShopId = 500;
+        beforeStart = () => {
+            test.SetServerTable(new ShopTable(new Dictionary<int, ShopMetadata> {
+                [ShopId] = new(ShopId, 0, "shop", ShopFrameType.Default, false, false, false, false, false, false, false, 0, false, restockData),
+                [nextShopId] = new(nextShopId, 0, "shop", ShopFrameType.Default, false, false, false, false, false, false, false, 0, false, restockData),
+            }));
+            test.SetServerTable(new ShopItemTable(new Dictionary<int, Dictionary<int, ShopItemMetadata>> {
+                [ShopId] = new() { [ProductId] = Product(ProductId, price: 30, stock: 0) },
+                [nextShopId] = new() { [ProductId] = Product(ProductId, price: 5000, stock: 0) with { ShopId = nextShopId } },
+            }));
+        };
+        GameSession session = Login();
+        session.Shop.Load(nextShopId);
+        test.TakeSent();
+
+        Buy(session, ProductId, 1);
+
+        ShopError refused = ClientVersion.IsGms2 ? ShopError.s_err_invalid_item : ShopError.s_err_no_notice;
+        Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(new[] { Hex(ShopPacket.Error(refused, 4)) }));
+        Assert.That(session.Currency.Meso, Is.EqualTo(10000));
+
+        Buy(session, ProductId, 1, shopId: nextShopId);
+        Assert.That(session.Currency.Meso, Is.EqualTo(5000));
+    }
+
+    // A row that does not fit the number with the shop in it keeps its own.
+    [TestCase(109, 11, true, 109011)]
+    [TestCase(900001, 549, true, 900001549)]
+    [TestCase(2147482, 999, true, 2147482999)]
+    [TestCase(2147483, 11, true, 11)]
+    [TestCase(109, 1000, true, 1000)]
+    [TestCase(109, 11, false, 11)]
+    public void ProductNumber_NamesTheShopForTheGlobalClient(int shopId, int productId, bool global, int expected) {
+        Assert.That(ShopItem.WireIdOf(shopId, productId, global), Is.EqualTo(expected));
+    }
+
     // Without shop 249, multiple StyleCrate shops resolve deterministically to the lowest shop id regardless of insertion order.
     [Test]
     public void SystemShop_StyleCratePicksLowestIdWhen249Missing() {
@@ -1370,7 +1413,7 @@ public class ShopHandlerTests {
 
         Buy(session, GuildFundStockProductId, 2);
         Assert.That((Purchased(session, GuildFundStockProductId), StoredStock(GuildFundStockProductId)), Is.EqualTo((2, 2)));
-        Assert.That(test.TakeSent().Select(Convert.ToHexString), Does.Contain(Hex(ShopPacket.Update(GuildFundStockProductId, 2))));
+        Assert.That(test.TakeSent().Select(Convert.ToHexString), Does.Contain(Hex(ShopPacket.Update(Wire(GuildFundStockProductId), 2))));
 
         Buy(session, GuildFundStockProductId, 1);
         Assert.That((Purchased(session, GuildFundStockProductId), StoredStock(GuildFundStockProductId)), Is.EqualTo((3, 3)));
@@ -1432,10 +1475,34 @@ public class ShopHandlerTests {
             over ? DateTime.Now.AddDays(-9) : DateTime.Now.AddDays(-1), over ? DateTime.Now.AddDays(-2) : DateTime.Now.AddDays(1));
         GameSession session = Login(meso: 1000);
 
-        Restock(session, 225);
+        Restock(session, saleShopId == ShopId && !over ? 225 : 300);
 
         Assert.That(test.TakeSent().Select(Convert.ToHexString).Count(hex => hex.EndsWith(RestockTail(ShopCurrencyType.Meso, 300, 1, ResetType.Default, multiplier: false))), Is.EqualTo(1));
         return session.Currency.Meso;
+    }
+
+    // The window's price is no longer the server's (the sale ended or began since the shop was opened, or the count
+    // moved): nothing is taken or restocked, the client says that the price changed and gets the shop anew. Before,
+    // the server's price was taken whatever the window showed.
+    [TestCase(false, 225)]
+    [TestCase(true, 300)]
+    public void InstantRestock_AtAPriceNotShown_IsRefused(bool sale, int shown) {
+        restockData = new ShopRestockData(ResetType.Default, ShopCurrencyType.Meso, ShopCurrencyType.Treva, 0, 0, 300, false, false, false);
+        enableReset = true;
+        if (sale) {
+            beforeStart = () => test.AddEvent(990001, GameEventType.NpcShopResetPriceSale, new NpcShopResetPriceSale(ShopId, 2500),
+                DateTime.Now.AddDays(-1), DateTime.Now.AddDays(1));
+        }
+        GameSession session = Login(meso: 1000);
+
+        Restock(session, shown);
+
+        string[] sent = test.TakeSent().Select(Convert.ToHexString).ToArray();
+        Assert.Multiple(() => {
+            Assert.That(session.Currency.Meso, Is.EqualTo(1000));
+            Assert.That(sent[0], Is.EqualTo(Hex(ShopPacket.Error(ShopError.s_shop_err_change_reset_price))));
+            Assert.That(sent.Count(hex => hex.EndsWith(RestockTail(ShopCurrencyType.Meso, 300, 0, ResetType.Default, multiplier: false))), Is.EqualTo(1));
+        });
     }
 
     // A shop with its reset on and reset type 99 (the KR event shops 226 and 260 to 280) opens and is stored with a
@@ -1547,7 +1614,7 @@ public class ShopHandlerTests {
         session.Currency[CurrencyType.Treva] = 1000;
 
         for (int i = 0; i < 6; i++) {
-            Restock(session, 0);
+            Restock(session, i < 5 ? 50000 : 10);
         }
 
         Assert.That(session.Currency.Meso, Is.EqualTo(50000));

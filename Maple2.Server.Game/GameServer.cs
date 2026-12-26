@@ -255,8 +255,8 @@ public class GameServer : Server<GameSession> {
 
     public IList<GameEvent> FindEvent(GameEventType type) {
         List<GameEvent> events = GameEvents.Active(DateTime.Now).Where(gameEvent => gameEvent.Metadata.Type == type).ToList();
-        // The global client shows the price or the gain of the last one only (EventSaleRules.OneValueInGlobal).
-        if (ClientVersion.IsGms2 && events.Count > 1 && EventSaleRules.OneValueInGlobal(type)) {
+        // The global client shows the price or the gain of the last one only (EventSaleRules.KeepsLast).
+        if (ClientVersion.IsGms2 && events.Count > 1 && EventSaleRules.KeepsLast(type, true)) {
             return [EventSaleRules.LastStarted(events)!];
         }
         return events;
@@ -286,11 +286,11 @@ public class GameServer : Server<GameSession> {
         TellOneValue(gameEvent, receivers);
     }
 
-    // The global client's one value of a type (EventSaleRules.OneValueInGlobal) after an event of it started or ended:
+    // The global client's one value of a type (EventSaleRules.KeepsLast) after an event of it started or ended:
     // when another event of the type is the one that counts, it is ended and started again in the clients, so that
     // they show the value the server goes by (an end alone would leave them at 0).
     private void TellOneValue(GameEvent changed, IReadOnlyCollection<GameSession> receivers) {
-        if (!ClientVersion.IsGms2 || receivers.Count == 0 || !EventSaleRules.OneValueInGlobal(changed.Metadata.Type)) {
+        if (!ClientVersion.IsGms2 || receivers.Count == 0 || !EventSaleRules.KeepsLast(changed.Metadata.Type, true)) {
             return;
         }
         GameEvent? counts = FindEvent(changed.Metadata.Type).FirstOrDefault();

@@ -234,7 +234,7 @@ public class MeretMarketFreeRelistTests {
             writer.WriteBool(false);
             writer.WriteUnicodeString("tag");
             writer.WriteUnicodeString("description");
-            writer.WriteLong(0);
+            writer.WriteLong(390); // the dearest fee a dialog shows
         }));
         UgcMarketItem stored = Stored();
         Assert.That((stored.Status, stored.RelistKind, stored.FreeRelistUsed), Is.EqualTo((UgcMarketListingStatus.Active, (byte) 0, true)));
