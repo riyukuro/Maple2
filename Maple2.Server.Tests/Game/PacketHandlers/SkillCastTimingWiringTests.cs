@@ -13,6 +13,7 @@ using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Model.Skill;
 using Maple2.Server.Game.PacketHandlers;
+using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Util;
 
 namespace Maple2.Server.Tests.Game.PacketHandlers;
@@ -56,13 +57,13 @@ public class SkillCastTimingWiringTests : TriggerTestBase {
         new SkillHandler { SkillMetadata = Field.SkillMetadata, TableMetadata = null! }.Handle(test.Session, TestGameSession.Packet(write));
     }
 
-    private SkillRecord? Cast(long uid, int castTickOffset, byte motionPoint = 0, long itemUid = 0) {
+    private SkillRecord? Cast(long uid, int castTickOffset, byte motionPoint = 0, long itemUid = 0, short level = 1) {
         Handle(writer => {
             writer.WriteByte(0);
             writer.WriteLong(uid);
             writer.WriteInt((int) Field.FieldTick + castTickOffset);
             writer.WriteInt(SkillId);
-            writer.WriteShort(1);
+            writer.WriteShort(level);
             writer.WriteByte(motionPoint);
             writer.Write(test.Session.Player.Position);
             writer.Write(Vector3.UnitY);
@@ -111,6 +112,36 @@ public class SkillCastTimingWiringTests : TriggerTestBase {
         typeof(ConfigManager).GetField("lastMotion", Any)!.SetValue(test.Session.Config,
             new SkillCastRules.LastMotion(SkillId, 9f, 9f, 1f, 100, Field.FieldTick, (int) Field.FieldTick));
         Assert.That(Cast(7, 100), motion ? Is.Null : Is.Not.Null, "in the last motion");
+    }
+
+    // The client puts itself in the battle stance when a battle skill's cast starts and only UserBattle ends it, so a
+    // refusal is followed by the server's own state, as the original server sent it. Before, nothing ended the stance; a
+    // cast of a level or a motion the server does not have got no answer at all.
+    [TestCase(1, 0)]
+    [TestCase(9, 0)]
+    [TestCase(1, 7)]
+    public void CastNotTaken_EndsTheClientsBattleStance(short level, byte motion) {
+        SetUpSkill(skill => skill with { State = skill.State with { InBattle = true } });
+        typeof(FieldPlayer).GetField("isDead", Any)!.SetValue(test.Session.Player, true); // refused
+        Assert.That(Cast(5, 0, motion, level: level), Is.Null);
+        AssertRefused(inBattle: false);
+    }
+
+    // In a fight the client keeps its stance; InBattle ends it when its time is over.
+    [Test]
+    public void CastNotTakenInAFight_KeepsTheStance() {
+        SetUpSkill(skill => Cooldown(skill, 30) with { State = skill.State with { InBattle = true } });
+        Assert.That(Cast(5, 0), Is.Not.Null);
+        test.TakeSent();
+        Assert.That(Cast(6, 100), Is.Null);
+        AssertRefused(inBattle: true);
+    }
+
+    private void AssertRefused(bool inBattle) {
+        List<byte[]> sent = test.TakeSent();
+        Assert.That(sent.Select(TestGameSession.Op), Is.EqualTo(new[] { SendOp.SkillUseFailed, SendOp.UserBattle }));
+        Assert.That(sent[1].Take(7), Is.EqualTo(SkillPacket.InBattle(test.Session.Player).Buffer.Take(7)));
+        Assert.That(sent[1][6], Is.EqualTo(inBattle ? 1 : 0));
     }
 
     // A cooldown not shown in the UI runs at the cast motion's speed in the client (MyPC::FUN_141525ff0): at attack speed
