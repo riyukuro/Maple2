@@ -174,6 +174,12 @@ public static class SkillCastCheck {
             Logger.Debug("Cast refused, no client path gives skill {SkillId} to a player", record.SkillId);
             return false;
         }
+        if (ClientVersion.IsGms2 && record.Metadata.Property.State == ActorState.Glide
+            && GlobalCastRules.GlideRefuses(laterMotion, inAnyTree, record.Metadata.Property, skillInfo.ExtraSkillLevel(record.SkillId),
+                heldSet != 0 ? session.TableMetadata.SkillSetTable.Level(heldSet, record.SkillId) : (short) 0, record.Level)) {
+            Logger.Debug("Cast refused, glide {SkillId} level {Level} is not learned", record.SkillId, record.Level);
+            return false;
+        }
         if (SkillCastRules.RideSetRefuses(laterMotion, inAnyTree, record.Metadata.Property.RideSkillSets, session.Ride.Ride?.Metadata.Basic.SkillSetId)) {
             Logger.Debug("Cast refused, skill {SkillId} is a mount's skill and the caster is not on such a mount", record.SkillId);
             return false;

@@ -34,6 +34,13 @@ public static class GlobalCastRules {
         }
     }
 
+    // A glide that is not free is one the character has learned: from a skill book item for all but the one in a job's
+    // tree, which SkillCastRules.TreeRefuses checks. JobSystemCli::vfunc_2 (0x14057cc50) passes no other, but for one the
+    // current skill set gives. No item comes with such a glide, so nothing else would stop a client that has not learned it.
+    public static bool GlideRefuses(bool laterMotion, bool inAnyTree, SkillMetadataProperty property, short? learnedLevel, short setLevel, short castLevel) =>
+        !laterMotion && !inAnyTree && property.State == ActorState.Glide && !GlobalSkillKinds.NeedsNoLearning(property)
+        && castLevel > Math.Max(learnedLevel ?? 0, setLevel);
+
     // The skill an effect places on the field. The global client takes the next lower level a skill has when it lacks the
     // one asked for (CSkill::Init, 0x140c346f0); a skill and an effect of its data ask for such a level.
     public static bool TryGetSkill(SkillMetadataStorage skills, int id, short level, [NotNullWhen(true)] out SkillMetadata? skill) =>

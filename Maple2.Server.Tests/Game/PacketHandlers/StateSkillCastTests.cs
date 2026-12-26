@@ -117,7 +117,9 @@ public class StateSkillCastTests : TriggerTestBase {
     private const int Glider = 50000911;
 
     private long BeginGlide(bool fly, AdminPermissions admin = AdminPermissions.None) {
-        Begin(climb: true, fly, StateSkill(ActorState.Glide));
+        // A glider item's skill is of the type that needs no learning in the global data.
+        SkillMetadata glide = StateSkill(ActorState.Glide);
+        Begin(climb: true, fly, glide with { Property = glide.Property with { Type = SkillType.Consumable } });
         test.Session.Player.Value.Account.AdminPermissions = admin;
         ItemMetadata glider = TestGameSession.Metadata(Glider, type: StateSkillHandler.GliderType);
         test.Register(glider);
@@ -142,6 +144,19 @@ public class StateSkillCastTests : TriggerTestBase {
     public void AGmGlide_IsTakenOnAFieldWithoutCheckFly() {
         long glider = BeginGlide(fly: false, AdminPermissions.GameMaster);
         Assert.That(Send(ActorState.Glide, itemUid: glider), Is.True);
+    }
+
+    // The global client glides without a glider item by a glide that has to be learned (a skill book teaches it); it
+    // refuses the cast of one that is not (JobSystemCli::vfunc_2). The Korean client never sends a glide without its item.
+    [TestCase((short) 0, false)]
+    [TestCase((short) 1, true)]
+    public void AnActiveGlideOfTheGlobalClient_IsTakenOnlyWhenLearned(short learned, bool taken) {
+        if (!Maple2.Tools.ClientVersion.IsGms2) Assert.Ignore("CLIENT_VERSION=12 needed");
+        Begin(climb: true, fly: true, StateSkill(ActorState.Glide));
+        if (learned > 0) {
+            test.Session.Config.Skill.SkillInfo.AddExtraSkill(SkillId, learned, notify: false);
+        }
+        Assert.That(Send(ActorState.Glide), Is.EqualTo(taken));
     }
 
     [Test]

@@ -179,6 +179,23 @@ public class GlobalCastRulesTests {
         });
     }
 
+    // A glide that is not free needs a skill book or a skill set that gives it (vfunc_2, 0x14057cc50). Before, any player's
+    // client could send one: 13 of the global data are in no job's tree, and a glide of the global client names no item.
+    [Test]
+    public void AGlideThatIsNotFreeIsLearned() {
+        SkillMetadataProperty glide = Property(SkillType.Active, subType: 7, state: ActorState.Glide);
+        Assert.Multiple(() => {
+            Assert.That(GlobalCastRules.GlideRefuses(false, false, glide, null, 0, 1), Is.True);
+            Assert.That(GlobalCastRules.GlideRefuses(false, false, glide, 1, 0, 1), Is.False);
+            Assert.That(GlobalCastRules.GlideRefuses(false, false, glide, 1, 0, 2), Is.True);
+            Assert.That(GlobalCastRules.GlideRefuses(false, false, glide, null, 1, 1), Is.False);
+            Assert.That(GlobalCastRules.GlideRefuses(true, false, glide, null, 0, 1), Is.False); // a later motion
+            Assert.That(GlobalCastRules.GlideRefuses(false, true, glide, null, 0, 1), Is.False); // a tree's: the tree check's
+            Assert.That(GlobalCastRules.GlideRefuses(false, false, Property(SkillType.Consumable, state: ActorState.Glide), null, 0, 1), Is.False);
+            Assert.That(GlobalCastRules.GlideRefuses(false, false, Property(SkillType.Active), null, 0, 1), Is.False);
+        });
+    }
+
     // A skill that needs no learning, and all it turns into, can be cast without a grant.
     [Test]
     public void CastableFromTheFreeSet() {

@@ -161,7 +161,8 @@ How it is built:
 - **Rules** that differ come from the global data where they can (start map and items of each job, level cap, the rest exp bonus of 100 %, monster stats
   by the global scale) and need no switch. Where the client's code differs, the server follows it: `GlobalCastRules` has the tests of a cast (the sub
   type a buff forbids, the targets an effect adds, the next lower level of a region skill that has no data for the one asked for), `JobSkillRules` the
-  skills a sub job may learn. A player glides without a glider item. The ingest reads a mount's seats and a dungeon's time where the
+  skills a sub job may learn. A player glides without a glider item, by a glide that is free
+  or that a skill book taught them. The ingest reads a mount's seats and a dungeon's time where the
   global files keep them.
 
 What works: login, a refused login with the client's own text, the character list, creation and deletion, the first map of each job with its

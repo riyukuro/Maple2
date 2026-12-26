@@ -222,6 +222,9 @@ public class SkillInfo : IByteSerializable {
 
     public bool HasExtraSkill(int skillId) => extraSkills.ContainsKey(skillId);
 
+    // The level a skill book taught the skill at, null when none did.
+    public short? ExtraSkillLevel(int skillId) => extraSkills.TryGetValue(skillId, out Skill? skill) ? skill.Level : null;
+
     // The extra skills written in the book: one the own tree holds as well (after a job change) is written once,
     // as the tree's; the count is one byte (JobSystem::vfunc_7, guess/jobsystem.cpp:281). A book made without its
     // constructor (the field entry and FieldAddUser layout tests build one so) has none.
