@@ -21,13 +21,19 @@ public static class DataPack {
     private static readonly string[] XmlFolders = ["item/", "npc/", "skill/"];
 
     // Why the Xml.m2d of MS2_DATA_FOLDER cannot be ingested, by the names of its entries; null when it can.
-    public static string? XmlProblem(IEnumerable<string> entries, string path) {
+    public static string? XmlProblem(IEnumerable<string> entries, string path) => XmlProblem(entries, path, ClientVersion.IsGms2);
+
+    internal static string? XmlProblem(IEnumerable<string> entries, string path, bool global) {
         var missing = new List<string>(XmlFolders);
         foreach (string entry in entries) {
             missing.RemoveAll(folder => entry.StartsWith(folder, StringComparison.OrdinalIgnoreCase));
             if (missing.Count == 0) {
                 return null;
             }
+        }
+        if (global) {
+            return $"{path} is not the global client's Xml.m2d (it has no {string.Join(", ", missing)} entries; a Korean client's has none), and CLIENT_VERSION is {ClientVersion.GMS2}. " +
+                   "The folder of " + Folder + " needs the global client's own Xml.m2d and Xml.m2h, and Server.m2d and Server.m2h of the data pack, from " + Url + ".";
         }
         return $"{path} is not the data pack's Xml.m2d but a client's own (it has no {string.Join(", ", missing)} entries). " +
                "The folder of " + Folder + " needs all four files of the data pack: Xml.m2d, Xml.m2h, Server.m2d and Server.m2h, from " + Url +

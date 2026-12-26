@@ -90,6 +90,7 @@ The windows of the servers and of the setup say why. Look for these words:
 | Message | What to do |
 | --- | --- |
 | Ingest: `... is not the data pack's Xml.m2d but a client's own` | The folder of `MS2_DATA_FOLDER` (with docker: `MS2_DOCKER_DATA_FOLDER`) needs all four files of the data pack: `Xml.m2d`, `Xml.m2h`, `Server.m2d` and `Server.m2h`. The client's own `Xml.m2d` (with its `Xml.m2h` beside it) belongs in another folder, and `MS2_PLAYED_CLIENT_XML` names it there. Then run the ingest again. |
+| Ingest: `... is not the global client's Xml.m2d` | `CLIENT_VERSION=12` is set and the folder of `MS2_DATA_FOLDER` is a Korean client's. See [Trying the global client](#trying-the-global-client). |
 | Game: `The metadata database has no maps` (or `no map entities`) | The ingest did not run or did not finish. Run it to its end (`setup.bat`, or `Maple2.File.Ingest`); its last lines say why it stops. The ingest and the servers must use the same `.env`. |
 | Game: `There are no navigation meshes in ...`; setup: `there are no navigation meshes in ...` | The folder `Maple2.Server.Game/Navmeshes` is empty, as a ZIP download and a plain `git clone` leave it. With a clone: `git submodule update --init`. With a ZIP: run `setup.bat` without `-NoNavmesh`, or `Maple2.File.Ingest --run-navmesh` (some hours). Then build again (`start.bat` builds; with docker: `docker compose build`). |
 | Game: `... maps have no navigation mesh in ...` | The server runs, but the named maps cannot be entered. `Maple2.File.Ingest --run-navmesh` builds the missing ones; then build again. |
