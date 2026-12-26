@@ -24,7 +24,9 @@ public class RideOnAction : IByteSerializable {
         writer.Write<RideOnType>(Type);
         writer.WriteInt(RideId);
         writer.WriteInt(ObjectId);
-        writer.WriteBool(Flag);
+        if (!ClientVersion.IsGms2) {
+            writer.WriteBool(Flag); // the global client has no "ride alone"
+        }
     }
 }
 

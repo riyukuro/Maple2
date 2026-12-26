@@ -1,5 +1,6 @@
 ﻿using System.Numerics;
 using Maple2.PacketLib.Tools;
+using Maple2.Tools;
 
 namespace Maple2.Model.Game;
 
@@ -14,6 +15,7 @@ public class StateSyncCoupleEmotion : StateSync {
 
     public override void WriteTo(IByteWriter writer) {
         base.WriteTo(writer);
+        if (ClientVersion.IsGms2) return; // inside the record there (Gms2Couple)
         writer.WriteInt(UnknownCoupleEmotionInt1);
         writer.WriteInt(UnknownCoupleEmotionInt2);
         writer.WriteByte(UnknownCoupleEmotionByte);
@@ -27,6 +29,7 @@ public class StateSyncCoupleEmotion : StateSync {
 
     public override void ReadFrom(IByteReader reader) {
         base.ReadFrom(reader);
+        if (ClientVersion.IsGms2) return;
         UnknownCoupleEmotionInt1 = reader.ReadInt();
         UnknownCoupleEmotionInt2 = reader.ReadInt();
         UnknownCoupleEmotionByte = reader.ReadByte();
