@@ -18,6 +18,7 @@ public class CommandDocTests {
     }
 
     [Test]
+    [KmsClientOnly] // the committed list has the texts of the default version
     public void CommittedCopyMatchesTheCommands() {
         string path = Path.Combine(RepoRoot(), "docs", "commands.md");
         string generated = CommandDoc.Generate();

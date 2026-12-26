@@ -152,7 +152,7 @@ public class MailHandler : FieldPacketHandler {
         }
 
         session.ConditionUpdate(ConditionType.send_mail);
-        session.Send(MailPacket.Send());
+        session.Send(MailPacket.Send(mail.Id));
         try {
             session.World.NotifyMail(receiverId, mail.Id);
         } catch { /* ignored */ }

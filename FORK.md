@@ -141,15 +141,20 @@ How it is built:
 
 - **Numbers.** The server's code keeps the Korean packet numbers (`SendOp`, `RecvOp`). They are changed at the edge of the connection
   (`WireNumbers`). A number the global client does not know, or that only the global client has, reaches no handler; the log shows it with 0x8000 added.
+  The mode numbers inside the guild and party packets differ too (28 guild modes moved) and are changed at the same place, so the handlers keep one set.
+  The modes that client lacks (guild 49, 52 and 98, party 54) are not sent: they would arrive as the message that has the number there.
 - **Layouts.** Where a record differs, the code that writes it asks `ClientVersion.IsGms2` at that place. Done: the client's hello, the server list,
   the item record with its options (behind the amount it has one number more, the titles collected of a title item: always 0), the item bag, and what a player needs to walk around: the login by the text of the client's launcher, the
   player, field player and character list records, equip slots (by name there, by number in the Korean client), job, skill book and skill points,
   the movement records of players, mounts and guides (the byte after the speed ends at 0x12 there, not 0x13), map properties, dropped items,
   character info, emotes, mounts, home profile, interact requests and the triggers of a map (a movie, a cutscene, a guide; every mode from 7 on
+  the movement records of players, mounts and guides (the byte after the speed ends at 0x12 there, not 0x13), map properties, dropped items,
+  character info, emotes, mounts, home profile, interact requests and the triggers of a map (a movie, a cutscene, a guide; every mode from 7 on
   is one lower there). For fights: skill use, damage (its totals are an int there), region skills, buffs, the skill book and its presets, macros,
   attribute points, monsters, tombstones and revival, ride requests, the PvP score, and the question for the key layout, which only the global
   client has. Also done: npc shops, the Meret Market with its designs, the premium club, the black market, beauty shops, currency windows,
-  trades, capsules and exchanges with an npc. The other packets still have the Korean layout.
+  trades, capsules and exchanges with an npc, the guild record (it has the guild battle season and no event fund), a found dungeon party, the answer
+  to a sent mail and the nine kinds of a restriction. The other packets still have the Korean layout.
 - **Packets the global client lacks** are never sent. `WireNumbers.Lacks(op, mode)` marks one in the packet's own class; a packet whose number has no
   global counterpart is found by itself. The connection drops it before it is counted for a resumed session, with one log line per kind.
 - **Error codes** of the shop, the beauty shop and the Meret Market are numbered differently (`ClientCodes`). The numbered texts (`StringCode`) are the
@@ -174,9 +179,9 @@ How it is built:
   database without a stored version is a Korean server's. If it cannot be written, a Korean server warns and starts, a global one stops. Values that differ (stats, bag tabs, texts) are kept in the global numbering in either case.
 - **Tests.** The whole suite runs in a third process with `CLIENT_VERSION=12`. A test that compares a packet with the Korean client's form has the mark
   `[KmsClientOnly]` and is left out there. Tests for the global form are in `Maple2.Server.Tests/Global`.
-- **Event mails** are only the number of a text. The mails of the Korean events (first connect, return) have texts in the Korean table alone, and the
-  global client would show the number: they are not sent in this mode. A mail that brings an item (the return gift, the Mapleopoly tickets of the daily
-  login and of the play time, whose texts the global client lacks as well) comes with no text instead. A row with a text the global client has is unchanged.
+- **Mail of the server.** The Korean client has the texts of system mail in its own files; the global client's files lack some of them, and it shows a bare number then.
+  The server sends its own English words for those (`GlobalMailText`), also with a mail that brings an item (the return gift, the Mapleopoly tickets of
+  the daily login and of the play time) and for the new mentor's reward, whose three text keys that client lacks. They are English in its other languages too. The mails of the Korean events that are nothing but a text (first connect, return) are not sent in this mode.
 - **Rules** that differ come from the global data where they can (start map and items of each job, level cap, the rest exp bonus of 100 %, monster stats
   by the global scale) and need no switch. Where the client's code differs, the server follows it: `GlobalCastRules` has the tests of a cast (the sub
   type a buff forbids, the targets an effect takes off, the next lower level of a region skill that has no data for the one asked for), `JobSkillRules` the
@@ -184,6 +189,8 @@ How it is built:
   formulas have higher limits, so the server does too: attack speed without the limit of 150, critical rate up to 90 %, critical damage up to 4 times. A player glides without a glider item, by a glide that is free
   or that a skill book taught them. The ingest reads a mount's seats and a dungeon's time where the
   global files keep them, and takes only the attacks weaponaction.xml names as castable without learning (needs a re-ingest: `skill`).
+- **Guilds** go by the newer level system, as the global data says, so the older purchase of more member places stays closed; so do guild battles and the
+  guild championship, which are off in that data.
 - **Holes in the data.** The global files name 334 buff levels and 22 region skill levels they do not have. Such a buff is not put on, and the log says so
   once for each level. A level that is missing is looked for in the database once and then remembered, in every mode, until the metadata is reloaded.
 - **An item without a rank** in the global client's data has none there (the Korean client counts it as rank 1), and is imported so. A shop price
@@ -197,8 +204,12 @@ with the same client, with the price, the limit and the stock checked each time:
 the arena shop opened from the game menu, the Meret Market (buying, cart, search), making a design, listing it and buying it as another player,
 the black market (list, buy, cancel, collect), hair, face, make-up, skin colour, dye and hat position with money and with vouchers, the premium club, capsules and their coin shop, fusing fragments,
 and a trade between two players.
+Tried with two and three clients: friends and blocked players, whispers, group chat, parties (invitation, ready check, leader, party finder, party
+summons, a kick vote in a party of four with one member offline), clubs with name and buff, guilds (founding, applications, ranks and rights, notes,
+check-in, donation, buffs, services, the guild house and its upgrade), and mail: letters between players, guild mail and system mail with items, mesos
+and both kinds of merets, taken one by one and all at once. Of mentoring only the reward mail was looked at; a wedding and an account restriction were not tried.
 Tested without the client only: the other shops opened from a menu (fishing, mentor and others).
-What does not work: quest windows, party, guild, club and group chat, homes, enchanting and the other item windows, and dungeons. A window of these may stay empty, or the client may lose the connection.
+What does not work: quest windows, homes, enchanting and the other item windows, and dungeons. A window of these may stay empty, or the client may lose the connection.
 
 ## Fixes so far, by system
 
@@ -1150,6 +1161,7 @@ What does not work: quest windows, party, guild, club and group chat, homes, enc
     - NPC shop buy and buy back as one store each: a buy takes the price in memory (mesos and merets without their packet yet; payment items not yet), then stores the wallet, the payment items' rows, the product's bought count (its row, made at the first buy in a shop without a reset) and the bought item's row in one transaction (`StoredGift`), and puts the item into the bag only once that is kept. A store that fails gives the price back, gives nothing and counts nothing, answering error 8; this replaces the uncounted buy above, which went through without its row. Before, the item was given and the count kept first and the wallet stored after, so a crash in between kept the item with the price unpaid. Chosen here (a crash-only loss, never a free item): a crash after a timed session save that ran between the price's hold and the transaction (it stores the lowered wallet) loses the price. An add above SlotMax splits pieces off the stored row; when a piece cannot be written, the rest stays on the row and goes by mail, or is loaded by the next login. Merets count as spent (use_merat), and the price for the shop's buy trophies, only for a stored buy. A buy back moves the item's row back to the character with the wallet in one transaction and lists the item in the bag after it (by mail when the bag filled meanwhile); a store that fails keeps the entry listed and the mesos, answering error 8. The guild fund's products are unchanged (the World stores them with the fund). Currency gives back (a token buy not stored) are not counted as gains.
 - **Shop restock while the shop is cached:** a shop on a restock schedule whose time passed while the player stayed online is made anew at the next opening, as it already was after a login; it kept the old list and time. Chosen here: a shop with a fixed restock time in its data keeps its list.
 - **Shop payment in other currencies:** a purchase paid in a token currency takes the price of the bought quantity (it took the unit amount whatever the quantity), a refusal for lack of it sends error 11 with the currency kind (the client's lack notice of that kind; chosen here: the payment type's number), and a purchase in game merets takes game merets (it took merets).
+- **Guild rights are asked for when the change is made:** the notice, a rank, the focus, the emblem, the guild's name, a poster and a donation asked for the right or the membership first and then waited for the guild's lock. A master who handed the guild over, or a member expelled, in between still made the change. The World asks inside the lock now, as it did for an expel or a new master.
 - **Guild shop checks:** the guild products are checked as the client's shop dialog checks them (uishopdialog.cpp:3562-3711). A guild trophy product needs 7 days in the guild (code 20) and then enough trophies (16). A guild npc product needs the guild's npc of that type at the product's level; the client shows `s_err_lack_guild_npc_level` itself, so no shop code is sent. A product of currency 7 is paid from the guild fund (the enum value was named GuildCoin) by the guild master only (26). The World server takes the fund under the guild's lock and saves it before it answers (27 when the fund is short); every member then gets the new fund. Before this, currency 7 always failed and the npc and 7-day gates were a TODO.
 - **Alliance shop products:** a product that needs an alliance fame grade (87 KR products: the alliance shops 206 to 210, 211, 255 to 257 and 269, grades 2 to 5) is checked as the client's shop dialog checks it (`FUN_141b04af0`, uishopdialog.cpp:3612): the grade of the alliance's fame points by the fame table (`GetGradeByPoint`) must be at least the product's; a product of no alliance takes the best grade of alliances 1 to 9 (`GetGeneralFameGrade`). The client shows `s_err_lack_fame_alliance` itself, so no shop code is sent. Before, any character bought them. The product's alliance code also had the wrong numbering: the client reads it as its fame alliance (npcshopproductbase.cpp:167; darkwind 1, mapleunion 2, lumiknight 3, triaroyalguard 4, greenhood 5, the Kritias three 6 to 8, georg 9), and the ingest stored its own order (Green Hood 1, Lumiknight 2, Dark Wind 3, Maple Union 5, ...), so the Maple Union shop named and checked Green Hood fame. The ingest now reads the name as the fame table does; needs a re-ingest. Georg (shop 269) has its grades in the KR client's fame table only (see Whole tables of the played client).
 - **Shop answer order:** the shop's answers go out in the order KMS2 sends them. A buy (14 KMS2 buys): the payment, the bag add, Shop 2 with the bought count for a product with a stock (it went before the bag add), then Shop 4. A sale (1): the bag removal, the buy-back entry (Shop 7), then the mesos (the mesos went first). A buy back (1): Shop 8, the bag add, then the mesos (the mesos went first); a buy back the wallet cannot pay is refused before the entry is taken. The packets themselves were equal, and so are the instant restock and the system shop open and close (9 KMS2 requests).
