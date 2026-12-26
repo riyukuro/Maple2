@@ -113,7 +113,7 @@ One server speaks one version, so this is a server of its own, with its own two 
 2. **Settings.** In `.env`: `CLIENT_VERSION=12`, `LOCALE=NA`, `MS2_DATA_FOLDER` (that copy), `MS2_PLAYED_CLIENT_XML` (the `Xml.m2d` in
    that copy), and names for `DATA_DB_NAME` and `GAME_DB_NAME` that no other server uses. A database made by a server of the
    other version is refused.
-3. **Ingest and start** as above. The ingest needs up to 16 GB of memory. The submodule has no navigation mesh for 374 of
+3. **Ingest and start** as above. The ingest needs up to 16 GB of memory and took about 11 minutes here. The submodule has no navigation mesh for 374 of
    the global maps. The Game server says so at its start, and these maps cannot be entered until `Maple2.File.Ingest --run-navmesh`
    has been run once and the servers are built again. That first run builds the mesh of every map anew, not only the missing ones,
    so it takes some hours. The meshes lie in the source folder under the maps' names, and both versions have maps of the same name:

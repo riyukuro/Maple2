@@ -270,6 +270,10 @@ original file was not tried.
   premium club, capsules and their coin shop, fusing fragments, and a trade between two players. Tested without the client only: the other shops
   opened from a menu (fishing, mentor and others).
 
+After all of it was put together, two clients played one evening on it, from two empty databases: new characters, party, trade, guild, letter, a party
+dungeon with its boss and result, shop, a home with the first two furnishing quests, a visit, and a new login. When a guild's member logs in, the client says
+by itself that the guild can take part in the guild battle; no guild battle runs, so that line means nothing.
+
 Not looked at in this mode: Mushking Royale and the PC bang bonus. Not tried by hand: the PvP fields, the arcade and the games of a map. A window of
 these may stay empty, or the client may lose the connection.
 
