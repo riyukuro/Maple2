@@ -3,6 +3,7 @@ using Maple2.Model.Error;
 using Maple2.Model.Game;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Core.Packets.Helper;
 using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
@@ -40,7 +41,7 @@ public class ItemEquipHandler : FieldPacketHandler {
 
     private void HandleEquip(GameSession session, IByteReader packet) {
         long itemUid = packet.ReadLong();
-        var equipSlot = packet.Read<EquipSlot>();
+        var equipSlot = packet.ReadSlot();
         // The tab the client asks for: 0 gear, 1 outfit, 2 the second outfit tab (Unk_Inventory::RequestEquipItem);
         // a right click on an outfit item asks for 2. EquipManager picks the tab the item can go to.
         byte kind = packet.ReadByte();
@@ -76,7 +77,7 @@ public class ItemEquipHandler : FieldPacketHandler {
     // the two hand items change places. A request the client's own test would refuse is ignored.
     private void HandleEquip2(GameSession session, IByteReader packet) {
         long itemUid = packet.ReadLong();
-        var equipSlot = packet.Read<EquipSlot>();
+        var equipSlot = packet.ReadSlot();
 
         session.Item.Equips.SwapHands(itemUid, equipSlot);
     }
