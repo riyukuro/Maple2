@@ -12,6 +12,7 @@ using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
+using Maple2.Tools;
 using Serilog;
 
 namespace Maple2.Server.Game.Manager;
@@ -378,6 +379,7 @@ public class StatsManager {
         }
 
         var worn = new List<GearScoreRules.Worn>();
+        var globalWorn = new List<GlobalGearScore.Worn>();
         foreach (Item item in player.Session.Item.Equips.Gear.Values) {
             if (!gives(item, 0)) {
                 continue;
@@ -418,7 +420,13 @@ public class StatsManager {
                 ? GearScoreRules.ItemLevel(item.Metadata.Property.GearScore, dataRank, item.Rarity, subType, item.Enchant?.Enchants ?? 0, item.LimitBreak?.Level ?? 0)
                 : (0, 0);
             EquipSlot slot = item.EquipSlot();
-            worn.Add(new GearScoreRules.Worn(slot == EquipSlot.RH ? 1 : slot == EquipSlot.LH ? 2 : 0, GearScoreRules.IsPaired(subType), level, enchantLevel));
+            int hand = slot == EquipSlot.RH ? 1 : slot == EquipSlot.LH ? 2 : 0;
+            worn.Add(new GearScoreRules.Worn(hand, GearScoreRules.IsPaired(subType), level, enchantLevel));
+            if (ClientVersion.IsGms2 && item.Metadata.Property.Type == 1) {
+                int itemLevel = GlobalGearScore.ItemLevel(item.Metadata.Property.GearScore, item.Rarity, subType,
+                    item.Enchant?.Enchants ?? 0, item.LimitBreak?.Level ?? 0);
+                globalWorn.Add(new GlobalGearScore.Worn(hand, item.Metadata.SlotNames.FirstOrDefault() == EquipSlot.OH, itemLevel));
+            }
         }
 
         float penaltyDiv = player.Session.ServerTableMetadata.ConstantsTable.BothHandGearScorePenaltyDiv;
@@ -429,7 +437,7 @@ public class StatsManager {
             }
             penaltyDiv = GearScoreRules.DEFAULT_PENALTY_DIV;
         }
-        Values.GearScore = GearScoreRules.Total(worn, penaltyDiv);
+        Values.GearScore = ClientVersion.IsGms2 ? GlobalGearScore.Total(globalWorn) : GearScoreRules.Total(worn, penaltyDiv);
         // The client's own gear score (dungeon rooms, party minimum) comes from the player proxy, which carries it at
         // field entry; a changed value goes in the next update. An unchanged recompute sends nothing.
         if (Values.GearScore != previousGearScore) {
