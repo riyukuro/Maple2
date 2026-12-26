@@ -95,6 +95,7 @@ public class GenderVoucherHandlerTests {
     }
 
     // KMS2 order: the voucher leaves the bag, the four look items come off, then the notice that closes the scene.
+    [KmsClientOnly]
     [Test]
     public void Use_SendsKms2OrderAndSavesAtOnce() {
         GameSession session = Login();

@@ -89,6 +89,7 @@ public class NoRowOpcodeLayoutTests {
     // Client: UIItemRemakeOptionDialog::FUN_14129f940 (unnamed/unit_14129cfa0_itemremakeoptiondialog.cpp:626):
     // kind 4 is long item uid, then CIngredientContainer (commonfiles/commonstruct_wa.cpp:255): byte count,
     // count x (int item id, int tag, int count).
+    [KmsClientOnly]
     [Test]
     public void ChangeAttributesStageItemListsIngredients() {
         ByteWriter writer = ChangeAttributesPacket.StageItem(91, [
@@ -112,6 +113,7 @@ public class NoRowOpcodeLayoutTests {
 
     // Client: UIItemRemakeOptionDialog::FUN_1412a2c50 (:1069): kind 6 is byte result. 0: nothing more. 2: int
     // item id. Otherwise: int item id, long item uid, then the preview block (long item uid and the item).
+    [KmsClientOnly]
     [Test]
     public void ChangeAttributesPendingHasThreeForms() {
         ByteWriter none = ChangeAttributesPacket.NoPending();

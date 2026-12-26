@@ -35,6 +35,7 @@ public class ItemInventoryModeLayoutTests {
         return reader;
     }
 
+    [KmsClientOnly]
     [Test]
     public void AddAndUpdateItem_CarryTheItem() {
         Item item = Item();
@@ -52,6 +53,7 @@ public class ItemInventoryModeLayoutTests {
         Assert.That(update.Available, Is.Zero);
     }
 
+    [KmsClientOnly]
     [Test]
     public void RemoveAmountMoveAndNotify() {
         ByteReader remove = Open(ItemInventoryPacket.Remove(0x0102030405), 1);
@@ -74,6 +76,7 @@ public class ItemInventoryModeLayoutTests {
         Assert.That(notify.Available, Is.Zero);
     }
 
+    [KmsClientOnly]
     [Test]
     public void TabModes() {
         Assert.That(Open(ItemInventoryPacket.ExpandComplete(), 10).Available, Is.Zero);
@@ -88,6 +91,7 @@ public class ItemInventoryModeLayoutTests {
         Assert.That(expand.Available, Is.Zero);
     }
 
+    [KmsClientOnly]
     [Test]
     public void Errors() {
         ByteReader error = Open(ItemInventoryPacket.Error(ItemInventoryError.s_err_inventory), 13);

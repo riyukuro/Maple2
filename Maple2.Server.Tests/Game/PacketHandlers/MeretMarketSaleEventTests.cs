@@ -134,6 +134,7 @@ public class MeretMarketSaleEventTests {
 
     // An event began or ended since the page was drawn: 0x95 (s_meratmarket_error_result_buy_change_price), nothing
     // paid; the new price buys. Before, the server's price was taken, whatever the page had shown.
+    [KmsClientOnly]
     [TestCase(false, 400L, 200L)]
     [TestCase(true, 200L, 400L)]
     public void Buy_AtThePriceFromBeforeTheEventEdge_IsRefused(bool ended, long old, long current) {

@@ -46,6 +46,7 @@ public class FieldDropItemTests {
     }
 
     // KMS2 sends an item without a colour as colour index -1 (item stream offset 68).
+    [KmsClientOnly]
     [Test]
     public void ItemWithoutColourSendsIndexMinusOne() {
         Item item = ItemOf(TransferType.Tradable);

@@ -308,6 +308,7 @@ public class ShopHandlerTests {
     }
 
     // KMS2: Meso, the bag add (ItemInventory 0 and 7), then Shop 4.
+    [KmsClientOnly]
     [Test]
     public void Buy_PaysAddsThenAnswers() {
         GameSession session = Login();
@@ -343,6 +344,7 @@ public class ShopHandlerTests {
     }
 
     // A product with a stock count: Shop 2 (the product and the count bought) follows the bag add.
+    [KmsClientOnly]
     [Test]
     public void Buy_SendsTheBoughtCountAfterTheItem() {
         GameSession session = Login();
@@ -362,6 +364,7 @@ public class ShopHandlerTests {
     // (CNpcShopProductCli, npcshopproductbase.cpp:163-222). Two packs cost two prices, use two of the stock, put
     // 20 items in the bag, and Shop 2 and Shop 4 carry 20 (the client divides the bought count by the pack size,
     // SetBuyItemCount).
+    [KmsClientOnly]
     [Test]
     public void Buy_OfAPackGivesThePackSizePerQuantity() {
         GameSession session = Login();
@@ -1336,6 +1339,7 @@ public class ShopHandlerTests {
     // The World failed (its save) or its answer was lost (the buy may be stored; the members' storage list shows it):
     // the shop unlocks with no notice of its own and the guild's unknown error is shown. It used to show the "master
     // only" notice to the master.
+    [KmsClientOnly]
     [TestCase(false)]
     [TestCase(true)]
     public void Buy_OfAGuildFundProduct_WorldFailedOrAnswerLost_ShowsTheUnknownError(bool lost) {

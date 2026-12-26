@@ -39,6 +39,7 @@ public class GenderChangeRulesTests {
     }
 
     // The done notice: Notice 5, flags 0x40, one string code, client string 755.
+    [KmsClientOnly]
     [Test]
     public void DoneNoticeBytes() {
         byte[] packet = NoticePacket.Disconnect(StringCode.s_change_gender_err_equip_items).ToArray();

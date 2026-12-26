@@ -21,4 +21,11 @@ public static class WireOps {
     public static SendOp Sending(ushort number) => ClientVersion.IsGms2 ? Sent[number] : (SendOp) number;
     // The number the client sends this request with.
     public static ushort Number(RecvOp op) => ClientVersion.IsGms2 ? Received[op] : (ushort) op;
+
+    // A packet of the server's code as the client gets it.
+    public static byte[] OnTheLine(byte[] packet) {
+        byte[] line = [..packet];
+        if (ClientVersion.IsGms2) BitConverter.TryWriteBytes(line, WireNumbers.ToGms2((SendOp) BitConverter.ToUInt16(packet)));
+        return line;
+    }
 }

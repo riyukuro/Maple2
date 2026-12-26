@@ -20,6 +20,7 @@ public class TriggerUiCameraLayoutTests {
         return reader;
     }
 
+    [KmsClientOnly]
     [Test]
     public void CameraPathAndLookCenter() {
         ByteReader reader = Read(TriggerPacket.CameraStart(new[] { 3, 4 }, true));

@@ -108,6 +108,7 @@ public class MeretMarketLimitTests {
 
     private static readonly (byte, int, int, int) LimitReached = (0x1F, 0x9D, 0, 0);
 
+    [KmsClientOnly]
     [TestCase(CashBuyLimitType.Account)]
     [TestCase(CashBuyLimitType.Character)]
     public void ABuyOverTheLimit_IsRefusedAndPaysNothing(CashBuyLimitType type) {
@@ -138,6 +139,7 @@ public class MeretMarketLimitTests {
     }
 
     // The limit is the product's: a buy of its bigger pack counts for it, and is refused with it.
+    [KmsClientOnly]
     [Test]
     public void ABiggerPack_CountsForItsProduct() {
         SetMarket(Limited(2), Row(BigPack, Product, quantity: 10));
@@ -149,6 +151,7 @@ public class MeretMarketLimitTests {
     }
 
     // Another character of the account has the account's count, but its own character count.
+    [KmsClientOnly]
     [TestCase(CashBuyLimitType.Account, true)]
     [TestCase(CashBuyLimitType.Character, false)]
     public void AnotherCharactersBuy_CountsForTheAccountOnly(CashBuyLimitType type, bool refused) {
@@ -167,6 +170,7 @@ public class MeretMarketLimitTests {
         Assert.That(Buy(Product), Is.EqualTo(refused ? LimitReached : ((byte) 0x1E, 0, 1, 0)));
     }
 
+    [KmsClientOnly]
     [TestCase(ResetType.Default, 400, true)]
     [TestCase(ResetType.Day, 0, true)]
     [TestCase(ResetType.Day, 1, false)]
@@ -186,6 +190,7 @@ public class MeretMarketLimitTests {
 
     // A buy checked before midnight and stored after it is one of the old day. It carried the old day's count into the
     // new one, so the new day began with nothing left.
+    [KmsClientOnly]
     [Test]
     public void ABuyOverMidnight_CountsForTheDayItWasCheckedIn() {
         SetMarket(Limited(2, reset: ResetType.Day));

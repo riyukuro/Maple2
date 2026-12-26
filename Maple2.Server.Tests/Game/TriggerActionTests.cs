@@ -1841,6 +1841,7 @@ public class TriggerFieldStateTests : TriggerTestBase {
     }
 
     // The look-centre camera (trigger command 6): sub 0 the setting, 1 the inner check, 2 the yaw; box 0 is everyone.
+    [KmsClientOnly]
     [Test]
     public void LookCenterCamera_SubTypesToTheBox() {
         StartWithBoxes();

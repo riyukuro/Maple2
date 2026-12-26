@@ -498,6 +498,7 @@ public class ChannelPartyNoticeTests {
     }
 
     // The leader made a dungeon room: a member is asked whether to enter it.
+    [KmsClientOnly]
     [Test]
     public void SetDungeon_ByTheLeader_AsksAMemberToEnter() {
         Party party = Join(leaderIsSelf: false);

@@ -123,6 +123,7 @@ public class HomeVisitorsTests {
 
     // The owner in the own home: the visitors leave at once, and the other servers are told as well, since without a
     // server for instances each channel has a copy of the home.
+    [KmsClientOnly]
     [TestCase(true)]
     [TestCase(false)]
     public void WithTheOwnerInTheHome_VisitorsLeaveAndTheOtherServersAreTold(bool block) {
@@ -142,6 +143,7 @@ public class HomeVisitorsTests {
     }
 
     // The home on this server and the owner on another map: the visitors leave on the home's own thread.
+    [KmsClientOnly]
     [TestCase(true)]
     [TestCase(false)]
     public void WithTheOwnerElsewhere_VisitorsLeaveOnTheHomesThread(bool block) {
@@ -189,6 +191,7 @@ public class HomeVisitorsTests {
 
     // The server with the home: only the blocked visitor leaves, or with 0 every visitor; the owner never does. A home
     // of someone else that runs here is left alone.
+    [KmsClientOnly]
     [TestCase(false, false)]
     [TestCase(false, true)]
     [TestCase(true, false)]

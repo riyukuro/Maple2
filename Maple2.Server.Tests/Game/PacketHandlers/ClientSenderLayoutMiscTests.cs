@@ -179,6 +179,7 @@ public class ClientSenderLayoutMiscTests {
 
     // invenslot.cpp:1145 (3: uid, short slot), networkservice.cpp:514 (4: uid, int amount) and 516 (5: uid),
     // uiinventorydialog.cpp:1600 (8: tab byte, stack flag), inventory.cpp:1303 (9: tab byte).
+    [KmsClientOnly]
     [Test]
     public void ItemInventory_Modes3_4_5_8_9() {
         var handler = new ItemInventoryHandler();

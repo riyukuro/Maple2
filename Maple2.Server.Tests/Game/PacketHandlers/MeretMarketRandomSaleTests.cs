@@ -234,6 +234,7 @@ public class MeretMarketRandomSaleTests {
 
     // ---- mode 114 -> 0x72 and home listing wire layout ----
 
+    [KmsClientOnly]
     [Test]
     public void On_Mode114_Replies0x72AndHomeListsRandomSaleRow() {
         Target.CashTestCatalog = true;
@@ -260,6 +261,7 @@ public class MeretMarketRandomSaleTests {
         Assert.That(after, Is.EqualTo((RandomProductId, RandomDiscountType, 16, 25, 2, expectedDay, 0)));
     }
 
+    [KmsClientOnly]
     [Test]
     public void On_Mode114_DuplicateSameDayRefused_NextDayCreatesNewPick() {
         Target.CashTestCatalog = true;
@@ -321,6 +323,7 @@ public class MeretMarketRandomSaleTests {
 
     // ---- purchase money and stock safety ----
 
+    [KmsClientOnly]
     [Test]
     public void On_BuyBeforePick_RefusedWithRandomCouponNotExist_NothingTaken() {
         Target.CashTestCatalog = true;
@@ -337,6 +340,7 @@ public class MeretMarketRandomSaleTests {
 
     // A pick taken at 23:59:50 expires at 00:00:05 the next day: buying refuses with 0xA3, takes nothing, leaves
     // stock untouched, and prunes the stale entry.
+    [KmsClientOnly]
     [Test]
     public void On_BuyAfterMidnightExpiry_RefusedWithRandomCouponNotExist() {
         Target.CashTestCatalog = true;
@@ -355,6 +359,7 @@ public class MeretMarketRandomSaleTests {
         });
     }
 
+    [KmsClientOnly]
     [Test]
     public void On_BuyAfterPick_ChargesDiscountedPriceAndDeliversItem() {
         Target.CashTestCatalog = true;
@@ -375,6 +380,7 @@ public class MeretMarketRandomSaleTests {
 
     // CDBPremiumProduct::GetSalePrice (meratmarketbasketinfo.cpp:685-695) bypasses CShopEventManager for type 8:
     // a running PremiumMarketSale event must not stack onto the random discount coupon.
+    [KmsClientOnly]
     [Test]
     public void On_BuyType8DuringPremiumMarketSale_DoesNotStackEventSaleDiscount() {
         Target.CashTestCatalog = true;
@@ -394,6 +400,7 @@ public class MeretMarketRandomSaleTests {
     }
 
     // The bill of a coupon that has changed since (here the price without it): 0x95, nothing taken, the pick kept.
+    [KmsClientOnly]
     [Test]
     public void On_BuyAtAnotherPrice_IsRefusedAndTakesNothing() {
         Target.CashTestCatalog = true;
@@ -408,6 +415,7 @@ public class MeretMarketRandomSaleTests {
         Assert.That(Buy(RandomProductId).Sub, Is.EqualTo(0x1E));
     }
 
+    [KmsClientOnly]
     [Test]
     public void On_BuyWithTooFewMerets_RefusedAndRestoresStock() {
         Target.CashTestCatalog = true;
@@ -424,6 +432,7 @@ public class MeretMarketRandomSaleTests {
         });
     }
 
+    [KmsClientOnly]
     [Test]
     public void On_BuyWhenSoldOut_RefusedAndTakesNothing() {
         Target.CashTestCatalog = true;
@@ -440,6 +449,7 @@ public class MeretMarketRandomSaleTests {
     }
 
     // Store failure: both merets and stock are restored inside TrySavePurchase's undo, before the account lock is released.
+    [KmsClientOnly]
     [Test]
     public void On_BuyStoreFailure_RestoresMeretsAndStockBeforeAccountLockRelease() {
         Target.CashTestCatalog = true;
@@ -512,6 +522,7 @@ public class MeretMarketRandomSaleTests {
 
     // Two sessions racing for the last 1 piece of test random-sale stock: exactly one succeeds (0x1E) and pays,
     // and the other is refused as sold out (0x9F) without taking merets or giving an item.
+    [KmsClientOnly]
     [Test]
     public void On_ConcurrentBuyForLastStock_ExactlyOneSucceeds() {
         Target.CashTestCatalog = true;

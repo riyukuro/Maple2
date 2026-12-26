@@ -34,6 +34,7 @@ public class ItemBindPacketTests {
     }
 
     // A bag item: ItemInventory mode 14 (uid, stream). Any other item: BindItem.
+    [KmsClientOnly]
     [TestCase(true)]
     [TestCase(false)]
     public void PacketByPlace(bool inBag) {

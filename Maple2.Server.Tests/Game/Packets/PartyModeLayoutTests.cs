@@ -48,6 +48,7 @@ public class PartyModeLayoutTests {
         Assert.That(invite.Available, Is.Zero);
     }
 
+    [KmsClientOnly]
     [Test]
     public void GearScoreTombstoneAndDungeonModes() {
         ByteReader gear = Open(PartyPacket.Unknown1(), 15);

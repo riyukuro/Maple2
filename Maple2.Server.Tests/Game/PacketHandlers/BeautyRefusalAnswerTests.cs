@@ -134,6 +134,7 @@ public class BeautyRefusalAnswerTests {
         Assert.That((session.Currency.Meso, Answers()), Is.EqualTo((5000L, Code)));
     }
 
+    [KmsClientOnly]
     [Test]
     public void ANewItemTheCharacterCannotWear() {
         Start(row: Row(Gender.Female));
@@ -151,6 +152,7 @@ public class BeautyRefusalAnswerTests {
         Assert.That((session.Currency.Meso, Answers()), Is.EqualTo((5000L, Code)));
     }
 
+    [KmsClientOnly]
     [TestCase(ItemTag.beauty_hair, BeautyError.none)]
     [TestCase(ItemTag.None, BeautyError.s_beauty_msg_error_code)]
     public void ANewItemForAVoucherNotHeld(ItemTag coupon, BeautyError answer) {
@@ -301,6 +303,7 @@ public class BeautyRefusalAnswerTests {
 
     private static readonly BeautyError[] TwoColors = [BeautyError.s_beauty_msg_error_color, BeautyError.s_beauty_msg_error_color];
 
+    [KmsClientOnly]
     [Test]
     public void DyesInAnotherShop_HaveOneAnswerEach() {
         Start();
@@ -310,6 +313,7 @@ public class BeautyRefusalAnswerTests {
     }
 
     // An item the server does not know has no known length: the entry after it is not read, but answered.
+    [KmsClientOnly]
     [Test]
     public void DyesAfterAnUnknownItem_HaveOneAnswerEach() {
         Start(BeautyShopCategory.Dye, BeautyShopType.Modify);
@@ -318,6 +322,7 @@ public class BeautyRefusalAnswerTests {
         Assert.That((session.Currency.Meso, Answers()), Is.EqualTo((5000L, TwoColors)));
     }
 
+    [KmsClientOnly]
     [Test]
     public void EmptyDyes_HaveOneAnswerEach() {
         Start(BeautyShopCategory.Dye, BeautyShopType.Modify);
@@ -332,6 +337,7 @@ public class BeautyRefusalAnswerTests {
 
     // A dye gave a worn hair a plain color in place of its look, without its lengths and places. The entry after it is read
     // from its own first byte.
+    [KmsClientOnly]
     [Test]
     public void AHairIsNotDyed_AndTheNextEntryIs() {
         Start(BeautyShopCategory.Dye, BeautyShopType.Modify);

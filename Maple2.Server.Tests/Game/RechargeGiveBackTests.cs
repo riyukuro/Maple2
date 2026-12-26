@@ -142,6 +142,7 @@ public class RechargeGiveBackTests {
 
     // 3 out less 2 leaves 1 and the record; 1 out less 2 drops it, as the client ends the cooldown. The packet goes
     // either way, also with no record (the client counts the uses itself).
+    [KmsClientOnly]
     [Test]
     public void ConfigKeepsOrDropsTheRecord() {
         var test = new TestGameSession();

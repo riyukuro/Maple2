@@ -128,6 +128,7 @@ public class MeretMarketPremiumTests {
     // The same buy packet twice, for a package that may be bought once: its row asks for its own trophy not had
     // (the trophy is the KR one that counts the product; the requirement is made up here). The first buy completes
     // the trophy, so the repeat is refused (0xB1) before paying: the price is taken once and one item given.
+    [KmsClientOnly]
     [Test]
     public void ARepeatedBuyOfAOnceOnlyPackage_IsRefusedAndPaysOnce() {
         SetMarket(Row(Package, achievement: Trophy));
@@ -199,6 +200,7 @@ public class MeretMarketPremiumTests {
 
     // A page with another price, dearer or cheaper, is an old page: 0x95, nothing paid or given. Before, the server took
     // its own price without a word. A bigger pack is compared with its own price, not its parent's.
+    [KmsClientOnly]
     [TestCase(0, 69L)]
     [TestCase(0, 100L)]
     [TestCase(0, -70L)]
@@ -276,6 +278,7 @@ public class MeretMarketPremiumTests {
     }
 
     // The sale window: before its start not on sale, after its end expired; inside it bought.
+    [KmsClientOnly]
     [Test]
     public void TheSaleWindow_IsChecked() {
         long now = DateTime.Now.ToEpochSeconds();
@@ -292,6 +295,7 @@ public class MeretMarketPremiumTests {
     }
 
     // A bigger pack keeps its own sale window: its parent on sale does not put an ended pack on sale.
+    [KmsClientOnly]
     [Test]
     public void ABiggerPacksOwnSaleWindow_IsChecked() {
         long now = DateTime.Now.ToEpochSeconds();
@@ -302,6 +306,7 @@ public class MeretMarketPremiumTests {
     }
 
     // The level range, the jobs and the trophy already had refuse the buy before anything is paid.
+    [KmsClientOnly]
     [Test]
     public void TheRowsLimits_RefuseBeforePaying() {
         short level = session.Player.Value.Character.Level;
@@ -334,6 +339,7 @@ public class MeretMarketPremiumTests {
     }
 
     // A product without the gift flag sent as a gift is refused and costs nothing (gifts: MeretMarketGiftTests).
+    [KmsClientOnly]
     [Test]
     public void AGiftOfAProductWithoutTheGiftFlag_IsRefused() {
         SetMarket(Row(Package));

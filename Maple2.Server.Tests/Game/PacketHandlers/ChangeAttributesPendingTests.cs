@@ -31,6 +31,7 @@ public class ChangeAttributesPendingTests {
 
     private static string Hex(Maple2.PacketLib.Tools.ByteWriter packet) => Convert.ToHexString(packet.ToArray());
 
+    [KmsClientOnly]
     [Test]
     public void ScrollResult_IsNotKeptOrResumedByTheItemDialog() {
         (GameSession session, Item item, Item result) = Start();

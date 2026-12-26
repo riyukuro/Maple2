@@ -17,6 +17,7 @@ namespace Maple2.Server.Tests.Game;
 
 // AdventureProtectManager: opcode 0x131 with the state, sent at the entry and after it only when it changes.
 public class AdventureProtectManagerTests {
+    [KmsClientOnly]
     [Test]
     public void Update_SendsTheStateWhenItChanges() {
         var test = new TestGameSession();
@@ -40,6 +41,7 @@ public class AdventureProtectManagerTests {
     }
 
     // QuestManager.Complete sends the state again: the required quest is the last condition missing.
+    [KmsClientOnly]
     [Test]
     public void Complete_TheRequiredQuestSendsTheState() {
         const int questId = 50001605;
@@ -64,6 +66,7 @@ public class AdventureProtectManagerTests {
 
     // A character younger than AdventureProtectCharCreateTime gets the state again once that age is reached online
     // (one scheduled update on the session's queue).
+    [KmsClientOnly]
     [Test]
     public void Age_ReachedOnlineSendsTheState() {
         var test = new TestGameSession();

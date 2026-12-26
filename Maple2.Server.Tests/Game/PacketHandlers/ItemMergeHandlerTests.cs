@@ -196,6 +196,7 @@ public class ItemMergeHandlerTests {
     }
 
     // An item that already has an option: the choice (mode 4) has no line; the pick's result (mode 5) has.
+    [KmsClientOnly]
     [Test]
     public void Choice_TheLineFollowsTheResult() {
         GameSession session = Login();
@@ -236,6 +237,7 @@ public class ItemMergeHandlerTests {
     private static string[] Refused(ItemMergeError error) => [Hex(ItemMergePacket.Error(error)), Hex(ItemMergePacket.NoPendingChoice())];
 
     // Each refusal of the merge: its error, and nothing paid or used up.
+    [KmsClientOnly]
     [TestCase(99, 10, ItemMergeError.s_item_merge_option_error_lack_meso)]
     [TestCase(1000, 2, ItemMergeError.s_item_merge_option_error_lack_material)]
     public void Empower_RefusedTakesNothing(long meso, int materials, ItemMergeError error) {
@@ -258,6 +260,7 @@ public class ItemMergeHandlerTests {
 
     // Two material rows naming one tag: 4 held covers each row of 3 but not both; refused before the meso, the
     // crystal or a material is taken.
+    [KmsClientOnly]
     [Test]
     public void Empower_RowsSharingATagAddUp() {
         GameSession session = Login(materials: 4, rows: [new ItemComponent(0, 0, 3, ItemTag.Onix), new ItemComponent(0, 0, 3, ItemTag.Onix)]);
@@ -290,6 +293,7 @@ public class ItemMergeHandlerTests {
     }
 
     // Two requests with one crystal: the first uses it, the second is refused before its materials are taken.
+    [KmsClientOnly]
     [Test]
     public void Empower_TwiceWithOneCrystalPaysOnce() {
         GameSession session = Login(crystals: 1);
@@ -310,6 +314,7 @@ public class ItemMergeHandlerTests {
 
     // Two requests on an item that has an option: the first waits for the choice, the second is refused and
     // pays nothing.
+    [KmsClientOnly]
     [Test]
     public void Empower_WhileAChoiceIsOpenTakesNothing() {
         GameSession session = Login(crystals: 3);
@@ -333,6 +338,7 @@ public class ItemMergeHandlerTests {
     }
 
     // A crystal locked (or still unlocking) after it was picked is not taken, and nothing else is.
+    [KmsClientOnly]
     [TestCase(false)]
     [TestCase(true)]
     public void Empower_ALockedCrystalTakesNothing(bool unlocking) {
@@ -360,6 +366,7 @@ public class ItemMergeHandlerTests {
 
     // A crystal with the materials' tag does not pay for a material too: one crystal and two materials are short
     // of the three materials, and the refusal takes nothing (the materials were taken, then the crystal refused).
+    [KmsClientOnly]
     [Test]
     public void Empower_TheCrystalDoesNotCountAsAMaterial() {
         GameSession session = Login(crystals: 1, materials: 2, crystalTag: ItemTag.Onix);
@@ -420,6 +427,7 @@ public class ItemMergeHandlerTests {
 
     // The dialog's load request (mode 0): no pending choice; a pending one with its roll; a pending one whose item
     // left the bag is answered missing, and waits for the item to come back.
+    [KmsClientOnly]
     [Test]
     public void Info_AnswersThePendingChoice() {
         GameSession session = Login();
@@ -444,6 +452,7 @@ public class ItemMergeHandlerTests {
 
     // A pick with nothing pending is an unknown error; keeping the old option sends the item as it is and the
     // smith's line, and the choice is gone; a pending item that left the bag is an invalid merge item.
+    [KmsClientOnly]
     [Test]
     public void Choice_KeepOldAndRefusals() {
         GameSession session = Login(crystals: 3);

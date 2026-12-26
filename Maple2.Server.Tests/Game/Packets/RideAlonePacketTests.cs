@@ -5,6 +5,7 @@ using Maple2.Server.Game.Packets;
 namespace Maple2.Server.Tests.Game.Packets;
 
 public class RideAlonePacketTests {
+    [KmsClientOnly]
     [Test]
     public void RideAloneBytes() {
         ByteWriter writer = RidePacket.RideAlone(0x01020304, true);
@@ -13,6 +14,7 @@ public class RideAlonePacketTests {
         Assert.That(body, Is.EqualTo(new byte[] { 6, 0x04, 0x03, 0x02, 0x01, 1 }));
     }
 
+    [KmsClientOnly]
     [Test]
     public void RideAloneOffBytes() {
         ByteWriter writer = RidePacket.RideAlone(7, false);

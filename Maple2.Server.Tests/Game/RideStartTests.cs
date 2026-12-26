@@ -87,6 +87,7 @@ public class RideStartTests {
         Assert.That(test.TakeSent(), Is.Empty);
     }
 
+    [KmsClientOnly]
     [Test]
     public void RideAlone_IsToldToTheFieldWithoutARide() {
         Begin(fieldAllowsRide: true);

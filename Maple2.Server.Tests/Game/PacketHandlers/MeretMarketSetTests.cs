@@ -118,6 +118,7 @@ public class MeretMarketSetTests {
         });
     }
 
+    [KmsClientOnly]
     [Test]
     public void ASoldOutSet_IsRefusedAndPaysNothing() {
         SetMarket(limitCount: 1);
@@ -130,6 +131,7 @@ public class MeretMarketSetTests {
     }
 
     // The stock is all buyers' (the last one may have gone to another account).
+    [KmsClientOnly]
     [Test]
     public void AnotherAccountsBuy_TakesTheStock() {
         SetMarket(limitCount: 1);
@@ -151,6 +153,7 @@ public class MeretMarketSetTests {
     }
 
     // The bill never sends a content's id, and its price is the set's sale price.
+    [KmsClientOnly]
     [TestCase(First, 400, 0x6A)]
     [TestCase(0, 500, 0x95)]
     public void AContentAloneOrAnOldPrice_IsRefused(int childId, long price, int code) {

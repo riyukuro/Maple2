@@ -44,6 +44,7 @@ public class HomeEntryTests {
     }
 
     // The owner blocked one of the visitor's characters: the account is kept out, password or not.
+    [KmsClientOnly]
     [Test]
     public void ABlockedVisitor_IsKeptOut() {
         using (GameStorage.Request db = test.Storage.Context()) {

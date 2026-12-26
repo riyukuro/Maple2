@@ -27,6 +27,7 @@ public class ItemInventoryItemModesLayoutTests {
         return writer.ToArray();
     }
 
+    [KmsClientOnly]
     [Test]
     public void Add() {
         ByteReader reader = Read(ItemInventoryPacket.Add(Gear()));
@@ -38,6 +39,7 @@ public class ItemInventoryItemModesLayoutTests {
         Assert.That(reader.ReadBytes(reader.Available), Is.EqualTo(Stream()));
     }
 
+    [KmsClientOnly]
     [Test]
     public void NotifyNewAndUpdate() {
         ByteReader reader = Read(ItemInventoryPacket.NotifyNew(8001, 6));

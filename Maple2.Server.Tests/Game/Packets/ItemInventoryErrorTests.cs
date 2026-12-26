@@ -10,18 +10,21 @@ namespace Maple2.Server.Tests.Game.Packets;
 public class ItemInventoryErrorTests {
     private static byte[] Body(ByteWriter writer) => writer.Buffer.AsSpan(2, writer.Length - 2).ToArray();
 
+    [KmsClientOnly]
     [Test]
     public void APlainErrorIsTheModeAndTheCode() {
         Assert.That(Body(ItemInventoryPacket.Error(ItemInventoryError.s_itemdrop_error_restricted_by_user_level_ex - 1)),
             Is.EqualTo(new byte[] { 0x0d, 0x27, 0, 0, 0 }));
     }
 
+    [KmsClientOnly]
     [Test]
     public void TheDropLevelErrorCarriesTheItemAndTheLevel() {
         Assert.That(Body(ItemInventoryPacket.ErrorRestrictedByLevel(false, 0x01020304, 0x0506)),
             Is.EqualTo(new byte[] { 0x0d, 0x28, 0, 0, 0, 0x04, 0x03, 0x02, 0x01, 0x06, 0x05 }));
     }
 
+    [KmsClientOnly]
     [Test]
     public void ThePickupLevelErrorCarriesTheItemAndTheLevel() {
         Assert.That(Body(ItemInventoryPacket.ErrorRestrictedByLevel(true, 0x01020304, 60)),

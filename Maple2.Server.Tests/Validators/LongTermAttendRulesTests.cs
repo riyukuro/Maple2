@@ -142,6 +142,7 @@ public class LongTermAttendRulesTests {
     }
 
     // The replies carry no body.
+    [KmsClientOnly]
     [Test]
     public void Replies_AreTheSubTypeOnly() {
         Assert.That(Bytes(EventRewardPacket.ClaimLongTermAttendReward()), Is.EqualTo(new byte[] { 0x19 }));

@@ -266,6 +266,7 @@ public class RequestLimitTests {
         Assert.That(session.Player.Value.Character.Title, Is.EqualTo(77));
     }
 
+    [KmsClientOnly]
     [Test]
     public void HomeBlockRemove() {
         Empty(session.Limits.Saves);

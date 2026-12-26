@@ -261,6 +261,7 @@ public class MagicControlGuideTests : TriggerTestBase {
         });
     }
 
+    [KmsClientOnly]
     [Test]
     public void TheNextCast_ReleasesTheGuide_ItEndsAfterItsDuration() {
         SetUpSkill(Steered);

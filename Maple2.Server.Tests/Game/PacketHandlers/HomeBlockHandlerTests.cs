@@ -54,6 +54,7 @@ public class HomeBlockHandlerTests {
         return db.GetHomeBlocks(owner.AccountId).Single();
     }
 
+    [KmsClientOnly]
     [Test]
     public void Add_StoresTheRowAndEchoesIt() {
         Add(owner, other.CharacterId, "memo");
@@ -83,6 +84,7 @@ public class HomeBlockHandlerTests {
         Assert.That(db.CountHomeBlocks(owner.AccountId), Is.EqualTo(0));
     }
 
+    [KmsClientOnly]
     [Test]
     public void Add_RefusalsAnswerWithTheirResultCode() {
         Add(owner, 999999, "");
@@ -98,6 +100,7 @@ public class HomeBlockHandlerTests {
         Assert.That(ownerTest.TakeSent(), Is.EqualTo(new[] { Bytes(HomeBlockPacket.Result(HomeBlockPacket.Error.SelfBlock)) }));
     }
 
+    [KmsClientOnly]
     [Test]
     public void Add_StopsAtTheBlockLimit() {
         ownerTest.SetServerTable(ownerTest.ServerTableMetadata.ConstantsTable with { MaxBlockCount = 1 });
@@ -111,6 +114,7 @@ public class HomeBlockHandlerTests {
         Assert.That(ownerTest.TakeSent(), Is.EqualTo(new[] { Bytes(HomeBlockPacket.Result(HomeBlockPacket.Error.MaxBlock)) }));
     }
 
+    [KmsClientOnly]
     [Test]
     public void Add_SendsAVisitorInTheOwnersHomeOut() {
         ownerTest.EnterHome();
@@ -126,6 +130,7 @@ public class HomeBlockHandlerTests {
         Assert.That(otherTest.World.Moves, Has.Count.EqualTo(1));
     }
 
+    [KmsClientOnly]
     [Test]
     public void Remove_DropsTheRowAndEchoesTheId() {
         Add(owner, other.CharacterId, "");
@@ -142,6 +147,7 @@ public class HomeBlockHandlerTests {
         Assert.That(db.CountHomeBlocks(owner.AccountId), Is.EqualTo(0));
     }
 
+    [KmsClientOnly]
     [Test]
     public void Remove_AnUnknownRowAnswersTheUnknownNotice() {
         handler.Handle(owner, TestGameSession.Packet(writer => {
@@ -152,6 +158,7 @@ public class HomeBlockHandlerTests {
         Assert.That(ownerTest.TakeSent(), Is.EqualTo(new[] { Bytes(HomeBlockPacket.Result(HomeBlockPacket.Error.Unknown)) }));
     }
 
+    [KmsClientOnly]
     [Test]
     public void UpdateMemo_StoresAndEchoesIt_AndAnUnknownRowIsRefused() {
         Add(owner, other.CharacterId, "old");
