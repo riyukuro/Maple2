@@ -46,6 +46,8 @@ public class ItemTagMapTests {
         Assert.That(numbers.Order(), Is.EqualTo(Enumerable.Range(1, 219)));
     }
 
+    // The global client shows the limit break fee in mesos alone: Global/ItemRuleTests.
+    [KmsClientOnly]
     [Test]
     public void LimitBreakStageItemWritesClientTag() {
         var property = new ItemMetadataProperty(false, 0, 100, 18, 0, string.Empty, string.Empty, ItemTag.None, 0, 0, 0, 0, 0, 0, 0, 0, 0, [], false, 0, false, [], [], [], 0, 0);

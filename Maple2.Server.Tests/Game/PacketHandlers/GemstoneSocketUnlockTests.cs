@@ -67,6 +67,8 @@ public class GemstoneSocketUnlockTests {
 
     private static string Error(Maple2.Model.Error.ItemSocketError error) => Convert.ToHexString(ItemSocketPacket.Error(error: error).ToArray());
 
+    // The global client has no price in mesos for fragments: Global/ItemRuleTests.
+    [KmsClientOnly]
     [Test]
     public void FragmentsShort_ArePaidInMesos() {
         GameSession session = Start(chipCount: 150, mesos: 60000);

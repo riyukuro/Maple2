@@ -36,6 +36,8 @@ public class NoRowOpcodeLayoutTests {
 
     // Client: UIItemRemakeOptionDialog::vfunc_79 (unnamed/unit_14129cfa0_itemremakeoptiondialog.cpp:324): kind 5 is
     // OnRemakeError (:1154): byte flag, int code.
+    // The global client reads the error as kind 4 (ChangeAttributesErrorTests).
+    [KmsClientOnly]
     [Test]
     public void ChangeAttributesErrorIsKind5() {
         ByteWriter writer = ChangeAttributesPacket.Error(ChangeAttributesError.s_itemremake_error_server_lack_price);
@@ -268,6 +270,8 @@ public class NoRowOpcodeLayoutTests {
 
     // Client: UIItemRemakeOptionDialog::FUN_1412a3460 (unit_14129cfa0_itemremakeoptiondialog.cpp:1142): kind 8
     // has no fields.
+    // The global client reads this as kind 6.
+    [KmsClientOnly]
     [Test]
     public void ChangeAttributesRefreshCostHasNoFields() {
         Assert.That(ChangeAttributesPacket.RefreshCost().ToArray(), Is.EqualTo(new byte[] { (byte) SendOp.ChangeAttributes, 0x00, 8 }));

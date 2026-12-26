@@ -31,7 +31,7 @@ public class ChangeAttributesDebugTests {
 
     private ByteReader Debug() {
         ByteReader packet = TestGameSession.Packet(writer => {
-            writer.WriteByte(7);
+            writer.WriteByte(ItemWindowCommands.ChangeAttributesDebug);
             writer.WriteLong(pet.Uid);
             writer.WriteLong(0);
             writer.WriteByte(1);

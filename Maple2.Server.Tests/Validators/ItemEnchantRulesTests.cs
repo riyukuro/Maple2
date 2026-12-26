@@ -47,6 +47,8 @@ public class ItemEnchantRulesTests {
         Assert.That(ItemEnchantRules.CanEnchant(limits, 1, 30, 50, true, enchants, 0, 0L), Is.EqualTo(expected));
     }
 
+    // The global client has no price in mesos for fragments: Global/ItemRuleTests.
+    [KmsClientOnly]
     [TestCase(20, 20, 0L)]
     [TestCase(20, 25, 0L)]
     [TestCase(20, 0, 20000L)]
