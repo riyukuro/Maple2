@@ -16,7 +16,7 @@ public class LimitBreakMarketLockHandlerTests {
     private static string Hex(Maple2.PacketLib.Tools.ByteWriter packet) => Convert.ToHexString(packet.ToArray());
 
     private TestGameSession test = null!;
-    private Item weapon = null!;
+    private Item weapon = null!, other = null!;
 
     private static ItemMetadata Material(int id, ItemTag tag) {
         ItemMetadata metadata = TestGameSession.Metadata(id, type: 2, slotMax: 30000);
@@ -24,14 +24,15 @@ public class LimitBreakMarketLockHandlerTests {
     }
 
     // A weapon at enchant 15 and limit break 0, the four catalysts of the first step and some crystal fragments.
-    private GameSession LimitBreakLogin(int fragments, long meso) {
+    private GameSession LimitBreakLogin(int fragments, long meso, int maxLevel = 60) {
         test = new TestGameSession();
         var option = new UnlimitedEnchantOptionTable.Option(new Dictionary<BasicAttribute, int>(), new Dictionary<BasicAttribute, float>(),
             new Dictionary<SpecialAttribute, int>(), new Dictionary<SpecialAttribute, float>());
         test.SetServerTable(new UnlimitedEnchantOptionTable(Enumerable.Range(0, 100)
-            .ToDictionary(type => type, _ => new Dictionary<int, UnlimitedEnchantOptionTable.Option> { [1] = option })));
+            .ToDictionary(type => type, _ => new Dictionary<int, UnlimitedEnchantOptionTable.Option> { [1] = option, [2] = option })));
         ItemMetadata metadata = TestGameSession.Metadata(15000001, EquipSlot.RH, type: 1, slotMax: 1);
-        weapon = test.Store(metadata with { Property = metadata.Property with { LimitBreakMaxLevel = 60 } });
+        weapon = test.Store(metadata with { Property = metadata.Property with { LimitBreakMaxLevel = maxLevel } });
+        other = test.Store(metadata with { Property = metadata.Property with { LimitBreakMaxLevel = 60 } });
         test.Store(Material(40100001, ItemTag.ChaosOnix), amount: 60);
         test.Store(Material(40100002, ItemTag.Onix), amount: 3600);
         test.Store(Material(40100003, ItemTag.PrismShard), amount: 70);
@@ -41,15 +42,16 @@ public class LimitBreakMarketLockHandlerTests {
         }
         GameSession session = test.Start();
         session.Item.Inventory.Get(weapon.Uid)!.Enchant = new ItemEnchant(15);
+        session.Item.Inventory.Get(other.Uid)!.Enchant = new ItemEnchant(15);
         session.Currency.Meso = meso;
         test.TakeSent();
         return session;
     }
 
-    private void LimitBreak(GameSession session, byte command) {
+    private void LimitBreak(GameSession session, byte command, Item? item = null) {
         new LimitBreakHandler().Handle(session, TestGameSession.Packet(writer => {
             writer.WriteByte(command);
-            writer.WriteLong(weapon.Uid);
+            writer.WriteLong((item ?? weapon).Uid);
         }));
     }
 
@@ -116,6 +118,46 @@ public class LimitBreakMarketLockHandlerTests {
         Assert.That(Held(session, ItemTag.ChaosOnix), Is.EqualTo(60));
         Assert.That(session.Item.Inventory.Get(weapon.Uid)!.LimitBreak!.Level, Is.EqualTo(0));
     }
+
+    // After a limit break the client asks for the same item once more by itself, while its animation plays: that one
+    // request gets no answer. The player's own next choice does, of this item or of another.
+    [TestCase(true)]
+    [TestCase(false)]
+    public void LimitBreak_OnlyTheClientsOwnRequestAfterItGetsNoAnswer(bool asksAgain) {
+        GameSession session = LimitBreakLogin(fragments: 2000, meso: 0);
+        LimitBreak(session, 0);
+        LimitBreak(session, 1);
+        Assume.That(session.Item.Inventory.Get(weapon.Uid)!.LimitBreak!.Level, Is.EqualTo(1));
+        test.TakeSent();
+
+        if (asksAgain) {
+            LimitBreak(session, 0);
+            Assert.That(test.TakeSent(), Is.Empty);
+            LimitBreak(session, 0);
+            Assert.That(Previewed(), Is.EqualTo(new[] { weapon.Uid }));
+        }
+        LimitBreak(session, 0, other);
+        Assert.That(Previewed(), Is.EqualTo(new[] { other.Uid }));
+    }
+
+    // At its last grade the client refuses the item itself and asks for nothing, so the first request after it is the
+    // player's choice of another item.
+    [Test]
+    public void LimitBreak_ToTheLastGradeLeavesTheNextChoiceAnswered() {
+        GameSession session = LimitBreakLogin(fragments: 2000, meso: 0, maxLevel: 1);
+        LimitBreak(session, 0);
+        LimitBreak(session, 1);
+        Assume.That(session.Item.Inventory.Get(weapon.Uid)!.LimitBreak!.Level, Is.EqualTo(1));
+        test.TakeSent();
+
+        LimitBreak(session, 0, other);
+
+        Assert.That(Previewed(), Is.EqualTo(new[] { other.Uid }));
+    }
+
+    // The items the sent previews are of.
+    private long[] Previewed() => test.TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.LimitBreak && packet[2] == 0)
+        .Select(packet => BitConverter.ToInt64(packet, 3)).ToArray();
 
     // The meso market window: the limits, the counts, the character's black market listings, the own list.
     [Test]

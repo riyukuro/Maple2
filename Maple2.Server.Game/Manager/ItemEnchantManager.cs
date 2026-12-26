@@ -51,7 +51,8 @@ public class ItemEnchantManager {
     // Limit break values only
     private long mesoCost;
     private Item? limitBreakItemUpgrade;
-    private bool upgraded;
+    // The item the client asks for again by itself after its limit break, 0 when it asks for none.
+    private long askedAgainUid;
 
     public ItemEnchantManager(GameSession session) {
         this.session = session;
@@ -74,7 +75,7 @@ public class ItemEnchantManager {
         enchantResult = EnchantResult.None;
         mesoCost = 0;
         limitBreakItemUpgrade = null;
-        upgraded = false;
+        askedAgainUid = 0;
     }
 
     public bool StageItem(EnchantType enchantType, long itemUid) {
@@ -712,9 +713,11 @@ public class ItemEnchantManager {
 
     #region Limit Break
     public bool StageLimitBreakItem(long itemUid) {
-        // Must happen due to this function triggering automatically upon upgrading. Without it, the animation does not play.
-        if (upgraded) {
-            upgraded = false;
+        // After a limit break the client picks the same item again by itself (UIUnlimitedEnchantDialog::OnEnchantResult) while
+        // its animation plays; an answer would end the animation, so this one request gets none.
+        bool byItself = askedAgainUid != 0 && askedAgainUid == itemUid;
+        askedAgainUid = 0;
+        if (byItself) {
             return false;
         }
         Item? item = session.Item.GetGear(itemUid);
@@ -833,12 +836,14 @@ public class ItemEnchantManager {
             session.Quest?.UpdateMeso();
         }
         session.Send(LimitBreakPacket.LimitBreak(upgradeItem));
-        if (upgradeItem.LimitBreak.Level == upgradeItem.Metadata.Property.LimitBreakMaxLevel) {
+        // At its last grade the client refuses the item itself and asks for nothing (CheckItem, 0x140fb7870).
+        bool lastGrade = LimitBreakRules.IsMaxLevel(upgradeItem.Metadata.Property.LimitBreakMaxLevel, upgradeItem.LimitBreak.Level);
+        if (lastGrade) {
             session.Send(LimitBreakPacket.Error(LimitBreakError.s_unlimited_enchant_err_max_unlimited_grade));
         }
         RefreshWorn(upgradeItem);
         session.ConditionUpdate(ConditionType.unlimited_enchant);
-        upgraded = true;
+        askedAgainUid = lastGrade ? 0 : upgradeItem.Uid;
         return true;
     }
 
