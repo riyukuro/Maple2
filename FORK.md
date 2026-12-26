@@ -165,6 +165,8 @@ How it is built:
 - **Highest price per item on the black market.** The global client has a table for it, but it is empty, so there is no such limit.
 - **No gifts from the Meret Market.** `feature.xml` gives `Gift`, `GiftPremium` and `GiftUgc` the version 99 for NA, and the live client is at 47:
   the bill has no gift button, whatever the product's own flag says, and the server refuses a gift asked for all the same.
+  A host who switches the three on in the data of the server (with a new ingest) and of the client, and marks products as giftable, gets gifts as in
+  the Korean mode; that is covered by tests and was not tried with the client.
 - **Database.** The World stores the version at the first start. A server of the other version does not start on that database and says so; a used
   database without a stored version is a Korean server's. If it cannot be written, a Korean server warns and starts, a global one stops. Values that differ (stats, bag tabs, texts) are kept in the global numbering in either case.
 - **Tests.** The whole suite runs in a third process with `CLIENT_VERSION=12`. A test that compares a packet with the Korean client's form has the mark
