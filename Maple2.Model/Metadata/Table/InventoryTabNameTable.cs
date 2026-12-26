@@ -11,6 +11,6 @@ public record InventoryTabNameTable(IReadOnlyDictionary<int, string> Names) : Ta
     // The name of the tab an item of this type goes to. Chosen here: a tab without a name (a metadata db ingested
     // before this table, or a key the strings lack) gets the server's type name, e.g. "Gear".
     public string Name(InventoryType type) {
-        return Names.TryGetValue(type.ToClient(), out string? name) && !string.IsNullOrEmpty(name) ? name : type.ToString();
+        return Names.TryGetValue(type.NameIndex(), out string? name) && !string.IsNullOrEmpty(name) ? name : type.ToString();
     }
 }

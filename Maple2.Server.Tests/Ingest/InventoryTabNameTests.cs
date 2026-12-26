@@ -49,6 +49,23 @@ public class InventoryTabNameTests {
         Assert.That(table.Name(InventoryType.Fragment), Is.EqualTo(Pieces));
     }
 
+    // The global client numbers its tabs with gaps; the names go by the type, so the notice names the right tab there too.
+    [Test]
+    public void EveryTypeHasItsOwnName() {
+        var keys = Enumerable.Range(0, InventoryTab.Count).ToDictionary(tab => tab, tab => InventoryTab.StringKey(tab)!);
+        var table = new InventoryTabNameTable(keys);
+        Assert.Multiple(() => {
+            Assert.That(table.Name(InventoryType.LifeSkill), Is.EqualTo("s_inventory_tab_mastery"));
+            Assert.That(table.Name(InventoryType.Pets), Is.EqualTo("s_inventory_tab_pet"));
+            Assert.That(table.Name(InventoryType.Consumable), Is.EqualTo("s_inventory_tab_activeskill"));
+            Assert.That(table.Name(InventoryType.Currency), Is.EqualTo("s_inventory_tab_coin"));
+            Assert.That(table.Name(InventoryType.Badge), Is.EqualTo("s_inventory_tab_badge"));
+            Assert.That(table.Name(InventoryType.Lapenshard), Is.EqualTo("s_inventory_tab_lapenshard"));
+            Assert.That(table.Name(InventoryType.Fragment), Is.EqualTo("s_inventory_tab_piece"));
+            Assert.That(System.Enum.GetValues<InventoryType>().Select(table.Name).Distinct().Count(), Is.EqualTo(InventoryTab.Count));
+        });
+    }
+
     [Test]
     public void ATabWithoutAName_GetsTheTypeName() {
         Assert.That(InventoryTabNameTable.Empty.Name(InventoryType.Currency), Is.EqualTo("Currency"));
