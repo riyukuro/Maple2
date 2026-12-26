@@ -181,8 +181,9 @@ How it is built:
   or a coin purchase compares that rank, so a database made before this needs a new ingest.
 - **Homes, life skills and events.** Homes with their furniture, budgets, layouts, blueprints, guests and votes, functional furniture, maids and ghost
   cats, gathering, crafting, fishing, music, taming, trophies, titles, hot time, attendance, the event gifts and the blocks of an account have the
-  global form. Three rules differ there:
-  - Gathering in the homes of others has a count of its own with the lower limits, and its chance is multiplied by 0.3.
+  global form. Four rules differ there:
+  - Farming and ranching in the homes of others have a count of their own with the lower limits; all other gathering there counts as in the open.
+  - The gathering chance falls faster above the high-rate count, everywhere (a factor of 0.3 in the client's script, 0.35 in the Korean one).
   - Ghost cats can be fed while a `QuestTag` event names them; the Korean version has a constant for it.
   - No apartment is sold: the four maps with apartment plots have no door in the global data, so nobody could enter one. The server refuses the sale.
 
