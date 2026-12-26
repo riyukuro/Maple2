@@ -34,7 +34,7 @@ public class ItemEnchantSaleTests {
         test.SetServerTable(test.ServerTableMetadata.ConstantsTable with { IngredientFeeReduceLimit = reduceLimit });
         if (saleRate > 0) {
             test.AddEvent(7300, GameEventType.SaleEnchant, new EventRate(saleRate), end: ended ? System.DateTime.Now.AddDays(-1) : null);
-            test.AddEvent(7301, GameEventType.SaleEnchant, new EventRate(saleRate / 2)); // the highest rate counts
+            test.AddEvent(7301, GameEventType.SaleEnchant, new EventRate(saleRate / 2), System.DateTime.Now.AddDays(-5)); // the highest rate counts, and the last started one
         }
         GameSession session = test.Start();
         Item item = session.Item.Inventory.Get(gear.Uid)!;
