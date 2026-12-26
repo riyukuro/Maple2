@@ -1,5 +1,6 @@
 using Maple2.Model.Game;
 using Maple2.PacketLib.Tools;
+using Maple2.Tools;
 using Maple2.Tools.Extensions;
 
 namespace Maple2.Model.Validators;
@@ -64,12 +65,12 @@ public static class BeautyRules {
     }
 
     // Mode 3 (new item from the shop): u8 shop id, u8 free try, i32 item id, i64 the value the shop-open
-    // packet carried, then the item's appearance data.
+    // packet carried (KMS2 only, the global client has no such value), then the item's appearance data.
     public static (byte Shop, bool UseVoucher, int ItemId, long ShopValue) ReadCreate(IByteReader packet) {
         byte shop = packet.ReadByte();
         bool useVoucher = packet.ReadBool();
         int itemId = packet.ReadInt();
-        long shopValue = packet.ReadLong();
+        long shopValue = ClientVersion.IsGms2 ? 0 : packet.ReadLong();
         return (shop, useVoucher, itemId, shopValue);
     }
 

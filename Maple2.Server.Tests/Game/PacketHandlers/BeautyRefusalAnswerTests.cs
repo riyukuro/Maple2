@@ -13,6 +13,7 @@ using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Maple2.Tools;
 using Maple2.Tools.Extensions;
 
 namespace Maple2.Server.Tests.Game.PacketHandlers;
@@ -68,7 +69,7 @@ public class BeautyRefusalAnswerTests {
         writer.WriteByte();
         writer.WriteBool(voucher);
         writer.WriteInt(item);
-        writer.WriteLong();
+        if (!ClientVersion.IsGms2) writer.WriteLong();
         writer.WriteClass<ItemAppearance>(new HairAppearance(EquipColor.None, 1f, frontLength: 1f));
     });
 
@@ -94,7 +95,7 @@ public class BeautyRefusalAnswerTests {
         writer.WriteByte(7);
         writer.WriteInt(504);
         writer.WriteBool(false);
-        writer.WriteLong();
+        if (!ClientVersion.IsGms2) writer.WriteLong();
     });
 
     // Beauty 22: the entries, each the item with its new look.
@@ -115,7 +116,7 @@ public class BeautyRefusalAnswerTests {
     });
 
     private BeautyError[] Answers() => test.TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.Beauty && packet[2] == 8)
-        .Select(packet => (BeautyError) BitConverter.ToInt32(packet, 3)).ToArray();
+        .Select(packet => Enum.GetValues<BeautyError>().First(error => ClientCodes.Of(error) == BitConverter.ToInt32(packet, 3))).ToArray();
 
     private static readonly BeautyError[] Code = [BeautyError.s_beauty_msg_error_code], None = [BeautyError.none], Lack = [BeautyError.lack_currency];
 
@@ -134,7 +135,6 @@ public class BeautyRefusalAnswerTests {
         Assert.That((session.Currency.Meso, Answers()), Is.EqualTo((5000L, Code)));
     }
 
-    [KmsClientOnly]
     [Test]
     public void ANewItemTheCharacterCannotWear() {
         Start(row: Row(Gender.Female));
@@ -152,7 +152,6 @@ public class BeautyRefusalAnswerTests {
         Assert.That((session.Currency.Meso, Answers()), Is.EqualTo((5000L, Code)));
     }
 
-    [KmsClientOnly]
     [TestCase(ItemTag.beauty_hair, BeautyError.none)]
     [TestCase(ItemTag.None, BeautyError.s_beauty_msg_error_code)]
     public void ANewItemForAVoucherNotHeld(ItemTag coupon, BeautyError answer) {
@@ -303,7 +302,6 @@ public class BeautyRefusalAnswerTests {
 
     private static readonly BeautyError[] TwoColors = [BeautyError.s_beauty_msg_error_color, BeautyError.s_beauty_msg_error_color];
 
-    [KmsClientOnly]
     [Test]
     public void DyesInAnotherShop_HaveOneAnswerEach() {
         Start();
@@ -313,7 +311,6 @@ public class BeautyRefusalAnswerTests {
     }
 
     // An item the server does not know has no known length: the entry after it is not read, but answered.
-    [KmsClientOnly]
     [Test]
     public void DyesAfterAnUnknownItem_HaveOneAnswerEach() {
         Start(BeautyShopCategory.Dye, BeautyShopType.Modify);
@@ -322,7 +319,6 @@ public class BeautyRefusalAnswerTests {
         Assert.That((session.Currency.Meso, Answers()), Is.EqualTo((5000L, TwoColors)));
     }
 
-    [KmsClientOnly]
     [Test]
     public void EmptyDyes_HaveOneAnswerEach() {
         Start(BeautyShopCategory.Dye, BeautyShopType.Modify);
@@ -337,7 +333,6 @@ public class BeautyRefusalAnswerTests {
 
     // A dye gave a worn hair a plain color in place of its look, without its lengths and places. The entry after it is read
     // from its own first byte.
-    [KmsClientOnly]
     [Test]
     public void AHairIsNotDyed_AndTheNextEntryIs() {
         Start(BeautyShopCategory.Dye, BeautyShopType.Modify);

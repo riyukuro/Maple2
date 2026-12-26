@@ -10,6 +10,7 @@ using Maple2.Model.Metadata;
 using Maple2.Model.Validators;
 using Maple2.File.Ingest.Helpers;
 using Maple2.File.Ingest.Utils;
+using Maple2.Tools;
 using System.Numerics;
 using System.Xml;
 using Slot = Maple2.File.Parser.Xml.Item.Slot;
@@ -146,10 +147,19 @@ public class ItemMapper : TypeMapper<ItemMetadata> {
         TermTagTable terms = serverReader != null ? ServerTableMapper.ReadTermTag(serverReader) : new TermTagTable(new Dictionary<int, TermTagTable.Entry>());
         Dictionary<int, XmlElement> models = playedReader != null && known != null ? PlayedModels() : [];
         int looks = 0;
+        int withoutRank = 0;
+        Dictionary<int, PackFileEntry> rankFiles = ClientVersion.IsGms2 ? PackItems.Files(xmlReader.Files) : [];
         foreach ((int id, string name, ItemData data) in parser.Parse()) {
             packIds.Add(id);
             if (SetOrigin(id, data) != data.basic.originID) originsDiffer++;
             ItemMetadata itemMetadata = Build(id, name, data, false, packTermTags.GetValueOrDefault(id, string.Empty));
+            // The parser gives an item without a rank rank 1. The global client reads such an item's rank as 0, none
+            // (PackItems.HasNoRank), and then counts copies of any rarity as a shop's price.
+            if (rankFiles.TryGetValue(id, out PackFileEntry? rankFile) && data.property.rank == 1
+                && PackItems.HasNoRank(xmlReader.GetXmlDocument(rankFile), available)) {
+                itemMetadata = itemMetadata with { Property = itemMetadata.Property with { Rank = 0 } };
+                withoutRank++;
+            }
             if (clientBoxItems.Contains(id) && clientBoxEnvironments?.GetValueOrDefault(id) is { } clientEnvironment) {
                 // Built as a played-only item would be, for its fields alone; its counts are not the ingest's.
                 var counts = (playedUnknown, lockTagsChanged, typesChanged, clientRanks, clientRanksDiffer, gemIds, gemIdsDiffer);
@@ -246,6 +256,9 @@ public class ItemMapper : TypeMapper<ItemMetadata> {
                 + $"but in no server set, {playedExtractionRows} are in its extraction table but not the server's");
         }
 
+        if (ClientVersion.IsGms2) {
+            Console.WriteLine($"items: {withoutRank} without a rank in the data pack, imported as rank 0 (none)");
+        }
         Console.WriteLine($"items: {looks} with the colors, sizes and places the client lets a player set");
 
         ItemMetadata WithLook(ItemMetadata item, ItemData data) {

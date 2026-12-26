@@ -8,7 +8,7 @@ namespace Maple2.Server.Tests.Game.Packets;
 public class ShopErrorTests {
     // Client: mode 15 (client/ms2/uishopdialog.cpp:1858) reads an int code, a byte and an int, then
     // switches on the code.
-    [KmsClientOnly]
+    [KmsClientOnly] // The numbers of the KMS client; the global ones have their own test.
     [TestCase(ShopError.s_err_lack_shopitem, 2)]
     [TestCase(ShopError.s_err_invalid_item, 7)]
     [TestCase(ShopError.s_msg_cant_sell, 10)]
@@ -25,6 +25,7 @@ public class ShopErrorTests {
     [TestCase(ShopError.s_guild_err_not_enough_guild_fund, 27)]
     [TestCase(ShopError.s_err_invalid_item_cannot_buy_by_period, 28)]
     [TestCase(ShopError.s_shop_no_star_point_event, 30)]
+    [TestCase(ShopError.s_shop_err_change_reset_price, 31)]
     [TestCase(ShopError.s_meratmarket_error_country_limit, 32)]
     [TestCase(ShopError.s_err_cannot_sell_petitem_summon, 33)]
     public void ClientCodes(ShopError error, int code) {

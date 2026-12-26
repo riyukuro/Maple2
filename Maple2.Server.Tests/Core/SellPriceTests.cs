@@ -86,20 +86,34 @@ public class SellPriceTests {
     [Test]
     public void LevelLimit57_OnlyAPriceOfZeroTakesTheConstant() {
         // With a price the item's own price stands, also at level 57 and up.
-        Assert.That(Shop.SellPrice(Item(1, 60, GearPrices, None), 4, Constants(NaRows, kr: false)), Is.EqualTo(1922));
-        Assert.That(Shop.SellPrice(Item(1, 60, GearPrices, None), 1, Constants(KrRows, kr: true)), Is.EqualTo(961));
+        Assert.That(Shop.SellPrice(Item(1, 60, GearPrices, None), 4, Constants(NaRows, kr: false), global: false), Is.EqualTo(1922));
+        Assert.That(Shop.SellPrice(Item(1, 60, GearPrices, None), 1, Constants(KrRows, kr: true), global: false), Is.EqualTo(961));
 
         ItemMetadata free = Item(1, 57, None, None);
-        Assert.That(Shop.SellPrice(free, 1, Constants(NaRows, kr: false)), Is.EqualTo(1541)); // 4628 x 0.333
-        Assert.That(Shop.SellPrice(free, 3, Constants(NaRows, kr: false)), Is.EqualTo(2465)); // 7405 x 0.333
-        Assert.That(Shop.SellPrice(free, 4, Constants(NaRows, kr: false)), Is.EqualTo(9256));
-        Assert.That(Shop.SellPrice(free, 1, Constants(KrRows, kr: true)), Is.EqualTo(5693));
-        Assert.That(Shop.SellPrice(free, 6, Constants(KrRows, kr: true)), Is.EqualTo(16794));
+        Assert.That(Shop.SellPrice(free, 1, Constants(NaRows, kr: false), global: false), Is.EqualTo(1541)); // 4628 x 0.333
+        Assert.That(Shop.SellPrice(free, 3, Constants(NaRows, kr: false), global: false), Is.EqualTo(2465)); // 7405 x 0.333
+        Assert.That(Shop.SellPrice(free, 4, Constants(NaRows, kr: false), global: false), Is.EqualTo(9256));
+        Assert.That(Shop.SellPrice(free, 1, Constants(KrRows, kr: true), global: false), Is.EqualTo(5693));
+        Assert.That(Shop.SellPrice(free, 6, Constants(KrRows, kr: true), global: false), Is.EqualTo(16794));
 
         // Not below 57, not for a skin type, not for another item type.
-        Assert.That(Shop.SellPrice(Item(1, 56, None, None), 1, Constants(KrRows, kr: true)), Is.EqualTo(0));
-        Assert.That(Shop.SellPrice(Item(1, 60, None, None, skinType: 1), 1, Constants(KrRows, kr: true)), Is.EqualTo(0));
-        Assert.That(Shop.SellPrice(Item(2, 60, None, None), 1, Constants(KrRows, kr: true)), Is.EqualTo(0));
+        Assert.That(Shop.SellPrice(Item(1, 56, None, None), 1, Constants(KrRows, kr: true), global: false), Is.EqualTo(0));
+        Assert.That(Shop.SellPrice(Item(1, 60, None, None, skinType: 1), 1, Constants(KrRows, kr: true), global: false), Is.EqualTo(0));
+        Assert.That(Shop.SellPrice(Item(2, 60, None, None), 1, Constants(KrRows, kr: true), global: false), Is.EqualTo(0));
+    }
+
+    [Test]
+    public void LevelLimit57_GlobalClientPaysTheConstantUnlessACustomPriceIsSet() {
+        ConstantsTable na = Constants(NaRows, kr: false);
+        Assert.That(Shop.SellPrice(Item(1, 60, GearPrices, None), 4, na, global: true), Is.EqualTo(9256)); // not 1922
+        Assert.That(Shop.SellPrice(Item(1, 57, GearPrices, None), 1, na, global: true), Is.EqualTo(1541)); // 4628 x 0.333
+        Assert.That(Shop.SellPrice(Item(1, 60, GearPrices, [700, 0, 0, 0, 0, 0]), 1, na, global: true), Is.EqualTo(233)); // 700 x 0.333
+        Assert.That(Shop.SellPrice(Item(1, 60, GearPrices, [700, 0, 0, 0, 0, 0]), 4, na, global: true), Is.EqualTo(9256));
+
+        // Below 57, a skin type or another item type keep the item's own price.
+        Assert.That(Shop.SellPrice(Item(1, 56, GearPrices, None), 4, na, global: true), Is.EqualTo(1922));
+        Assert.That(Shop.SellPrice(Item(1, 60, GearPrices, None, skinType: 1), 4, na, global: true), Is.EqualTo(1922));
+        Assert.That(Shop.SellPrice(Item(2, 60, GearPrices, None), 4, na, global: true), Is.EqualTo(1922));
     }
 
     [Test]

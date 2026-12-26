@@ -105,7 +105,7 @@ public class MeretMarketPurchaseErrorTests {
         Assert.Multiple(() => {
             Assert.That(market, Has.Count.EqualTo(1));
             Assert.That(market[0][2], Is.EqualTo(0x1F));
-            Assert.That(BitConverter.ToInt32(market[0], market[0].Length - 4), Is.EqualTo(code));
+            Assert.That(BitConverter.ToInt32(market[0], market[0].Length - 4), Is.EqualTo(ClientCodes.OfMeretMarket(code)));
             Assert.That(sent.Where(p => TestGameSession.Op(p) == SendOp.Notice), Is.Empty, "no second box");
             Assert.That(session.Currency.Meret, Is.EqualTo(merets));
         });
@@ -134,7 +134,6 @@ public class MeretMarketPurchaseErrorTests {
         AssertRefused(0x6A);
     }
 
-    [KmsClientOnly]
     [Test]
     public void Premium_SaleEndedIsExpired() {
         SetPremium(0, DateTime.Now.AddDays(-1).ToEpochSeconds());
@@ -150,7 +149,6 @@ public class MeretMarketPurchaseErrorTests {
     }
 
     // A pcCafe product is bought only at a PC bang (the client's FUN_140ebfe30); elsewhere the answer is 0xB7.
-    [KmsClientOnly]
     [Test]
     public void Premium_PcCafeProductNeedsAPcBang() {
         SetPremium(0, 0, pcCafe: true);
@@ -172,7 +170,6 @@ public class MeretMarketPurchaseErrorTests {
         Assert.That(session.Currency.Meret, Is.EqualTo(4900));
     }
 
-    [KmsClientOnly]
     [Test]
     public void Design_OwnListingIsRefused() {
         long id = List(session.AccountId);
@@ -190,7 +187,6 @@ public class MeretMarketPurchaseErrorTests {
         AssertRefused(0x6A);
     }
 
-    [KmsClientOnly]
     [Test]
     public void Design_PastItsListingTimeIsExpired() {
         long id = List(session.AccountId + 1, endTime: DateTimeOffset.UtcNow.AddDays(-1).ToUnixTimeSeconds());
@@ -199,7 +195,6 @@ public class MeretMarketPurchaseErrorTests {
     }
 
     // A design listed again at another price since the page was drawn: 0x95, nothing paid.
-    [KmsClientOnly]
     [Test]
     public void Design_AtAnotherPriceIsThePriceChangeError() {
         long id = List(session.AccountId + 1);

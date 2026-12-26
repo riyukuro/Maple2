@@ -44,6 +44,8 @@ public enum ShopError {
     s_err_invalid_item_cannot_buy_by_period = 28,
     [Description("Can only be used during the event period.")]
     s_shop_no_star_point_event = 30,
+    [Description("The refresh price has changed. Please try again.")]
+    s_shop_err_change_reset_price = 31,
     [Description("This item cannot be purchased in the country from which you are connecting.")]
     s_meratmarket_error_country_limit = 32,
     [Description("You cannot sell a pet while it is summoned. Please unsummon your pet and try again.")]

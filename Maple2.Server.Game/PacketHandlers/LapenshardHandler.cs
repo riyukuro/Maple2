@@ -230,11 +230,11 @@ public class LapenshardHandler : FieldPacketHandler {
     }
 
     // The cost in the order KMS2 takes it: the fodder lapenshards, the meso, then the ingredients.
-    // The crystals are counted after the running SaleLapenshardUpgradeRGB events' highest rate
+    // The crystals are counted after the running SaleLapenshardUpgradeRGB event's rate
     // (CGameRule::GetLapenshardUpgradeSaleRate, the counts the dialog checks and shows).
     private static IngredientInfo[] CostIngredients(GameSession session, LapenshardUpgradeTable.Entry entry) {
         // The global client has no such event: its dialog shows the full counts.
-        int saleRate = ClientVersion.IsGms2 ? 0 : EventSaleRules.HighestRate(session.FindEvent(GameEventType.SaleLapenshardUpgradeRGB));
+        int saleRate = ClientVersion.IsGms2 ? 0 : EventSaleRules.RunningRate(session.FindEvent(GameEventType.SaleLapenshardUpgradeRGB));
         return entry.Ingredients
             .Select(ingredient => new IngredientInfo(ingredient.ItemTag,
                 LapenshardRules.SaleIngredientAmount(ingredient.ItemTag, ingredient.Amount, saleRate)))

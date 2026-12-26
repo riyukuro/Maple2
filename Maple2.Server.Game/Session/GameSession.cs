@@ -235,7 +235,7 @@ public sealed partial class GameSession : Core.Network.Session {
     public int? InteractStartCast;
     // The soonest the cast of the last end taken can have been over, null for none in this field (InteractRules.HeldUp).
     public long? InteractCastTick;
-    // The highest running MasteryReduce rate at that start: the client works a gather's cast out as it starts.
+    // The running MasteryReduce rate (EventSaleRules.RunningRate) at that start: the client works a gather's cast out as it starts.
     public int InteractStartMasteryReduce;
     // The farming and breeding cube ids of the last FunctionCube begin packet; same thread rule.
     public readonly HashSet<string> CubeStarted = [];

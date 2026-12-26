@@ -343,10 +343,12 @@ public static class MeretMarketPacket {
         pWriter.WriteLong(price);
         pWriter.WriteByte();
         pWriter.WriteByte(payType); // the bill dialog's pay type
-        pWriter.WriteInt();
-        pWriter.WriteInt();
-        pWriter.WriteInt();
-        pWriter.WriteInt();
+        if (!ClientVersion.IsGms2) { // the global record ends with the pay type
+            pWriter.WriteInt();
+            pWriter.WriteInt();
+            pWriter.WriteInt();
+            pWriter.WriteInt();
+        }
     }
 
     // Client reader: CMeratMarketMan::OnRandomCouponPick (meratmarketman.cpp:2581), mode 0x72: i32 product id,
@@ -368,8 +370,8 @@ public static class MeretMarketPacket {
         pWriter.Write<Command>(Command.FeaturedPremium);
         pWriter.WriteByte(section);
         pWriter.WriteByte(tabId);
-        if (section == 0) {
-            // The home page starts with three product groups (a count, then products without an exists flag).
+        if (section == 0 && !ClientVersion.IsGms2) {
+            // The KMS2 home page starts with three product groups (a count, then products without an exists flag).
             pWriter.WriteByte();
             pWriter.WriteByte();
             pWriter.WriteByte();
@@ -415,9 +417,11 @@ public static class MeretMarketPacket {
                     pWriter.WriteClass<PremiumMarketPromoData>(premium.PromoData);
                 }
                 pWriter.WriteByte();
-                pWriter.WriteUnicodeString();
+                if (!ClientVersion.IsGms2) { // the global record has no such text and no random sale
+                    pWriter.WriteUnicodeString();
+                }
                 pWriter.WriteBool(premium.Metadata.ShowSaleTime);
-                if (premium.ProductType is 7 or 8) {
+                if (premium.ProductType is 7 or 8 && !ClientVersion.IsGms2) {
                     // CDBPremiumProduct::Read (meratmarketbasketinfo.cpp:589-595): random sale id, rate, effect level
                     // (i32 here vs u8 in mode 0x72), and sale day epoch seconds.
                     RandomSalePick pick = randomPick?.Invoke(premium.Id) ?? default;
@@ -440,7 +444,9 @@ public static class MeretMarketPacket {
                         pWriter.WriteClass<PremiumMarketItem>(addEntry);
                         pWriter.WriteBool(false); // no event (category string, start and end time when set)
                         pWriter.WriteByte();
-                        pWriter.WriteUnicodeString();
+                        if (!ClientVersion.IsGms2) {
+                            pWriter.WriteUnicodeString();
+                        }
                         pWriter.WriteBool(false);
                     }
                 }

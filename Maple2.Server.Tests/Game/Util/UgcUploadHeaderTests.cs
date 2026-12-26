@@ -2,6 +2,7 @@
 using Maple2.Model.Enum;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Game.Util;
+using Maple2.Tools;
 
 namespace Maple2.Server.Tests.Game.Util;
 
@@ -19,7 +20,7 @@ public class UgcUploadHeaderTests {
 
     [Test]
     public void Read_StopsAtTheItemData() {
-        byte[] data = Convert.FromHexString(ItemUpload.Replace(" ", ""));
+        byte[] data = Convert.FromHexString((ClientVersion.IsGms2 ? ItemUpload.Replace("FF 00 00 AB", "FF AB") : ItemUpload).Replace(" ", ""));
         var reader = new ByteReader(data, 0);
 
         reader.ReadLong();

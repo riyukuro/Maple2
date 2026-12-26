@@ -11,6 +11,7 @@ using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
+using Maple2.Tools;
 using Maple2.Tools.Extensions;
 using Serilog;
 
@@ -374,7 +375,9 @@ public sealed class ShopManager {
             npcId => session.NpcMetadata.TryGet(npcId, out _));
     }
 
-    public void InstantRestock() {
+    // shownCost is the price the window showed (UIShopDialog::ResetList sends it). It is only compared: the price taken
+    // is the server's own.
+    public void InstantRestock(int shownCost) {
         if (!ShopOpen() || !ShopRules.CanInstantRestock(activeShop.Metadata.EnableReset, activeShop.RestockData.ResetType,
                 activeShop.RestockData.DisableInstantRestock)) {
             return;
@@ -387,6 +390,13 @@ public sealed class ShopManager {
         (ShopCurrencyType currencyType, int cost) = activeShop.RestockCost;
         // The window shows the price lowered by the shop's NpcShopResetPriceSale event; the packet keeps the full one.
         cost = EventSaleRules.NpcShopResetPrice(cost, EventSaleRules.NpcShopResetRate(session.FindEvent(GameEventType.NpcShopResetPriceSale), activeShop.Id));
+        // A sale that began or ended since the window showed its price: nothing is taken, the client says the price
+        // changed (its own code) and gets the shop again. Before, the player paid a price they had not seen.
+        if (cost != shownCost) {
+            session.Send(ShopPacket.Error(ShopError.s_shop_err_change_reset_price));
+            SendShop(activeShop);
+            return;
+        }
         TryGetShopData(shop.Id, out CharacterShopData? data);
         if (!PayRestock(new ShopCost { Amount = cost, Type = currencyType }, cost, shop.Metadata, data)) {
             session.Send(ShopPacket.Error(ShopError.s_err_lack_shopitem)); // not neccessarily the right error.
@@ -533,9 +543,10 @@ public sealed class ShopManager {
     // 3191) and on again only with a reply (ReadShopError, ReadPurchaseResult, ReadProductUpdate). A refusal whose
     // notice the client shows itself before it sends (the trophy, fame and guild npc checks) answers code 8, which
     // turns the window on with no notice.
-    public void Buy(int shopItemId, int quantity, int shopId) {
-        // The client names the shop of its window (UIShopDialog::SendPurchase); a buy for another shop is dropped.
-        if (!ShopOpen() || shopId != activeShop.Id) {
+    public void Buy(int shopItemId, int quantity, int? shopId) {
+        // The client names the shop of its window (UIShopDialog::SendPurchase); a buy for another shop is dropped. The
+        // global client names none (null).
+        if (!ShopOpen() || (shopId != null && shopId != activeShop.Id)) {
             session.Send(ShopPacket.Error(ShopError.s_err_no_notice, BuyCommand));
             return;
         }
@@ -545,11 +556,14 @@ public sealed class ShopManager {
             return;
         }
 
-        if (!activeShop.Items.TryGetValue(shopItemId, out ShopItem? shopItem)) {
+        // The number the client got with the shop's list (ShopItem.WireId).
+        ShopItem? shopItem = ClientVersion.IsGms2
+            ? activeShop.Items.Values.FirstOrDefault(item => item.WireId == shopItemId)
+            : activeShop.Items.GetValueOrDefault(shopItemId);
+        if (shopItem == null) {
             session.Send(ShopPacket.Error(ShopError.s_err_invalid_item, BuyCommand));
             return;
         }
-
 
         if (shopItem.Metadata.RestrictedBuyData?.CanBuy(DateTime.Now) == false) {
             session.Send(ShopPacket.Error(ShopError.s_err_invalid_item_cannot_buy_by_period, BuyCommand));
@@ -641,7 +655,7 @@ public sealed class ShopManager {
         // KMS2 order: the payment, the item, the bought count, then the result.
         gift.Hand();
         if (shopItem.StockCount > 0) {
-            session.Send(ShopPacket.Update(shopItem.Id, shopItem.StockPurchased * shopItem.SellUnit));
+            session.Send(ShopPacket.Update(shopItem.WireId, shopItem.StockPurchased * shopItem.SellUnit));
         }
         session.Send(ShopPacket.Buy(shopItem, shopItem.SellUnit * quantity, price, false));
         ReportPaid(held, shopItem, price);
@@ -669,7 +683,7 @@ public sealed class ShopManager {
             }
         }
         if (shopItem.StockCount > 0) {
-            session.Send(ShopPacket.Update(shopItem.Id, shopItem.StockPurchased * shopItem.SellUnit));
+            session.Send(ShopPacket.Update(shopItem.WireId, shopItem.StockPurchased * shopItem.SellUnit));
         }
         // The result's last flag shows the client's storage notice (UIShopDialog::ReadPurchaseResult, uishopdialog.cpp:1841).
         session.Send(ShopPacket.Buy(shopItem, shopItem.SellUnit * quantity, price, true));

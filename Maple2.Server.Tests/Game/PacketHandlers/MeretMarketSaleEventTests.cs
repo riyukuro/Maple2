@@ -134,7 +134,6 @@ public class MeretMarketSaleEventTests {
 
     // An event began or ended since the page was drawn: 0x95 (s_meratmarket_error_result_buy_change_price), nothing
     // paid; the new price buys. Before, the server's price was taken, whatever the page had shown.
-    [KmsClientOnly]
     [TestCase(false, 400L, 200L)]
     [TestCase(true, 200L, 400L)]
     public void Buy_AtThePriceFromBeforeTheEventEdge_IsRefused(bool ended, long old, long current) {
@@ -145,7 +144,7 @@ public class MeretMarketSaleEventTests {
         byte[] answer = test.TakeSent().Single(p => TestGameSession.Op(p) == SendOp.MeretMarket);
         Assert.Multiple(() => {
             Assert.That(answer[2], Is.EqualTo(0x1F));
-            Assert.That(BitConverter.ToInt32(answer, answer.Length - 4), Is.EqualTo(0x95));
+            Assert.That(BitConverter.ToInt32(answer, answer.Length - 4), Is.EqualTo(ClientCodes.OfMeretMarket(0x95)));
             Assert.That(session.Currency.Meret, Is.EqualTo(5000));
         });
 

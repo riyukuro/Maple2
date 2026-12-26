@@ -32,7 +32,7 @@ public class BlackMarketStatKeyTests {
     }
 
     // The game server maps a basic stat's client id to the server's and keeps a special stat's key.
-    [KmsClientOnly]
+    [KmsClientOnly] // The stat numbers of this test are the KMS client's; the global client's are the server's own.
     [Test]
     public void ServerStatKey_MapsOnlyBasicStats() {
         Assert.Multiple(() => {
@@ -45,7 +45,7 @@ public class BlackMarketStatKeyTests {
     }
 
     // The world server's filter of each key: a flat special stat is a special value, not a basic rate.
-    [KmsClientOnly]
+    [KmsClientOnly] // The stat numbers of this test are the KMS client's; the global client's are the server's own.
     [Test]
     public void ReadStat_DecodesAllFourGroups() {
         var basic = new Dictionary<BasicAttribute, BasicOption>();

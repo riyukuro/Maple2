@@ -19,9 +19,10 @@ Three clients play on it:
 
 The restored and stock clients get retail packets only; outside Mushking Royale the server treats them the same.
 
-**The last global client (GMS2, version 12) can log in, walk around, fight and use its items, no more yet.** With `CLIENT_VERSION=12` a
+**The last global client (GMS2, version 12) can log in, walk around, fight, use its items and shop, no more yet.** With `CLIENT_VERSION=12` a
 server speaks to that client instead of a Korean one: login, characters, maps, walking, channels, skills, monsters, the bag, the bank,
-enchanting, gems, item boxes and pets work; quests, shops, guilds, homes and many windows do not. It is there to try, not to play. See [Trying the global client](#trying-the-global-client).
+enchanting, gems, item boxes and pets work, and so do shops, the Meret Market, the black market, beauty shops and trades between
+players; quests, guilds, homes and many windows do not. It is there to try, not to play. See [Trying the global client](#trying-the-global-client).
 
 [FORK.md](FORK.md) is the full record: every change, by system, with the client function it follows.
 
@@ -104,7 +105,7 @@ reach each other), and `MS2_BIND_IP` in `.env` is the host address their ports a
 ### Trying the global client
 
 One server speaks one version, so this is a server of its own, with its own two databases. What works and what does not is in
-[The global client's mode](FORK.md#the-global-clients-mode).
+[The global client's mode](FORK.md#the-global-clients-mode). It was tried with our own full build of the global exe, not with the original binary.
 
 1. **Data.** Copy the `Data` folder of the last global client and add only `Server.m2d` and `Server.m2h` of the data pack. Unlike
    above, the client keeps its own `Xml.m2d` and `Xml.m2h` there: they hold the global client's items, maps and quests.

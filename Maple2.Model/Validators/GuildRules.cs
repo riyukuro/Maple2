@@ -489,8 +489,8 @@ public static class GuildRules {
     // GetPersonalSkillDiscountedCost, :1512, for the personal ones): cost - cost * rate / 10000 in 64-bit whole
     // numbers, cut toward 0. An event fund skill gets no sale in the client; the server refuses those anyway.
     // Chosen here: a rate outside 0..10000 is held to it, so the cost is never below 0. The client keeps the rate
-    // of the last event that started (CGameEventValueGuild[Personal]SkillSale::SetRate); the server takes the
-    // highest of the running ones.
+    // of the last event that started (CGameEventValueGuild[Personal]SkillSale::SetRate), and so does the server
+    // (EventSaleRules.RunningRate).
     public static int SaleCost(int cost, int saleRate) {
         long rate = Math.Clamp(saleRate, 0, 10000);
         long value = cost;
