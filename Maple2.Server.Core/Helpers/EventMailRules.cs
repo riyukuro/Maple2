@@ -1,6 +1,7 @@
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
+using Maple2.Tools;
 
 namespace Maple2.Server.Core.Helpers;
 
@@ -9,10 +10,16 @@ namespace Maple2.Server.Core.Helpers;
 // notice (3) mail as that id and takes the sender, subject and text (with its $maview link) from the table
 // (CMailInfo::Read).
 public static class EventMailRules {
+    // The texts of the Korean events: they are only in systemmailcontentkr. The global client loads systemmailcontentna and
+    // shows the number itself for an id that is not there, so it is not sent such a mail.
+    private static readonly int[] KoreanTexts = [160331001, 160616101, 170531001, 170531002];
+
+    private static bool HasText(int contentId) => !ClientVersion.IsGms2 || !KoreanTexts.Contains(contentId);
+
     // The mails a new character gets from the running CharacterFirstConnect rows.
     public static IEnumerable<Mail> FirstConnect(IEnumerable<GameEventMetadata> running, long characterId) {
         foreach (GameEventMetadata meta in running) {
-            if (meta.Data is CharacterFirstConnectMail row) {
+            if (meta.Data is CharacterFirstConnectMail row && HasText(row.ContentId)) {
                 yield return new Mail {
                     Type = MailType.System,
                     ReceiverId = characterId,
@@ -29,7 +36,7 @@ public static class EventMailRules {
             yield break;
         }
         foreach (GameEventMetadata meta in running) {
-            if (meta.Data is SendMailEvent { Target: "ReturnUser" } row && now - lastOnline >= row.Days * 86400L) {
+            if (meta.Data is SendMailEvent { Target: "ReturnUser" } row && now - lastOnline >= row.Days * 86400L && HasText(row.ContentId)) {
                 yield return new Mail {
                     Type = row.Kind,
                     ReceiverId = characterId,
@@ -53,7 +60,7 @@ public static class EventMailRules {
             yield break;
         }
         foreach (GameEventMetadata meta in running) {
-            if (meta.Data is not ReturnUserYearRound row || now - lastOnline < row.MinDaysInactive * 86400L) {
+            if (meta.Data is not ReturnUserYearRound row || now - lastOnline < row.MinDaysInactive * 86400L || !HasText(row.MailId)) {
                 continue;
             }
             long? given = lastGiven(meta.Id);

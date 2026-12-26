@@ -153,6 +153,8 @@ How it is built:
   database without a stored version is a Korean server's. If it cannot be written, a Korean server warns and starts, a global one stops. Values that differ (stats, bag tabs, texts) are kept in the global numbering in either case.
 - **Tests.** The whole suite runs in a third process with `CLIENT_VERSION=12`. A test that compares a packet with the Korean client's form has the mark
   `[KmsClientOnly]` and is left out there. Tests for the global form are in `Maple2.Server.Tests/Global`.
+- **Event mails** are only the number of a text. The mails of the Korean events (first connect, return) have texts in the Korean table alone, and the
+  global client would show the number: they are not sent in this mode, nor is the return gift that comes with one. A row with a text the global client has is.
 - **Rules** that differ come from the global data (start map and items of each job, level cap, the rest exp bonus of 100 %) and need no switch.
 
 What works: login, a refused login with the client's own text, the character list, creation and deletion, the first map of each job with its

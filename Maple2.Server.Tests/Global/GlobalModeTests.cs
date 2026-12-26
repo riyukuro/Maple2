@@ -5,8 +5,11 @@ using System.Numerics;
 using Maple2.Model.Enum;
 using Maple2.Model.Error;
 using Maple2.Model.Game;
+using Maple2.Model.Game.Event;
+using Maple2.Model.Metadata;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Core.Helpers;
 using Maple2.Server.Core.Network;
 using Maple2.Server.Login.Session;
 using Maple2.Server.Game.PacketHandlers;
@@ -108,6 +111,34 @@ public class GlobalModeTests {
         var item = new Item(TestGameSession.Metadata(11300001), 4, 3);
         var packet = new ByteReader(Bytes(item), 0);
         Assert.That((packet.ReadInt(), packet.ReadInt(), packet.ReadInt(), packet.ReadLong()), Is.EqualTo((3, 0, -1, item.CreationTime)));
+    }
+
+    // The event mails are only the id of a text. The Korean events' ids are not in the global text table, whose client shows
+    // the number instead: such a mail is not sent. An id of the host's own is.
+    [Test]
+    public void EventMailsWithKoreanTexts_AreNotSent() {
+        const long now = 1794484800;
+        Assert.Multiple(() => {
+            Assert.That(Mails(160331001, 170531002, 170531001), Is.Empty);
+            Assert.That(Mails(160331001, 170531002, 160616101), Is.Empty);
+            Assert.That(Mails(1, 2, 3), Is.EqualTo(new[] { "1", "2", "3" }));
+        });
+
+        static string[] Mails(int firstConnect, int returnUser, int yearRound) {
+            GameEventMetadata[] running = [
+                Row(1, GameEventType.CharacterFirstConnect, new CharacterFirstConnectMail(firstConnect)),
+                Row(2, GameEventType.SendMail, new SendMailEvent("ReturnUser", returnUser, MailType.Notice, 90)),
+                Row(3, GameEventType.ReturnUserYearRound, new ReturnUserYearRound(yearRound, new RewardItem(20303031, 1, 1), 30, 90)),
+            ];
+            const long lastOnline = now - 100 * 86400;
+            return EventMailRules.FirstConnect(running, 1)
+                .Concat(EventMailRules.ReturnUser(running, 1, lastOnline, now))
+                .Concat(EventMailRules.YearRound(running, 1, lastOnline, now, _ => null).Select(gift => gift.Mail))
+                .Select(mail => mail.Content).ToArray();
+        }
+
+        static GameEventMetadata Row(int id, GameEventType type, GameEventData data) =>
+            new(id, type, DateTime.MinValue, DateTime.MaxValue, TimeSpan.Zero, TimeSpan.Zero, [], data, "", "", "", "");
     }
 
     // The servers' own bytes of an item (a guild storage gift on its way to the World) have one layout with either client:
