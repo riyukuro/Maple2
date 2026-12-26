@@ -133,7 +133,7 @@ The four server-to-client warnings are kept on purpose; in each the client reads
 
 ## The global client's mode
 
-**Not playable yet.** `CLIENT_VERSION=12` makes every server speak to the last global client (GMS2, version 12) instead of the Korean one
+**For trying only.** `CLIENT_VERSION=12` makes every server speak to the last global client (GMS2, version 12) instead of the Korean one
 (2525, the default). One server speaks one version, chosen at start; with the default the packets are the same bytes as before the mode was made.
 
 How it is built:
@@ -141,7 +141,10 @@ How it is built:
 - **Numbers.** The server's code keeps the Korean packet numbers (`SendOp`, `RecvOp`). They are changed at the edge of the connection
   (`WireNumbers`). A number the global client does not know, or that only the global client has, reaches no handler; the log shows it with 0x8000 added.
 - **Layouts.** Where a record differs, the code that writes it asks `ClientVersion.IsGms2` at that place. Done: the client's hello, the server list,
-  the item record with its options, and the item bag. All other packets still have the Korean layout.
+  the item record with its options, the item bag, and what a player needs to walk around: the login by the text of the client's launcher, the
+  player, field player and character list records, equip slots (by name there, by number in the Korean client), job, skill book and skill points,
+  the movement records of players, mounts and guides, map properties, dropped items, character info, emotes, mounts, home profile, interact
+  requests and the triggers of a map (a movie, a cutscene, a guide; every mode from 7 on is one lower there). The other packets still have the Korean layout.
 - **Packets the global client lacks** are never sent. `WireNumbers.Lacks(op, mode)` marks one in the packet's own class; a packet whose number has no
   global counterpart is found by itself. The connection drops it before it is counted for a resumed session, with one log line per kind.
 - **Error codes** of the shop, the beauty shop and the Meret Market are numbered differently (`ClientCodes`). The numbered texts (`StringCode`) are the
@@ -150,8 +153,12 @@ How it is built:
   database without a stored version is a Korean server's. If it cannot be written, a Korean server warns and starts, a global one stops. Values that differ (stats, bag tabs, texts) are kept in the global numbering in either case.
 - **Tests.** The whole suite runs in a third process with `CLIENT_VERSION=12`. A test that compares a packet with the Korean client's form has the mark
   `[KmsClientOnly]` and is left out there. Tests for the global form are in `Maple2.Server.Tests/Global`.
+- **Rules** that differ come from the global data (start map and items of each job, level cap, the rest exp bonus of 100 %) and need no switch.
 
-What is missing: the login and the character list, walking, the field, and the packets with another layout behind them.
+What works: login, a refused login with the client's own text, the character list, creation and deletion, the first map of each job with its
+cutscenes and npcs, walking, jumping, climbing, mounts, chat, map change, channel change, and going back to the character select. What does not:
+fights (the packets of skills, damage and effects), quest and shop windows, party, guild, club and group chat, homes, enchanting and the
+other item windows, dungeons, player-made designs and the Meret Market. A window of these may stay empty, or the client may lose the connection.
 
 ## Fixes so far, by system
 

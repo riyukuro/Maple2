@@ -172,6 +172,7 @@ public class FieldEntryTests {
     }
 
     // A displayed trigger timer goes only to the entering player, not to players already in the field.
+    [KmsClientOnly]
     [Test]
     public void Enter_WithActiveDisplayTimer_SendsTimerDialogOnlyToNewcomer() {
         TestGameSession other = SecondPlayer();

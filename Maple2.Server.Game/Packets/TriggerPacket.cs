@@ -33,9 +33,13 @@ public static class TriggerPacket {
         EffectStop = 25,
     }
 
+    // The global client has no mode 6 (LookCenterCamera), so every later mode is one lower there (140cc3660).
+    private static void WriteCommand(this IByteWriter pWriter, Command command) =>
+        pWriter.WriteByte((byte) (ClientVersion.IsGms2 && command > Command.LookCenterCamera ? command - 1 : command));
+
     public static ByteWriter Load(IReadOnlyCollection<ITriggerObject> triggers) {
         var pWriter = Packet.Of(SendOp.Trigger);
-        pWriter.Write<Command>(Command.Load);
+        pWriter.WriteCommand(Command.Load);
         pWriter.WriteInt(triggers.Count);
         foreach (ITriggerObject trigger in triggers) {
             pWriter.WriteClass<ITriggerObject>(trigger);
@@ -46,7 +50,7 @@ public static class TriggerPacket {
 
     public static ByteWriter Update(ITriggerObject trigger) {
         var pWriter = Packet.Of(SendOp.Trigger);
-        pWriter.Write<Command>(Command.Update);
+        pWriter.WriteCommand(Command.Update);
         pWriter.WriteClass<ITriggerObject>(trigger);
 
         return pWriter;
@@ -54,7 +58,7 @@ public static class TriggerPacket {
 
     public static ByteWriter CameraStart(ICollection<int> pathIds, bool unknown = false) {
         var pWriter = Packet.Of(SendOp.Trigger);
-        pWriter.Write<Command>(Command.CameraStart);
+        pWriter.WriteCommand(Command.CameraStart);
         pWriter.WriteByte((byte) pathIds.Count);
         foreach (int pathId in pathIds) {
             pWriter.WriteInt(pathId);
@@ -105,7 +109,7 @@ public static class TriggerPacket {
 
     public static ByteWriter EditScript(string scriptXml) {
         var pWriter = Packet.Of(SendOp.Trigger);
-        pWriter.Write<Command>(Command.EditScript);
+        pWriter.WriteCommand(Command.EditScript);
         pWriter.WriteString(scriptXml);
 
         return pWriter;
@@ -117,7 +121,7 @@ public static class TriggerPacket {
     // table by the int and shows every effect on the object its block names.
     public static ByteWriter LoadEffects(IReadOnlyCollection<(int ObjectId, string NifPath, bool IsOutline, float Scale, float RotateZ)> effects) {
         var pWriter = Packet.Of(SendOp.Trigger);
-        pWriter.Write<Command>(Command.LoadEffects);
+        pWriter.WriteCommand(Command.LoadEffects);
         pWriter.WriteInt(effects.Count);
         foreach ((int objectId, string nifPath, bool isOutline, float scale, float rotateZ) in effects) {
             pWriter.WriteInt(objectId);
@@ -133,7 +137,7 @@ public static class TriggerPacket {
 
     public static ByteWriter AddEffect(int objectId, string nifPath, bool isOutline = false, float scale = 1f, float rotateZ = 0f) {
         var pWriter = Packet.Of(SendOp.Trigger);
-        pWriter.Write<Command>(Command.AddEffect);
+        pWriter.WriteCommand(Command.AddEffect);
         pWriter.WriteInt(objectId);
         pWriter.WriteString(nifPath);
         pWriter.WriteBool(isOutline);
@@ -145,7 +149,7 @@ public static class TriggerPacket {
 
     public static ByteWriter RemoveEffect(int objectId) {
         var pWriter = Packet.Of(SendOp.Trigger);
-        pWriter.Write<Command>(Command.RemoveEffect);
+        pWriter.WriteCommand(Command.RemoveEffect);
         pWriter.WriteInt(objectId);
 
         return pWriter;
@@ -153,7 +157,7 @@ public static class TriggerPacket {
 
     public static ByteWriter SidePopupTalk(SideNpcTalkType type = SideNpcTalkType.Default, int duration = 0, string illustration = "", string voice = "", string script = "", string sound = "", string usm = "") {
         var pWriter = Packet.Of(SendOp.Trigger);
-        pWriter.Write<Command>(Command.SidePopup);
+        pWriter.WriteCommand(Command.SidePopup);
         pWriter.Write<SideNpcTalkType>(type);
         pWriter.WriteInt(duration);
         pWriter.WriteString(usm);
@@ -167,7 +171,7 @@ public static class TriggerPacket {
 
     public static ByteWriter SetVisibleUi(bool visible, string uiNames) {
         var pWriter = Packet.Of(SendOp.Trigger);
-        pWriter.Write<Command>(Command.SetVisibleUi);
+        pWriter.WriteCommand(Command.SetVisibleUi);
         pWriter.WriteBool(visible);
         pWriter.WriteString(uiNames);
 
@@ -176,7 +180,7 @@ public static class TriggerPacket {
 
     public static ByteWriter DuelHpBar(bool set, int objectId = 0, int durationTick = 0, int hpStep = 0) {
         var pWriter = Packet.Of(SendOp.Trigger);
-        pWriter.Write<Command>(Command.DuelHpBar);
+        pWriter.WriteCommand(Command.DuelHpBar);
         pWriter.WriteBool(set);
         if (set) {
             pWriter.WriteInt(objectId);
@@ -189,7 +193,7 @@ public static class TriggerPacket {
 
     public static ByteWriter ResetScript(bool error = false) {
         var pWriter = Packet.Of(SendOp.Trigger);
-        pWriter.Write<Command>(Command.ResetScript);
+        pWriter.WriteCommand(Command.ResetScript);
         pWriter.WriteInt(error ? 1 : 0); // 0 => s_user_trigger_msg_rollback
 
         return pWriter;
@@ -197,7 +201,7 @@ public static class TriggerPacket {
 
     public static ByteWriter Effect1(ICollection<int> objectIds, string effect) {
         var pWriter = Packet.Of(SendOp.Trigger);
-        pWriter.Write<Command>(Command.Effect1);
+        pWriter.WriteCommand(Command.Effect1);
         pWriter.WriteInt(objectIds.Count);
         foreach (int objectId in objectIds) {
             pWriter.WriteInt(objectId);
@@ -209,7 +213,7 @@ public static class TriggerPacket {
 
     public static ByteWriter Effect2(ICollection<int> objectIds, string effect) {
         var pWriter = Packet.Of(SendOp.Trigger);
-        pWriter.Write<Command>(Command.Effect2);
+        pWriter.WriteCommand(Command.Effect2);
         pWriter.WriteInt(objectIds.Count);
         foreach (int objectId in objectIds) {
             pWriter.WriteInt(objectId);
@@ -221,7 +225,7 @@ public static class TriggerPacket {
 
     public static ByteWriter EffectStop() {
         var pWriter = Packet.Of(SendOp.Trigger);
-        pWriter.WriteByte((byte) Command.EffectStop);
+        pWriter.WriteCommand(Command.EffectStop);
 
         return pWriter;
     }
@@ -243,7 +247,7 @@ public static class TriggerPacket {
 
     public static ByteWriter UiGuide(int eventId) {
         var pWriter = Packet.Of(SendOp.Trigger);
-        pWriter.Write<Command>(Command.Ui);
+        pWriter.WriteCommand(Command.Ui);
         pWriter.Write<UiCommand>(UiCommand.Guide);
         pWriter.WriteInt(eventId);
 
@@ -252,7 +256,7 @@ public static class TriggerPacket {
 
     public static ByteWriter UiShowSummary(int entityId, int textId, int duration) {
         var pWriter = Packet.Of(SendOp.Trigger);
-        pWriter.Write<Command>(Command.Ui);
+        pWriter.WriteCommand(Command.Ui);
         pWriter.Write<UiCommand>(UiCommand.ShowSummary);
         pWriter.WriteInt(entityId);
         pWriter.WriteInt(textId);
@@ -263,7 +267,7 @@ public static class TriggerPacket {
 
     public static ByteWriter UiHideSummary(int entityId) {
         var pWriter = Packet.Of(SendOp.Trigger);
-        pWriter.Write<Command>(Command.Ui);
+        pWriter.WriteCommand(Command.Ui);
         pWriter.Write<UiCommand>(UiCommand.HideSummary);
         pWriter.WriteInt(entityId);
 
@@ -272,7 +276,7 @@ public static class TriggerPacket {
 
     public static ByteWriter UiStartMovie(string fileName, int movieId) {
         var pWriter = Packet.Of(SendOp.Trigger);
-        pWriter.Write<Command>(Command.Ui);
+        pWriter.WriteCommand(Command.Ui);
         pWriter.Write<UiCommand>(UiCommand.StartMovie);
         pWriter.WriteString(fileName);
         pWriter.WriteInt(movieId);
@@ -282,7 +286,7 @@ public static class TriggerPacket {
 
     public static ByteWriter UiSkipMovie(int movieId) {
         var pWriter = Packet.Of(SendOp.Trigger);
-        pWriter.Write<Command>(Command.Ui);
+        pWriter.WriteCommand(Command.Ui);
         pWriter.Write<UiCommand>(UiCommand.SkipMovie);
         pWriter.WriteInt(movieId);
 
@@ -291,7 +295,7 @@ public static class TriggerPacket {
 
     public static ByteWriter UiEmotionSequence(ICollection<string> sequenceNames) {
         var pWriter = Packet.Of(SendOp.Trigger);
-        pWriter.Write<Command>(Command.Ui);
+        pWriter.WriteCommand(Command.Ui);
         pWriter.Write<UiCommand>(UiCommand.EmotionSequence);
         pWriter.WriteInt(sequenceNames.Count);
         foreach (string sequenceName in sequenceNames) {
@@ -303,7 +307,7 @@ public static class TriggerPacket {
 
     public static ByteWriter UiEmotionLoop(string sequenceName, int duration, bool loop) {
         var pWriter = Packet.Of(SendOp.Trigger);
-        pWriter.Write<Command>(Command.Ui);
+        pWriter.WriteCommand(Command.Ui);
         pWriter.Write<UiCommand>(UiCommand.EmotionLoop);
         pWriter.WriteBool(loop);
         pWriter.WriteInt(duration);
@@ -314,7 +318,7 @@ public static class TriggerPacket {
 
     public static ByteWriter UiFaceEmotion(int objectId, string emotionName) {
         var pWriter = Packet.Of(SendOp.Trigger);
-        pWriter.Write<Command>(Command.Ui);
+        pWriter.WriteCommand(Command.Ui);
         pWriter.Write<UiCommand>(UiCommand.FaceEmotion);
         pWriter.WriteInt(objectId);
         pWriter.WriteString(emotionName);
@@ -326,7 +330,7 @@ public static class TriggerPacket {
     // rotation is set at once instead of turning over time.
     public static ByteWriter UiPlayerRotation(in Vector3S rotation, bool immediate = false) {
         var pWriter = Packet.Of(SendOp.Trigger);
-        pWriter.Write<Command>(Command.Ui);
+        pWriter.WriteCommand(Command.Ui);
         pWriter.Write<UiCommand>(UiCommand.PlayerRotation);
         pWriter.Write<Vector3S>(rotation);
         pWriter.WriteBool(immediate);
@@ -338,7 +342,7 @@ public static class TriggerPacket {
     // with immediate it turns there at once.
     public static ByteWriter UiLookAt(in Vector3 point, bool immediate = false) {
         var pWriter = Packet.Of(SendOp.Trigger);
-        pWriter.Write<Command>(Command.Ui);
+        pWriter.WriteCommand(Command.Ui);
         pWriter.Write<UiCommand>(UiCommand.LookAt);
         pWriter.Write<Vector3S>(point);
         pWriter.WriteBool(immediate);
@@ -348,7 +352,7 @@ public static class TriggerPacket {
 
     public static ByteWriter UiTypingGame(int digits, int duration) {
         var pWriter = Packet.Of(SendOp.Trigger);
-        pWriter.Write<Command>(Command.Ui);
+        pWriter.WriteCommand(Command.Ui);
         pWriter.Write<UiCommand>(UiCommand.TypingGame);
         pWriter.WriteInt(digits);
         pWriter.WriteInt(duration);
@@ -367,7 +371,7 @@ public static class TriggerPacket {
 
     public static ByteWriter TimerDialog(TickTimer timer) {
         var pWriter = Packet.Of(SendOp.Trigger);
-        pWriter.Write<Command>(Command.Dialog);
+        pWriter.WriteCommand(Command.Dialog);
         pWriter.Write<DialogCommand>(DialogCommand.Timer);
         pWriter.WriteInt(timer.StartTick);
         pWriter.WriteInt(timer.Duration);
@@ -385,7 +389,7 @@ public static class TriggerPacket {
     // Kind 2: the two fighters of a normal match (the Red Arena's face-off). A character id of 0 closes the dialog.
     public static ByteWriter PvpObserverDialog(int duration, PvpFighter first, PvpFighter second, bool autoRemove = true) {
         var pWriter = Packet.Of(SendOp.Trigger);
-        pWriter.Write<Command>(Command.Dialog);
+        pWriter.WriteCommand(Command.Dialog);
         pWriter.Write<DialogCommand>(DialogCommand.PvpObserver);
         pWriter.WriteInt(Environment.TickCount);
         pWriter.WriteInt(duration);
@@ -401,7 +405,7 @@ public static class TriggerPacket {
 
     public static ByteWriter PvpRankingDialog(int duration, bool autoRemove = true) {
         var pWriter = Packet.Of(SendOp.Trigger);
-        pWriter.Write<Command>(Command.Dialog);
+        pWriter.WriteCommand(Command.Dialog);
         pWriter.Write<DialogCommand>(DialogCommand.PvpRanking);
         pWriter.WriteInt(Environment.TickCount);
         pWriter.WriteInt(duration);
@@ -412,7 +416,7 @@ public static class TriggerPacket {
 
     public static ByteWriter PvpTeamScoreDialog(int duration, bool autoRemove = true) {
         var pWriter = Packet.Of(SendOp.Trigger);
-        pWriter.Write<Command>(Command.Dialog);
+        pWriter.WriteCommand(Command.Dialog);
         pWriter.Write<DialogCommand>(DialogCommand.PvpTeamScore);
         pWriter.WriteInt(Environment.TickCount);
         pWriter.WriteInt(duration);
@@ -425,7 +429,7 @@ public static class TriggerPacket {
     // center button (MyPC::FUN_14152a640). A character id of 0 closes the dialog.
     public static ByteWriter PvpPlayerDialog(int duration, PvpFighter first, PvpFighter second, int centerCamera = 0, bool autoRemove = true) {
         var pWriter = Packet.Of(SendOp.Trigger);
-        pWriter.Write<Command>(Command.Dialog);
+        pWriter.WriteCommand(Command.Dialog);
         pWriter.Write<DialogCommand>(DialogCommand.PvpPlayer);
         pWriter.WriteInt(Environment.TickCount);
         pWriter.WriteInt(duration);
@@ -437,7 +441,8 @@ public static class TriggerPacket {
             pWriter.WriteByte(fighter.Wins);
             pWriter.WriteInt(fighter.Rating);
         }
-        pWriter.WriteInt(centerCamera);
+        // The global client's button has no camera step (140427840).
+        if (!ClientVersion.IsGms2) pWriter.WriteInt(centerCamera);
         return pWriter;
     }
 }

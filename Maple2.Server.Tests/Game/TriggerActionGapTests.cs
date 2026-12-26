@@ -32,6 +32,7 @@ public class TriggerActionGapTests : TriggerTestBase {
 
     // random_additional_effect: the client shows the effect over every candidate (Trigger command 23), then over the
     // chosen ones (24), and the buff lands before the effect stops (25).
+    [KmsClientOnly]
     [Test]
     public void RandomAdditionalEffect_CandidatesThenChosenThenStop() {
         StartWithBox();
