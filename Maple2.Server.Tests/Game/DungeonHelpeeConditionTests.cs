@@ -39,7 +39,7 @@ public class DungeonHelpeeConditionTests {
         other.Session.Dungeon.Metadata = room;
         other.Session.Dungeon.UserRecord = new DungeonUserRecord(room.Id, other.CharacterId);
         if (otherIsVeteran) {
-            other.Session.Dungeon.Records[Room] = new DungeonRecord(Room) { Flag = DungeonRecordFlag.Veteran };
+            other.Session.Dungeon.Records[Room] = TestGameSession.VeteranRecord(Room);
         }
         record.UserResults[rookie.CharacterId] = rookie.Session.Dungeon.UserRecord!;
         record.UserResults[other.CharacterId] = other.Session.Dungeon.UserRecord;

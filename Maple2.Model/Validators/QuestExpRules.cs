@@ -18,15 +18,16 @@ public static class QuestExpRules {
     // calcQuestRewardExpFactorRateByRank(type, rank, rewardExpExtra, alliance) of the client's script: a table only for
     // field quests (0.32 at every rank) and alliance quests (S to D: 1.4/1.3/1.2/1.1/1.0, for alliances 1 to 5
     // 5/4/1.2/0.426/0.32), picked by the rank clamped to the table. Any other type has no table, the script fails and
-    // the client reads 0 (no change). The extra is not read.
-    public static float RankFactor(QuestType type, int rank, int alliance) {
+    // the client reads 0 (no change). The extra is not read. smallTables: the global client's script outside KR and CN, which
+    // has the first table for every alliance.
+    public static float RankFactor(QuestType type, int rank, int alliance, bool smallTables = false) {
         float[] rates;
         switch (type) {
             case QuestType.FieldQuest:
                 rates = [0.32f, 0.32f, 0.32f, 0.32f, 0.32f];
                 break;
             case QuestType.AllianceQuest:
-                rates = alliance <= 5 ? [5f, 4f, 1.2f, 0.426f, 0.32f] : [1.4f, 1.3f, 1.2f, 1.1f, 1.0f];
+                rates = alliance <= 5 && !smallTables ? [5f, 4f, 1.2f, 0.426f, 0.32f] : [1.4f, 1.3f, 1.2f, 1.1f, 1.0f];
                 break;
             default:
                 return 0f;
@@ -67,10 +68,10 @@ public static class QuestExpRules {
     }
 
     // The reward's exp: relativeExp is the curve value at the player's level (0 without a relativeExp).
-    public static long Exp(int fixedExp, long relativeExp, QuestType type, int rank, int alliance) {
+    public static long Exp(int fixedExp, long relativeExp, QuestType type, int rank, int alliance, bool smallTables = false) {
         long exp = Math.Max(fixedExp, relativeExp);
         if (rank != NoRank) {
-            float rate = RankFactor(type, rank, alliance);
+            float rate = RankFactor(type, rank, alliance, smallTables);
             if (Math.Abs(rate) > 1e-6f) {
                 exp = (long) (exp * (double) rate + 0.000001); // ScaleValue
             }

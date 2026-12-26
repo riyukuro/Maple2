@@ -12,6 +12,7 @@ using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Game.Session;
 using Maple2.Server.World.Service;
+using Maple2.Tools;
 using WorldClient = Maple2.Server.World.Service.World.WorldClient;
 
 namespace Maple2.Server.Game.PacketHandlers;
@@ -43,6 +44,19 @@ public class DungeonRoomHandler : FieldPacketHandler {
         Favorite = 24,
     }
 
+    // The global client's mode 9 is its own: yes in the confirm box of a room's paid reward (0x140846d70), no body. Its
+    // later modes are one number higher than these.
+    private const byte GLOBAL_PAID_REWARD = 9;
+
+    // The command of a mode, null for the global client's paid reward.
+    private static Command? ReadCommand(IByteReader packet) {
+        byte mode = packet.ReadByte();
+        if (!ClientVersion.IsGms2 || mode < GLOBAL_PAID_REWARD) {
+            return (Command) mode;
+        }
+        return mode == GLOBAL_PAID_REWARD ? null : (Command) (mode - 1);
+    }
+
     #region Autofac Autowired
     // ReSharper disable MemberCanBePrivate.Global
     public required TableMetadataStorage TableMetadata { private get; init; }
@@ -51,7 +65,7 @@ public class DungeonRoomHandler : FieldPacketHandler {
     #endregion
 
     public override void Handle(GameSession session, IByteReader packet) {
-        var command = packet.Read<Command>();
+        Command? command = ReadCommand(packet);
         switch (command) {
             case Command.Reset:
                 HandleReset(session);
@@ -94,6 +108,11 @@ public class DungeonRoomHandler : FieldPacketHandler {
             case Command.ResetUnitedReward:
                 HandleResetUnitedReward(session);
                 break;
+            case null:
+                // The box opens only on this server's question (RoomDungeon mode 9: room, price), which is never sent: no
+                // room of the global table names an item that pays (extraRewardItemType). So nothing is given or taken.
+                Logger.Debug("RoomDungeon paid reward from {CharacterId}: no room offers one", session.CharacterId);
+                break;
         }
     }
 
@@ -103,6 +122,9 @@ public class DungeonRoomHandler : FieldPacketHandler {
     // table/dungeonrewardcoupon.xml (PlayedClientRooms). DungeonManager.AddExtraRewardCount charges and answers.
     private static void HandleAddExtraRewardCount(GameSession session, IByteReader packet) {
         int dungeonId = packet.ReadInt();
+        if (ClientVersion.IsGms2) {
+            packet.ReadLong(); // the coupon item the player chose; the server takes the tickets by the room's own tag
+        }
         session.Dungeon.AddExtraRewardCount(dungeonId);
     }
 
@@ -211,6 +233,10 @@ public class DungeonRoomHandler : FieldPacketHandler {
     private void HandleChangeExpert(GameSession session, IByteReader packet) {
         int dungeonId = packet.ReadInt();
 
+        // The global client shows the button only for a room with dungeonHelperManualChange, and no global room has it.
+        if (ClientVersion.IsGms2) {
+            return;
+        }
         // The same tests the client makes before it shows the button.
         if (!TableMetadata.DungeonRoomTable.Entries.TryGetValue(dungeonId, out DungeonRoomMetadata? metadata) || metadata.HelperRequireClearCount == 0) {
             return;

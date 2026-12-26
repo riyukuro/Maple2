@@ -184,7 +184,8 @@ public class BalanceTablesTests {
     }
 
     // The limits the server takes from the client's table outside KR and CN (ClientPriceConstants.ClientLimits) are numbers the
-    // client shows or stops at, so a client on another data set needs them too. The outfit tab's size is a pair, no number.
+    // client shows or stops at, so a client on another data set needs them too. The outfit tab's size is a pair, no number;
+    // the easy dungeon level is a rule of the global client only (DungeonRoomRules.IsGlobalVeteran).
     [Test]
     public void EveryClientLimitGoesOut() {
         string[] limits = typeof(ConstantsTable).GetProperties().Select(property => property.Name).Where(ClientPriceConstants.IsClientLimit).ToArray();
@@ -192,8 +193,8 @@ public class BalanceTablesTests {
             .ToDictionary(text => text.Key, text => text.Value);
 
         Assert.Multiple(() => {
-            Assert.That(limits, Has.Length.EqualTo(14));
-            Assert.That(limits.Except(BalanceTables.ConstantKeys), Is.EqualTo(new[] { "bagSlotTabSkinCount" }));
+            Assert.That(limits, Has.Length.EqualTo(16));
+            Assert.That(limits.Except(BalanceTables.ConstantKeys), Is.EquivalentTo(new[] { "bagSlotTabSkinCount", "FindDungeonHelpEasyDungeonLevel" }));
             Assert.That(texts.GetValueOrDefault("MaxChatLength"), Is.EqualTo("100"));
             Assert.That(texts.GetValueOrDefault("RestExpAcquireRate"), Is.EqualTo("10000"));
         });

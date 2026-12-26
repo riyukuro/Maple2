@@ -17,6 +17,7 @@ using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
+using Maple2.Tools;
 using Maple2.Tools.Extensions;
 using Serilog;
 
@@ -699,7 +700,8 @@ public sealed class QuestManager {
 
         // Client: CQuestCommon (questdata.cpp:358-363, :1585) offers an eventTag quest only while the term tag of that
         // name is registered and active (TermTagContext::IsActiveAt), not on a QuestTag game event (that one fills
-        // the client's event quest list, gameevent.cpp:1255).
+        // the client's event quest list, gameevent.cpp:1255). The global client has no term tags and does ask the
+        // event (Term).
         if (metadata.Basic.EventTag != string.Empty && !StampQuests().Contains(metadata.Id) &&
             (Term(metadata.Basic.EventTag) is not { } term || !TermTagState.Running(term, DateTimeOffset.UtcNow.ToUnixTimeSeconds()))) {
             return false;
@@ -834,7 +836,7 @@ public sealed class QuestManager {
                 && (byte) limit >= 10) {
             return false;
         }
-        if (require.DungeonBeginner != null && require.DungeonBeginner.Length > 0 && require.DungeonBeginner.All(CanClaimHelperReward)) {
+        if (require.DungeonBeginner != null && require.DungeonBeginner.Length > 0 && require.DungeonBeginner.All(session.Dungeon.CanClaimHelperReward)) {
             return false;
         }
         return true;
@@ -847,12 +849,6 @@ public sealed class QuestManager {
 
     private int DungeonClears(int dungeonId) =>
         session.Dungeon.Records.TryGetValue(dungeonId, out DungeonRecord? record) ? record.TotalClears : 0;
-
-    // A room the table lacks reads false (CanClaimHelperReward, dungeonrecordcli.cpp:509).
-    private bool CanClaimHelperReward(int dungeonId) =>
-        session.TableMetadata.DungeonRoomTable.Entries.TryGetValue(dungeonId, out DungeonRoomMetadata? room)
-        && DungeonRoomRules.CanClaimHelperReward(session.Dungeon.Records.TryGetValue(dungeonId, out DungeonRecord? record) ? record : null,
-            room.HelperRequireClearCount);
 
     private bool HasState(int questId, QuestState state) => TryGetQuest(questId, out Quest? quest) && quest.State == state;
 
@@ -1048,7 +1044,16 @@ public sealed class QuestManager {
     }
 
     // The term tag of this name on this channel (the TermTag table's row, or the GM's start or end of it).
-    private TermTagTable.Entry? Term(string tag) => session.TermTags.Find(session.ServerTableMetadata.TermTagTable, tag);
+    // The global client has no term tags: its term is the running QuestTag game event of the tag, whose end it tests and
+    // whose start it does not (questdata.cpp:316, 529), so a held quest is never from another term there.
+    private TermTagTable.Entry? Term(string tag) {
+        if (!ClientVersion.IsGms2) {
+            return session.TermTags.Find(session.ServerTableMetadata.TermTagTable, tag);
+        }
+        GameEvent? gameEvent = session.FindEvent(GameEventType.QuestTag)
+            .FirstOrDefault(entry => entry.Metadata.Data is QuestTag questTag && questTag.Tag == tag);
+        return gameEvent == null ? null : new TermTagTable.Entry(gameEvent.Id, tag, 0, gameEvent.EndTime);
+    }
 
     // Whether the Maple guide window can offer the move of this learning row (Quest 16, QuestRules.GuideOffered).
     // The chapter's quests are those the played client has, in id order as its chapter list (QuestDataTable
@@ -1218,7 +1223,8 @@ public sealed class QuestManager {
         // The exp the reward line shows: the fixed exp or the relativeExp curve at the player's level, whichever is
         // larger, with the rank factor of field and alliance quests.
         QuestMetadataBasic basic = quest.Metadata.Basic;
-        long exp = QuestExpRules.Exp(reward.Exp, session.Exp.TypeValue(reward.RelativeExp), basic.Type, basic.Rank, (int) basic.Alliance);
+        long exp = QuestExpRules.Exp(reward.Exp, session.Exp.TypeValue(reward.RelativeExp), basic.Type, basic.Rank, (int) basic.Alliance,
+            Lua.SmallAllianceTables);
         if (guildFactor != null) {
             exp = GuildRules.QuestRewardBonus(exp, guildFactor.UserExp);
         }

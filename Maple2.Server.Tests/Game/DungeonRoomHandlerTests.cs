@@ -7,6 +7,7 @@ using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Tests.Core;
 using Maple2.Server.World.Service;
+using Maple2.Tools;
 using Maple2.Model.Error;
 using Maple2.Model.Game;
 
@@ -35,7 +36,7 @@ public class DungeonRoomHandlerTests {
 
     private void Send(byte command, int dungeonId, params byte[] rest) {
         handler.Handle(test.Session, TestGameSession.Packet(writer => {
-            writer.WriteByte(command);
+            writer.WriteDungeonMode(command);
             writer.WriteInt(dungeonId);
             foreach (byte b in rest) {
                 writer.WriteByte(b);
@@ -79,7 +80,21 @@ public class DungeonRoomHandlerTests {
         Assert.That(test.TakeSent(), Is.Empty);
     }
 
+    // The global client has no such button (no global room lets it be changed by hand), nor does the server listen to it.
     [Test]
+    public void ChangeExpert_TheGlobalClientHasNoButton() {
+        if (!ClientVersion.IsGms2) Assert.Ignore("CLIENT_VERSION=12 needed");
+        Setup(helperClears: 5);
+        test.Session.Dungeon.Records[Room] = new DungeonRecord(Room) { TotalClears = 5 };
+
+        Send(17, Room);
+
+        Assert.That(test.Session.Dungeon.Records[Room].Flag, Is.EqualTo(DungeonRecordFlag.None));
+        Assert.That(test.TakeSent(), Is.Empty);
+    }
+
+    [Test]
+    [KmsClientOnly] // the button of the Korean client
     public void ChangeExpert_WithTheClearsMakesAVeteranOnce() {
         Setup(helperClears: 5);
         test.Session.Dungeon.Records[Room] = new DungeonRecord(Room) { TotalClears = 5 };
@@ -96,6 +111,7 @@ public class DungeonRoomHandlerTests {
 
     // The change makes the room's enter state Veteran (the room list's expert mark) at once.
     [Test]
+    [KmsClientOnly] // the button of the Korean client
     public void ChangeExpert_SendsTheVeteranEnterState() {
         Setup(helperClears: 5);
         test.Session.Dungeon.Records[Room] = new DungeonRecord(Room) { TotalClears = 5 };
@@ -200,7 +216,7 @@ public class DungeonRoomHandlerTests {
         SetHalls(hall);
         test.EnterMap(TestGameSession.Map(hall));
 
-        handler.Handle(test.Session, TestGameSession.Packet(writer => writer.WriteByte(mode)));
+        handler.Handle(test.Session, TestGameSession.Packet(writer => writer.WriteDungeonMode(mode)));
 
         Assert.That(test.TakeSent().Single(), Is.EqualTo(HallError(code)));
         Assert.That(test.Session.Field!.MapId, Is.EqualTo(hall));
@@ -214,7 +230,7 @@ public class DungeonRoomHandlerTests {
         SetHalls(hall);
         test.EnterDungeon(TestGameSession.DungeonRoom(Room, 50000016));
 
-        handler.Handle(test.Session, TestGameSession.Packet(writer => writer.WriteByte(mode)));
+        handler.Handle(test.Session, TestGameSession.Packet(writer => writer.WriteDungeonMode(mode)));
 
         Assert.That(test.TakeSent().Single(), Is.EqualTo(HallError(16)));
         Assert.That(test.Session.Field!.MapId, Is.EqualTo(50000016));

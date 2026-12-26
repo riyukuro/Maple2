@@ -60,7 +60,7 @@ public class DungeonMissionTests {
         Assert.That(reader.Position, Is.EqualTo(writer.Length));
     }
 
-    [Test]
+    [Test, KmsClientOnly]
     public void RoomStageDungeonPacket_SetAsTheClientReadsIt() {
         // OnRoomStageDungeon mode 0: int room id, byte stage, bool flag.
         ByteWriter writer = RoomStageDungeonPacket.Set(24091005);

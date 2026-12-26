@@ -45,7 +45,7 @@ public class DungeonUnitedRewardResetTests {
     }
 
     private List<string> Reset() {
-        new DungeonRoomHandler { TableMetadata = test.TableMetadata, World = test.World }.Handle(session, TestGameSession.Packet(writer => writer.WriteByte(0x15)));
+        new DungeonRoomHandler { TableMetadata = test.TableMetadata, World = test.World }.Handle(session, TestGameSession.Packet(writer => writer.WriteDungeonMode(0x15)));
         return test.TakeSent().Select(Convert.ToHexString).ToList();
     }
 

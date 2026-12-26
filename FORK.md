@@ -153,7 +153,9 @@ How it is built:
   client has. Items: enchanting, limit break, attribute change, sockets and gems, option merge, item boxes, exchange scrolls, the pet bag, the
   fitting doll, extraction, repackaging and dismantling. Also done: npc shops, the Meret Market with its designs, the premium club, the black market, beauty shops, currency windows,
   trades, capsules and exchanges with an npc, the guild record (it has the guild battle season and no event fund), a found dungeon party, the answer
-  to a sent mail and the nine kinds of a restriction. The other packets still have the Korean layout.
+  to a sent mail and the nine kinds of a restriction, and the dungeon window: a room's record has its expiry first, the room's stage has one int more, and the
+  modes from 9 (asked) and 10 (sent) on are one higher. Quests, npc talk, results, missions, room timers and revival have the same form in both. The other
+  packets still have the Korean layout.
 - **Packets the global client lacks** are never sent. `WireNumbers.Lacks(op, mode)` marks one in the packet's own class; a packet whose number has no
   global counterpart is found by itself. The connection drops it before it is counted for a resumed session, with one log line per kind.
 - **Error codes** of the shop, the beauty shop and the Meret Market are numbered differently (`ClientCodes`). The numbered texts (`StringCode`) are the
@@ -188,6 +190,19 @@ How it is built:
   formulas have higher limits, so the server does too: attack speed without the limit of 150, critical rate up to 90 %, critical damage up to 4 times. A player glides without a glider item, by a glide that is free
   or that a skill book taught them. The ingest reads a mount's seats and a dungeon's time where the
   global files keep them, and takes only the attacks weaponaction.xml names as castable without learning (needs a re-ingest: `skill`).
+- **Quests and dungeons** have five rules of their own there:
+  - An event quest is open while a `QuestTag` event names its tag; the Korean version has the times in a table of its own.
+  - A dungeon veteran is made by the clears of the room and the level; the global client has no choice for it, so the request changes nothing.
+  - The room table of the global client names a room's play type (reward limited, entry limited or free) and its reset by day number; the ingest
+    writes both into the form the server counts with.
+  - Every dungeon result counts for the scores of the room, a fail's too, and every room keeps the best score of the week, not only one with a season
+    rank reward: the global room window shows it. A fail counts for no rank condition and mails no rank reward.
+  - An alliance mission gives 230/200/140/100/90 reputation by its rank (S to D), and ten times that for a weekly one, for every alliance: the
+    global client's script has the larger table of the first five alliances in KR and CN only. The factor on its exp follows the same test
+    (1.4/1.3/1.2/1.1/1.0).
+- **Closed there**, since nothing shows what the server has to do: the paid extra reward of a dungeon (no room of the global data names an item for it),
+  the daily mission window (its feature is off for every region), and skipping the tutorial (its window opens for no job of the global data).
+  The third number of a finished quest is read and not used: no quest of the global data lets the player choose a reward.
 - **Guilds** go by the newer level system, as the global data says, so the older purchase of more member places stays closed; so do guild battles and the
   guild championship, which are off in that data.
 - **Holes in the data.** The global files name 334 buff levels and 22 region skill levels they do not have. Such a buff is not put on, and the log says so
@@ -216,7 +231,8 @@ climbing, mounts, chat, map change, channel change, going back to the character 
 points, skills, damage, effects, monsters, drops, experience and levels, death and both revivals. Items: the bag (put on, take off, drop, pick up, sort, expand, lock),
 the bank, enchanting, limit break, enchant transfer, attribute change, sockets and gems, dismantling, extraction, item and select boxes, item scrolls,
 repackaging, dressing and undressing the mannequin, skill books, pets with their window, and stacks (split, merged, dropped and picked up by
-another player; one without the split bit is destroyed). Shops and trade, tried by hand
+another player; one without the split bit is destroyed). Quests and dungeons: talking to npcs, quests from accepting to the reward, exploration
+goals and alliance missions; the dungeon window, entering a dungeon, its rounds and cutscenes, the result with its rewards, and leaving it. Shops and trade, tried by hand
 with the same client, with the price, the limit and the stock checked each time: npc shops (buying, selling, buying back, sold out, limits, restock),
 the arena shop opened from the game menu, the Meret Market (buying, cart, search), making a design, listing it and buying it as another player,
 the black market (list, buy, cancel, collect), hair, face, make-up, skin colour, dye and hat position with money and with vouchers, the premium club, capsules and their coin shop, fusing fragments,
@@ -226,7 +242,12 @@ summons, a kick vote in a party of four with one member offline), clubs with nam
 check-in, donation, buffs, services, the guild house and its upgrade), and mail: letters between players, guild mail and system mail with items, mesos
 and both kinds of merets, taken one by one and all at once. Of mentoring only the reward mail was looked at; a wedding and an account restriction were not tried.
 Tested without the client only: the other shops opened from a menu (fishing, mentor and others).
-What does not work: quest windows, homes and dungeons. A window of these may stay empty, or the client may lose the connection.
+What does not work: homes. A window of these may stay empty, or the client may lose the connection.
+Some quests cannot be finished there; no other quest that can be taken needs one of them:
+333 wait for an event the server's data does not name. 10003440 to 10003443 need a quest whose feature is off, and 10002570 to 10002572, 10002621, 10002622
+and 60001090 to 60001092 need one that is locked in the client's own data, so the client does not offer them either. 60110105 asks for a win over another
+player in a Mushking Royale match, and those are not looked at in this mode yet. A quest whose npc is on no map is taken from the quest list (40002788, 60001150) or at
+home (90000660 to 90000762).
 
 ## Fixes so far, by system
 

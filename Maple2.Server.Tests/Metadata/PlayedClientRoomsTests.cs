@@ -38,6 +38,19 @@ public class PlayedClientRoomsTests {
         Assert.That(PlayedClientRooms.LimitEnter(Table(""), Available), Is.Empty);
     }
 
+    // Shaped like rows of the global client's table: 25008001 and 29001001 limit the entry by their playType.
+    [Test]
+    public void LimitEnter_ReadsTheGlobalClientsPlayType() {
+        XmlDocument table = Table("""
+            <dungeonRoom dungeonRoomID="25008001" playType="limitEnter" cooldownType="dayOfWeeks" cooldownValue="6" />
+            <dungeonRoom dungeonRoomID="29001001" playType="limitEnter" cooldownType="nextDay" />
+            <dungeonRoom dungeonRoomID="21001001" playType="limitReward" />
+            <dungeonRoom dungeonRoomID="1001" playType="none" />
+            """);
+
+        Assert.That(PlayedClientRooms.LimitEnter(table, Available).OrderBy(id => id), Is.EqualTo(new[] { 25008001, 29001001 }));
+    }
+
     // Shaped like the played client's coupon table (ids, tags and rates only).
     private static XmlDocument CouponTable() => Table("""
         <dungeonRewardCoupon id="1" ticketTag="DungeonRewardTicketA" baseItemID="20300478" maxExtraCount="8"><baseRate v="1" /></dungeonRewardCoupon>
@@ -118,18 +131,6 @@ public class PlayedClientRoomsTests {
         Assert.That(boxes[3], Is.EqualTo(new[] { 8 }));
     }
 
-    // The Korean table counts a room's time in seconds (durationSeconds), the global one in ms (durationTick).
-    [TestCase(false, 600000)]
-    [TestCase(true, 900000)]
-    public void Rules_ReadTheRoomTimeOfTheVersion(bool durationInTicks, int expected) {
-        XmlDocument rooms = Table("""<dungeonRoom dungeonRoomID="1" durationSeconds="600" durationTick="900000" />""");
-
-        Dictionary<int, PlayedRoomRules> rules = PlayedClientRooms.Rules(rooms, Available,
-            (a, b) => PlayedNpcStats.SelectFeatureElement(a, b, _ => 0, "KR"), durationInTicks);
-
-        Assert.That(rules[1].DurationTick, Is.EqualTo(expected));
-    }
-
     // KMS2 rows 23006003 (a chaos raid whose NA row names the NA-only union row 230060031 and season rank reward 10016;
     // the KR row names neither), 24096001 (the Colosseum: NA gives 685000 exp and 14000 meso a clear, KR nothing) and
     // 21001001 (union 1006, exp 600, meso 3200). The reward values are the client row's; an attribute it leaves out is 0.
@@ -198,6 +199,31 @@ public class PlayedClientRoomsTests {
             Assert.That(rules[24090004].UseRandomMatch, Is.True);
             Assert.That(rules[26001001].UseRandomMatch, Is.False);
             Assert.That(rules[4].UseRandomMatch, Is.True);
+        });
+    }
+
+    // Shaped like rows of the global client's table: the room's time is durationTick in ms, and the row names its own
+    // cooldown type, also a weekly one without a day (the raids that count on their union room).
+    [Test]
+    public void Rules_ReadTheGlobalClientsTimeAndCooldownType() {
+        XmlDocument rooms = Table("""
+            <dungeonRoom dungeonRoomID="21001001" cooldownType="nextDay" durationTick="900000" />
+            <dungeonRoom dungeonRoomID="23031002" cooldownType="dayOfWeeks" unionRewardID="1006" />
+            <dungeonRoom dungeonRoomID="1006" cooldownType="dayOfWeeks" cooldownValue="6" durationTick="-1" />
+            <dungeonRoom dungeonRoomID="4" cooldownValue="6" durationSeconds="900" />
+            """);
+
+        Dictionary<int, PlayedRoomRules> rules = PlayedClientRooms.Rules(rooms, Available, (a, _) => a);
+
+        Assert.Multiple(() => {
+            Assert.That(rules[21001001].DurationTick, Is.EqualTo(900000));
+            Assert.That(rules[21001001].CooldownType, Is.EqualTo(DungeonCooldownType.nextDay));
+            Assert.That(rules[23031002].CooldownType, Is.EqualTo(DungeonCooldownType.dayOfWeeks));
+            Assert.That(rules[23031002].CooldownValue, Is.EqualTo(0));
+            Assert.That(rules[1006].DurationTick, Is.EqualTo(0));
+            // A row of the Korean table has no type: it is told from the value.
+            Assert.That(rules[4].CooldownType, Is.Null);
+            Assert.That(rules[4].DurationTick, Is.EqualTo(900000));
         });
     }
 

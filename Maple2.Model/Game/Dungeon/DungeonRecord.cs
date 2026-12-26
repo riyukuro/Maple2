@@ -21,9 +21,13 @@ public class DungeonRecord : IByteSerializable {
     public long ExtraCooldownTimestamp { get; set; }
     public DungeonRecordFlag Flag { get; set; }
 
+    // The season score of a room without one: to the global client 0 is a score, so its records start at -1 there.
+    public static short NoSeasonScore => (short) (ClientVersion.IsGms2 ? -1 : 0);
+
     public DungeonRecord(int dungeonId) {
         DungeonId = dungeonId;
         LifetimeRecord = -1;
+        CurrentRecord = NoSeasonScore;
     }
 
     public void WriteTo(IByteWriter writer) {
@@ -37,8 +41,13 @@ public class DungeonRecord : IByteSerializable {
         writer.WriteLong(ExtraCooldownTimestamp);
         writer.WriteInt(TotalClears);
         writer.WriteShort(LifetimeRecord);
-        writer.WriteShort(CurrentRecord);
-        writer.WriteLong(CooldownTimestamp);
+        if (ClientVersion.IsGms2) { // the global client reads the expiry first, the order KMS had before build 2512
+            writer.WriteLong(CooldownTimestamp);
+            writer.WriteShort(CurrentRecord);
+        } else {
+            writer.WriteShort(CurrentRecord);
+            writer.WriteLong(CooldownTimestamp);
+        }
         writer.Write<DungeonRecordFlag>(Flag);
     }
 }

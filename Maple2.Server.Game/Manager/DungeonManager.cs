@@ -19,6 +19,7 @@ using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util.Sync;
 using Maple2.Server.Game.Util;
 using Maple2.Server.World.Service;
+using Maple2.Tools;
 using Maple2.Tools.Extensions;
 using Serilog;
 using Serilog.Events;
@@ -230,7 +231,7 @@ public class DungeonManager {
             Mail? mail = null;
             if (!session.TrySavePurchase(db => {
                 foreach (DungeonRecord record in records) {
-                    record.CurrentRecord = 0;
+                    record.CurrentRecord = DungeonRecord.NoSeasonScore;
                 }
                 return db.SaveDungeonRecords(session.AccountId, session.CharacterId, accountRooms, records)
                     && (item == null || (mail = StoreRewardMail(db, item, systemMailId)) != null);
@@ -517,11 +518,7 @@ public class DungeonManager {
             }
         }
 
-        if (GetRecord(metadata.Id).Flag.HasFlag(DungeonRecordFlag.Veteran)) {
-            return DungeonEnterLimit.Veteran;
-        }
-
-        return DungeonEnterLimit.Rookie;
+        return IsVeteran(metadata.Id) ? DungeonEnterLimit.Veteran : DungeonEnterLimit.Rookie;
     }
 
     public void SetDungeon(DungeonFieldManager field) {
@@ -867,9 +864,28 @@ public class DungeonManager {
     // (UIDungeonHelper::GetHelperRewardCountText, uidungeonhelper.cpp:441, GetWeeklyRewardCountText(0x3eb)).
     public const int HelperRewardRoomId = 1003;
 
-    // Whether this player's record of the room is a veteran's (RoomDungeon 17 sets it).
-    public bool IsVeteran(int dungeonId) =>
-        Records.TryGetValue(dungeonId, out DungeonRecord? record) && record.Flag.HasFlag(DungeonRecordFlag.Veteran);
+    // Whether this player's record of the room is a veteran's (RoomDungeon 17 sets it; in global mode the clears and the
+    // level do).
+    public bool IsVeteran(int dungeonId) {
+        Records.TryGetValue(dungeonId, out DungeonRecord? record);
+        if (ClientVersion.IsGms2) {
+            return session.TableMetadata.DungeonRoomTable.Entries.TryGetValue(dungeonId, out DungeonRoomMetadata? room)
+                && DungeonRoomRules.IsGlobalVeteran(room, record, session.Player.Value.Character.Level, EasyDungeonLevel);
+        }
+        return record != null && record.Flag.HasFlag(DungeonRecordFlag.Veteran);
+    }
+
+    // Whether the player gets the room's helper reward for a clear with a rookie, as the client tells it
+    // (CanClaimHelperReward, dungeonrecordcli.cpp:509): a room the table lacks reads false.
+    public bool CanClaimHelperReward(int dungeonId) {
+        session.TableMetadata.DungeonRoomTable.Entries.TryGetValue(dungeonId, out DungeonRoomMetadata? room);
+        Records.TryGetValue(dungeonId, out DungeonRecord? record);
+        return ClientVersion.IsGms2
+            ? DungeonRoomRules.CanClaimGlobalHelperReward(room, record, session.Player.Value.Character.Level, EasyDungeonLevel)
+            : DungeonRoomRules.CanClaimHelperReward(room, record);
+    }
+
+    private int EasyDungeonLevel => session.ServerTableMetadata.ConstantsTable.FindDungeonHelpEasyDungeonLevel;
 
     /// <summary>
     /// A Dark Stream run that cleared its last round, counted as one of its room's reward runs. The Dark Stream
@@ -981,6 +997,7 @@ public class DungeonManager {
         UpdateDungeonEnterLimit();
         if (UserRecord.IsDungeonSuccess) {
             UpdateRankScore(clearTimestamp);
+            KeepGlobalScore(clearTimestamp);
         }
         if (UserRecord.Flag.HasFlag(DungeonBonusFlag.Clear)) {
             session.Send(DungeonRoomPacket.Modify(DungeonRoomModify.GiveReward));
@@ -1015,8 +1032,42 @@ public class DungeonManager {
         UserRecord.IsDungeonSuccess = false;
         UserRecord.TotalSeconds = (int) ((endTick ?? Lobby.DungeonRoomRecord.EndTick) - Lobby.DungeonRoomRecord.StartTick) / 1000;
         UserRecord.WithParty = InParty();
+        KeepGlobalScore(DateTime.Now.ToEpochSeconds());
         session.Send(DungeonRewardPacket.Dungeon(UserRecord));
         session.Quest.MarkDungeonResult();
+    }
+
+    // Global mode: every result, a fail's too, counts for the scores of the room's record. The room window shows the best
+    // score of the week for any room with missions (UIDungeonRoomRankPanel::Refresh, uidungeonroomdialog.cpp), not only
+    // for a season rank room. The recorded global sessions show the rule: before each result one update of the room's
+    // record, with the best score of all, and the best score of a week that ends on the season's day (Friday 00:00); a
+    // room without a score has -1 for both and gets the week's end all the same. The five recorded fails name the best
+    // score before the run and the run's own (2500 and 1000), and their room is not one clear more. A fail counts for no
+    // rank condition and mails no rank reward: nothing recorded shows either.
+    private void KeepGlobalScore(long now) {
+        if (!ClientVersion.IsGms2 || Metadata == null || UserRecord == null) {
+            return;
+        }
+        DungeonRecord record = GetRecord(Metadata.Id);
+        int rankTableId = DungeonScoreRules.RankTableId(Metadata.RankTableId, Metadata.GroupType);
+        bool ranked = session.TableMetadata.DungeonConfigTable.MissionRanks.TryGetValue(rankTableId, out DungeonMissionRankMetadata? rankTable);
+        if (!UserRecord.IsDungeonSuccess || !ranked) { // else UpdateRankScore did it
+            UserRecord.HighestScore = record.LifetimeRecord;
+            UserRecord.Score = rankTable == null || UserRecord.Missions.Count == 0
+                ? -1 : DungeonScoreRules.RunScore(UserRecord.Missions.Values.Select(mission => mission.Score), rankTable.MaxScore);
+            DungeonScoreRules.ApplyLifetime(record, (short) UserRecord.Score);
+        }
+
+        DateTime time = now.FromEpochSeconds();
+        DungeonSeasonTable.Entry? season = session.TableMetadata.DungeonSeasonTable.Current(time);
+        if (season != null) {
+            DateTime expiry = DungeonScoreRules.SeasonExpiry(time, season.DayOfWeeks, season.StartTime.TimeOfDay, season.EndTime);
+            lock (seasonMailLock) {
+                MailSeasonRewardsLocked(); // an ended week of a season rank room first, as at a clear
+                DungeonScoreRules.ApplySeason(record, (short) UserRecord.Score, now, expiry.ToEpochSeconds());
+            }
+        }
+        session.Send(DungeonRoomPacket.Update(record));
     }
 
     // The result's party flag: the reward window shows its leave-party button only when it is set
@@ -1081,7 +1132,9 @@ public class DungeonManager {
             }
             GiveRankRewards(rank, clearTimeStamp, expiry.ToEpochSeconds());
         }
-        session.Send(DungeonRoomPacket.Update(record));
+        if (!ClientVersion.IsGms2) { // KeepGlobalScore sends it with the week's score
+            session.Send(DungeonRoomPacket.Update(record));
+        }
     }
 
     // The room's season rank reward (seasonRankRewardID, any room with one; DungeonScoreRules.RankRewardRanks): each
@@ -1161,7 +1214,7 @@ public class DungeonManager {
         }
         DungeonRecord record = GetRecord(Metadata.Id);
         // Tested on the record the player entered with, before this clear counts.
-        bool helper = withRookie && DungeonRoomRules.CanClaimHelperReward(record, Metadata.HelperRequireClearCount);
+        bool helper = withRookie && CanClaimHelperReward(Metadata.Id);
         List<int> rewardIds = [];
         List<int> roundRewardIds = [];
 

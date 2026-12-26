@@ -242,6 +242,20 @@ public static class DungeonRoomRules {
     public static bool CanClaimHelperReward(DungeonRoomMetadata? room, DungeonRecord? record) =>
         room != null && CanClaimHelperReward(record, room.HelperRequireClearCount);
 
+    // The global client's rule (0x1405d56a0): a normal room below FindDungeonHelpEasyDungeonLevel (50) is always a
+    // veteran's to a player of that level or above, any other room once its clears reach dungeonHelperRequireClearCount,
+    // so a room without one is every player's. No button makes a veteran there (the room's dungeonHelperManualChange, which no global
+    // room sets). The recorded global sessions send the enter state Veteran in just these cases.
+    public static bool IsGlobalVeteran(DungeonRoomMetadata room, DungeonRecord? record, int level, int easyLevel) =>
+        IsGlobalEasyRoom(room, level, easyLevel) || (record?.TotalClears ?? 0) >= room.HelperRequireClearCount;
+
+    // The global client's test of the helper reward: a veteran's, with a record of the room unless it is an easy one.
+    public static bool CanClaimGlobalHelperReward(DungeonRoomMetadata? room, DungeonRecord? record, int level, int easyLevel) =>
+        room != null && (IsGlobalEasyRoom(room, level, easyLevel) || (record != null && record.TotalClears >= room.HelperRequireClearCount));
+
+    private static bool IsGlobalEasyRoom(DungeonRoomMetadata room, int level, int easyLevel) =>
+        room.GroupType == DungeonGroupType.normal && room.Limit.MinLevel < easyLevel && level >= easyLevel;
+
     // limitDayOfWeeks: the days a room can be entered, none for every day. The client reads the list as day
     // numbers with Sunday 1 (DungeonRoom ReadDayBits, commonfiles/dungeonroom.cpp:408) and tests the bit of
     // the server time's day, CMsTime::GetDayOfWeek = tm_wday + 1 (wireframemanager.cpp:126); the ingest maps

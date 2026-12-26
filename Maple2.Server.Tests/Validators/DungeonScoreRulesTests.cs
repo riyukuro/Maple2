@@ -75,7 +75,7 @@ public class DungeonScoreRulesTests {
         Assert.That(record.LifetimeRecord, Is.EqualTo(960));
     }
 
-    [Test]
+    [Test, KmsClientOnly]
     public void NewRecordWritesMinusOne() {
         var writer = new ByteWriter();
         writer.WriteClass(new DungeonRecord(900001));

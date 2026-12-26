@@ -39,6 +39,16 @@ public class QuestExpRulesTests {
         Assert.That(QuestExpRules.Exp(fixedExp, 0, type, rank, alliance), Is.EqualTo(expected));
     }
 
+    // The global client's script outside KR and CN: one table for every alliance (13999: the float rate, as above).
+    [TestCase(0, 1, 13999)]
+    [TestCase(1, 5, 12999)]
+    [TestCase(3, 1, 11000)]
+    [TestCase(4, 1, 10000)]
+    [TestCase(0, 6, 13999)]
+    public void Exp_SmallAllianceTables(int rank, int alliance, long expected) {
+        Assert.That(QuestExpRules.Exp(10000, 0, QuestType.AllianceQuest, rank, alliance, smallTables: true), Is.EqualTo(expected));
+    }
+
     // KMS2: exploration missions and epic quests of standard level 1 to 7 name 1053, the others 1010.
     [TestCase(QuestType.FieldMission, 0, ExpType.mission)]
     [TestCase(QuestType.FieldMission, 50, ExpType.mission)]

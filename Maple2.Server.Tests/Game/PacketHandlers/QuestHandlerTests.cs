@@ -19,6 +19,7 @@ using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
+using Maple2.Tools;
 using Microsoft.EntityFrameworkCore;
 
 namespace Maple2.Server.Tests.Game.PacketHandlers;
@@ -887,6 +888,39 @@ public class QuestHandlerTests {
         });
     }
 
+    // A quest of the postbox (usePostbox, NA 40002788 and 60001150) has a start npc that no map has: the client accepts it
+    // with npc 0. Any other quest needs its npc.
+    [TestCase(true, true)]
+    [TestCase(false, false)]
+    public void Accept_FromThePostboxWithoutAnNpc(bool usePostbox, bool expected) {
+        GameSession session = Login();
+        QuestMetadata data = Data();
+        test.Register(data with {
+            Basic = data.Basic with { StartNpc = Npc, UsePostbox = usePostbox },
+            RemoteAccept = new QuestRemoteAccept(QuestRemoteType.None, 0),
+        });
+
+        Accept(session, npcObjectId: 0);
+
+        Assert.That(session.Quest.TryGetQuest(QuestId, out _), Is.EqualTo(expected));
+    }
+
+    // A remote accept that names a map (NA 90000660: cinematic, 62000000, the home) is taken on that map only.
+    [TestCase(0, true)]
+    [TestCase(1, false)]
+    public void Accept_OfARemoteQuestOnItsMapOnly(int mapOffset, bool expected) {
+        GameSession session = Login();
+        QuestMetadata data = Data();
+        test.Register(data with {
+            Basic = data.Basic with { StartNpc = Npc },
+            RemoteAccept = new QuestRemoteAccept(QuestRemoteType.Cinematic, session.Player.Value.Character.MapId + mapOffset),
+        });
+
+        Accept(session, npcObjectId: 0);
+
+        Assert.That(session.Quest.TryGetQuest(QuestId, out _), Is.EqualTo(expected));
+    }
+
     // An alliance mission without a start npc is accepted in the talk the alliance window opens, whose accept button
     // names the officer (KR 91000011: no <start npc>, a quest script). One with a start npc keeps the npc rule.
     [TestCase(0, true)]
@@ -1444,6 +1478,7 @@ public class QuestHandlerTests {
 
     // The term of an eventTag quest is the term tag of that name (the client's GetEndTime, questdata.cpp:274): a
     // running term completes it, a term that is over gives invalid_date. A QuestTag game event is no term.
+    [KmsClientOnly] // term tags: the global client reads a QuestTag event instead
     [TestCase(true, false)]
     [TestCase(false, true)]
     public void Complete_OfAnEventTagQuestNeedsItsTerm(bool live, bool expired) {
@@ -1468,6 +1503,7 @@ public class QuestHandlerTests {
 
     // An eventTag quest can start only while the term tag of its name runs on the channel (questdata.cpp:358-363), as
     // the client offers it; a live QuestTag game event of that tag does not open it.
+    [KmsClientOnly] // term tags: the global client reads a QuestTag event instead
     [TestCase(true, false, true)]
     [TestCase(false, true, false)]
     [TestCase(false, false, false)]
@@ -1486,6 +1522,7 @@ public class QuestHandlerTests {
     }
 
     // The channel's GM start of a term opens its eventTag quests; its end closes them.
+    [KmsClientOnly] // term tags: the global client reads a QuestTag event instead
     [Test]
     public void CanStart_AGmStartedTermOpensItsQuests() {
         var prepared = new TestGameSession();
@@ -1505,6 +1542,7 @@ public class QuestHandlerTests {
     // An event quest held from an earlier run of its term (started before the running run began) is taken again, in
     // progress or completed and without a repeat: the client offers it when the held start time is not within the
     // term (questdata.cpp:366-369, before the state). One held from this run is not.
+    [KmsClientOnly] // term tags: the global client reads a QuestTag event instead
     [TestCase(QuestState.Completed, true, true)]
     [TestCase(QuestState.Started, true, true)]
     [TestCase(QuestState.Completed, false, false)]
@@ -1531,6 +1569,7 @@ public class QuestHandlerTests {
     // A held event quest is expired (its completion gives invalid_date) when no term of its tag is known, or when it
     // was started outside the running run (CQuestCommon::GetEndTime gives 0, questdata.cpp:278-284); not when it was
     // started within it. The tag matches the term name in its case, as the client's map does (gamerule.cpp:1323).
+    [KmsClientOnly] // term tags: the global client reads a QuestTag event instead
     [TestCase("tag", 60, false)]
     [TestCase("tag", 7200, true)]
     [TestCase("Tag", 60, true)]
@@ -1544,6 +1583,119 @@ public class QuestHandlerTests {
         quest.StartTime = now - startedAgo;
 
         Assert.That(session.Quest.IsExpired(quest), Is.EqualTo(expired));
+    }
+
+    // The global client's rule of an event tag: the running QuestTag event of that tag opens the quest until its end
+    // (questdata.cpp:316, 529), a term tag of the name does not.
+    [TestCase("tag", 30, true)]
+    [TestCase("tag", -1, false)]
+    [TestCase("other", 30, false)]
+    [TestCase(null, 0, false)]
+    public void GlobalEventTag_FollowsTheQuestTagEvent(string? tag, int endsInDays, bool open) {
+        GlobalOnly();
+        var prepared = new TestGameSession();
+        long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        prepared.SetServerTable(new TermTagTable(new Dictionary<int, TermTagTable.Entry> { [1] = new(1, "tag", now - 3600, now + 3600) }));
+        if (tag != null) {
+            prepared.AddEvent(1, GameEventType.QuestTag, new QuestTag(tag), end: DateTime.Now.AddDays(endsInDays));
+        }
+        GameSession session = Login(prepared: prepared);
+        QuestMetadata metadata = Data() with { Basic = Data().Basic with { EventTag = "tag" } };
+
+        Assert.That(session.Quest.CanStart(metadata), Is.EqualTo(open));
+
+        Quest quest = test.StartQuest(metadata);
+        quest.Conditions[0].Counter = 1;
+        quest.StartTime = now - 60;
+        Assert.That(session.Quest.IsExpired(quest), Is.EqualTo(!open));
+
+        Complete(session);
+
+        Assert.That(quest.State, Is.EqualTo(open ? QuestState.Completed : QuestState.Started));
+    }
+
+    // The global client does not test the event's start: a quest completed before the event began is not offered again,
+    // and one in progress from then is not expired.
+    [Test]
+    public void GlobalEventTag_HasNoRunsOfItsOwn() {
+        GlobalOnly();
+        var prepared = new TestGameSession();
+        prepared.AddEvent(1, GameEventType.QuestTag, new QuestTag("tag"), DateTime.Now.AddHours(-1));
+        GameSession session = Login(prepared: prepared);
+        QuestMetadata metadata = Data() with { Basic = Data().Basic with { EventTag = "tag" } };
+        test.Register(metadata);
+        Quest quest = test.StartQuest(metadata);
+        quest.StartTime = DateTimeOffset.UtcNow.AddDays(-2).ToUnixTimeSeconds();
+
+        Assert.That(session.Quest.IsExpired(quest), Is.False);
+        quest.State = QuestState.Completed;
+        Assert.Multiple(() => {
+            Assert.That(session.Quest.HeldFromAnotherTerm(quest), Is.False);
+            Assert.That(session.Quest.Start(QuestId), Is.EqualTo(QuestError.s_quest_error_accept_fail));
+        });
+    }
+
+    // The third int of a completion is the reward the global client's player chose. No quest has such a choice, so the
+    // number gives nothing: the completion pays the quest's own reward, once.
+    [TestCase(0)]
+    [TestCase(RewardId)]
+    [TestCase(-1)]
+    public void Complete_PaysNoChosenItem(int chosen) {
+        GameSession session = Login();
+        Quest quest = Started();
+        int before = Held(session);
+        for (int i = 0; i < 2; i++) {
+            handler.Handle(session, TestGameSession.Packet(writer => {
+                writer.WriteByte(4);
+                writer.WriteInt(QuestId);
+                writer.WriteInt(0);
+                writer.WriteInt(chosen);
+            }));
+        }
+
+        Assert.Multiple(() => {
+            Assert.That(quest.State, Is.EqualTo(QuestState.Completed));
+            Assert.That(Held(session) - before, Is.EqualTo(quest.Metadata.CompleteReward.EssentialItem.Where(item => item.Id == RewardId).Sum(item => item.Amount)));
+        });
+    }
+
+    // A reward list with the one row "code 0" is an empty list (the global quests write it to take a reward away).
+    [Test]
+    public void Complete_ARewardRowWithoutAnItemGivesNone() {
+        GameSession session = Login();
+        Quest quest = test.StartQuest(Data() with {
+            CompleteReward = Data().CompleteReward with {
+                EssentialItem = [new QuestMetadataReward.Item(0, 0, 0)], EssentialJobItem = [new QuestMetadataReward.Item(0, 0, 0)],
+            },
+        });
+        quest.Conditions[0].Counter = 1;
+
+        Complete(session);
+
+        Assert.Multiple(() => {
+            Assert.That(quest.State, Is.EqualTo(QuestState.Completed));
+            Assert.That(Held(session), Is.EqualTo(0));
+            Assert.That(test.TakeSentOps(), Has.None.EqualTo(SendOp.ItemInventory));
+        });
+    }
+
+    // The global client asks for its own starts with an empty list too.
+    [Test]
+    public void AddExplorationQuests_WithAnEmptyListDoesNothing() {
+        GameSession session = Login();
+
+        handler.Handle(session, TestGameSession.Packet(writer => {
+            writer.WriteByte(8);
+            writer.WriteInt(0);
+        }));
+
+        Assert.That(test.TakeSent(), Is.Empty);
+    }
+
+    private static void GlobalOnly() {
+        if (!ClientVersion.IsGms2) {
+            Assert.Ignore("CLIENT_VERSION=12 needed");
+        }
     }
 
     // Quest 26 (the world map's exploration reward): the round's item, "id,grade,count" of fieldMission.xml as the

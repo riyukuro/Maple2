@@ -1,6 +1,7 @@
 ﻿using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Packets;
+using Maple2.Tools;
 
 namespace Maple2.Server.Game.Packets;
 
@@ -17,6 +18,9 @@ public static class RoomStageDungeonPacket {
         pWriter.WriteInt(dungeonId);
         pWriter.WriteByte(flag);
         pWriter.WriteBool(enabled);
+        if (ClientVersion.IsGms2) {
+            pWriter.WriteInt(); // the global client reads one int more (0x140b5fe71), 0 in every recorded packet
+        }
 
         return pWriter;
     }

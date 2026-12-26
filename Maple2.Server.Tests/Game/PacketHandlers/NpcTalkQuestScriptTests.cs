@@ -292,6 +292,7 @@ public class NpcTalkQuestScriptTests {
 
     // An event quest held from a prior run of its active term (HeldFromAnotherTerm) gets its start talk (state 100)
     // and is listed by TalkableQuests; one completed during the current run has no start talk.
+    [KmsClientOnly] // term tags: the global client reads a QuestTag event instead
     [Test]
     public void EventQuestHeldFromAnotherTerm_GetsItsStartTalk() {
         const string termTag = "202612_TermTest";

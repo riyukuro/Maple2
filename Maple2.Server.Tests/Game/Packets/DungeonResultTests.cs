@@ -12,6 +12,7 @@ using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Maple2.Tools;
 
 namespace Maple2.Server.Tests.Game.Packets;
 
@@ -121,10 +122,12 @@ public class DungeonResultTests {
         Assert.That(Convert.ToHexString(result), Is.EqualTo(Hex(record)));
         Assert.That(Convert.ToHexString(result, 21, 4), Is.EqualTo("02000000"));
         // KMS2's order: the two record updates and the reward notice, the result, then the meso and the exp it names,
-        // both with the dungeon message code, and the prestige exp.
+        // both with the dungeon message code, and the prestige exp. The global server sends one record update more, with the
+        // week's score of the room.
         Assert.That(sent.Select(TestGameSession.Op).SkipWhile(op => op != SendOp.RoomDungeon).Where(op =>
                 op is SendOp.RoomDungeon or SendOp.DungeonReward or SendOp.Meso or SendOp.ExpUp or SendOp.Prestige),
-            Is.EqualTo(new[] { SendOp.RoomDungeon, SendOp.RoomDungeon, SendOp.RoomDungeon, SendOp.DungeonReward, SendOp.Meso, SendOp.ExpUp, SendOp.Prestige }));
+            Is.EqualTo(Enumerable.Repeat(SendOp.RoomDungeon, ClientVersion.IsGms2 ? 4 : 3)
+                .Concat([SendOp.DungeonReward, SendOp.Meso, SendOp.ExpUp, SendOp.Prestige])));
         byte[] meso = sent.Single(packet => TestGameSession.Op(packet) == SendOp.Meso);
         Assert.That(Convert.ToHexString(meso, 2, 12), Is.EqualTo(Long(session.Currency.Meso) + "3D040000"));
         Assert.That(test.Errors, Is.Empty);

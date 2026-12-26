@@ -25,6 +25,7 @@ using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
 using Maple2.Server.Game.Util.Sync;
 using Maple2.Server.World.Service;
+using Maple2.Tools;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -185,6 +186,7 @@ public sealed class TestGameSession {
         SetTable(new PrestigeMissionTable(new Dictionary<int, PrestigeMissionMetadata>()));
         SetTable(new DungeonRoomTable(new Dictionary<int, DungeonRoomMetadata>()));
         SetTable(new DungeonConfigTable(new Dictionary<int, int>(), new Dictionary<int, DungeonMissionRankMetadata>()));
+        SetTable(new DungeonSeasonTable([]));
         SetTable(InventoryTabNameTable.Empty);
         // Guild ranks are shown as stored (no client default names).
         SetTable(GuildRankNameTable.Empty);
@@ -416,12 +418,19 @@ public sealed class TestGameSession {
             new QuestMetadataGoToDungeon(QuestState.None, 0, 0), null, null, null, QuestEventMissionType.none, []);
     }
 
+    // The clears that make a veteran of a test room (dungeonHelperRequireClearCount; 10 is what most rooms name).
+    public const int HelperClears = 10;
+
+    // A veteran of the room: the Korean client's by the flag alone, the global client's by the clears.
+    public static DungeonRecord VeteranRecord(int id) =>
+        new(id) { Flag = DungeonRecordFlag.Veteran, TotalClears = ClientVersion.IsGms2 ? HelperClears : 0 };
+
     // A dungeon room without limits whose clear gives no exp, mesos or items; rewardCount clears count per period.
     public static DungeonRoomMetadata DungeonRoom(int id, int lobbyFieldId, int rewardCount = 10) {
         var reward = new DungeonRoomRewardMetadata(false, rewardCount, 0, 0, 0f, 0, [], [], 0, 0, 0);
         var limit = new DungeonRoomLimitMetadata(1, 4, 0, 0, 0, false, [], [], [], false, false, false, false, false, 0);
         return new DungeonRoomMetadata(id, 1, DungeonPlayType.none, DungeonGroupType.none, DungeonCooldownType.dayOfWeeks, 0, 0, lobbyFieldId,
-            [lobbyFieldId], reward, limit, 0, 0, 0, false, 0, 0, false, [], [], false, DungeonTimerType.clock, false);
+            [lobbyFieldId], reward, limit, 0, 0, HelperClears, false, 0, 0, false, [], [], false, DungeonTimerType.clock, false);
     }
 
     // A client table (TableMetadata) or a server table (ServerTableMetadata) the handler reads.

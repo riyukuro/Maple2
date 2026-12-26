@@ -7,6 +7,7 @@ using Maple2.File.Ingest.Mapper;
 using Maple2.Model.Enum;
 using Maple2.Model.Metadata;
 using Maple2.Server.Game.Util;
+using Maple2.Tools;
 
 namespace Maple2.Server.Tests.Game.Util;
 
@@ -373,6 +374,8 @@ public class AllianceMissionsTests {
     // The fame a completed mission gives: the reward's useMainFamePoint and an alliance are needed; rank D of a main
     // alliance gives 700 (the window's +700) and rank C 800 in every locale, as the client's script has it.
     [NonParallelizable]
+    // Korean mode only: the global client's script has the larger table in KR and CN only.
+    [KmsClientOnly]
     [TestCase("KR", AllianceType.DarkWind, 4, 1, 700)]
     [TestCase("KR", AllianceType.GreenHoods, 0, 2, 4000)]
     [TestCase("KR", AllianceType.KritiasGreenHoods, 4, 1, 90)]
@@ -385,6 +388,22 @@ public class AllianceMissionsTests {
     public void FameReward(string locale, AllianceType alliance, int rank, int useMainFamePoint, int expected) {
         string old = Maple2.Server.Game.LuaFunctions.Lua.Locale;
         Maple2.Server.Game.LuaFunctions.Lua.Locale = locale;
+        try {
+            Assert.That(AllianceMissions.FameReward(FameQuest(alliance, rank, useMainFamePoint)), Is.EqualTo(expected));
+        } finally {
+            Maple2.Server.Game.LuaFunctions.Lua.Locale = old;
+        }
+    }
+
+    // The global client shows +230 for a rank S mission of a main alliance and +2,300 for its weekly one.
+    [NonParallelizable]
+    [TestCase(AllianceType.DarkWind, 0, 1, 230)]
+    [TestCase(AllianceType.DarkWind, 0, 2, 2300)]
+    [TestCase(AllianceType.DarkWind, 0, 0, 0)]
+    public void FameRewardGlobal(AllianceType alliance, int rank, int useMainFamePoint, int expected) {
+        if (!ClientVersion.IsGms2) Assert.Ignore("CLIENT_VERSION=12 needed");
+        string old = Maple2.Server.Game.LuaFunctions.Lua.Locale;
+        Maple2.Server.Game.LuaFunctions.Lua.Locale = "NA";
         try {
             Assert.That(AllianceMissions.FameReward(FameQuest(alliance, rank, useMainFamePoint)), Is.EqualTo(expected));
         } finally {
