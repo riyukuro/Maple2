@@ -25,8 +25,11 @@ public static class EventSaleRules {
     public static int RunningRate(IEnumerable<GameEvent> events) => RunningRate(events, ClientVersion.IsGms2);
 
     public static int RunningRate(IEnumerable<GameEvent> events, bool global) {
+        if (!global) {
+            return HighestRate(events);
+        }
         List<GameEvent> running = events.ToList();
-        if (global && running.Count > 1 && GlobalKeepsLast(running[0].Metadata.Type)) {
+        if (running.Count > 1 && GlobalKeepsLast(running[0].Metadata.Type)) {
             return LastStarted(running)?.Metadata.Data is EventRate { Rate: > 0 } last ? last.Rate : 0;
         }
         return HighestRate(running);

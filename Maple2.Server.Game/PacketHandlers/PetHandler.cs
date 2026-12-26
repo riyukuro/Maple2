@@ -417,8 +417,8 @@ public class PetHandler : FieldPacketHandler {
         }
     }
 
-    // The rate of the running PetComposeSale events in 1/10000 (the highest, as CGameRule::GetPetComposeSaleRate
-    // reads it), 0 without one.
+    // The rate of the running PetComposeSale events in 1/10000 (of several, the one CGameRule::GetPetComposeSaleRate
+    // reads: EventSaleRules.RunningRate), 0 without one.
     private static int PetComposeSaleRate(GameSession session) {
         return EventSaleRules.RunningRate(session.FindEvent(GameEventType.PetComposeSale));
     }
