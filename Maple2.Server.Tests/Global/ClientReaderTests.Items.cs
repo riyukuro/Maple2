@@ -1,13 +1,16 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Maple2.Model.Common;
 using Maple2.Model.Enum;
 using Maple2.Model.Error;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
+using Maple2.Model.Validators;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Network;
+using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Tests.Game;
 using Ms2.Net;
@@ -22,6 +25,7 @@ using ItemExtractionPacket = Maple2.Server.Game.Packets.ItemExtractionPacket;
 using ItemRepackPacket = Maple2.Server.Game.Packets.ItemRepackPacket;
 using ItemSocket = Maple2.Model.Game.ItemSocket;
 using ItemTransfer = Maple2.Model.Game.ItemTransfer;
+using ModelSlot = Maple2.Model.Enum.EquipSlot;
 
 namespace Maple2.Server.Tests.Global;
 
@@ -357,5 +361,43 @@ public partial class ClientReaderTests {
         Assert.That(box.Opened, Is.EqualTo(2));
         var shard = Read<LapenshardMessage.UpgradeResult>(LapenshardPacket.Upgrade(8001, GearId, (LapenshardSlot) 1), Inbound.Lapenshard, LapenshardMessage.Read);
         Assert.That((shard.Uid, shard.ItemId, shard.Success), Is.EqualTo((8001L, GearId, true)));
+    }
+
+    // The doll's items carry their slot by name (global client 140c1e760).
+    [Test]
+    public void FittingDoll() {
+        FittingDollMessage Read(ByteWriter packet) {
+            ByteReader reader = Wire(packet, Inbound.FittingDoll);
+            FittingDollMessage message = FittingDollMessage.Read(reader, Client, true);
+            AtEnd(reader);
+            return message;
+        }
+        void IsOnDoll(FittingDollMessage.DollItem read) {
+            Assert.That((read.Uid, read.Slot), Is.EqualTo((8001L, (byte) Ms2.Net.Packets.EquipSlot.CL)));
+            read.Item.InventorySlot = 12; // a doll's item has no place in a bag
+            IsGear(read.Item);
+        }
+
+        const long dollUid = 0x0102030405060708;
+        var cube = new PlotCube(TestGameSession.Metadata(50200001), dollUid) {
+            Position = new Vector3B(1, 2, 3), Rotation = 90, Type = PlotCube.CubeType.Default,
+        };
+        var doll = new FieldFittingDoll(9000, cube, null!, new FunctionCubeMetadata.FittingDollData(Gender.Male, 0));
+        Item worn = Gear();
+        worn.Slot = (short) ModelSlot.CL;
+
+        var spawn = To<FittingDollMessage.Spawn>(Read(FittingDollPacket.Load(doll, [worn, worn])));
+        Assert.That((spawn.Kind, spawn.InstanceId, spawn.Field28, spawn.HasItems), Is.EqualTo((9000, dollUid, 50200001, true)));
+        Assert.That((spawn.Position, spawn.Rotation), Is.EqualTo((doll.Position, doll.Rotation)));
+        Assert.That(spawn.Items, Has.Count.EqualTo(2));
+        IsOnDoll(spawn.Items[1]);
+        Assert.That(To<FittingDollMessage.Spawn>(Read(FittingDollPacket.Load(doll, []))).HasItems, Is.False);
+        Assert.That(Read(FittingDollPacket.Remove(doll)), Is.EqualTo(new FittingDollMessage.Remove(9000)));
+        var putOn = To<FittingDollMessage.Equip>(Read(FittingDollPacket.PutOn(doll, worn)));
+        Assert.That(putOn.DollUid, Is.EqualTo(dollUid));
+        IsOnDoll(putOn.Item);
+        Assert.That(Read(FittingDollPacket.PutOff(doll, ModelSlot.CL)), Is.EqualTo(new FittingDollMessage.Unequip(dollUid, (byte) Ms2.Net.Packets.EquipSlot.CL)));
+        Assert.That(Read(FittingDollPacket.Transform(doll, (FittingDollRules.TransformResult) 0x17)), Is.EqualTo(new FittingDollMessage.Pose(dollUid, 0x17)));
+        Assert.That(Read(FittingDollPacket.Error((FittingDollRules.Error) 5)), Is.EqualTo(new FittingDollMessage.Notice(5)));
     }
 }
