@@ -39,7 +39,7 @@ public class QuestHandlerTests {
         QuestType type = QuestType.EpicQuest, bool dungeonClear = false) {
         QuestMetadata data = TestGameSession.QuestData(QuestId, type);
         return data with {
-            Basic = data.Basic with { CompleteNpc = Npc, Forfeitable = true, Repeat = repeat },
+            Basic = data.Basic with { CompleteNpc = Npc, Forfeitable = true, Repeat = repeat, ResetWeekday = repeat == 3 ? 6 : 0 },
             RemoteAccept = new QuestRemoteAccept(QuestRemoteType.Popup, 0),
             RemoteComplete = new QuestRemoteComplete(remote ? QuestRemoteType.Popup : QuestRemoteType.None, remoteMap, dungeonClear),
             AcceptReward = data.AcceptReward with { EssentialItem = acceptItem ? [new QuestMetadataReward.Item(RewardId, 1, 1)] : [] },
