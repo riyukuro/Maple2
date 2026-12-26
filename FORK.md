@@ -172,7 +172,7 @@ How it is built:
 What works: login, a refused login with the client's own text, the character list, creation and deletion, the first map of each job with its
 cutscenes and npcs, walking, jumping, climbing, mounts, chat, map change, channel change, and going back to the character select. Items: the bag (put on, take off, drop, pick up, sort, expand, lock),
 the bank, enchanting, limit break, enchant transfer, attribute change, sockets and gems, dismantling, extraction, item and select boxes, item scrolls,
-repackaging, and pets with their window. What does not:
+repackaging, the mannequin, skill books, and pets with their window. What does not:
 fights (the packets of skills, damage and effects), quest and shop windows, party, guild, club and group chat, homes, dungeons, player-made
 designs and the Meret Market. A window of these may stay empty, or the client may lose the connection.
 
