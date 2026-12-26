@@ -8,6 +8,7 @@ using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Maple2.Tools;
 using Maple2.Server.Game.Util;
 
 namespace Maple2.Server.Game.PacketHandlers;
@@ -67,7 +68,9 @@ public class ItemRepackHandler : FieldPacketHandler {
                 slotOk: ScrollRules.RepackSlotAllowed(scrollMetadata.IsPet, targetItem.Metadata.Property.PetId != 0, scrollMetadata.ItemTypes, (int) targetItem.Type.Type),
                 rankOk: scrollMetadata.Rarities.Contains(targetItem.Rarity),
                 levelOk: ScrollRules.RepackLevelAllowed(targetItem.Metadata.Limit.Level, scrollMetadata.MinLevel, scrollMetadata.MaxLevel),
-                transferTypeOk: ScrollRules.RepackTransferTypeAllowed((int) targetItem.Metadata.Limit.TransferType),
+                transferTypeOk: ClientVersion.IsGms2
+                    ? ScrollRules.RepackTradeCountAllowed(targetItem.Metadata.Property.TradableCount)
+                    : ScrollRules.RepackTransferTypeAllowed((int) targetItem.Metadata.Limit.TransferType),
                 hasTransfer: targetItem.Transfer != null,
                 tradesLeft: targetItem.Transfer?.RemainTrades ?? 0,
                 bound: targetItem.Transfer?.Binding != null,
