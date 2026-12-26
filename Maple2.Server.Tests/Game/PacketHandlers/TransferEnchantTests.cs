@@ -45,8 +45,8 @@ public class TransferEnchantTests {
         });
     }
 
-    // An item locked, waiting out its unlock time or expired since the dialog opened is not transformed; an item that
-    // left the bag is not found.
+    // An item locked or waiting out its unlock time since the dialog opened is not transformed; one that expired is
+    // refused by the bag's take (SaveConsumed), in both modes; an item that left the bag is not found.
     [TestCase("locked")]
     [TestCase("unlocking")]
     [TestCase("expired")]

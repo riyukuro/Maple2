@@ -8,6 +8,7 @@ using Maple2.Model.Metadata;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Maple2.Tools;
 using Microsoft.EntityFrameworkCore;
 
 namespace Maple2.Server.Tests.Game.PacketHandlers;
@@ -103,13 +104,21 @@ public class ItemExtractionHandlerTests {
         Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(new[] { Hex(ItemExtractionPacket.Refused()) }));
     }
 
-    // A source that ran out while the dialog was open gives no item without an end, and keeps the anvil.
+    // A source that ran out while the dialog was open: global mode gives no item without an end and keeps the anvil. In
+    // KMS2 mode it is extracted, as the KMS2 client offers it (0x140e4a920 does not look at the date).
     [Test]
-    public void ExpiredSource_IsRefused() {
-        Start();
+    public void ExpiredSource_IsRefusedInGlobalModeOnly() {
+        Start(anvils: 2);
         source.ExpiryTime = DateTimeOffset.UtcNow.ToUnixTimeSeconds() - 60;
         Extract();
-        AssertNothingSpent(ItemExtractionPacket.Refused(), forges: 1);
+
+        int spent = ClientVersion.IsGms2 ? 0 : 1;
+        Assert.Multiple(() => {
+            Assert.That(test.TakeSent().Select(Convert.ToHexString).Contains(Hex(ItemExtractionPacket.Refused())), Is.EqualTo(ClientVersion.IsGms2));
+            Assert.That(source.GlamorForges, Is.EqualTo(1 - spent));
+            Assert.That(session.Item.Inventory.Get(anvil.Uid)!.Amount, Is.EqualTo(2 - spent));
+            Assert.That(session.Item.Inventory.Find(ResultId).Count(), Is.EqualTo(spent));
+        });
     }
 
     [TestCase(true)]
