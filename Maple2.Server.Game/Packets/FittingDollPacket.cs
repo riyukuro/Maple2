@@ -5,6 +5,7 @@ using Maple2.Model.Validators;
 using Maple2.PacketLib.Tools;
 using Maple2.Tools.Extensions;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Core.Packets.Helper;
 using Maple2.Server.Core.Packets;
 using Maple2.Server.Game.Model;
 
@@ -60,7 +61,7 @@ public static class FittingDollPacket {
         var pWriter = Packet.Of(SendOp.FittingDoll);
         pWriter.WriteByte((byte) Command.PutOff);
         pWriter.WriteLong(doll.Uid);
-        pWriter.WriteByte((byte) slot);
+        pWriter.WriteSlot(slot);
         return pWriter;
     }
 
@@ -89,7 +90,7 @@ public static class FittingDollPacket {
     private static void WriteItem(ByteWriter pWriter, Item item) {
         pWriter.WriteInt(item.Id);
         pWriter.WriteLong(item.Uid);
-        pWriter.WriteByte((byte) item.Slot);
+        pWriter.WriteSlot((EquipSlot) item.Slot);
         pWriter.WriteInt(item.Rarity);
         pWriter.WriteClass<Item>(item);
     }
