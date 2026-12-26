@@ -1,11 +1,13 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Numerics;
 using Maple2.Model.Common;
 using Maple2.Model.Enum;
 using Maple2.Model.Error;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
+using Maple2.Model.Metadata.FieldEntity;
 using Maple2.Model.Validators;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
@@ -420,6 +422,10 @@ public partial class ClientReaderTests {
         Assert.That(Fish<FishingMessage.Mastery>(FishingPacket.IncreaseMastery(10000001, 4, 60, CaughtFishType.Prize)),
             Is.EqualTo(new FishingMessage.Mastery(10000001, 60, 3, 4)));
         Assert.That(Fish<FishingMessage.CatchItems>(FishingPacket.CatchItem([Gear()])).Rewards.Single().ItemId, Is.EqualTo(GearId));
+        // A tile's place is one i32, a byte per axis counted in blocks of 150.
+        var water = new FieldFluidEntity(default, new Vector3(150, 300, 450), Vector3.Zero, 1f, LiquidType.water, default, 0, false, false, default);
+        var tiles = Fish<FishingMessage.Cubes>(FishingPacket.LoadTiles([new FishingTile(water, 3000)], append: true));
+        Assert.That((tiles.Append, tiles.Items.Single()), Is.EqualTo((true, new FishingMessage.Cube(0x030201, 10000001, 25, FishingRules.BarTicks(3000), 1))));
         Assert.That(Fish<FishingMessage.PrizeFish>(FishingPacket.PrizeFish("angler", 10000001)), Is.EqualTo(new FishingMessage.PrizeFish("angler", 10000001, 0)));
         Assert.That(Fish<FishingMessage.List>(FishingPacket.LoadAlbum([caught])).Fishes.Single(), Is.EqualTo(record));
         Assert.That(Fish<FishingMessage.Result>(FishingPacket.CatchFish(10000001, 345, true, caught)), Is.EqualTo(new FishingMessage.Result(10000001, 345, true, true, record)));
@@ -480,6 +486,12 @@ public partial class ClientReaderTests {
         TradeMessage mesos = Trade(TradePacket.SetMesos(true, 123456));
         Assert.That((mesos.Flag, mesos.Meso), Is.EqualTo(((byte) 1, 123456L)));
         Assert.That(Trade(TradePacket.AlreadyRequest()).Code, Is.EqualTo(14));
+        Player player = new TestGameSession().Start().Player;
+        TradeMessage asked = Trade(TradePacket.Request(player));
+        Assert.That((asked.Name, asked.Id), Is.EqualTo((player.Character.Name, player.Character.Id)));
+        Assert.That(Trade(TradePacket.Finalize(true)), Is.EqualTo(new TradeMessage(11) { Flag = 1 }));
+        Assert.That(Trade(TradePacket.UnFinalize(true)), Is.EqualTo(new TradeMessage(12) { Flag = 1 }));
+        Assert.That(Trade(TradePacket.Complete(true)).Code, Is.EqualTo(13));
     }
 
     [Test]
