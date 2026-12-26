@@ -328,9 +328,9 @@ public partial class ClientReaderTests {
     [TestCase("50000000", false, 0, "", "", "50000000")]
     [TestCase("53000092", false, 0, "", "", "53000092")]
     [TestCase("own text", false, 0, "", "", "own text")]
-    [TestCase("200926008", true, 0, "MapleStory 2 Team", "An item has arrived!", "Please make some room in your inventory and collect your item.")]
-    [TestCase("53000093", false, 5, "MapleStory 2 Team", "A payment has arrived!", "Please collect it before this mail expires.")]
-    [TestCase("", true, 0, "MapleStory 2 Team", "An item has arrived!", "Please make some room in your inventory and collect your item.")]
+    [TestCase("200926008", true, 0, "MapleStory 2 Team", "An item has arrived!", "It is attached to this mail. You need a free slot in your bag to take it.")]
+    [TestCase("53000093", false, 5, "MapleStory 2 Team", "A payment has arrived!", "It is attached to this mail and is lost when the mail runs out.")]
+    [TestCase("", true, 0, "MapleStory 2 Team", "An item has arrived!", "It is attached to this mail. You need a free slot in your bag to take it.")]
     [TestCase("40000007", false, 0, "MapleStory 2 Team", "Divorce cancelled", "{0} has cancelled the divorce. You are still married.")]
     public void SystemMail_HasATextTheClientCanShow(string content, bool item, long meso, string sender, string title, string text) {
         ByteReader reader = Wire(MailPacket.Load([SystemMail(content, meso, item, ("str", "Second"))]), Inbound.Mail);
@@ -347,6 +347,28 @@ public partial class ClientReaderTests {
         foreach (int id in new[] { 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 13 }.Select(kind => 40000000 + kind)) {
             Assert.That(GlobalMailText.Of(SystemMail(id.ToString())).Title, Is.Not.EqualTo("A message for you"), $"{id}");
         }
+    }
+
+    // The mentor's reward mail names texts by key, and the global client's stringcommon.xml lacks these three.
+    [Test]
+    public void MentorRewardMail_HasATextTheClientCanShow() {
+        var mail = new Mail {
+            Id = 62,
+            ReceiverId = 22,
+            Type = MailType.System,
+            TitleArgs = [("str", "Second")],
+            ContentArgs = [("str", "Second"), ("str", "500")],
+        };
+        mail.SetSenderName(StringCode.s_mentoring_new_mentor_mail_sender);
+        mail.SetTitle(StringCode.s_mentoring_new_mentor_mail_title);
+        mail.SetContent(StringCode.s_mentoring_new_mentor_mail_content);
+
+        ByteReader reader = Wire(MailPacket.Load([mail]), Inbound.Mail);
+        MailInfo read = ((MailMessage.Listed) MailMessage.Read(reader, Client)).Mails[0];
+        AtEnd(reader);
+        Assert.That(read.Sender + read.Title + read.Content, Does.Not.Contain("s_mentoring"));
+        Assert.That((read.Sender, read.Title.Contains("{0}"), read.Content.Contains("{0}") && read.Content.Contains("{1}")),
+            Is.EqualTo(("MapleStory 2 Team", true, true)));
     }
 
     // A mail that is only its text is not sent when the global client has none.

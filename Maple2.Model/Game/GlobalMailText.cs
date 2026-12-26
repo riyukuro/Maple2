@@ -28,6 +28,10 @@ public static class GlobalMailText {
     // The sender, title and text a mail is written with to the global client: its own, unless it is a system or notice
     // mail the client has no text for. {0} and {1} are the mail's ContentArgs, put in by the client.
     public static (string Sender, string Title, string Content) Of(Mail mail) {
+        // The new mentor's reward: its three text keys are not in the global client's stringcommon.xml, in any language.
+        if (mail.Content.Contains(nameof(StringCode.s_mentoring_new_mentor_mail_content))) {
+            return (Sender, "{0} is now your mentee", "You are now the mentor of {0}. The {1} mentor points for it are attached.");
+        }
         if (mail.Type is not (MailType.System or MailType.Notice) || !mail.Content.All(char.IsAsciiDigit)) {
             return (mail.SenderName, mail.Title, mail.Content);
         }
@@ -49,8 +53,8 @@ public static class GlobalMailText {
             40000010 => ("Congratulations on your wedding!", "Your wedding is complete. Please accept these gifts."),
             40000011 => ("Divorce complete", "You and your partner have agreed to divorce. You are no longer married."),
             40000013 => ("Wedding hall cancelled", "Your wedding hall reservation is cancelled. You can use the attached coupon for a new one."),
-            _ when mail.Items.Count > 0 => ("An item has arrived!", "Please make some room in your inventory and collect your item."),
-            _ when mail.Meso > 0 || mail.Meret > 0 || mail.GameMeret > 0 => ("A payment has arrived!", "Please collect it before this mail expires."),
+            _ when mail.Items.Count > 0 => ("An item has arrived!", "It is attached to this mail. You need a free slot in your bag to take it."),
+            _ when mail.Meso > 0 || mail.Meret > 0 || mail.GameMeret > 0 => ("A payment has arrived!", "It is attached to this mail and is lost when the mail runs out."),
             _ => ("A message for you", "You have received a message from the server."),
         };
         return (mail.SenderName.Length > 0 ? mail.SenderName : Sender, title, content);
