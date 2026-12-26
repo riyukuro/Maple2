@@ -19,6 +19,9 @@ public static class MapFilesCheck {
     private const int NAMED_MAPS = 5;
     // Below it are the client's own scenes (login 1, character select 2, gamemode 1001) and test maps: nobody enters them.
     private const int FIRST_PLAYED_MAP = 1_000_000;
+    // Test maps of the global client with nothing to stand on: the ingest can build no navmesh of them, so a warning that
+    // names them would never end.
+    private static readonly int[] MAPS_WITHOUT_FLOOR = [99999915, 99999988, 99999997];
 
     public readonly record struct Map(int Id, string XBlock, bool NotInPlayedClient);
 
@@ -51,7 +54,7 @@ public static class MapFilesCheck {
         // A map without entities, or one that is not in the played client, has no field whatever files are there: the
         // data's own gap, nothing the owner can do.
         List<string> missing = maps
-            .Where(map => map.Id >= FIRST_PLAYED_MAP && !map.NotInPlayedClient && withEntities.Contains(map.XBlock) && !meshes.Contains(map.XBlock))
+            .Where(map => map.Id >= FIRST_PLAYED_MAP && !MAPS_WITHOUT_FLOOR.Contains(map.Id) && !map.NotInPlayedClient && withEntities.Contains(map.XBlock) && !meshes.Contains(map.XBlock))
             .Select(map => map.XBlock)
             .Distinct()
             .Order(StringComparer.Ordinal)

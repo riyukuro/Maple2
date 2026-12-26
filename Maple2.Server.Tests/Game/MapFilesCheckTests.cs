@@ -103,9 +103,9 @@ public class MapFilesCheckTests {
     public void TheDatasOwnGaps_AreNotNamed() {
         Mesh("02000001_test");
         MapFilesCheck.Map[] maps = [
-            Map(2000001), Map(1, "login"), Map(1001, "gamemode"), Map(52010036), Map(52100023, notInPlayedClient: true), Map(2000002, "02000001_test"),
+            Map(2000001), Map(1, "login"), Map(1001, "gamemode"), Map(52010036), Map(99999915), Map(52100023, notInPlayedClient: true), Map(2000002, "02000001_test"),
         ];
-        Assert.That(Run(maps, ["02000001_test", "login", "gamemode", "52100023_test"]), Is.True);
+        Assert.That(Run(maps, ["02000001_test", "login", "gamemode", "99999915_test", "52100023_test"]), Is.True);
         Assert.That(lines, Is.Empty);
     }
 
