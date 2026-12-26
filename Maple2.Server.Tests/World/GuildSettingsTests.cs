@@ -1,11 +1,14 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Threading;
 using Maple2.Database.Storage;
 using Maple2.Model.Enum;
 using Maple2.Model.Error;
 using Maple2.Model.Game;
+using Maple2.Model.Game.Party;
 using Maple2.Model.Metadata;
 using Maple2.Model.Validators;
 using Maple2.Server.Tests.Game;
@@ -145,6 +148,38 @@ public class GuildSettingsTests {
             Assert.That((guild.Listed, guild.Focus, stored.Listed, stored.Focus), Is.EqualTo((listed, focus, listed, focus)));
             Assert.That((guild.Emblem, stored.Emblem), Is.EqualTo((emblem, emblem)));
         });
+    }
+
+    private static readonly TestCaseData[] WaitingRequests = [
+        new TestCaseData((GuildManager guilds, long id) => guilds.UpdateNotice(id, "late")).SetName("LateNotice"),
+        new TestCaseData((GuildManager guilds, long id) => guilds.UpdateRank(id, 2, "late", GuildPermission.All)).SetName("LateRank"),
+        new TestCaseData((GuildManager guilds, long id) => guilds.UpdateFocus(id, true, 0x0003)).SetName("LateFocus"),
+        new TestCaseData((GuildManager guilds, long id) => guilds.UpdateEmblem(id, "late")).SetName("LateEmblem"),
+        new TestCaseData((GuildManager guilds, long id) => guilds.Rename(id, "late")).SetName("LateRename"),
+        new TestCaseData((GuildManager guilds, long id) => guilds.AddOrUpdatePoster(1, "late", id, "Master", 11)).SetName("LatePoster"),
+        new TestCaseData((GuildManager guilds, long id) => guilds.Donate(id, 1, 10, out _)).SetName("LateDonation"),
+    ];
+
+    // The master hands the guild over and is expelled while their request waits for the guild lock: it is refused, as
+    // the right is asked for when the request's turn comes.
+    [TestCaseSource(nameof(WaitingRequests))]
+    public void ARightLostWhileWaiting_IsRefused(Func<GuildManager, long, GuildError> request) {
+        var steps = (LockedSteps) typeof(GuildManager).GetField("guildSteps", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(manager)!;
+        var error = GuildError.none;
+        var waiting = new Thread(() => error = request(manager, master.CharacterId));
+        using (steps.Enter()) {
+            waiting.Start();
+            Assert.That(SpinWait.SpinUntil(() => waiting.ThreadState.HasFlag(ThreadState.WaitSleepJoin), 10000), Is.True, "waits for the lock");
+            Thread.Sleep(100); // past a short wait of the first call, the lock is what it waits for
+            guild.LeaderCharacterId = member.CharacterId;
+            guild.Members.TryRemove(master.CharacterId, out _);
+        }
+        Assert.That(waiting.Join(10000), Is.True);
+
+        Assert.That(error, Is.EqualTo(GuildError.s_guild_err_null_member));
+        Guild stored = Stored();
+        Assert.That(new[] { stored.Name, stored.Notice, stored.Emblem, stored.Ranks.Single(rank => rank.Id == 2).Name }, Has.None.EqualTo("late"));
+        Assert.That((stored.Funds, stored.Posters.Count), Is.EqualTo((0, 0)));
     }
 
     // Any member may put up a poster (the client asks for no right); one of the same id is replaced. Both are in
