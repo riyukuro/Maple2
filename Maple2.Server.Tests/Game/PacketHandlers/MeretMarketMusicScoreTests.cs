@@ -104,7 +104,7 @@ public class MeretMarketMusicScoreTests {
         Assert.Multiple(() => {
             Assert.That(sent[0][2], Is.EqualTo(0x00));
             Assert.That(sent[0][3], Is.EqualTo(13));
-            Assert.That(BitConverter.ToInt32(sent[0], 4), Is.EqualTo(error));
+            Assert.That(BitConverter.ToInt32(sent[0], 4), Is.EqualTo(ClientCodes.OfMeretMarket(error)));
         });
     }
 
@@ -131,7 +131,6 @@ public class MeretMarketMusicScoreTests {
         });
     }
 
-    [KmsClientOnly]
     [Test]
     public void ListedScoreIsAlreadyListed() {
         Start();
@@ -139,7 +138,6 @@ public class MeretMarketMusicScoreTests {
         AssertRefused(List(scoreUid), MeretMarketError.AlreadyListed);
     }
 
-    [KmsClientOnly]
     [TestCase("feature")]
     [TestCase("locked")]
     [TestCase("author")]
@@ -174,7 +172,6 @@ public class MeretMarketMusicScoreTests {
     }
 
     // FUN_140633d50: the item data's enableRegisterMeratMarket, and each socketed gem's.
-    [KmsClientOnly]
     [TestCase(false)]
     [TestCase(true)]
     public void ScoreTheMarketDoesNotTakeIsRefused(bool gem) {

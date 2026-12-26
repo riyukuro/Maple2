@@ -308,8 +308,10 @@ public class ShopHandlerTests {
         });
     }
 
-    // KMS2: Meso, the bag add (ItemInventory 0 and 7), then Shop 4.
-    [KmsClientOnly]
+    // The bag's "new item" mark is one mode later in the global client.
+    private static readonly byte MarkedNew = (byte) (ClientVersion.IsGms2 ? 8 : 7);
+
+    // Meso, the bag add (ItemInventory 0 and the "new" mark), then Shop 4.
     [Test]
     public void Buy_PaysAddsThenAnswers() {
         GameSession session = Login();
@@ -318,7 +320,7 @@ public class ShopHandlerTests {
 
         List<byte[]> sent = test.TakeSent();
         Assert.That(sent.Select(packet => (TestGameSession.Op(packet), Sub(packet))), Is.EqualTo(new[] {
-            (SendOp.Meso, sent[0][2]), (SendOp.ItemInventory, (byte) 0), (SendOp.ItemInventory, (byte) 7), (SendOp.Shop, (byte) 4),
+            (SendOp.Meso, sent[0][2]), (SendOp.ItemInventory, (byte) 0), (SendOp.ItemInventory, MarkedNew), (SendOp.Shop, (byte) 4),
         }));
         Assert.That(session.Currency.Meso, Is.EqualTo(10000 - 90));
         Assert.That(session.Item.Inventory.Find(ProductItemId).Sum(item => item.Amount), Is.EqualTo(3));
@@ -345,7 +347,6 @@ public class ShopHandlerTests {
     }
 
     // A product with a stock count: Shop 2 (the product and the count bought) follows the bag add.
-    [KmsClientOnly]
     [Test]
     public void Buy_SendsTheBoughtCountAfterTheItem() {
         GameSession session = Login();
@@ -354,7 +355,7 @@ public class ShopHandlerTests {
 
         List<byte[]> sent = test.TakeSent();
         Assert.That(sent.Select(packet => (TestGameSession.Op(packet), Sub(packet))), Is.EqualTo(new[] {
-            (SendOp.Meso, sent[0][2]), (SendOp.ItemInventory, (byte) 0), (SendOp.ItemInventory, (byte) 7), (SendOp.Shop, (byte) 2), (SendOp.Shop, (byte) 4),
+            (SendOp.Meso, sent[0][2]), (SendOp.ItemInventory, (byte) 0), (SendOp.ItemInventory, MarkedNew), (SendOp.Shop, (byte) 2), (SendOp.Shop, (byte) 4),
         }));
         Assert.That(Convert.ToHexString(sent[3]), Is.EqualTo(Hex(ShopPacket.Update(StockProductId, 2))));
         Assert.That(session.Currency.Meso, Is.EqualTo(10000 - 40));
@@ -365,7 +366,6 @@ public class ShopHandlerTests {
     // (CNpcShopProductCli, npcshopproductbase.cpp:163-222). Two packs cost two prices, use two of the stock, put
     // 20 items in the bag, and Shop 2 and Shop 4 carry 20 (the client divides the bought count by the pack size,
     // SetBuyItemCount).
-    [KmsClientOnly]
     [Test]
     public void Buy_OfAPackGivesThePackSizePerQuantity() {
         GameSession session = Login();
@@ -374,7 +374,7 @@ public class ShopHandlerTests {
 
         List<byte[]> sent = test.TakeSent();
         Assert.That(sent.Select(packet => (TestGameSession.Op(packet), Sub(packet))), Is.EqualTo(new[] {
-            (SendOp.Meso, sent[0][2]), (SendOp.ItemInventory, (byte) 0), (SendOp.ItemInventory, (byte) 7), (SendOp.Shop, (byte) 2), (SendOp.Shop, (byte) 4),
+            (SendOp.Meso, sent[0][2]), (SendOp.ItemInventory, (byte) 0), (SendOp.ItemInventory, MarkedNew), (SendOp.Shop, (byte) 2), (SendOp.Shop, (byte) 4),
         }));
         Assert.That(Convert.ToHexString(sent[3]), Is.EqualTo(Hex(ShopPacket.Update(PackProductId, 20))));
         Assert.That(session.Currency.Meso, Is.EqualTo(10000 - 80));
@@ -1341,7 +1341,6 @@ public class ShopHandlerTests {
     // The World failed (its save) or its answer was lost (the buy may be stored; the members' storage list shows it):
     // the shop unlocks with no notice of its own and the guild's unknown error is shown. It used to show the "master
     // only" notice to the master.
-    [KmsClientOnly]
     [TestCase(false)]
     [TestCase(true)]
     public void Buy_OfAGuildFundProduct_WorldFailedOrAnswerLost_ShowsTheUnknownError(bool lost) {
@@ -1356,7 +1355,7 @@ public class ShopHandlerTests {
         Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(new[] {
             NoNotice, Hex(GuildPacket.Error(GuildError.s_guild_err_unknown)),
         }));
-        Assert.That(Convert.ToHexString(ShopPacket.Error(ShopError.s_err_no_notice).ToArray()), Does.Contain("08000000"));
+        Assert.That(Convert.ToHexString(ShopPacket.Error(ShopError.s_err_no_notice).ToArray()), Does.Contain(ClientVersion.IsGms2 ? "07000000" : "08000000"));
         Assert.That(session.Item.Inventory.Find(ProductItemId), Is.Empty);
     }
 

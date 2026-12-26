@@ -138,7 +138,7 @@ public class MeretMarketListTests {
     }
 
     private void AssertRefused(List<byte[]> sent, byte kind, int error, long ugcId) {
-        Assert.That(sent.Select(Convert.ToHexString), Is.EqualTo(new[] { Error(kind, error, ugcId) }));
+        Assert.That(sent.Select(Convert.ToHexString), Is.EqualTo(new[] { Error(kind, ClientCodes.OfMeretMarket(error), ugcId) }));
         Assert.That(session.Currency.Meret, Is.EqualTo(5000));
     }
 
@@ -148,7 +148,6 @@ public class MeretMarketListTests {
             Is.EqualTo(Error(13, 0x7D, 42)));
     }
 
-    [KmsClientOnly]
     [Test]
     public void MatchItemIsRefusedAsDisabled() {
         Start(survival: true);
@@ -157,7 +156,6 @@ public class MeretMarketListTests {
 
     // FUN_140633d50 (the dialog checks it for designs too): the item data's enableRegisterMeratMarket, and each
     // socketed gem's.
-    [KmsClientOnly]
     [TestCase(false)]
     [TestCase(true)]
     public void DesignTheMarketDoesNotTakeIsRefusedAsDisabled(bool gem) {
@@ -170,21 +168,18 @@ public class MeretMarketListTests {
         Assert.That(session.UgcMarket.ListingCount, Is.EqualTo(0));
     }
 
-    [KmsClientOnly]
     [Test]
     public void ItemWithoutDesignIsRefusedAsDisabled() {
         Start();
         AssertRefused(Send(13, 99999, 500), 13, 0x9A, 99999);
     }
 
-    [KmsClientOnly]
     [Test]
     public void ForeignDesignIsRefusedAsDisabled() {
         Start(designAccount: 424242);
         AssertRefused(Send(13, itemUid, 500), 13, 0x9A, itemUid);
     }
 
-    [KmsClientOnly]
     [Test]
     public void DesignOnSaleIsRefusedAsAlreadyListed() {
         Start(listings: 1, listedDesign: DesignUid);
@@ -257,7 +252,6 @@ public class MeretMarketListTests {
     }
 
     // A placed cube with no design, or another account's design, is refused as for a stack.
-    [KmsClientOnly]
     [TestCase(false)]
     [TestCase(true)]
     public void PlacedCubeWithoutOwnDesignIsRefused(bool foreign) {
@@ -272,7 +266,6 @@ public class MeretMarketListTests {
         AssertRefused(Send(18, 31337, 500), 18, 0x77, 31337);
     }
 
-    [KmsClientOnly]
     [Test]
     public void RelistOfRunningListingIsAlreadySale() {
         Start(listings: 1);
@@ -414,7 +407,6 @@ public class MeretMarketListTests {
 
     // The dialogs' ValidateTexts, asked again here: a banned word in the tag line or the description, or a
     // description over 200 characters, is refused with the ban word reply (0xAD) before any fee.
-    [KmsClientOnly]
     [TestCase("tag,badword", "description")]
     [TestCase("tag", "a BADWORD here")]
     public void BannedWordIsRefused(string tags, string description) {
@@ -439,7 +431,6 @@ public class MeretMarketListTests {
         Assert.That(session.UgcMarket.ListingCount, Is.EqualTo(listed ? 1 : 0));
     }
 
-    [KmsClientOnly]
     [Test]
     public void DescriptionOverTwoHundredIsRefused() {
         Start();
@@ -448,7 +439,6 @@ public class MeretMarketListTests {
         Assert.That(session.UgcMarket.ListingCount, Is.EqualTo(1));
     }
 
-    [KmsClientOnly]
     [Test]
     public void RelistWithABannedWordIsRefused() {
         Start(listings: 1, endTime: DateTime.Now.AddDays(-1).ToEpochSeconds());
