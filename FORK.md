@@ -205,7 +205,7 @@ character list, creation and deletion, the first map of each job with its cutsce
 channel change, and going back to the character select. Fights: the skill window and its points, attribute points, skills, damage, effects, monsters,
 drops, experience and levels, death and both revivals. Items: the bag (put on, take off, drop, pick up, sort, expand, lock),
 the bank, enchanting, limit break, enchant transfer, attribute change, sockets and gems, dismantling, extraction, item and select boxes, item scrolls,
-repackaging, dressing the mannequin (undressing it is only tested without the client: our build has an older form of that packet), skill books, and
+repackaging, dressing and undressing the mannequin, skill books, and
 pets with their window, and stacks (split, merged, dropped and picked up by another player; one without the split bit is destroyed). Shops and trade, tried by hand with
 the same client, with the price, the limit and the stock checked each time: npc shops (buying, selling, buying back, sold out, limits, restock),
 the arena shop opened from the game menu, the Meret Market (buying, cart, search), making a design, listing it and buying it as another player,
