@@ -132,8 +132,8 @@ public class PaidItemUseTests {
         foreach (string name in new[] { "gear", "material 1", "material 2", "gem gear" }) {
             Held(name).Socket = new ItemSocket(3, 1);
         }
-        // Locked, so it joins no stack of the bag after the store (the row given and the stack are one only then).
-        Held("gem gear").Socket!.Sockets[0] = new ItemGemstone(GemId, stats: new ItemStats(), isLocked: true);
+        // Global mode: locked, so it joins no stack of the bag after the store (the row given and the stack are one only then).
+        Held("gem gear").Socket!.Sockets[0] = new ItemGemstone(GemId, stats: new ItemStats(), isLocked: ClientVersion.IsGms2);
         Held("outfit").Socket = new ItemSocket(2, 2);
         Held("outfit target").Socket = new ItemSocket(2, 0);
         Held("scroll gear").Socket = new ItemSocket(3, 0);
