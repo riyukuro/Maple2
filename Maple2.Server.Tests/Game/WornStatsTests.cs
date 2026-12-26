@@ -15,6 +15,7 @@ using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Session;
+using Maple2.Tools;
 using Microsoft.EntityFrameworkCore;
 
 namespace Maple2.Server.Tests.Game;
@@ -83,6 +84,10 @@ public class WornStatsTests {
         hatGem = test.Store(TestGameSession.Metadata(HatGem, type: 13), amount: 6, rarity: Constant.GemstoneGrade);
         test.Register(Gives(NextOf(NextGem), NextGemEffect));
         test.Register(NextOf(NextHatGem));
+        if (ClientVersion.IsGms2) { // mesos do not stand in for the fragments there
+            ItemMetadata chip = TestGameSession.Metadata(40100001, type: 2);
+            test.Store(chip with { Property = chip.Property with { Tag = ItemTag.CrystalPiece } }, amount: 1000);
+        }
 
         GameSession session = test.Start();
         test.EnterMap(TestGameSession.Map(2000001));

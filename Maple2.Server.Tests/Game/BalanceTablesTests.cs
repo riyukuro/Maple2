@@ -14,6 +14,7 @@ using Maple2.Server.Core.Network;
 using Maple2.Server.Core.Packets;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Util;
+using Maple2.Tools;
 
 namespace Maple2.Server.Tests.Game;
 
@@ -138,7 +139,7 @@ public class BalanceTablesTests {
             Row(BalanceTables.Section.PetExp, 1, 10, 20, 30, 40, 50, 60);
             Row(BalanceTables.Section.PetEvolution, 50, 1, 2, 3, 4);
             Row(BalanceTables.Section.Gemstone, 40000001, 40000002, 7);
-            Row(BalanceTables.Section.Lapenshard, 41000001, 3, 90000, 93, 25);
+            Row(BalanceTables.Section.Lapenshard, 41000001, 3, 90000, ClientVersion.IsGms2 ? 97 : 93, 25); // the tag has the client's number
             Row(BalanceTables.Section.Recipe, 10, 15, 4, 1200, 6, 8, 9, 2, 11, 12, 1, 13);
             Row(BalanceTables.Section.VipGoods, 1, 720, 990, 890, 1, -1);
             Row(BalanceTables.Section.VipGoods, 3, 24, 100, 90, 0, 5);
