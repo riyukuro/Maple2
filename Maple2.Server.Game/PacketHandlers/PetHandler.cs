@@ -420,7 +420,7 @@ public class PetHandler : FieldPacketHandler {
     // The rate of the running PetComposeSale events in 1/10000 (the highest, as CGameRule::GetPetComposeSaleRate
     // reads it), 0 without one.
     private static int PetComposeSaleRate(GameSession session) {
-        return EventSaleRules.HighestRate(session.FindEvent(GameEventType.PetComposeSale));
+        return EventSaleRules.RunningRate(session.FindEvent(GameEventType.PetComposeSale));
     }
 
     // Mode 15: the game menu's pet attack button, shown for a pet whose row has type 1 (feature 0x97). The

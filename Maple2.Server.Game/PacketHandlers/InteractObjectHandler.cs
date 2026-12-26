@@ -69,7 +69,7 @@ public class InteractObjectHandler : FieldPacketHandler {
         (long arrived, long since) = packet.Times(session.Field?.FieldTick ?? Environment.TickCount64);
         session.InteractStartTick = arrived;
         session.InteractStartSilence = InteractRules.HeldUp(arrived - since, arrived, session.InteractCastTick);
-        session.InteractStartMasteryReduce = EventSaleRules.HighestRate(session.FindEvent(GameEventType.MasteryReduce));
+        session.InteractStartMasteryReduce = EventSaleRules.RunningRate(session.FindEvent(GameEventType.MasteryReduce));
         // The names are kept: the end of a gathered object is taken only if this start named it.
         // The client starts only on an object within reach (interactobject.cpp:1075, stateinteractdata.cpp:283, 382).
         InteractRules.TakeStarts(session.InteractStarted, InteractRules.ReadNames(packet), name => {
@@ -136,7 +136,7 @@ public class InteractObjectHandler : FieldPacketHandler {
             return false;
         }
         // The client takes the rate at the start; one running at either end is taken, the shorter cast.
-        int masteryReduce = Math.Max(session.InteractStartMasteryReduce, EventSaleRules.HighestRate(session.FindEvent(GameEventType.MasteryReduce)));
+        int masteryReduce = Math.Max(session.InteractStartMasteryReduce, EventSaleRules.RunningRate(session.FindEvent(GameEventType.MasteryReduce)));
         int castTime = CastTime(interact, masteryReduce);
         if (session.InteractStartCast is { } startCast) {
             castTime = Math.Min(castTime, startCast);

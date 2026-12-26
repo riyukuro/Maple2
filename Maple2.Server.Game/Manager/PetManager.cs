@@ -83,7 +83,7 @@ public sealed class PetManager : IDisposable {
     // A running PetBattleExp event raises the share (the highest rate, as CGameRule keeps its rates).
     public void AddKillExp(int npcLevel, int npcClass) {
         long gain = PetFusionRules.ApplyBattleExp(PetFusionRules.KillExp(npcLevel, npcClass),
-            EventSaleRules.HighestRate(session.FindEvent(GameEventType.PetBattleExp)));
+            EventSaleRules.RunningRate(session.FindEvent(GameEventType.PetBattleExp)));
         if (gain <= 0) {
             return;
         }

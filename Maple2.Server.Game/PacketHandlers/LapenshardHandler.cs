@@ -232,7 +232,7 @@ public class LapenshardHandler : FieldPacketHandler {
     // The crystals are counted after the running SaleLapenshardUpgradeRGB events' highest rate
     // (CGameRule::GetLapenshardUpgradeSaleRate, the counts the dialog checks and shows).
     private static IngredientInfo[] CostIngredients(GameSession session, LapenshardUpgradeTable.Entry entry) {
-        int saleRate = EventSaleRules.HighestRate(session.FindEvent(GameEventType.SaleLapenshardUpgradeRGB));
+        int saleRate = EventSaleRules.RunningRate(session.FindEvent(GameEventType.SaleLapenshardUpgradeRGB));
         return entry.Ingredients
             .Select(ingredient => new IngredientInfo(ingredient.ItemTag,
                 LapenshardRules.SaleIngredientAmount(ingredient.ItemTag, ingredient.Amount, saleRate)))
