@@ -159,11 +159,13 @@ How it is built:
   global client would show the number: they are not sent in this mode. A mail that brings an item (the return gift, the Mapleopoly tickets of the daily
   login and of the play time, whose texts the global client lacks as well) comes with no text instead. A row with a text the global client has is unchanged.
 - **Rules** that differ come from the global data (start map and items of each job, level cap, the rest exp bonus of 100 %) and need no switch.
-  Quests and dungeons have four that do:
+  Quests and dungeons have five that do:
   - An event quest is open while a `QuestTag` event names its tag; the Korean version has the times in a table of its own.
   - A dungeon veteran is made by the clears of the room and the level; the global client has no choice for it, so the request changes nothing.
   - The room table of the global client names a room's play type (reward limited, entry limited or free) and its reset by day number; the ingest
     writes both into the form the server counts with.
+  - Every dungeon result counts for the scores of the room, a fail's too, and every room keeps the best score of the week, not only one with a season
+    rank reward: the global room window shows it. A fail counts for no rank condition and mails no rank reward.
   - An alliance mission gives 230/200/140/100/90 reputation by its rank (S to D), and ten times that for a weekly one, for every alliance: the
     global client's script has the larger table of the first five alliances in KR and CN only. The factor on its exp follows the same test
     (1.4/1.3/1.2/1.1/1.0).

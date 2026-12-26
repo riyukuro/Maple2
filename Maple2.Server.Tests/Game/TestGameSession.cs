@@ -186,6 +186,7 @@ public sealed class TestGameSession {
         SetTable(new PrestigeMissionTable(new Dictionary<int, PrestigeMissionMetadata>()));
         SetTable(new DungeonRoomTable(new Dictionary<int, DungeonRoomMetadata>()));
         SetTable(new DungeonConfigTable(new Dictionary<int, int>(), new Dictionary<int, DungeonMissionRankMetadata>()));
+        SetTable(new DungeonSeasonTable([]));
         SetTable(InventoryTabNameTable.Empty);
         // Guild ranks are shown as stored (no client default names).
         SetTable(GuildRankNameTable.Empty);

@@ -997,6 +997,7 @@ public class DungeonManager {
         UpdateDungeonEnterLimit();
         if (UserRecord.IsDungeonSuccess) {
             UpdateRankScore(clearTimestamp);
+            KeepGlobalScore(clearTimestamp);
         }
         if (UserRecord.Flag.HasFlag(DungeonBonusFlag.Clear)) {
             session.Send(DungeonRoomPacket.Modify(DungeonRoomModify.GiveReward));
@@ -1031,8 +1032,42 @@ public class DungeonManager {
         UserRecord.IsDungeonSuccess = false;
         UserRecord.TotalSeconds = (int) ((endTick ?? Lobby.DungeonRoomRecord.EndTick) - Lobby.DungeonRoomRecord.StartTick) / 1000;
         UserRecord.WithParty = InParty();
+        KeepGlobalScore(DateTime.Now.ToEpochSeconds());
         session.Send(DungeonRewardPacket.Dungeon(UserRecord));
         session.Quest.MarkDungeonResult();
+    }
+
+    // Global mode: every result, a fail's too, counts for the scores of the room's record. The room window shows the best
+    // score of the week for any room with missions (UIDungeonRoomRankPanel::Refresh, uidungeonroomdialog.cpp), not only
+    // for a season rank room. The recorded global sessions show the rule: before each result one update of the room's
+    // record, with the best score of all, and the best score of a week that ends on the season's day (Friday 00:00); a
+    // room without a score has -1 for both and gets the week's end all the same. The five recorded fails name the best
+    // score before the run and the run's own (2500 and 1000), and their room is not one clear more. A fail counts for no
+    // rank condition and mails no rank reward: nothing recorded shows either.
+    private void KeepGlobalScore(long now) {
+        if (!ClientVersion.IsGms2 || Metadata == null || UserRecord == null) {
+            return;
+        }
+        DungeonRecord record = GetRecord(Metadata.Id);
+        int rankTableId = DungeonScoreRules.RankTableId(Metadata.RankTableId, Metadata.GroupType);
+        bool ranked = session.TableMetadata.DungeonConfigTable.MissionRanks.TryGetValue(rankTableId, out DungeonMissionRankMetadata? rankTable);
+        if (!UserRecord.IsDungeonSuccess || !ranked) { // else UpdateRankScore did it
+            UserRecord.HighestScore = record.LifetimeRecord;
+            UserRecord.Score = rankTable == null || UserRecord.Missions.Count == 0
+                ? -1 : DungeonScoreRules.RunScore(UserRecord.Missions.Values.Select(mission => mission.Score), rankTable.MaxScore);
+            DungeonScoreRules.ApplyLifetime(record, (short) UserRecord.Score);
+        }
+
+        DateTime time = now.FromEpochSeconds();
+        DungeonSeasonTable.Entry? season = session.TableMetadata.DungeonSeasonTable.Current(time);
+        if (season != null) {
+            DateTime expiry = DungeonScoreRules.SeasonExpiry(time, season.DayOfWeeks, season.StartTime.TimeOfDay, season.EndTime);
+            lock (seasonMailLock) {
+                MailSeasonRewardsLocked(); // an ended week of a season rank room first, as at a clear
+                DungeonScoreRules.ApplySeason(record, (short) UserRecord.Score, now, expiry.ToEpochSeconds());
+            }
+        }
+        session.Send(DungeonRoomPacket.Update(record));
     }
 
     // The result's party flag: the reward window shows its leave-party button only when it is set
@@ -1097,7 +1132,9 @@ public class DungeonManager {
             }
             GiveRankRewards(rank, clearTimeStamp, expiry.ToEpochSeconds());
         }
-        session.Send(DungeonRoomPacket.Update(record));
+        if (!ClientVersion.IsGms2) { // KeepGlobalScore sends it with the week's score
+            session.Send(DungeonRoomPacket.Update(record));
+        }
     }
 
     // The room's season rank reward (seasonRankRewardID, any room with one; DungeonScoreRules.RankRewardRanks): each

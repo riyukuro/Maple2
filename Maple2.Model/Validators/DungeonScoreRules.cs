@@ -135,10 +135,10 @@ public static class DungeonScoreRules {
         return new DateTimeOffset(moved).ToUnixTimeSeconds();
     }
 
-    // CurrentRecord keeps the best score of the season week: the live value (0 once its expiry has passed) or
+    // CurrentRecord keeps the best score of the season week: the live value (no score once its expiry has passed) or
     // this clear's score, whichever is higher, and its expiry moves to the end of the week.
     public static void ApplySeason(DungeonRecord record, short score, long now, long expiry) {
-        short live = now < record.CooldownTimestamp ? record.CurrentRecord : (short) 0;
+        short live = now < record.CooldownTimestamp ? record.CurrentRecord : DungeonRecord.NoSeasonScore;
         record.CurrentRecord = Math.Max(live, score);
         record.CooldownTimestamp = expiry;
     }

@@ -163,6 +163,19 @@ public partial class ClientReaderTests {
         });
     }
 
+    // A recorded fail has no reward line at all (count 0), where a clear has three.
+    [Test]
+    public void DungeonResultWindowOfAFail() {
+        var record = new DungeonUserRecord(Room, Leader) { IsDungeonSuccess = false, TotalSeconds = 172, HighestScore = 2500, Score = 1000 };
+
+        ByteWriter packet = RewardPacket.Dungeon(record);
+        Assert.That(packet.Length, Is.EqualTo(41)); // the four counts, all 0, end it
+        ByteReader reader = Wire(packet, Inbound.DungeonReward);
+        ReadReward read = ReadReward.Read(reader);
+        AtEnd(reader);
+        Assert.That((read.Win, read.RoomId, read.Seconds, read.BestScore, read.RunScore), Is.EqualTo((false, Room, 172, 2500, 1000)));
+    }
+
     [Test]
     public void DungeonSearchNotices() {
         ByteReader helper = Wire(DungeonHelpPacket.Helper(7, "Leader", 11, Leader, Room, 3), Inbound.DungeonHelp);

@@ -1,5 +1,6 @@
 ﻿using Maple2.Model.Enum;
 using Maple2.PacketLib.Tools;
+using Maple2.Tools;
 
 namespace Maple2.Model.Game.Dungeon;
 
@@ -124,8 +125,11 @@ public class DungeonUserRecord : IUserContentRecord {
         // The bonus lines of the dialog's tooltip, one per bit 1 to 9 (OnRewardPacket, uidungeonrewarddialog.cpp:557).
         // Bit 0 has an empty text and KMS2 never sets it.
         writer.WriteInt((int) (Flag & ~DungeonBonusFlag.None));
-        writer.WriteInt(Rewards.Count);
-        foreach ((DungeonRewardType type, int value) in Rewards) {
+        // The three lines of every result; the global servers left the empty ones of a fail out (recorded).
+        List<KeyValuePair<DungeonRewardType, int>> rewards = (ClientVersion.IsGms2 && !IsDungeonSuccess
+            ? Rewards.Where(entry => entry.Value != 0) : Rewards).ToList();
+        writer.WriteInt(rewards.Count);
+        foreach ((DungeonRewardType type, int value) in rewards) {
             writer.WriteByte((byte) type);
             writer.WriteInt(value);
         }
