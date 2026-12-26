@@ -371,6 +371,13 @@ public partial class ClientReaderTests {
             Is.EqualTo(("MapleStory 2 Team", true, true)));
     }
 
+    // Only the server's own mail is given a text: a player may write the name of the key.
+    [Test]
+    public void APlayersMail_KeepsItsText() {
+        var mail = new Mail { Id = 63, ReceiverId = 22, Type = MailType.Player, SenderName = "Second", Title = "keys", Content = "s_mentoring_new_mentor_mail_content" };
+        Assert.That(GlobalMailText.Of(mail), Is.EqualTo(("Second", "keys", "s_mentoring_new_mentor_mail_content")));
+    }
+
     // A mail that is only its text is not sent when the global client has none.
     [Test]
     public void EventMail_OnlyWithAText() {

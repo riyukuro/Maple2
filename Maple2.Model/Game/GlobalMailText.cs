@@ -29,7 +29,7 @@ public static class GlobalMailText {
     // mail the client has no text for. {0} and {1} are the mail's ContentArgs, put in by the client.
     public static (string Sender, string Title, string Content) Of(Mail mail) {
         // The new mentor's reward: its three text keys are not in the global client's stringcommon.xml, in any language.
-        if (mail.Content.Contains(nameof(StringCode.s_mentoring_new_mentor_mail_content))) {
+        if (mail.Type is MailType.System && mail.Content.Contains(nameof(StringCode.s_mentoring_new_mentor_mail_content))) {
             return (Sender, "{0} is now your mentee", "You are now the mentor of {0}. The {1} mentor points for it are attached.");
         }
         if (mail.Type is not (MailType.System or MailType.Notice) || !mail.Content.All(char.IsAsciiDigit)) {
