@@ -1342,6 +1342,7 @@ public class RequestCubeHandler : FieldPacketHandler {
 
     private void HandleCalculateEstimate(GameSession session, IByteReader packet) {
         long blueprintId = packet.ReadLong();
+        packet.ReadBool(); // always true
 
         if (CharacterLimits.RefuseLookup(session, Environment.TickCount64)) {
             session.Send(CubePacket.Error(UgcMapError.s_ugcmap_db));

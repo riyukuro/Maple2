@@ -37,10 +37,12 @@ public class MicrogameHandler : FieldPacketHandler {
             case RpsRules.InviteAck:
                 HandleInviteAck(session, packet.ReadLong());
                 return;
-            case RpsRules.AutoReject:
-                HandleAutoReject(session, packet.ReadLong());
+            case RpsRules.AutoReject: {
+                long inviterId = packet.ReadLong();
                 packet.ReadByte(); // always 0
+                HandleAutoReject(session, inviterId);
                 return;
+            }
             case RpsRules.Accept:
                 HandleAccept(session, packet.ReadLong());
                 return;
@@ -71,10 +73,12 @@ public class MicrogameHandler : FieldPacketHandler {
             case CoupleDanceRules.InviteAck:
                 HandleDanceInviteAck(session, eventId, packet.ReadLong());
                 return;
-            case CoupleDanceRules.AutoReject:
-                HandleDanceAutoReject(session, eventId, packet.ReadLong());
+            case CoupleDanceRules.AutoReject: {
+                long inviterId = packet.ReadLong();
                 packet.ReadByte(); // always 0
+                HandleDanceAutoReject(session, eventId, inviterId);
                 return;
+            }
             case CoupleDanceRules.Accept:
                 HandleDanceAccept(session, eventId, packet.ReadLong());
                 return;
