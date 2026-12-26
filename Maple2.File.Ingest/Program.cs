@@ -206,7 +206,9 @@ if (playedReader != null) {
 string dataDbConnection = DatabaseSettings.Connection(DatabaseSettings.DataVariable);
 
 DbContextOptions options = new DbContextOptionsBuilder()
-    .UseMySql(dataDbConnection, ServerVersion.AutoDetect(dataDbConnection)).Options;
+    .UseMySql(dataDbConnection, ServerVersion.AutoDetect(dataDbConnection),
+        // Emptying a big table (map-entity: over 260,000 rows) takes longer than the usual 30 seconds on a busy machine.
+        mySql => mySql.CommandTimeout(600)).Options;
 
 Console.WriteLine("Connecting to metadata database...");
 using var metadataContext = new MetadataContext(options);
