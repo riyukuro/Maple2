@@ -1,5 +1,6 @@
 ﻿using Maple2.Model.Game;
 using Maple2.Server.Core.Constants;
+using Maple2.Tools;
 
 namespace Maple2.Server.Tests.Lua;
 
@@ -481,9 +482,11 @@ public class LuaTests {
         Assert.That(ours, Is.EqualTo((int) maple2Lua.CalcPetEnchantBookCost((ushort) rarity)));
     }
 
-    // The client's own script, in every locale (it has no locale test, unlike the upstream server script): the first
+    // The Korean client's own script, in every locale (it has no locale test, unlike the upstream server script): the first
     // five alliances get 2000/1500/1000/800/700 and x2 for a useMainFamePoint of 2 or more, later alliances
     // 230/200/140/100/90 and x10. The rank and the flag are clamped to the tables.
+    // Korean mode only: the global client's script has the larger table in KR and CN only.
+    [KmsClientOnly]
     [TestCase(4, 1, 3, 700)]
     [TestCase(3, 1, 1, 800)]
     [TestCase(0, 2, 5, 4000)]
@@ -495,6 +498,30 @@ public class LuaTests {
     [TestCase(6, 1, 6, 0)]
     public void TestCalcQuestRewardFamePoint(int rank, int use, int alliance, int expected) {
         Assert.That(Server.Game.LuaFunctions.Lua.CalcQuestRewardFamePoint(rank, 0, use, alliance), Is.EqualTo(expected));
+    }
+
+    // The global client's script: outside KR and CN every alliance has 230/200/140/100/90 and x10 for a useMainFamePoint
+    // of 2 or more; in KR and CN the first five alliances have the larger table.
+    [NonParallelizable]
+    [TestCase("NA", 0, 1, 3, 230)]
+    [TestCase("NA", 1, 1, 1, 200)]
+    [TestCase("NA", 4, 1, 5, 90)]
+    [TestCase("NA", 0, 2, 3, 2300)]
+    [TestCase("NA", 1, 2, 3, 2000)]
+    [TestCase("NA", 0, 2, 6, 2300)]
+    [TestCase("NA", 5, 2, 1, 0)]
+    [TestCase("KR", 0, 1, 3, 2000)]
+    [TestCase("CN", 0, 2, 3, 4000)]
+    [TestCase("KR", 0, 2, 6, 2300)]
+    public void TestCalcQuestRewardFamePointGlobal(string locale, int rank, int use, int alliance, int expected) {
+        if (!ClientVersion.IsGms2) Assert.Ignore("CLIENT_VERSION=12 needed");
+        string old = Server.Game.LuaFunctions.Lua.Locale;
+        Server.Game.LuaFunctions.Lua.Locale = locale;
+        try {
+            Assert.That(Server.Game.LuaFunctions.Lua.CalcQuestRewardFamePoint(rank, 0, use, alliance), Is.EqualTo(expected));
+        } finally {
+            Server.Game.LuaFunctions.Lua.Locale = old;
+        }
     }
 
     // The client's calcGatheringObjectgSuccessProp at KR recipe limits: 30000001 (high 8, normal 10, max count 13) and
