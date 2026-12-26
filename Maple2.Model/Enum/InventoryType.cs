@@ -29,7 +29,11 @@ public enum InventoryType : byte {
 public static class InventoryTab {
     public const int Count = 15;
 
-    public static byte ToClient(this InventoryType type) => ClientVersion.IsGms2 ? (byte) type : (byte) (type switch {
+    public static byte ToClient(this InventoryType type) => ClientVersion.IsGms2 ? (byte) type : type.NameIndex();
+
+    // The tab's number among the fifteen names (StringKey, InventoryTabNameTable), in both modes: a metadata db holds the
+    // names by this number whichever client it was ingested for.
+    public static byte NameIndex(this InventoryType type) => (byte) (type switch {
         InventoryType.LifeSkill => 8,
         InventoryType.Pets => 9,
         InventoryType.Consumable => 10,
