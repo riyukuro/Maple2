@@ -1,11 +1,14 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Numerics;
 using System.Reflection;
 using Maple2.File.Flat;
 using Maple2.File.Flat.maplestory2library;
+using Maple2.File.Flat.physxmodellibrary;
 using Maple2.File.Flat.standardmodellibrary;
 using Maple2.File.Ingest.Helpers;
+using Maple2.File.Ingest.Mapper;
 using Maple2.Model.Metadata.FieldEntity;
 using Maple2.Tools.VectorMath;
 
@@ -67,6 +70,49 @@ public class MapCollidersTransformTests {
         };
         FieldEntity? made = MapColliders.Create((IMapEntity) mesh, (IPlaceable) mesh, Matrix4x4.Identity, 0);
         Assert.That((made as FieldBoxColliderEntity)?.CollisionGroup, Is.EqualTo(group));
+    }
+
+    // A whitebox reaches half its ShapeDimensions each way from its middle (PhysXWhiteboxService), turned and scaled with
+    // the entity. Before, the bounds reached the whole width and depth each way.
+    [Test]
+    public void AWhiteboxesBoundsAreItsOwnSize() {
+        IPhysXWhitebox whitebox = Whitebox(new Vector3(300, 150, 600), new Vector3(100, 60, 150));
+        var placed = (IPlaceable) whitebox;
+        var made = (FieldBoxColliderEntity) MapColliders.Create((IMapEntity) whitebox, placed, MapColliders.EntityTransform(placed, new Transform()), 0)!;
+        Assert.That(made.Size, Is.EqualTo(new Vector3(100, 60, 150)));
+        Assert.That(Vector3.Distance(made.Bounds.Min, new Vector3(250, 120, 525)), Is.LessThan(0.01f), $"{made.Bounds.Min}");
+        Assert.That(Vector3.Distance(made.Bounds.Max, new Vector3(350, 180, 675)), Is.LessThan(0.01f), $"{made.Bounds.Max}");
+    }
+
+    // An invisible wall of one cell on a floor cube: no monster is put into that cell. With the bounds twice as wide the
+    // wall fitted no cell and its cell stayed a place to spawn.
+    [Test]
+    public void NoSpawnTileStandsInAWhiteboxOfItsCell() {
+        IMapEntity[] entities = [Floor(new Vector3(0, 0, 0)), Floor(new Vector3(150, 0, 0)), (IMapEntity) Whitebox(new Vector3(0, 0, 225), new Vector3(150, 150, 150))];
+        List<FieldSpawnTile> tiles = MapDataMapper.Colliders(entities).QuerySpawnsList(new Vector3(0, 0, 150), 1000);
+        Assert.That(tiles.Select(tile => tile.Position).Distinct(), Is.EqualTo(new[] { new Vector3(150, 0, 150) }));
+    }
+
+    private static IPhysXWhitebox Whitebox(Vector3 position, Vector3 size) {
+        IPhysXWhitebox whitebox = DispatchProxy.Create<IPhysXWhitebox, Entity>();
+        ((Entity) (object) whitebox).Values = new Dictionary<string, object> {
+            ["get_EntityId"] = "0123456789abcdef0123456789abcdef",
+            ["get_Position"] = position,
+            ["get_Scale"] = 1f,
+            ["get_ShapeDimensions"] = size,
+        };
+        return whitebox;
+    }
+
+    private static IMapEntity Floor(Vector3 position) {
+        IMS2TriggerMesh mesh = DispatchProxy.Create<IMS2TriggerMesh, Entity>();
+        ((Entity) (object) mesh).Values = new Dictionary<string, object> {
+            ["get_EntityId"] = "0123456789abcdef0123456789abcdef",
+            ["get_GeneratePhysX"] = true,
+            ["get_Position"] = position,
+            ["get_Scale"] = 1f,
+        };
+        return (IMapEntity) mesh;
     }
 
     // A map entity with these properties and the default of each other one.

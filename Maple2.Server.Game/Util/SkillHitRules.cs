@@ -762,9 +762,9 @@ public static class SkillHitRules {
         return enter < leave;
     }
 
-    // The box of a collider turned by quarter turns as the client makes it; the map data's Bounds differ. A whitebox reaches
-    // half its ShapeDimensions each way from its middle (PhysXWhiteboxService), Bounds holds the whole width and depth each
-    // way. A cube's GeneratePhysX box stands on the entity's position at its own size, not scaled with the entity
+    // The box of a collider turned by quarter turns as the client makes it; the map data's Bounds may differ. A whitebox
+    // reaches half its ShapeDimensions each way from its middle (PhysXWhiteboxService); in map data ingested before the
+    // Bounds were made so, they hold the whole width and depth each way. A cube's GeneratePhysX box stands on the entity's position at its own size, not scaled with the entity
     // (cubemapinformationservice_3.cpp:4307-4345), Bounds is scaled.
     public static BoundingBox3 ClientBox(FieldBoxColliderEntity box) {
         Vector3 half = 0.5f * box.Size;

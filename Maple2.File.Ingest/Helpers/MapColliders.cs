@@ -89,8 +89,9 @@ public static class MapColliders {
             case IMS2Breakable when !standing:
                 return null; // intentionally skip breakables. these are dynamic so should be handled at run time
             case IPhysXWhitebox whitebox:
-                entityBounds.Min = -new Vector3(whitebox.ShapeDimensions.X, whitebox.ShapeDimensions.Y, 0.5f * whitebox.ShapeDimensions.Z);
-                entityBounds.Max = new Vector3(whitebox.ShapeDimensions.X, whitebox.ShapeDimensions.Y, 0.5f * whitebox.ShapeDimensions.Z);
+                // The box reaches half its ShapeDimensions each way from its middle (PhysXWhiteboxService).
+                entityBounds.Min = -0.5f * whitebox.ShapeDimensions;
+                entityBounds.Max = 0.5f * whitebox.ShapeDimensions;
                 fieldEntity = new FieldBoxColliderEntity(
                     Id: entityId,
                     Position: placeable.Position - new Vector3(0, 0, 0.5f * whitebox.ShapeDimensions.Z),
