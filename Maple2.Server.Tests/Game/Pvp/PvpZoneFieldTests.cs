@@ -357,6 +357,7 @@ public class PvpZoneFieldTests {
     // The Red Arena: the prepare and start texts (MassiveEvent text of the PvP string kind 3, ids 10 and 11) and the two
     // fighters' points in mode 1; a fighter's death makes the other the winner (s_dualwin1); with no challenger left
     // the zone ends with the winner's s_dualwin9 and the arena row's winner item to the champion only.
+    [KmsClientOnly]
     [Test]
     public void RedArena_FaceOffAndChampion() {
         Arena arena = Start(field => field.StartPvpZone(1, 102, 0, 120, 0, [], _ => field.Players.Values.Take(2)));
