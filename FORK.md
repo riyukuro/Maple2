@@ -154,6 +154,13 @@ How it is built:
 - **Tests.** The whole suite runs in a third process with `CLIENT_VERSION=12`. A test that compares a packet with the Korean client's form has the mark
   `[KmsClientOnly]` and is left out there. Tests for the global form are in `Maple2.Server.Tests/Global`.
 - **Rules** that differ come from the global data (start map and items of each job, level cap, the rest exp bonus of 100 %) and need no switch.
+- **Homes, life skills and events.** Homes with their furniture, budgets, layouts, blueprints, guests and votes, functional furniture, maids and ghost
+  cats, gathering, crafting, fishing, music, taming, trophies, titles, hot time, attendance, the event gifts and the blocks of an account have the
+  global form. Four rules differ there:
+  - Gathering in the homes of others has a count of its own with the lower limits, and its chance is multiplied by 0.3.
+  - Of two sale or bonus events of one kind only the one started last counts (nine kinds, `EventSaleRules.OneValueInGlobal`).
+  - Ghost cats can be fed while a `QuestTag` event names them; the Korean version has a constant for it.
+  - No apartment is sold: the four maps with apartment plots have no door in the global data, so nobody could enter one. The server refuses the sale.
 
 What works: login, a refused login with the client's own text, the character list, creation and deletion, the first map of each job with its
 cutscenes and npcs, walking, jumping, climbing, mounts, chat, map change, channel change, and going back to the character select. What does not:
