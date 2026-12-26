@@ -73,7 +73,7 @@ public class DungeonClaimOrderMySqlTests : DungeonClaimOrderTests {
         Assert.That(StoredRankClaimed(), Is.EqualTo(2));
     }
 
-    // The season mail's item is refused after the week's scores (0) and the mail are written: the scores stay 500 in
+    // The season mail's item is refused after the week's scores (none) and the mail are written: the scores stay 500 in
     // the database and in memory, no mail, and the next run mails the week once.
     [Test]
     public void ASeasonStoreRefusedAtTheMailsItem_KeepsTheScores() {
@@ -91,6 +91,6 @@ public class DungeonClaimOrderMySqlTests : DungeonClaimOrderTests {
 
         session.Dungeon.MailSeasonRewards();
         Assert.That(Mails(), Is.EqualTo(new[] { SeasonMail.ToString() }));
-        Assert.That(StoredRecord(SeasonRoom)?.Score, Is.EqualTo((short) 0));
+        Assert.That(StoredRecord(SeasonRoom)?.Score, Is.EqualTo(DungeonRecord.NoSeasonScore));
     }
 }
