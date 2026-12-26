@@ -1271,7 +1271,6 @@ public class RequestCubeHandler : FieldPacketHandler {
         // create_blueprint (23500025 "Create a blueprint once").
         session.ConditionUpdate(ConditionType.create_blueprint);
 
-        session.StagedUgcItem = created;
         session.Send(CubePacket.CreateBlueprint(created.Uid, created.Blueprint!));
         return true;
     }

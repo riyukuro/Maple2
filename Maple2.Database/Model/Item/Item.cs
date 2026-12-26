@@ -150,6 +150,11 @@ internal class Item {
             case ItemUgc(var ugcItemLook, var itemBlueprint):
                 item.Template = ugcItemLook;
                 item.Blueprint = itemBlueprint;
+                // A blueprint stored with the id of an upload that was never confirmed has no picture: without the id the
+                // client opens the create window for it again.
+                if (item.Blueprint is { BlueprintUid: not 0 } && item.Template is { Id: not 0 } && string.IsNullOrEmpty(item.Template.Url)) {
+                    item.Template = new Maple2.Model.Game.UgcItemLook();
+                }
                 break;
             case ItemPet pet:
                 item.Pet = pet;

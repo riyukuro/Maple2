@@ -67,19 +67,18 @@ public class LayoutNameTests {
 
     private const int Blueprint = 35200000;
 
-    private (GameSession Session, Item Staged) StageBlueprint() {
+    private (GameSession Session, Item Item) StoreBlueprint() {
         test = new TestGameSession();
         test.SetServerTable(test.ServerTableMetadata.ConstantsTable with { UgcNameLengthMax = 14 });
-        test.Register(TestGameSession.Metadata(Blueprint));
+        test.Store(TestGameSession.Metadata(Blueprint, type: 22));
         GameSession session = test.Start();
-        test.ItemMetadata.TryGet(Blueprint, out ItemMetadata? metadata);
-        var staged = new Item(metadata!) { Uid = 7001 };
-        session.StagedUgcItem = staged;
+        Item item = session.Item.Inventory.Find(Blueprint).Single();
+        item.Blueprint = new ItemBlueprint { BlueprintUid = 4242, AccountId = session.AccountId };
         test.TakeSent();
-        return (session, staged);
+        return (session, item);
     }
 
-    private void Upload(GameSession session, string name) {
+    private void Upload(GameSession session, Item item, string name) {
         var handler = new UgcHandler {
             WebStorage = new WebStorage(new DbContextOptionsBuilder().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options,
                 NullLogger<WebStorage>.Instance),
@@ -104,8 +103,8 @@ public class LayoutNameTests {
             if (!ClientVersion.IsGms2) { // the path, which the global client does not write
                 writer.WriteUnicodeString("");
             }
-            writer.WriteLong(0);
-            writer.WriteLong(7001);
+            writer.WriteLong(4242);
+            writer.WriteLong(item.Uid);
             writer.WriteInt(Blueprint);
             writer.WriteUnicodeString(name);
         }));
@@ -113,10 +112,10 @@ public class LayoutNameTests {
 
     [Test]
     public void BlueprintUpload_LongerThanTheField_IsRefused() {
-        (GameSession session, Item staged) = StageBlueprint();
-        Upload(session, new string('a', 15));
+        (GameSession session, Item item) = StoreBlueprint();
+        Upload(session, item, new string('a', 15));
         Assert.Multiple(() => {
-            Assert.That(staged.Template, Is.Null);
+            Assert.That(session.StagedBlueprint, Is.Null);
             Assert.That(test.TakeSent().Select(Convert.ToHexString),
                 Is.EqualTo(new[] { Convert.ToHexString(UgcPacket.Error(UgcType.LayoutBlueprint, UgcError.Refused).ToArray()) }));
         });
@@ -124,8 +123,8 @@ public class LayoutNameTests {
 
     [Test]
     public void BlueprintUpload_OfTheFieldsLength_IsTaken() {
-        (GameSession session, Item staged) = StageBlueprint();
-        Upload(session, new string('a', 14));
-        Assert.That(staged.Template?.Name, Is.EqualTo(new string('a', 14)));
+        (GameSession session, Item item) = StoreBlueprint();
+        Upload(session, item, new string('a', 14));
+        Assert.That(session.StagedBlueprint?.Look.Name, Is.EqualTo(new string('a', 14)));
     }
 }

@@ -74,6 +74,5 @@ public class HomeCreateBlueprintTests {
         Assert.That(session.Currency.Meret, Is.EqualTo(10));
         Item? blueprint = session.Item.Inventory.Find(Constant.BlueprintId).SingleOrDefault();
         Assert.That(blueprint?.Blueprint, Is.Not.Null);
-        Assert.That(session.StagedUgcItem, Is.SameAs(blueprint));
     }
 }

@@ -54,6 +54,19 @@ public class ItemSubTypeFillTests {
         Assert.That(Bytes(loaded), Is.EqualTo(Bytes(made)));
     }
 
+    // A blueprint stored between its upload and the confirmation has an upload's id and no picture; the client would take
+    // it as registered. One with its picture stays as it is.
+    [TestCase("", 0)]
+    [TestCase("picture", 77)]
+    public void ABlueprintWithoutItsPicture_IsNotRegistered(string url, long id) {
+        ItemMetadata metadata = TestGameSession.Metadata(UgcItem, type: 22);
+        var made = new Item(metadata) { Blueprint = new ItemBlueprint { BlueprintUid = 4242 }, Template = new UgcItemLook { Id = 77, Url = url } };
+
+        Item loaded = Row(made, dropSubType: false).Convert(metadata);
+
+        Assert.That((loaded.Template!.Id, loaded.Template.Url, loaded.Blueprint!.BlueprintUid), Is.EqualTo((id, url, 4242)));
+    }
+
     // An item whose data asks for no block gets none.
     [Test]
     public void PlainRow_GetsNoBlock() {

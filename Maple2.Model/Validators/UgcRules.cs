@@ -297,6 +297,11 @@ public static class UgcRules {
         return status != UgcMarketListingStatus.Active;
     }
 
+    // A layout blueprint takes a picture while it has none (no design uid), from the account that made it.
+    public static bool BlueprintUploadAllowed(long blueprintUid, long makerAccountId, long accountId, long designUid) {
+        return blueprintUid != 0 && makerAccountId == accountId && designUid == 0;
+    }
+
     // A layout blueprint's preview: only the upload this session staged on the blueprint, and a resource of
     // that kind.
     public static bool BlueprintConfirmAllowed(long stagedUgcUid, long ugcUid, bool resourceOfKind) {

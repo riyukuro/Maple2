@@ -8,6 +8,7 @@ using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Session;
+using Maple2.Tools;
 using Maple2.Tools.Extensions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -33,9 +34,8 @@ public class UgcConfirmBlueprintTests {
             ugcUid = request.CreateUgc(UgcType.LayoutBlueprint, Session.CharacterId, Constant.BlueprintId, System.DateTime.UtcNow.AddMinutes(5))!.Id;
         }
         blueprint = Session.Item.Inventory.Find(Constant.BlueprintId).Single();
-        blueprint.Blueprint = new ItemBlueprint { BlueprintUid = 4242 };
-        blueprint.Template = new UgcItemLook { Id = ugcUid, Name = "my home", CharacterId = Session.CharacterId, AccountId = Session.AccountId };
-        Session.StagedUgcItem = blueprint;
+        blueprint.Blueprint = new ItemBlueprint { BlueprintUid = 4242, AccountId = Session.AccountId };
+        Session.StagedBlueprint = (blueprint, new UgcItemLook { Id = ugcUid, Name = "my home", CharacterId = Session.CharacterId, AccountId = Session.AccountId });
         test.TakeSent();
     }
 
@@ -95,6 +95,81 @@ public class UgcConfirmBlueprintTests {
         Confirm(other);
 
         Assert.That(Ugc(16), Is.Empty);
-        Assert.That(blueprint.Template!.Id, Is.EqualTo(ugcUid));
+        Assert.That(blueprint.Template!.Id, Is.EqualTo(0));
+    }
+
+    // Ugc 1 for the blueprint in the bag. The answer's uid, 0 when it is refused (Ugc 0).
+    private long Upload(long blueprintUid = 4242, int itemId = Constant.BlueprintId) {
+        test.TakeSent();
+        new UgcHandler { WebStorage = web, ItemMetadata = Session.ItemMetadata, TableMetadata = test.TableMetadata, World = null! }
+            .Handle(Session, TestGameSession.Packet(writer => {
+                writer.WriteByte(1);
+                writer.WriteLong(0);
+                writer.WriteByte((byte) UgcType.LayoutBlueprint);
+                writer.WriteShort(0);
+                writer.WriteInt(0);
+                writer.WriteLong(Session.AccountId);
+                writer.WriteLong(Session.CharacterId);
+                writer.WriteUnicodeString("");
+                writer.WriteUnicodeString("");
+                writer.WriteLong(0);
+                writer.WriteUnicodeString("");
+                writer.WriteByte(0);
+                writer.WriteByte(0);
+                if (!ClientVersion.IsGms2) { // the path, which the global client does not write
+                    writer.WriteUnicodeString("");
+                }
+                writer.WriteLong(blueprintUid);
+                writer.WriteLong(blueprint.Uid);
+                writer.WriteInt(itemId);
+                writer.WriteUnicodeString("again");
+            }));
+        List<byte[]> sent = test.TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.Ugc).ToList();
+        Assert.That(sent, Has.Count.EqualTo(1));
+        Assert.That(sent[0][2], Is.EqualTo(Session.StagedBlueprint == null ? 0 : 2));
+        return Session.StagedBlueprint?.Look.Id ?? 0;
+    }
+
+    // An upload that failed, then a new login: nothing of the first upload is in the session, the bag still has the
+    // blueprint. The client opens the create window with it and uploads again.
+    [Test]
+    public void AfterAFailedUpload_TheBlueprintIsRegisteredFromTheBag() {
+        Start();
+        Session.StagedBlueprint = null;
+
+        Assert.That(Upload(), Is.Not.EqualTo(0));
+        Assert.That(blueprint.Template!.Id, Is.EqualTo(0), "not registered before the picture is there");
+        Confirm(ugcUid); // the first upload's: refused
+        Assert.That(blueprint.Template!.Id, Is.EqualTo(0));
+
+        long again = Upload();
+        Confirm(again);
+
+        Assert.That((blueprint.Template!.Id, blueprint.Template.Name), Is.EqualTo((again, "again")));
+        Assert.That(Ugc(16), Has.Count.EqualTo(1));
+        Assert.That(Upload(), Is.EqualTo(0), "a registered blueprint takes no second picture");
+    }
+
+    [Test]
+    public void AnUploadForAnotherBlueprint_IsRefused() {
+        Start();
+        Session.StagedBlueprint = null;
+
+        Assert.That(Upload(blueprintUid: 4243), Is.EqualTo(0));
+        Assert.That(Upload(itemId: Constant.BlueprintId + 1), Is.EqualTo(0));
+        blueprint.Blueprint!.AccountId++;
+        Assert.That(Upload(), Is.EqualTo(0), "made by another account");
+    }
+
+    // Sold, dropped or stored between the upload and its confirmation.
+    [Test]
+    public void ABlueprintThatLeftTheBag_IsNotTouched() {
+        Start();
+        Assert.That(Session.Item.Inventory.Remove(blueprint.Uid, out _), Is.True);
+
+        Confirm(ugcUid);
+
+        Assert.That(Ugc(16), Is.Empty);
+        Assert.That(blueprint.Template!.Id, Is.EqualTo(0));
     }
 }

@@ -414,9 +414,13 @@ public class UgcHandler : FieldPacketHandler {
         int itemId = packet.ReadInt();
         string name = packet.ReadUnicodeString();
 
-        Item? item = session.StagedUgcItem;
-        if (item is null || item.Uid != itemUid || item.Id != itemId) {
-            Logger.Error("Failed to find staged item for UGC {ItemUid} {ItemId}", itemUid, itemId);
+        // A blueprint without a picture is registered from the bag at any time: using it opens the create window with it
+        // (BlueprintImport, itemfunctiondispatch.cpp:985-1003), which uploads for that item and its blueprint
+        // (uiitemblueprintcreatedialog.cpp:5431-5436). The first upload for a new blueprint comes the same way.
+        Item? item = session.Item.Inventory.Get(itemUid);
+        if (item is null || item.Id != itemId || item.Blueprint is null || item.Blueprint.BlueprintUid != blueprintUid
+            || !UgcRules.BlueprintUploadAllowed(blueprintUid, item.Blueprint.AccountId, session.AccountId, item.Template?.Id ?? 0)) {
+            Logger.Warning("No blueprint to register for UGC {ItemUid} {ItemId} {BlueprintUid}", itemUid, itemId, blueprintUid);
             return UgcError.Refused;
         }
         // The blueprint window's name field holds UgcNameLengthMax characters (UIItemBlueprintCreateDialog,
@@ -433,16 +437,16 @@ public class UgcHandler : FieldPacketHandler {
             throw new InvalidOperationException($"Fatal: Creating UGC resource for layout blueprint for character: {session.CharacterId}");
         }
 
-        item.Template = new UgcItemLook {
+        // Not on the item before the picture is there: with an id the client takes the blueprint as registered and no
+        // longer opens the create window for it.
+        session.StagedBlueprint = (item, new UgcItemLook {
             Id = resource.Id,
             AccountId = session.AccountId,
             Author = session.PlayerName,
             CharacterId = session.CharacterId,
             CreationTime = DateTime.Now.ToEpochSeconds(),
             Name = name,
-        };
-
-        session.StagedUgcItem = item;
+        });
         session.Send(UgcPacket.Upload(resource));
         return UgcError.none;
     }
@@ -505,6 +509,7 @@ public class UgcHandler : FieldPacketHandler {
         }
 
         session.StagedUgcItem = null;
+        session.StagedBlueprint = null;
         session.StagedGuildPoster = null;
         session.StagedGuildEmblemUgc = 0;
         return;
@@ -692,17 +697,18 @@ public class UgcHandler : FieldPacketHandler {
         }
 
         void ConfirmLayoutBlueprint() {
-            Item? item = session.StagedUgcItem;
-            if (item?.Template is null || item.Blueprint is null) {
+            // Still the bag's: it may have been sold, dropped or stored since the upload.
+            if (session.StagedBlueprint is not var (item, look) || !ReferenceEquals(session.Item.Inventory.Get(item.Uid), item)) {
                 return;
             }
             // Only the preview this session staged on the blueprint: another resource id is not made its picture.
-            if (!UgcRules.BlueprintConfirmAllowed(item.Template.Id, ugcUid, resource.Type == UgcType.LayoutBlueprint)) {
+            if (!UgcRules.BlueprintConfirmAllowed(look.Id, ugcUid, resource.Type == UgcType.LayoutBlueprint)) {
                 Logger.Warning("Blueprint confirmation for another upload {UgcUid} from {CharacterId}", ugcUid, session.CharacterId);
                 return;
             }
 
-            item.Template.Url = resource.Path;
+            look.Url = resource.Path;
+            item.Template = look;
 
             using GameStorage.Request gameRequest = session.GameStorage.Context();
             if (!gameRequest.UpdateItem(item)) {

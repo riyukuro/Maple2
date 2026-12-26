@@ -39,6 +39,8 @@ public partial class GameSession {
     public readonly (long Uid, int Amount)[] DismantleStaging = new (long, int)[DISMANTLE_MAX_STAGED_ITEMS];
 
     public Item? StagedUgcItem = null;
+    // The blueprint of the bag whose picture is being uploaded, and the look it gets when the upload is confirmed.
+    public (Item Item, UgcItemLook Look)? StagedBlueprint = null;
     public GuildPoster? StagedGuildPoster = null;
     public long StagedGuildEmblemUgc = 0;
     public readonly UgcFeeBook UgcFees = new();
