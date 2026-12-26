@@ -179,16 +179,12 @@ How it is built:
 What works: login, a refused login with the client's own text, the character list, creation and deletion, the first map of each job with its
 cutscenes and npcs, walking, jumping, climbing, mounts, chat, map change, channel change, and going back to the character select.
 
-Between players, tried with two and three clients: friends, whispers and group chat, a party (invite, ready check, leader, kick, finder, summon, and
-a kick vote in a party of four with one member offline), clubs, a guild (founding, invite, application, ranks, notice, emblem, poster, buffs, house, shop,
-gift bank, new name), and mail: letters, items, and mesos and both kinds of merets, taken one by one and all at once. Not tried: a wedding, mentoring
-(only its reward mail was looked at) and an account restriction.
-
 The client of all these tries is a full build of the last global client from its decompiled source, not the original program, which was not tried.
 
-Tried by hand with two clients: friends and blocked players, whispers, group chat, parties (invitation, ready check, leader, party finder, party
-summons), clubs with name and buff, guilds (founding, applications, ranks and rights, notes, check-in, donation, buffs, services, the guild house
-and its upgrade), and mail: letters between players, guild mail and system mail with items. Not open there: guild championship and guild battles
+Tried by hand with two and three clients: friends and blocked players, whispers, group chat, parties (invitation, ready check, leader, party finder, party
+summons, a kick vote in a party of four with one member offline), clubs with name and buff, guilds (founding, applications, ranks and rights, notes, check-in, donation, buffs, services, the guild house
+and its upgrade), and mail: letters between players, guild mail and system mail with items, mesos and both kinds of merets, taken one by one and all
+at once. Of mentoring only the reward mail was looked at; a wedding and an account restriction were not tried. Not open there: guild championship and guild battles
 (the global data has them off) and the older guild system's paid places (levels give the places).
 
 Tried by hand with the client, with the price, the limit and the stock checked each time: npc shops (buying, selling, buying back, sold out, limits),
