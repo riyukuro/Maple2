@@ -275,4 +275,40 @@ public partial class ClientReaderTests {
         Assert.That(test.TakeSent().Any(packet => TestGameSession.Op(packet) == SendOp.FieldAddItem), Is.EqualTo(gives));
         Assert.That(session.Config.GatheringCounts.ContainsKey(recipe), Is.EqualTo(gives));
     }
+
+    // The global client counts breeding and farming in another player's home apart and with a fifth of the limits (5 and
+    // 10 are 1 and 2 there: two gathers, then none); mining there is counted and limited as in the open.
+    [TestCase(MasteryType.Farming, 0, 9, 10)]
+    [TestCase(MasteryType.Farming, 77, -9, 2)]
+    [TestCase(MasteryType.Breeding, 77, -9, 2)]
+    [TestCase(MasteryType.Mining, 77, 9, 10)]
+    public void GathersInOtherHomesAreCountedApart(MasteryType type, long owner, int key, int left) {
+        var recipe = new MasteryRecipeTable.Entry(9, type, NoRewardExp: true, RequiredMastery: 0, RequiredMeso: 0, RequiredQuests: [], RequiredLevel: 0,
+            RewardExp: 0, RewardMastery: 0, HighRateLimitCount: 5, NormalRateLimitCount: 10, RequiredItems: [], HabitatMapId: [], RewardItems: []);
+        var test = new TestGameSession();
+        GameSession session = test.Start();
+        test.EnterHome(owner);
+        test.SetGatheringCounts();
+
+        Assert.That(session.Mastery.GathersLeft(recipe, 100), Is.EqualTo(left));
+        session.Mastery.Gather(recipe, default, default);
+
+        Assert.That(session.Config.GatheringCounts, Is.EqualTo(new Dictionary<int, int> { [key] = 1 }));
+        Assert.That(session.Mastery.GathersLeft(recipe, 100), Is.EqualTo(left - 1));
+    }
+
+    // calcGatheringObjectgSuccessProp of the global client's script (factor 0.3, no max count case), run at the same limits.
+    [TestCase(7, 8, 10, 1, 100f)]
+    [TestCase(10, 8, 10, 1, 77.837f)]
+    [TestCase(12, 8, 10, 1, 11.349f)]
+    [TestCase(13, 8, 10, 1, 0f)]
+    [TestCase(20, 14, 17, 1, 40.015f)]
+    [TestCase(21, 14, 17, 1, 18.354f)]
+    [TestCase(22, 14, 17, 1, 0f)]
+    [TestCase(3, 14, 17, 0, 95.564f)]
+    [TestCase(4, 14, 17, 0, 0f)]
+    [TestCase(7, 23, 33, 0, 11.349f)]
+    public void GatherChanceOfTheClientScript(int count, int high, int normal, int home, float expected) {
+        Assert.That(Server.Game.LuaFunctions.Lua.CalcGatheringObjectSuccessRate(count, high, normal, home), Is.EqualTo(expected).Within(0.005f));
+    }
 }

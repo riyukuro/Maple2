@@ -190,6 +190,16 @@ public partial class ClientReaderTests {
         });
     }
 
+    // The gathers in other players' homes are the packet's second list.
+    [Test]
+    public void GatheringCountsOfOtherHomes() {
+        ByteReader reader = Wire(UserEnvPacket.GatheringCounts(new Dictionary<int, int> { [8] = 3, [-8] = 2, [-9] = 1 }), Inbound.UserEnv);
+        var counts = (UserEnvMessage.GatheringCounts) UserEnvMessage.Read(reader);
+        AtEnd(reader);
+        Assert.That(counts.Counts, Is.EqualTo(new Dictionary<int, int> { [8] = 3 }));
+        Assert.That(counts.Second, Is.EqualTo(new Dictionary<int, int> { [8] = 2, [9] = 1 }));
+    }
+
     [Test]
     public void FieldProperties() {
         ByteReader reader = Wire(FieldPropertyPacket.Load([
