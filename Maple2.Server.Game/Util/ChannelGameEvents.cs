@@ -122,7 +122,8 @@ public sealed class ChannelGameEvents<T> where T : class {
         }
     }
 
-    // The edge events that came on or went off since the last tick, and the loaded receivers to send them to.
+    // The edge events that came on or went off since the last tick, and the loaded receivers to send them to. Those that
+    // came on are in the order of LoadEvents: of a type the client keeps one value for, the last one it reads counts.
     public Edges Tick(DateTime now) {
         lock (mutex) {
             var started = new List<GameEvent>();
@@ -159,6 +160,9 @@ public sealed class ChannelGameEvents<T> where T : class {
                     edgeStates.Remove(id);
                     expiring.Remove(id);
                 }
+            }
+            if (started.Count > 1) {
+                started = started.OrderBy(gameEvent => gameEvent.StartTime).ThenBy(gameEvent => gameEvent.Id).ToList();
             }
             return new Edges(started, stopped, started.Count > 0 || stopped.Count > 0 ? loaded.ToList() : []);
         }

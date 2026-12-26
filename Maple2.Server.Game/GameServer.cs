@@ -368,7 +368,8 @@ public class GameServer : Server<GameSession> {
                 session.Send(GameEventPacket.Add(started));
             }
         }
-        foreach (GameEvent gameEvent in edges.Started.Concat(edges.Stopped).DistinctBy(gameEvent => gameEvent.Metadata.Type)) {
+        // The last change of each type as the clients read it.
+        foreach (GameEvent gameEvent in edges.Stopped.Concat(edges.Started).Reverse().DistinctBy(gameEvent => gameEvent.Metadata.Type)) {
             TellOneValue(gameEvent, edges.Receivers);
         }
     }

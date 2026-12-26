@@ -164,6 +164,8 @@ How it is built:
   forgets it when any of the two ends. In global mode the server then starts the one that still runs again in the clients, so the price shown stays the
   price charged; in Korean mode the client shows the full price of a guild skill or the full gathering time until the next login, and the server takes
   the reduced one.
+  Events that come on at the same moment (their day or hour) are sent in the order they started, in both modes, so the last one a client reads is the
+  one that counts.
 - **Highest price per item on the black market.** The global client has a table for it, but it is empty, so there is no such limit.
 - **No gifts from the Meret Market.** `feature.xml` gives `Gift`, `GiftPremium` and `GiftUgc` the version 99 for NA, and the live client is at 47:
   the bill has no gift button, whatever the product's own flag says, and the server refuses a gift asked for all the same.

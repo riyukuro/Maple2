@@ -5,6 +5,7 @@ using System.Reflection;
 using Maple2.Model.Enum;
 using Maple2.Model.Game.Event;
 using Maple2.Model.Metadata;
+using Maple2.Model.Validators;
 using Maple2.Server.Core.Packets;
 using Maple2.Server.Game;
 using Maple2.Server.Game.Service;
@@ -97,6 +98,25 @@ public class ChannelGameEventTests {
 
         Notify(request => request.Remove = new GameEventRequest.Types.Remove { EventId = 1 });
         Assert.That(Sent(), Is.EqualTo(new[] { Removed(1) }));
+    }
+
+    // Two that come on at the same edge (their day) are sent in the order they started, whatever the order they were
+    // added in: the client keeps the value of the last one it reads, and that is the one the server goes by.
+    [Test]
+    public void TwoOfOneValueAtOneEdge_TheLastStartedIsReadLast() {
+        DateTime tomorrow = DateTime.Now.AddDays(1);
+        GameEventMetadata Sale(int id, int days, int rate) => new(id, GameEventType.MasteryReduce, DateTime.Now.AddDays(-days),
+            DateTime.Now.AddDays(30), TimeSpan.Zero, TimeSpan.Zero, [tomorrow.DayOfWeek], new EventRate(rate), "", "", "", "");
+        test.SetServerTable(new GameEventTable(new Dictionary<int, GameEventMetadata> { [1] = Sale(1, 9, 3000), [2] = Sale(2, 2, 1000) }));
+        Notify(request => request.Add = new GameEventRequest.Types.Add { EventId = 2 });
+        Notify(request => request.Add = new GameEventRequest.Types.Add { EventId = 1 });
+        Assert.That(Sent(), Is.Empty);
+
+        server.SendEventEdges(tomorrow);
+
+        string both = Convert.ToHexString(GameEventPacket.Add([server.FindEvent(1)!, server.FindEvent(2)!]).ToArray());
+        Assert.That(Sent(), Is.EqualTo(new[] { both }));
+        Assert.That(EventSaleRules.LastStarted(server.FindEvent(GameEventType.MasteryReduce))!.Id, Is.EqualTo(2));
     }
 
     // An id the table does not list, an update (the channel keeps the table's row) and an empty request change nothing.
