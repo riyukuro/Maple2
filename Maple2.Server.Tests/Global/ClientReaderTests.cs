@@ -53,10 +53,14 @@ public partial class ClientReaderTests {
     }
 
     // As the receive loop hands it to a handler: the client's bytes, the number changed, the reader behind it.
-    private static ByteReader Request(IProfileOutPacket packet, RecvOp op) {
+    private static ByteReader Request(IProfileOutPacket packet, RecvOp op) => Received(packet.Op, writer => packet.Write(writer, Client), op);
+
+    private static ByteReader Request(IOutPacket packet, RecvOp op) => Received(packet.Op, writer => packet.Write(writer), op);
+
+    private static ByteReader Received(Outbound number, Action<ByteWriter> body, RecvOp op) {
         var writer = new ByteWriter();
-        writer.Write<ushort>(Client.Number(packet.Op));
-        packet.Write(writer, Client);
+        writer.Write<ushort>(Client.Number(number));
+        body(writer);
         byte[] bytes = writer.ToArray();
         WireNumbers.ReadGms2(bytes, bytes.Length);
         Assert.That((RecvOp) BitConverter.ToUInt16(bytes), Is.EqualTo(op));
