@@ -563,7 +563,7 @@ public partial class GameStorage {
                 }
                 var dropped = new List<long>();
                 var droppedRows = new List<UgcMapCube>();
-                // Listed first: MySQL has one open reader per connection, and Maid.Find below may query.
+                // Listed first: MySQL has one open reader per connection.
                 foreach (UgcMapCube cube in Context.UgcMapCube.Where(cube => cube.UgcMapId == plotInfo.Id).ToList()) {
                     if (!updated.Contains(cube.Id) && (deletable == null || deletable.Contains(cube.Id)) && game.itemMetadata.TryGet(cube.ItemId, out _)) {
                         Context.UgcMapCube.Remove(cube);
@@ -581,14 +581,17 @@ public partial class GameStorage {
                     .Concat(back.NewStacks.Select(add => add.MaidCubeId))
                     .Concat(back.Mailed.Select(add => add.MaidCubeId))
                     .Where(id => id != 0));
-                foreach (long cubeId in dropped) {
-                    // A cube dropped here that does not go back to storage or by mail takes its maid with it.
-                    Model.Maid? maid = keptMaids.Contains(cubeId) ? null : Context.Maid.Find(cubeId);
-                    if (maid != null) {
-                        Context.Maid.Remove(maid);
-                    }
+                // A cube dropped here that does not go back to storage or by mail takes its maid with it.
+                List<long> leaving = dropped.Where(id => !keptMaids.Contains(id)).ToList();
+                if (leaving.Count > 0) {
+                    Context.Maid.RemoveRange(Context.Maid.Where(maid => leaving.Contains(maid.Id)).ToList());
                 }
                 if (back != null) {
+                    // Read together: Find below then takes them from the context, without a query for each stack.
+                    List<long> joined = back.Joins.Select(join => join.Stack.Uid).ToList();
+                    if (joined.Count > 1) {
+                        Context.Item.Where(row => joined.Contains(row.Id)).Load();
+                    }
                     foreach (CubeReturn.Join join in back.Joins) {
                         Model.Item? row = Context.Item.Find(join.Stack.Uid);
                         if (row == null || row.OwnerId != back.AccountId || row.Group != ItemGroup.Furnishing) {
@@ -889,8 +892,7 @@ public partial class GameStorage {
                     models.Add(model);
                 }
                 // Rows found again by their cell need a cell each, and an id the database gives.
-                bool together = Context.Database.IsRelational() && models.Count > 1 && models.All(model => model.Id == 0)
-                                && models.DistinctBy(model => (model.X, model.Y, model.Z)).Count() == models.Count;
+                bool together = CanInsertTogether(models);
                 if (!(together ? InsertCubes(plotInfo.Id, models) : AddCubes(models))) {
                     return null;
                 }
@@ -909,6 +911,10 @@ public partial class GameStorage {
             }
         }
 
+        private bool CanInsertTogether<TRow>(List<TRow> models) where TRow : class, ICubeRow =>
+            Context.Database.IsRelational() && models.Count > 1 && models.All(model => model.Id == 0)
+            && models.DistinctBy(model => (model.X, model.Y, model.Z)).Count() == models.Count;
+
         private bool AddCubes(List<UgcMapCube> models) {
             Context.UgcMapCube.AddRange(models);
             if (!Context.TrySaveChanges()) {
@@ -926,17 +932,19 @@ public partial class GameStorage {
         // on its cell. When they are not the models' rows, one for one, no row stays.
         private bool InsertCubes(long plotId, List<UgcMapCube> models) {
             // What the save would have stored with the rows.
-            if (!Context.TrySaveChanges()) {
-                return false;
-            }
+            return Context.TrySaveChanges() && AllOrNothing(() => InsertRows(plotId, nameof(UgcMapCube.UgcMapId), models));
+        }
+
+        // Runs store in a transaction of its own, or behind a savepoint of the caller's: when it answers false or throws,
+        // nothing it wrote stays, and what the caller wrote before does.
+        private bool AllOrNothing(Func<bool> store) {
             IDbContextTransaction? own = Context.Database.CurrentTransaction is null ? Context.Database.BeginTransaction() : null;
             IDbContextTransaction transaction = own ?? Context.Database.CurrentTransaction!;
-            const string savepoint = "InsertCubes";
+            const string savepoint = "AllOrNothing";
             try {
                 transaction.CreateSavepoint(savepoint);
                 try {
-                    if (!InsertRows(transaction.GetDbTransaction(), plotId, models)) {
-                        Logger.LogError("The {Count} rows written for plot {PlotId} were not found again", models.Count, plotId);
+                    if (!store()) {
                         transaction.RollbackToSavepoint(savepoint);
                         return false;
                     }
@@ -952,19 +960,21 @@ public partial class GameStorage {
             }
         }
 
-        private bool InsertRows(DbTransaction transaction, long plotId, List<UgcMapCube> models) {
-            IEntityType type = Context.Model.FindEntityType(typeof(UgcMapCube))!;
+        // The one INSERT, in the open transaction. owner names the property that holds ownerId, whose rows these are.
+        private bool InsertRows<TRow>(long ownerId, string owner, List<TRow> models) where TRow : class, ICubeRow {
+            DbTransaction transaction = Context.Database.CurrentTransaction!.GetDbTransaction();
+            IEntityType type = Context.Model.FindEntityType(typeof(TRow))!;
             StoreObjectIdentifier table = StoreObjectIdentifier.Create(type, StoreObjectType.Table)!.Value;
-            (string? Column, RelationalTypeMapping Mapping, bool Nullable, Func<UgcMapCube, object?> Value)[] columns = type.GetProperties()
+            (string? Column, RelationalTypeMapping Mapping, bool Nullable, Func<TRow, object?> Value)[] columns = type.GetProperties()
                 .Where(property => !property.IsPrimaryKey())
                 .Select(property => (property.GetColumnName(table), property.GetRelationalTypeMapping(), property.IsNullable,
-                    (Func<UgcMapCube, object?>) (model => property.PropertyInfo!.GetValue(model))))
+                    (Func<TRow, object?>) (model => property.PropertyInfo!.GetValue(model))))
                 .ToArray();
 
             using DbCommand insert = transaction.Connection!.CreateCommand();
             insert.Transaction = transaction;
             var sql = new StringBuilder($"INSERT INTO `{table.Name}` ({string.Join(", ", columns.Select(column => $"`{column.Column}`"))}) VALUES ");
-            foreach (UgcMapCube model in models) {
+            foreach (TRow model in models) {
                 sql.Append(insert.Parameters.Count == 0 ? "(" : ", (");
                 for (int i = 0; i < columns.Length; i++) {
                     string name = $"@p{insert.Parameters.Count}";
@@ -984,16 +994,20 @@ public partial class GameStorage {
                 last = first + (models.Count - 1) * ids.GetInt64(1);
             }
 
-            var rows = Context.UgcMapCube.AsNoTracking()
-                .Where(row => row.UgcMapId == plotId && row.Id >= first && row.Id <= last)
+            var rows = Context.Set<TRow>().AsNoTracking()
+                .Where(row => EF.Property<long>(row, owner) == ownerId && row.Id >= first && row.Id <= last)
                 .Select(row => new { row.Id, row.X, row.Y, row.Z })
                 .ToList();
-            Dictionary<(sbyte, sbyte, sbyte), UgcMapCube> cells = models.ToDictionary(model => (model.X, model.Y, model.Z));
+            Dictionary<(sbyte, sbyte, sbyte), TRow> cells = models.ToDictionary(model => (model.X, model.Y, model.Z));
             foreach (var row in rows) {
-                if (!cells.Remove((row.X, row.Y, row.Z), out UgcMapCube? model)) {
+                if (!cells.Remove((row.X, row.Y, row.Z), out TRow? model)) {
+                    Logger.LogError("A row of {Table} {OwnerId} was not one of those written", table.Name, ownerId);
                     return false;
                 }
                 model.Id = row.Id;
+            }
+            if (cells.Count > 0) {
+                Logger.LogError("{Count} of the {Total} rows written to {Table} for {OwnerId} were not found again", cells.Count, models.Count, table.Name, ownerId);
             }
             return cells.Count == 0;
         }

@@ -8,7 +8,7 @@ using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
 namespace Maple2.Database.Model;
 
-internal class UgcMapCube {
+internal class UgcMapCube : ICubeRow {
     public long Id { get; set; }
     public long UgcMapId { get; set; }
     public sbyte X { get; set; }

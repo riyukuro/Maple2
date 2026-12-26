@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Data.Common;
 using System.Diagnostics;
 using System.Linq;
 using System.Reflection;
@@ -18,6 +19,7 @@ using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
 using Maple2.Server.Tests.Game;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 
 namespace Maple2.Server.Tests.Database;
 
@@ -31,6 +33,7 @@ public class HomeCubesMySqlTests {
     private TestGameSession test = null!;
     private GameSession session => test.Session;
     private DbContextOptions options = null!;
+    private readonly CommandHook commands = new();
     private RequestCubeHandler handler = null!;
     private IDisposable? held;
     private Plot plot = null!;
@@ -42,7 +45,7 @@ public class HomeCubesMySqlTests {
         if (Connection == null) {
             Assert.Ignore("the time of a full home's stores needs a real database: set MS2_TEST_GAME_DB");
         }
-        options = new DbContextOptionsBuilder().UseMySql(Connection, ServerVersion.AutoDetect(Connection)).Options;
+        options = new DbContextOptionsBuilder().UseMySql(Connection, ServerVersion.AutoDetect(Connection)).AddInterceptors(commands).Options;
         test = new TestGameSession(options);
         test.SetTable(new UgcHousingPointRewardTable(new Dictionary<int, UgcHousingPointRewardTable.Entry>()));
         test.SetTable(new MasteryUgcHousingTable(new Dictionary<int, MasteryUgcHousingTable.Entry> { [1] = new(1, 0, 0) }));
@@ -77,6 +80,7 @@ public class HomeCubesMySqlTests {
     [TearDown]
     public void TearDown() {
         DatabaseRequest<Ms2Context>.CommitFault = null;
+        commands.Before = null;
         if (Connection != null && test != null) {
             using var context = new Ms2Context(options);
             long[] slots = session.Player.Value.Home.Layouts.Select(layout => layout.Uid).ToArray();
@@ -104,6 +108,117 @@ public class HomeCubesMySqlTests {
         using var context = new Ms2Context(options);
         return (context.UgcMapCube.Count(row => row.UgcMapId == plot.Id),
             context.Item.Where(row => row.OwnerId == test.AccountId && row.ItemId >= FirstItem && row.ItemId < FirstItem + Kinds).Sum(row => row.Amount));
+    }
+
+    // How often the text stands in the statements the action sends: a batch counts each of its statements.
+    private int Statements(string text, Action action) {
+        int count = 0;
+        commands.Before = command => count += command.CommandText.Split(text).Length - 1;
+        action();
+        commands.Before = null;
+        return count;
+    }
+
+    private void SaveLayout(int slot, string name) => handler.Handle(session, TestGameSession.Packet(writer => {
+        writer.WriteByte(46);
+        writer.WriteInt(slot);
+        writer.WriteUnicodeString(name);
+    }));
+
+    // A full home stored as a layout, on the field's thread too: one INSERT for its cubes, whose rows are the cubes in
+    // their order.
+    [Test]
+    public void AFullHomeAsALayout_IsOneInsert() {
+        session.Housing.ApplyLayout(plot, FullHome(), isBlueprint: true);
+        Assume.That(plot.Cubes, Has.Count.EqualTo(Total));
+        int turn = 0;
+        foreach (PlotCube cube in plot.Cubes.Values) {
+            cube.Rotation = 90 * (turn++ % 4);
+        }
+
+        double time = 0;
+        int inserts = Statements("INSERT INTO `home-layout-cube`", () => time = Time(() => SaveLayout(1, "full")));
+
+        TestContext.Progress.WriteLine($"full home of {Total} cubes as a layout: {time:F0} ms, {inserts} inserts");
+        using var context = new Ms2Context(options);
+        long uid = session.Player.Value.Home.Layouts.Single().Uid;
+        var rows = context.UgcCubeLayout.AsNoTracking().Where(row => row.HomeLayoutId == uid).OrderBy(row => row.Id)
+            .Select(row => new { row.ItemId, row.X, row.Y, row.Z, row.Rotation }).ToList();
+        Assert.Multiple(() => {
+            Assert.That(rows.Select(row => (row.ItemId, new Vector3B(row.X, row.Y, row.Z), row.Rotation)),
+                Is.EqualTo(plot.Cubes.Values.Select(cube => (cube.ItemId, cube.Position, cube.Rotation))));
+            Assert.That(session.Player.Value.Home.Layouts.Single().Cubes, Has.Count.EqualTo(Total));
+            // The one INSERT is sent on the connection itself, past the hook; the save's own would be counted.
+            Assert.That(inserts, Is.LessThanOrEqualTo(1));
+        });
+    }
+
+    // The cubes of a layout that cannot be stored leave no layout behind, and what the caller wrote before stays.
+    [Test]
+    public void ALayoutWhoseCubesFail_LeavesNoRow([Values] bool inTransaction) {
+        using var context = new Ms2Context(options);
+        int before = context.HomeLayout.Count();
+        // The database refuses the last cube. The trigger goes once the transaction that used its table has ended.
+        HomeLayout layout = FullHome();
+        layout.Cubes[^1].Rotation = 45;
+        context.Database.ExecuteSqlRaw("CREATE TRIGGER `layout-test` BEFORE INSERT ON `home-layout-cube` FOR EACH ROW "
+            + "IF NEW.Rotation = 45 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'refused'; END IF");
+        try {
+            using GameStorage.Request db = test.Storage.Context();
+            if (inTransaction) {
+                db.BeginTransaction();
+                Assert.That(db.CreateCube(plot, new PlotCube(furniture[0], 0) { Position = new Vector3B(-1, -1, 1), Type = PlotCube.CubeType.Construction }), Is.Not.Null);
+            }
+            Assert.That(db.SaveHomeLayout(layout), Is.Null);
+            if (inTransaction) {
+                Assert.That(db.Commit(), Is.True);
+            }
+        } finally {
+            context.Database.ExecuteSqlRaw("DROP TRIGGER `layout-test`");
+        }
+        Assert.That(context.HomeLayout.Count(), Is.EqualTo(before));
+        Assert.That(Rows().Cubes, Is.EqualTo(inTransaction ? 1 : 0));
+    }
+
+    // A full plot given up, whose cubes join the stacks in storage: those stacks and the maids of the cubes are read in
+    // a query each, not in one for every cube.
+    [Test]
+    public void AFullPlotGivenUp_ReadsTogether() {
+        for (int i = 0; i < Total + Kinds; i++) {
+            session.Item.Furnishing.AddCube(furniture[i % Kinds].Id);
+        }
+        using (GameStorage.Request db = test.Storage.Context()) {
+            session.Item.Furnishing.Save(db);
+        }
+        session.Housing.ApplyLayout(plot, FullHome(), isBlueprint: true);
+        Assume.That(plot.Cubes, Has.Count.EqualTo(Total));
+
+        double time = 0;
+        ICollection<PlotCube>? kept = null;
+        int reads = Statements("SELECT `", () => time = Time(() => {
+            using GameStorage.Request db = test.Storage.Context();
+            kept = db.SaveCubes(plot, [], session.CharacterId, [], cubes => session.Item.Furnishing.PlanReturn(cubes, session.CharacterId));
+        }));
+
+        TestContext.Progress.WriteLine($"full plot of {Total} cubes given up: {time:F0} ms, {reads} reads");
+        Assert.That(kept, Is.Empty);
+        Assert.That(Rows(), Is.EqualTo((0, Total + Kinds)));
+        Assert.That(reads, Is.LessThan(30));
+    }
+
+    private sealed class CommandHook : DbCommandInterceptor {
+        public Action<DbCommand>? Before;
+
+        public override InterceptionResult<int> NonQueryExecuting(DbCommand command, CommandEventData eventData, InterceptionResult<int> result) {
+            Before?.Invoke(command);
+            return result;
+        }
+
+        public override InterceptionResult<DbDataReader> ReaderExecuting(DbCommand command, CommandEventData eventData,
+                                                                          InterceptionResult<DbDataReader> result) {
+            Before?.Invoke(command);
+            return result;
+        }
     }
 
     private static double Time(Action action) {

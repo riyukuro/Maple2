@@ -7,7 +7,7 @@ using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
 namespace Maple2.Database.Model;
 
-internal class HomeLayoutCube {
+internal class HomeLayoutCube : ICubeRow {
     public long Id { get; set; }
     public long HomeLayoutId { get; set; }
     public sbyte X { get; set; }
