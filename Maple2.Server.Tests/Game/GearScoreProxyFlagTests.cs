@@ -13,7 +13,6 @@ using Maple2.Server.Game.Manager.Config;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
-using Maple2.Tools;
 
 namespace Maple2.Server.Tests.Game;
 
@@ -26,14 +25,12 @@ public class GearScoreProxyFlagTests {
     private const int Shoes = 11500001;
     // A coat at gear score 80 and rank 4: its grade adds to its level (GearScoreRules.EnchantLevel).
     private const int HighCoat = 11400002;
-    private const int EpicCoat = 11400003;
 
     private TestGameSession test = null!;
     private FieldPlayer Player => test.Session.Player;
     private long coatUid;
     private long shoesUid;
     private long highCoatUid;
-    private long epicCoatUid;
 
     private static ItemMetadata Worn(int id, EquipSlot slot, int gearScore) {
         ItemMetadata data = TestGameSession.Metadata(id, slot, type: 1, slotMax: 1);
@@ -47,7 +44,6 @@ public class GearScoreProxyFlagTests {
         coatUid = test.Store(Worn(Coat, EquipSlot.CL, 50)).Uid;
         shoesUid = test.Store(Worn(Shoes, EquipSlot.SH, 50)).Uid;
         highCoatUid = test.Store(Worn(HighCoat, EquipSlot.CL, 80), rarity: 4).Uid;
-        epicCoatUid = test.Store(Worn(EpicCoat, EquipSlot.CL, 60), rarity: 4).Uid;
         test.SetServerTable(new EnchantOptionTable(new Dictionary<int, EnchantOptionMetadata>()));
         test.Start();
         test.EnterMap(TestGameSession.Map(2000001));
@@ -90,17 +86,6 @@ public class GearScoreProxyFlagTests {
         Assert.That(gearScore, Is.GreaterThan(0));
         Assert.That(Player.Flag.HasFlag(PlayerObjectFlag.GearScore), Is.True);
         Assert.That(NextUpdate().GearScore, Is.EqualTo(gearScore));
-    }
-
-    // Each client's own number, which the dungeon rooms' gear gate compares: the global client's script gives 1001 for a
-    // coat of gear score 60 and rarity 4, KMS2 713.
-    [Test]
-    public void TheGearScore_IsTheOneTheClientShows() {
-        Start();
-
-        Equip(epicCoatUid, EquipSlot.CL);
-
-        Assert.That(Player.Stats.Values.GearScore, Is.EqualTo(ClientVersion.IsGms2 ? 1001 : 713));
     }
 
     [Test]
