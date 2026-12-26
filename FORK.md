@@ -171,9 +171,12 @@ How it is built:
   The third number of a finished quest is read and not used: no quest of the global data lets the player choose a reward.
 
 What works: login, a refused login with the client's own text, the character list, creation and deletion, the first map of each job with its
-cutscenes and npcs, walking, jumping, climbing, mounts, chat, map change, channel change, and going back to the character select. What does not:
-fights (the packets of skills, damage and effects), quest and shop windows, party, guild, club and group chat, homes, enchanting and the
-other item windows, dungeons, player-made designs and the Meret Market. A window of these may stay empty, or the client may lose the connection.
+cutscenes and npcs, walking, jumping, climbing, mounts, chat, map change, channel change, and going back to the character select; talking to
+npcs, quests from accepting to the reward, exploration goals and alliance missions; the dungeon window, entering a dungeon,
+its rounds and cutscenes, the result with its rewards, and leaving it. What does not:
+fights (the packets of skills, damage and effects), shop windows, party, guild, club and group chat, homes, enchanting and the
+other item windows, player-made designs and the Meret Market. A window of these may stay empty, or the client may lose the connection.
+Some quests cannot be finished there: 333 wait for an event the server's data does not name, and 12 begin or end at an npc that no map has.
 
 ## Fixes so far, by system
 
