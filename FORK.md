@@ -179,7 +179,11 @@ npcs, quests from accepting to the reward, exploration goals and alliance missio
 its rounds and cutscenes, the result with its rewards, and leaving it. What does not:
 fights (the packets of skills, damage and effects), shop windows, party, guild, club and group chat, homes, enchanting and the
 other item windows, player-made designs and the Meret Market. A window of these may stay empty, or the client may lose the connection.
-Some quests cannot be finished there: 333 wait for an event the server's data does not name, and 12 begin or end at an npc that no map has.
+Some quests cannot be finished there; no other quest that can be taken needs one of them:
+333 wait for an event the server's data does not name. 10003440 to 10003443 need a quest whose feature is off, and 10002570 to 10002572, 10002621, 10002622
+and 60001090 to 60001092 need one that is locked in the client's own data, so the client does not offer them either. 60110105 asks for a win over another
+player in a Mushking Royale match, and those are not looked at in this mode yet. A quest whose npc is on no map is taken from the quest list (40002788, 60001150) or at
+home (90000660 to 90000762).
 
 ## Fixes so far, by system
 

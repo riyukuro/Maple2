@@ -888,6 +888,39 @@ public class QuestHandlerTests {
         });
     }
 
+    // A quest of the postbox (usePostbox, NA 40002788 and 60001150) has a start npc that no map has: the client accepts it
+    // with npc 0. Any other quest needs its npc.
+    [TestCase(true, true)]
+    [TestCase(false, false)]
+    public void Accept_FromThePostboxWithoutAnNpc(bool usePostbox, bool expected) {
+        GameSession session = Login();
+        QuestMetadata data = Data();
+        test.Register(data with {
+            Basic = data.Basic with { StartNpc = Npc, UsePostbox = usePostbox },
+            RemoteAccept = new QuestRemoteAccept(QuestRemoteType.None, 0),
+        });
+
+        Accept(session, npcObjectId: 0);
+
+        Assert.That(session.Quest.TryGetQuest(QuestId, out _), Is.EqualTo(expected));
+    }
+
+    // A remote accept that names a map (NA 90000660: cinematic, 62000000, the home) is taken on that map only.
+    [TestCase(0, true)]
+    [TestCase(1, false)]
+    public void Accept_OfARemoteQuestOnItsMapOnly(int mapOffset, bool expected) {
+        GameSession session = Login();
+        QuestMetadata data = Data();
+        test.Register(data with {
+            Basic = data.Basic with { StartNpc = Npc },
+            RemoteAccept = new QuestRemoteAccept(QuestRemoteType.Cinematic, session.Player.Value.Character.MapId + mapOffset),
+        });
+
+        Accept(session, npcObjectId: 0);
+
+        Assert.That(session.Quest.TryGetQuest(QuestId, out _), Is.EqualTo(expected));
+    }
+
     // An alliance mission without a start npc is accepted in the talk the alliance window opens, whose accept button
     // names the officer (KR 91000011: no <start npc>, a quest script). One with a start npc keeps the npc rule.
     [TestCase(0, true)]
