@@ -2,6 +2,7 @@
 using System.Linq;
 using Maple2.Model.Common;
 using Maple2.Model.Metadata;
+using Maple2.Tools;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
 
@@ -34,9 +35,11 @@ public static class MetadataSchemaCheck {
         return (items, ranked);
     }
 
-    // The start-up warning for an item table without one client rank; null when the table has some (or no items).
+    // The start-up warning for an item table without one client rank; null when the table has some (or no items). A server
+    // for the global client reads that client's own items as its data pack, so the pack's rank is the client's, and that
+    // pack keeps its items in another folder than the one the client rank is read from: no ingest would end the warning.
     public static string? ClientRankWarning(int items, int ranked) =>
-        items > 0 && ranked == 0
+        items > 0 && ranked == 0 && !ClientVersion.IsGms2
             ? $"Metadata item table has no client rank in its {items} items: it was written by an ingest without MS2_PLAYED_CLIENT_XML (the played client's Xml.m2d), so items keep the server pack's rank. Run Maple2.File.Ingest again with it."
             : null;
 
