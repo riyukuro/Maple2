@@ -7,6 +7,7 @@ using Maple2.Model.Game;
 using Maple2.Model.Game.Event;
 using Maple2.Model.Metadata;
 using Maple2.Model.Validators;
+using Maple2.Server.Core.Helpers;
 using Maple2.Server.Core.Packets;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Packets;
@@ -302,7 +303,7 @@ public sealed class GameEventManager {
                 Type = MailType.System,
                 ReceiverId = session.CharacterId,
                 SenderId = session.CharacterId,
-                Content = entry.MailContentId.ToString(),
+                Content = EventMailRules.ItemMailContent(entry.MailContentId),
             };
             if (!EventClaim.Mail(session, [new EventClaim.Gift(mail, [item])], [
                     EventClaim.Of(gameEvent.Id, GameEventUserValueType.DTRewardRewardIndex, rewardIndexValue.Int() + 1),
@@ -385,7 +386,7 @@ public sealed class GameEventManager {
                 Type = MailType.System,
                 ReceiverId = session.CharacterId,
                 SenderId = session.CharacterId,
-                Content = gift.MailContentId.ToString(),
+                Content = EventMailRules.ItemMailContent(gift.MailContentId),
             };
             if (!EventClaim.Mail(session, [new EventClaim.Gift(mail, [item])], [
                     EventClaim.Of(gameEvent.Id, GameEventUserValueType.PlayGiftIndex, index + 1),
@@ -438,7 +439,7 @@ public sealed class GameEventManager {
                 Type = MailType.System,
                 ReceiverId = session.CharacterId,
                 SenderId = session.CharacterId,
-                Content = reward.MailId > 0 ? reward.MailId.ToString() : string.Empty,
+                Content = reward.MailId > 0 ? EventMailRules.ItemMailContent(reward.MailId) : string.Empty,
             }, items)];
             if (!EventClaim.Mail(session, gifts, [EventClaim.Of(gameEvent.Id, GameEventUserValueType.DailyLoginRewardGiven, 1)])) {
                 logger.Write(ClaimFailed(gameEvent.Id, GameEventType.DailyLoginReward, nowSeconds),
