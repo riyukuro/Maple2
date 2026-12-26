@@ -657,6 +657,9 @@ public partial class FieldManager {
             ReceiverId = receiverId,
             Type = DropType.Player,
             DropKind = dropKind,
+            // A caught pet was recorded with this flag set; without it the client drops the item at a random place near its
+            // source (dropitem.cpp:493).
+            FixedPosition = dropKind == ItemDropKind.Pet,
         };
         fieldItems[fieldItem.ObjectId] = fieldItem;
 

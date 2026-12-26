@@ -8,11 +8,13 @@ using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
 using Maple2.Model.Validators;
+using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Model.Skill;
+using Maple2.Tools;
 
 namespace Maple2.Server.Tests.Game;
 
@@ -169,6 +171,23 @@ public class WildPetTamingTests : NpcCastFixture {
             Assert.That(pet.IsDead, Is.True);
             Assert.That(sent.Count(packet => TestGameSession.Op(packet) == SendOp.FieldAddItem), Is.EqualTo(1));
         });
+    }
+
+    // The item of a caught pet as recorded: kind 3200, at its own place, without the trap's effect.
+    [Test]
+    public void ACaughtPetsItem_LiesWhereThePetWas() {
+        SetUpCatch();
+        Feed();
+        Run(50);
+        Snare();
+        byte[] sent = test.TakeSent().Single(packet => TestGameSession.Op(packet) == SendOp.FieldAddItem);
+        var reader = new ByteReader(sent, 2);
+        reader.Skip(12); // object id, item id, amount
+        reader.Skip(ClientVersion.IsGms2 ? 8 * reader.ReadByte() : 8); // the receiver
+        reader.Skip(12); // the position
+        reader.Skip(ClientVersion.IsGms2 ? 8 : 4); // the source
+        reader.Skip(5); // the drop type and the rarity
+        Assert.That((reader.ReadShort(), reader.ReadBool(), reader.ReadBool()), Is.EqualTo(((short) 3200, true, false)));
     }
 
     // What a catch reads that the fixture does not set.

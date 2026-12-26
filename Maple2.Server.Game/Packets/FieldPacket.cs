@@ -282,6 +282,8 @@ public static class FieldPacket {
         pWriter.WriteInt(item.Rarity);
         pWriter.WriteShort(fieldItem.DropKind);
         pWriter.WriteBool(fieldItem.FixedPosition);
+        // For a pet item the client plays its trap effect (PetTrapDropItemEffect) and shows the item only after a delay
+        // (dropitem.cpp:462-480). Every recorded drop has 0 here, a pet caught with a trap too.
         pWriter.WriteBool(false);
 
         if (!item.IsMeso()) {
