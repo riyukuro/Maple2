@@ -25,6 +25,10 @@ public static class WireNumbers {
         return (ushort) (number + (number >= 0x60 ? 2 : number >= 0x2E ? 1 : 0));
     }
 
+    // The packet of a number the global client names in its error log. A number only its own server sends stays as it is.
+    public static SendOp SentAs(ushort number) =>
+        number is >= OWN or 0x2E or 0x61 ? (SendOp) number : (SendOp) (number - (number > 0x61 ? 2 : number > 0x2E ? 1 : 0));
+
     public static RecvOp FromGms2(ushort number) {
         if (number >= OWN) return (RecvOp) number;
         // The Korean client has no Maple Survival; its packet got a number behind the others here.
