@@ -11,6 +11,7 @@ using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Session;
+using Maple2.Tools;
 
 namespace Maple2.Server.Tests.Game.PacketHandlers;
 
@@ -187,7 +188,7 @@ public class MeretMarketInteriorPreviewTests {
         reader.ReadLong(); // PromoStartTime
         reader.ReadLong(); // PromoEndTime
         reader.ReadByte();
-        reader.ReadUnicodeString();
+        if (!ClientVersion.IsGms2) reader.ReadUnicodeString();
         reader.ReadBool(); // ShowSaleTime
         reader.ReadInt(); // buy count
         Assert.That(reader.ReadByte(), Is.EqualTo(0)); // type-1 sub-product count

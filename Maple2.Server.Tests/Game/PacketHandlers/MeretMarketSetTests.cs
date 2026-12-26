@@ -14,6 +14,7 @@ using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Tools.Extensions;
+using Maple2.Tools;
 using Microsoft.EntityFrameworkCore;
 
 namespace Maple2.Server.Tests.Game.PacketHandlers;
@@ -212,7 +213,7 @@ public class MeretMarketSetTests {
             tail.WriteClass<PremiumMarketItem>(content);
             tail.WriteBool(false);
             tail.WriteByte();
-            tail.WriteUnicodeString();
+            if (!ClientVersion.IsGms2) tail.WriteUnicodeString();
             tail.WriteBool(false);
         }
         Assert.That(Convert.ToHexString(writer.ToArray()), Does.EndWith(Convert.ToHexString(tail.ToArray())));

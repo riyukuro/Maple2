@@ -16,6 +16,7 @@ using Maple2.Server.Game.Model;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Maple2.Tools;
 using Microsoft.EntityFrameworkCore;
 
 namespace Maple2.Server.Tests.Game.PacketHandlers;
@@ -219,7 +220,7 @@ public class MeretMarketRandomSaleTests {
     [Test]
     public void Off_HomeDoesNotListRow_Mode114IsSilent_BuyIsRefused() {
         byte[] home = RequestHome().Single();
-        Assert.That(home[9], Is.Zero); // 0 slots
+        Assert.That(home[ClientVersion.IsGms2 ? 6 : 9], Is.Zero); // 0 slots
 
         Assert.That(RequestPick(RandomProductId, RandomDiscountType), Is.Empty);
         Assert.That(Buy(RandomProductId), Is.EqualTo(((byte) 0x1F, MeretMarketHandler.PurchaseErrorNotSale)));
@@ -633,7 +634,7 @@ public class MeretMarketRandomSaleTests {
         r.ReadLong();
         r.ReadLong();
         r.ReadByte();
-        r.ReadUnicodeString();
+        if (!ClientVersion.IsGms2) r.ReadUnicodeString();
         Assert.That(r.ReadBool(), Is.False); // showSaleTime
         // No 20-byte random-sale tail for type 1: next field is immediately BuyCount then sub-product count.
         Assert.That(r.ReadInt(), Is.Zero);  // buy count
@@ -647,7 +648,7 @@ public class MeretMarketRandomSaleTests {
         SkipPremiumRemainderAfterParentId(r);
         Assert.That(r.ReadBool(), Is.False); // child no event
         r.ReadByte();
-        r.ReadUnicodeString();
+        if (!ClientVersion.IsGms2) r.ReadUnicodeString();
         Assert.That(r.ReadBool(), Is.False); // child showSaleTime
         Assert.That(r.Available, Is.Zero);
     }
