@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Collections.Concurrent;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 
@@ -15,8 +16,9 @@ public static class WireNumbers {
     public const ushort NONE = 0xFFFF;
     // The first number the global client never sends.
     private const ushort RECV_END = 0xC0;
-    // Added to a number no packet of this server stands for, so the log names it and no handler takes it.
-    private const ushort FOREIGN = 0x4000;
+    // Added to a number no packet of this server stands for, so the log names it and no handler takes it: the result is
+    // behind every number of a packet, the own ones too.
+    private const ushort FOREIGN = 0x8000;
 
     public static ushort ToGms2(SendOp op) {
         var number = (ushort) op;
@@ -49,6 +51,15 @@ public static class WireNumbers {
         return packet;
     }
 
+    // The names of the packets that were not sent, made once: some would go out with every hit. The key is the packet's
+    // number, with its mode and MODE where only that is lacking.
+    private static readonly ConcurrentDictionary<int, string> LackedNames = new();
+    private const int MODE = 1 << 24;
+
+    private static string LackedName(int key) {
+        return LackedNames.GetOrAdd(key, static k => (k & MODE) == 0 ? ((SendOp) k).ToString() : $"{(SendOp) k} mode {(byte) (k >> 16)}");
+    }
+
     // False for a packet the global client lacks, with its name for the log.
     public static bool HasGms2(ReadOnlySpan<byte> packet, out string name) {
         name = string.Empty;
@@ -58,11 +69,11 @@ public static class WireNumbers {
         }
         ushort number = BinaryPrimitives.ReadUInt16LittleEndian(packet);
         if (number == NONE) {
-            name = packet.Length < 5 ? "a packet without a number" : $"{(SendOp) BinaryPrimitives.ReadUInt16LittleEndian(packet[2..])} mode {packet[4]}";
+            name = packet.Length < 5 ? "a packet without a number" : LackedName(MODE | packet[4] << 16 | BinaryPrimitives.ReadUInt16LittleEndian(packet[2..]));
             return false;
         }
         if (ToGms2((SendOp) number) != NONE) return true;
-        name = ((SendOp) number).ToString();
+        name = LackedName(number);
         return false;
     }
 

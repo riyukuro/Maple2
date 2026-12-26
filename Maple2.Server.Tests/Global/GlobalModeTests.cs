@@ -9,7 +9,9 @@ using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Network;
 using Maple2.Server.Login.Session;
+using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Packets;
+using Maple2.Server.Game.Session;
 using Maple2.Server.Tests.Game;
 using Maple2.Server.Tests.Login;
 using Maple2.Tools;
@@ -111,6 +113,26 @@ public class GlobalModeTests {
         var bare = new Item(TestGameSession.Metadata(itemId), 4, 1);
         Assert.That(ItemRolls.Apply(bare, ItemRolls.Write(rolled)), Is.True);
         Assert.That(bare.Stats![ItemStats.Type.Random].ToString(), Is.EqualTo(rolled.Stats[ItemStats.Type.Random].ToString()));
+    }
+
+    // The bag's sort and expand are 10 and 11; 6 to 9 are nobody's, and 6 and 7 must not come out as a drop.
+    [Test]
+    public void ABagCommandTheClientLacks_DropsNothing() {
+        const int itemId = 40100001;
+        var test = new TestGameSession();
+        test.Register(TestGameSession.Metadata(itemId, type: 4, slotMax: 10));
+        GameSession session = test.Start();
+        Assert.That(session.Item.Inventory.Add(session.Field!.ItemDrop.CreateItem(itemId, amount: 5)!, commit: true), Is.True);
+        Item stack = session.Item.Inventory.Find(itemId).Single();
+        for (byte command = 6; command < 10; command++) {
+            byte sent = command;
+            new ItemInventoryHandler().Handle(session, TestGameSession.Packet(writer => {
+                writer.WriteByte(sent);
+                writer.WriteLong(stack.Uid);
+                writer.WriteInt(1);
+            }));
+            Assert.That(session.Item.Inventory.Find(itemId).Sum(item => item.Amount), Is.EqualTo(5), $"command {command}");
+        }
     }
 
     // The hello's answer: the global client writes its region as a short (8 bytes); a client that follows the open servers
