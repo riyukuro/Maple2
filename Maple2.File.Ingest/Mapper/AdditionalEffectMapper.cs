@@ -4,6 +4,7 @@ using Maple2.File.Parser;
 using Maple2.File.Parser.Xml.AdditionalEffect;
 using Maple2.Model.Enum;
 using Maple2.Model.Metadata;
+using Maple2.Tools;
 using Maple2.Tools.Extensions;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
@@ -468,7 +469,7 @@ public class AdditionalEffectMapper : TypeMapper<AdditionalEffectMetadata> {
                 DisableRevivalHere: data.BasicProperty.disableRevivalHere,
                 SkillUseDisableIds: data.MotionProperty.skillUseDisableIDs is { Length: > 0 } disabled ? disabled : null,
                 CooldownGroupRates: groupRates.Get(id, data.BasicProperty.level),
-                InvokeGroupId: played.TryGetValue(id, out PlayedClientAdditionalEffects.Entry? playedEntry) ? playedEntry.GroupId : 0,
+                InvokeGroupId: played.TryGetValue(id, out PlayedClientAdditionalEffects.Entry? playedEntry) ? playedEntry.GroupId : PackGroupId(data.BasicProperty, ClientVersion.IsGms2),
                 SkillUseDisableMask: mask,
                 IgnoreReduceTime: data.BasicProperty.ignoreReduceTimeCondition,
                 ClearCooldownOnPvpZone: data.BasicProperty.clearCooldownFromPVPZone,
@@ -511,6 +512,10 @@ public class AdditionalEffectMapper : TypeMapper<AdditionalEffectMetadata> {
             Skills: data.conditionSkill.Concat(data.splashSkill).Where(skill => !skill.activeByIntervalTick).Select(skill => skill.Convert()).ToArray(),
             TickSkills: data.conditionSkill.Concat(data.splashSkill).Where(skill => skill.activeByIntervalTick).Select(skill => skill.Convert()).ToArray());
     }
+
+    // The global client reads the group of an effect from the data pack's own files (0x1401cd800); the Korean client's
+    // groups are not the pack's, so there an effect the client does not have stays without one.
+    public static int PackGroupId(BasicProperty basic, bool global) => global && basic.groupIDs is { Length: > 0 } groups ? groups[0] : 0;
 
     // null for an effect that names none of them: the holder takes every hit.
     private static AttackPossibleMetadata? AttackPossible(BasicProperty basic) {
