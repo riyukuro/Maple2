@@ -45,7 +45,7 @@ public partial class ClientReaderTests {
     }
 
     // As the send worker sends it: the number changed, then read by the client.
-    private static ByteReader Wire(ByteWriter packet, Inbound op) {
+    internal static ByteReader Wire(ByteWriter packet, Inbound op) {
         byte[]? sent = WireNumbers.ForGms2(packet.ToArray());
         Assert.That(sent, Is.Not.Null);
         Assert.That(Client.Is(BitConverter.ToUInt16(sent!), op), Is.True, $"0x{BitConverter.ToUInt16(sent!):X4} is not {op}");
@@ -53,10 +53,14 @@ public partial class ClientReaderTests {
     }
 
     // As the receive loop hands it to a handler: the client's bytes, the number changed, the reader behind it.
-    private static ByteReader Request(IProfileOutPacket packet, RecvOp op) {
+    internal static ByteReader Request(IOutPacket packet, RecvOp op) {
         var writer = new ByteWriter();
         writer.Write<ushort>(Client.Number(packet.Op));
-        packet.Write(writer, Client);
+        if (packet is IProfileOutPacket byProfile) {
+            byProfile.Write(writer, Client);
+        } else {
+            packet.Write(writer);
+        }
         byte[] bytes = writer.ToArray();
         WireNumbers.ReadGms2(bytes, bytes.Length);
         Assert.That((RecvOp) BitConverter.ToUInt16(bytes), Is.EqualTo(op));

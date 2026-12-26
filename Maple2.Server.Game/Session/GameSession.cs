@@ -33,6 +33,7 @@ using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Game.Util;
 using Maple2.Server.Game.Util.Sync;
 using Maple2.Server.World.Service;
+using Maple2.Tools;
 using Maple2.Tools.Extensions;
 using Maple2.Tools.Scheduler;
 using MigrationType = Maple2.Model.Enum.MigrationType;
@@ -1353,6 +1354,10 @@ public sealed partial class GameSession : Core.Network.Session {
 
         if (Config.TakePendingHotBarLoad()) {
             Config.LoadHotBars();
+            // A player without stored keys: the global client asks for the layout after the hot bars.
+            if (ClientVersion.IsGms2) {
+                Send(KeyTablePacket.AskLayout());
+            }
         }
         // A new field: no dungeon result was shown on it yet (QuestManager.DungeonResultMarked).
         Quest.ClearDungeonResultMark();

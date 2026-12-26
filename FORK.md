@@ -144,7 +144,9 @@ How it is built:
   the item record with its options (behind the amount it has one number more, the titles collected of a title item: always 0), the item bag, and what a player needs to walk around: the login by the text of the client's launcher, the
   player, field player and character list records, equip slots (by name there, by number in the Korean client), job, skill book and skill points,
   the movement records of players, mounts and guides (the byte after the speed ends at 0x12 there, not 0x13), map properties, dropped items, character info, emotes, mounts, home profile, interact
-  requests and the triggers of a map (a movie, a cutscene, a guide; every mode from 7 on is one lower there). Items: enchanting, limit
+  requests and the triggers of a map (a movie, a cutscene, a guide; every mode from 7 on is one lower there). For fights: skill use, damage (its
+  totals are an int there), region skills, buffs, the skill book and its presets, macros, attribute points, monsters, tombstones and revival, ride
+  requests, the PvP score, and the question for the key layout, which only the global client has. Items: enchanting, limit
   break, attribute change, sockets and gems, option merge, item boxes, exchange scrolls, the pet bag, the fitting doll, extraction, repackaging and
   dismantling. The other packets still have the Korean layout.
 - **Packets the global client lacks** are never sent. `WireNumbers.Lacks(op, mode)` marks one in the packet's own class; a packet whose number has no
@@ -158,7 +160,11 @@ How it is built:
 - **Event mails** are only the number of a text. The mails of the Korean events (first connect, return) have texts in the Korean table alone, and the
   global client would show the number: they are not sent in this mode. A mail that brings an item (the return gift, the Mapleopoly tickets of the daily
   login and of the play time, whose texts the global client lacks as well) comes with no text instead. A row with a text the global client has is unchanged.
-- **Rules** that differ come from the global data (start map and items of each job, level cap, the rest exp bonus of 100 %) and need no switch.
+- **Rules** that differ come from the global data where they can (start map and items of each job, level cap, the rest exp bonus of 100 %, monster stats
+  by the global scale) and need no switch. Where the client's code differs, the server follows it: `GlobalCastRules` has the tests of a cast (the sub
+  type a buff forbids, the targets an effect adds, the next lower level of a region skill that has no data for the one asked for), `JobSkillRules` the
+  skills a sub job may learn. A player glides without a glider item. The ingest reads a mount's seats and a dungeon's time where the
+  global files keep them.
 - **Item rules** that differ in the global client itself, behind the switch:
   - Transfer: bound or tradable and the number of trades left follow the global client's own function (CItemTransfer::ComputeRule, 0x140635ae0):
     the item's transfer type, rarity and trade count decide. Dropping, trading and repackaging go by the result.
@@ -168,12 +174,16 @@ How it is built:
     refused while it is off. With the feature on, a merge is one step; the client's steps 2 to 5 are not made.
   - A gem without a stated rarity is made at the gem grade 4, the only one whose options the data holds.
   - The global client has no request that splits a stack inside the bag: a part of a stack is dropped, stored or traded by its count.
+  - Item options come from the option tables of the global data (`itemoption`): its items name them in the older form, none has a `constantID` or
+    `randomID`. The ingest's line "client item options: 0 items" is right there.
 
-What works: login, a refused login with the client's own text, the character list, creation and deletion, the first map of each job with its
-cutscenes and npcs, walking, jumping, climbing, mounts, chat, map change, channel change, and going back to the character select. Items: the bag (put on, take off, drop, pick up, sort, expand, lock),
+What works, tried with our own full build of the global client, not with the original exe: login, a refused login with the client's own text, the
+character list, creation and deletion, the first map of each job with its cutscenes and npcs, walking, jumping, climbing, mounts, chat, map change,
+channel change, and going back to the character select. Fights: the skill window and its points, attribute points, skills, damage, effects, monsters,
+drops, experience and levels, death and both revivals. Items: the bag (put on, take off, drop, pick up, sort, expand, lock),
 the bank, enchanting, limit break, enchant transfer, attribute change, sockets and gems, dismantling, extraction, item and select boxes, item scrolls,
 repackaging, the mannequin, skill books, and pets with their window. What does not:
-fights (the packets of skills, damage and effects), quest and shop windows, party, guild, club and group chat, homes, dungeons, player-made
+quest and shop windows, party, guild, club and group chat, homes, dungeons, player-made
 designs and the Meret Market. A window of these may stay empty, or the client may lose the connection.
 
 ## Fixes so far, by system

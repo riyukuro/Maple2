@@ -6,6 +6,7 @@ using Maple2.Model.Game;
 using Maple2.Model.Metadata;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.PacketHandlers;
+using Maple2.Tools;
 
 namespace Maple2.Server.Tests.Game;
 
@@ -54,7 +55,9 @@ public class ItemSkillCastTests : TriggerTestBase {
             writer.WriteInt(0);
             writer.WriteBool(false);
             writer.WriteLong(itemUid);
-            writer.WriteLong(0);
+            if (!ClientVersion.IsGms2) {
+                writer.WriteLong(0);
+            }
         }));
     }
 
@@ -77,6 +80,7 @@ public class ItemSkillCastTests : TriggerTestBase {
     [TestCase(MapType.SurvivalSolo, (short) 0)]
     [TestCase(MapType.SurvivalTeam, (short) 0)]
     [TestCase(MapType.None, (short) 99)]
+    [KmsClientOnly] // the global client tests them: GlobalCastRulesTests
     public void ThePacksOwnCondition_DoesNotStopThePotion(MapType type, short level) {
         MapMetadata map = TestGameSession.Map(2000001);
         test.EnterMap(map with {

@@ -42,16 +42,6 @@ public partial class ClientReaderTests {
 
     private static Item PetItem() => new(TestGameSession.Metadata(PetId), 3) { Uid = 8003, Slot = 2, Pet = new ItemPet { Name = "pet", Exp = 1234, Level = 6 } };
 
-    private static ByteReader Request(IOutPacket packet, RecvOp op) {
-        var writer = new ByteWriter();
-        writer.Write<ushort>(Client.Number(packet.Op));
-        packet.Write(writer);
-        byte[] bytes = writer.ToArray();
-        WireNumbers.ReadGms2(bytes, bytes.Length);
-        Assert.That((RecvOp) BitConverter.ToUInt16(bytes), Is.EqualTo(op));
-        return new ByteReader(bytes, sizeof(ushort));
-    }
-
     // The item body that ends a packet, read into the item the client holds.
     private static void EndsWithGear(ByteReader reader) {
         IsGear(ItemReader.ReadBodyCopy(reader, Held(), Client));

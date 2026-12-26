@@ -1,5 +1,6 @@
 using Maple2.Model.Validators;
 using Maple2.PacketLib.Tools;
+using Maple2.Tools;
 
 namespace Maple2.Server.Tests.Validators;
 
@@ -37,7 +38,7 @@ public class SkillBookRulesTests {
     [TestCase(false)]
     public void ExpandBytes(bool coupon) {
         var writer = new ByteWriter();
-        writer.WriteInt(0x4F2D);
+        writer.WriteInt(ClientVersion.IsGms2 ? 0x4F30 : 0x4F2D);
         writer.WriteBool(coupon);
         var reader = new ByteReader(writer.ToArray(), 0);
         (int dialogId, bool useCoupon) = SkillBookRules.ReadExpand(reader);

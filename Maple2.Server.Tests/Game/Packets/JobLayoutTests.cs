@@ -24,7 +24,7 @@ namespace Maple2.Server.Tests.Game.Packets;
 public class JobLayoutTests {
     private const BindingFlags Any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
 
-    internal static SkillInfo Info() {
+    internal static SkillInfo Info(Job job = Job.Thief) {
         var jobTable = new JobTable(new Dictionary<JobCode, JobTable.Entry> {
             [JobCode.Thief] = new(new JobTable.Tutorial(0, 0, 0, [], [], [], []), new Dictionary<SkillRank, JobTable.Skill[]> {
                 [SkillRank.Basic] = [new JobTable.Skill(10700081, [], 10, 11)],
@@ -35,7 +35,7 @@ public class JobLayoutTests {
         object cache = typeof(SkillMetadataStorage).BaseType!.GetField("Cache", Any)!.GetValue(skills)!;
         var property = (SkillMetadataProperty) RuntimeHelpers.GetUninitializedObject(typeof(SkillMetadataProperty)) with { MaxLevel = 10 };
         cache.GetType().GetMethod("AddReplace")!.Invoke(cache, [(10700081, (short) 1), new SkillMetadata(10700081, 1, null, property, null!, null!)]);
-        var info = new SkillInfo(jobTable, skills, Job.Thief, null);
+        var info = new SkillInfo(jobTable, skills, job, null);
         info.Skills.Cast<IDictionary<int, SkillInfo.Skill>>().Single(dict => dict.ContainsKey(10700081))[10700081].SetLevel(3);
         return info;
     }

@@ -118,6 +118,18 @@ public class PlayedClientRoomsTests {
         Assert.That(boxes[3], Is.EqualTo(new[] { 8 }));
     }
 
+    // The Korean table counts a room's time in seconds (durationSeconds), the global one in ms (durationTick).
+    [TestCase(false, 600000)]
+    [TestCase(true, 900000)]
+    public void Rules_ReadTheRoomTimeOfTheVersion(bool durationInTicks, int expected) {
+        XmlDocument rooms = Table("""<dungeonRoom dungeonRoomID="1" durationSeconds="600" durationTick="900000" />""");
+
+        Dictionary<int, PlayedRoomRules> rules = PlayedClientRooms.Rules(rooms, Available,
+            (a, b) => PlayedNpcStats.SelectFeatureElement(a, b, _ => 0, "KR"), durationInTicks);
+
+        Assert.That(rules[1].DurationTick, Is.EqualTo(expected));
+    }
+
     // KMS2 rows 23006003 (a chaos raid whose NA row names the NA-only union row 230060031 and season rank reward 10016;
     // the KR row names neither), 24096001 (the Colosseum: NA gives 685000 exp and 14000 meso a clear, KR nothing) and
     // 21001001 (union 1006, exp 600, meso 3200). The reward values are the client row's; an attribute it leaves out is 0.

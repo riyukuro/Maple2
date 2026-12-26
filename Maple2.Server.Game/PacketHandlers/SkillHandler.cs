@@ -18,6 +18,7 @@ using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
+using Maple2.Tools;
 using Maple2.Tools.Collision;
 using Maple2.Tools.Extensions;
 
@@ -490,6 +491,10 @@ public class SkillHandler : FieldPacketHandler {
         IActor?[] found = new IActor?[count];
         session.Field.FindTargets(record, ids, found);
         SkillHitShape shape = SkillHitRules.Shape(record.Attack, paths);
+        if (ClientVersion.IsGms2 && !shape.Arrow) {
+            (int less, float lessRate) = session.Player.Buffs.GetInvokeValues(InvokeEffectType.ReduceTargetCount, record.SkillId, record.Metadata.Property.SkillGroup);
+            shape = shape with { Max = GlobalCastRules.TargetCount(shape.Max, less, lessRate) };
+        }
 
         // Where the client's writer searched: a region (FUN_141464d00) at the owner's position turned to its facing,
         // which the server checks against its own player position and the cast's or synced facing; an arrow

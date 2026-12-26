@@ -13,6 +13,7 @@ using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Session;
+using Maple2.Tools;
 using Maple2.Tools.Scheduler;
 using NUnit.Framework;
 
@@ -98,7 +99,8 @@ public class FieldEnterHygieneTests {
         EnterFieldTwice(out List<SendOp> first, out List<SendOp> second);
 
         Assert.Multiple(() => {
-            Assert.That(first.Count(op => op == SendOp.KeyTable), Is.EqualTo(1));
+            // The hot bars, and in the global mode the question for the key layout after them.
+            Assert.That(first.Count(op => op == SendOp.KeyTable), Is.EqualTo(ClientVersion.IsGms2 ? 2 : 1));
             Assert.That(first, Does.Not.Contain(SendOp.DynamicChannel));
             Assert.That(first, Does.Not.Contain(SendOp.ServerList));
             Assert.That(second, Does.Not.Contain(SendOp.KeyTable));

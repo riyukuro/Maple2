@@ -7,6 +7,7 @@ using Maple2.File.Ingest.Mapper;
 using Maple2.File.Ingest.Utils;
 using Maple2.File.Parser.Xml.Npc;
 using Maple2.Model.Enum;
+using BasicProperty = Maple2.File.Parser.Xml.AdditionalEffect.BasicProperty;
 
 namespace Maple2.Server.Tests.Ingest;
 
@@ -74,6 +75,26 @@ public class NpcStatIngestTests {
         var played = new Stat { hp = 1300, ndd = 130, pap = 240, map = 240, hiddenhpadd03 = 9000, hiddenwapadd = 9000 };
 
         Assert.That(Values(NpcMapper.MapStats(PackStat(), played)), Is.EqualTo((1300L, 130L, 240L, 240L)));
+    }
+
+    // The global client's rows are not whole: it adds the hidden stats of its features itself.
+    [Test]
+    public void GlobalClient_GivesNoWholeBlocks() {
+        Enable("HiddenStatAdd03");
+        XmlDocument file = Document("<ms2><npc id=\"100\"><environment><stat hp=\"1000\" hiddenhpadd03=\"500\" /></environment></npc></ms2>");
+
+        Assert.Multiple(() => {
+            Assert.That(NpcMapper.PlayedStats([file], global: false).Keys, Is.EqualTo(new[] { 100 }));
+            Assert.That(NpcMapper.PlayedStats([file], global: true), Is.Empty);
+        });
+    }
+
+    [TestCase(true, new[] { 10400301 }, 10400301)]
+    [TestCase(true, new int[0], 0)]
+    [TestCase(true, null, 0)]
+    [TestCase(false, new[] { 10400301 }, 0)]
+    public void EffectGroup_ComesFromThePackInGlobalMode(bool global, int[]? groups, int expected) {
+        Assert.That(AdditionalEffectMapper.PackGroupId(new BasicProperty { groupIDs = groups! }, global), Is.EqualTo(expected));
     }
 
     private static XmlDocument Document(string xml) {

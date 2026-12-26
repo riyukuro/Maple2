@@ -89,7 +89,8 @@ public enum InvokeEffectType : byte {
     IncreaseOffensivePhysicalDamage = 38, // offensive_physicaldamage of the keyed effect, in thousandths
     IncreaseOffensiveMagicalDamage = 40, // offensive_magicaldamage of the keyed effect, in thousandths
     ReduceSpiritCost = 56, // client 1003
-    // 57 (90050351, on skill 10500061): not in the played client, and the client drops the type.
+    // The KMS client drops the type; its one effect, 90050351 on skill 10500061, is in the global data alone.
+    ReduceTargetCount = 57,
     IncreaseHealing = 58,
 }
 

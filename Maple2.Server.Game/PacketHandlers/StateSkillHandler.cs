@@ -47,7 +47,7 @@ public class StateSkillHandler : FieldPacketHandler {
         }
 
         // The client sends a state only for the skill's own state (SkillCastRules.StateRefuses).
-        if (SkillCastRules.StateRefuses(state, metadata.Property.MainType, metadata.Property.State, itemUid)) {
+        if (SkillCastRules.StateRefuses(state, metadata.Property.MainType, metadata.Property.State, itemUid, metadata.Property.Type)) {
             Logger.Debug("State skill refused, skill {SkillId} sent with state {State}", skillId, state);
             Refuse(session, skillCastUid, skillId, state, metadata);
             return;
