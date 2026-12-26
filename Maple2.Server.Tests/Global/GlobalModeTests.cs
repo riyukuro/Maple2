@@ -101,6 +101,15 @@ public class GlobalModeTests {
         return writer.ToArray();
     }
 
+    // Behind an item's amount: the titles collected of a title item, whose options the client turns on once the count is
+    // reached (read unsigned: -1 would always reach it), and then the -1 the Korean item has there.
+    [Test]
+    public void AnItemsTitleCount_IsNone() {
+        var item = new Item(TestGameSession.Metadata(11300001), 4, 3);
+        var packet = new ByteReader(Bytes(item), 0);
+        Assert.That((packet.ReadInt(), packet.ReadInt(), packet.ReadInt(), packet.ReadLong()), Is.EqualTo((3, 0, -1, item.CreationTime)));
+    }
+
     // The servers' own bytes of an item (a guild storage gift on its way to the World) have one layout with either client:
     // they are read again by this server.
     [Test]
