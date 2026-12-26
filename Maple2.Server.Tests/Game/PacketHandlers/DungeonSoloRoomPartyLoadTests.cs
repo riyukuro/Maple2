@@ -65,7 +65,7 @@ public class DungeonSoloRoomPartyLoadTests {
         // LeaveField clears, so the move stops there. Before, the handler logged "Field is null" and the player stayed.
         try {
             new DungeonRoomHandler { TableMetadata = test.TableMetadata, World = test.World }.Handle(test.Session, TestGameSession.Packet(writer => writer.WriteBytes(
-                [0x09, 0x04, 0x00, 0x00, 0x00, 0x00, 0x1D, 0x2C, 0x04, 0x69, 0x74, 0x00, 0x00, 0x00])));
+                [(byte) (Maple2.Tools.ClientVersion.IsGms2 ? 0x0A : 0x09), 0x04, 0x00, 0x00, 0x00, 0x00, 0x1D, 0x2C, 0x04, 0x69, 0x74, 0x00, 0x00, 0x00])));
         } catch (ArgumentNullException) { }
         Assert.That(test.Session.State, Is.EqualTo(SessionState.ChangeMap));
     }

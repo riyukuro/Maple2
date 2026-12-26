@@ -230,7 +230,7 @@ public class DungeonManager {
             Mail? mail = null;
             if (!session.TrySavePurchase(db => {
                 foreach (DungeonRecord record in records) {
-                    record.CurrentRecord = 0;
+                    record.CurrentRecord = DungeonRecord.NoSeasonScore;
                 }
                 return db.SaveDungeonRecords(session.AccountId, session.CharacterId, accountRooms, records)
                     && (item == null || (mail = StoreRewardMail(db, item, systemMailId)) != null);

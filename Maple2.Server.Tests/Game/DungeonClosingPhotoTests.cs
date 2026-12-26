@@ -30,7 +30,7 @@ public class DungeonClosingPhotoTests {
     private readonly record struct Entry(long CharacterId, int Rank, int Type, int Value);
 
     private static (int Result, Entry[] Entries)? Photo(IEnumerable<byte[]> sent) {
-        byte[]? packet = sent.SingleOrDefault(packet => TestGameSession.Op(packet) == SendOp.RoomDungeon && packet[2] == 10);
+        byte[]? packet = sent.SingleOrDefault(packet => TestGameSession.Op(packet) == SendOp.RoomDungeon && packet[2] == TestRequests.DungeonReply(10));
         if (packet == null) {
             return null;
         }

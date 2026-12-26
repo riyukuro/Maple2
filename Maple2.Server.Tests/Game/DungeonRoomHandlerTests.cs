@@ -34,7 +34,7 @@ public class DungeonRoomHandlerTests {
 
     private void Send(byte command, int dungeonId, params byte[] rest) {
         handler.Handle(test.Session, TestGameSession.Packet(writer => {
-            writer.WriteByte(command);
+            writer.WriteDungeonMode(command);
             writer.WriteInt(dungeonId);
             foreach (byte b in rest) {
                 writer.WriteByte(b);
@@ -199,7 +199,7 @@ public class DungeonRoomHandlerTests {
         SetHalls(hall);
         test.EnterMap(TestGameSession.Map(hall));
 
-        handler.Handle(test.Session, TestGameSession.Packet(writer => writer.WriteByte(mode)));
+        handler.Handle(test.Session, TestGameSession.Packet(writer => writer.WriteDungeonMode(mode)));
 
         Assert.That(test.TakeSent().Single(), Is.EqualTo(HallError(code)));
         Assert.That(test.Session.Field!.MapId, Is.EqualTo(hall));
@@ -213,7 +213,7 @@ public class DungeonRoomHandlerTests {
         SetHalls(hall);
         test.EnterDungeon(TestGameSession.DungeonRoom(Room, 50000016));
 
-        handler.Handle(test.Session, TestGameSession.Packet(writer => writer.WriteByte(mode)));
+        handler.Handle(test.Session, TestGameSession.Packet(writer => writer.WriteDungeonMode(mode)));
 
         Assert.That(test.TakeSent().Single(), Is.EqualTo(HallError(16)));
         Assert.That(test.Session.Field!.MapId, Is.EqualTo(50000016));
@@ -229,7 +229,7 @@ public class DungeonRoomHandlerTests {
     }
 
     private static byte[] HallError(int code) {
-        var bytes = new List<byte> { 0x1A, 0x00, 18 };
+        var bytes = new List<byte> { 0x1A, 0x00, TestRequests.DungeonReply(18) };
         bytes.AddRange(System.BitConverter.GetBytes(code));
         bytes.AddRange(System.BitConverter.GetBytes(0));
         return bytes.ToArray();

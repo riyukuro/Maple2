@@ -18,6 +18,14 @@ internal static class TestRequests {
         writer.WriteByte((byte) (ClientVersion.IsGms2 && mode > 4 ? mode - 1 : mode));
     }
 
+    /// <summary>The mode of a dungeon room request by the Korean client's number: the global one's are one higher from 9 on.</summary>
+    public static void WriteDungeonMode(this ByteWriter writer, byte mode) {
+        writer.WriteByte((byte) (ClientVersion.IsGms2 && mode >= 9 ? mode + 1 : mode));
+    }
+
+    /// <summary>The mode byte of a sent dungeon room packet by the Korean client's number: one higher from 10 on.</summary>
+    public static byte DungeonReply(byte mode) => (byte) (ClientVersion.IsGms2 && mode >= 10 ? mode + 1 : mode);
+
     /// <summary>The "ride alone" byte of a ride start, which the global client does not send.</summary>
     public static void WriteRideFlag(this ByteWriter writer, bool flag) {
         if (!ClientVersion.IsGms2) {

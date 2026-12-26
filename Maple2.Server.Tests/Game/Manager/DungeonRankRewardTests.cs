@@ -65,7 +65,7 @@ public class DungeonRankRewardTests {
     private static string[] MailIds(params int[] ranks) => ranks.Select(rank => (FirstMail + rank - 1).ToString()).ToArray();
 
     private static byte[][] RankRewardPackets(TestGameSession test) =>
-        test.TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.RoomDungeon && packet[2] == 20).ToArray();
+        test.TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.RoomDungeon && packet[2] == TestRequests.DungeonReply(20)).ToArray();
 
     [Test]
     public void AClear_MailsEachRankUpToItsOwn_AndTellsTheClient() {

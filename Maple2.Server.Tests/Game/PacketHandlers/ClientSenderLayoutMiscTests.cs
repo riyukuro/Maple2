@@ -516,13 +516,15 @@ public class ClientSenderLayoutMiscTests {
         ReadsAll(handler, w => { w.WriteByte(3); w.WriteInt(0); });
         foreach (byte mode in new byte[] { 4, 9, 12, 13, 14, 21 }) {
             byte sent = mode;
-            ReadsAll(handler, w => w.WriteByte(sent));
+            ReadsAll(handler, w => w.WriteDungeonMode(sent));
         }
-        foreach (byte mode in new byte[] { 8, 15, 16, 17 }) {
+        // The global client names the coupon item behind the room.
+        ReadsAll(handler, w => { w.WriteDungeonMode(8); w.WriteInt(1); if (Maple2.Tools.ClientVersion.IsGms2) w.WriteLong(1); });
+        foreach (byte mode in new byte[] { 15, 16, 17 }) {
             byte sent = mode;
-            ReadsAll(handler, w => { w.WriteByte(sent); w.WriteInt(1); });
+            ReadsAll(handler, w => { w.WriteDungeonMode(sent); w.WriteInt(1); });
         }
-        ReadsAll(handler, w => { w.WriteByte(24); w.WriteInt(1); w.WriteBool(true); });
+        ReadsAll(handler, w => { w.WriteDungeonMode(24); w.WriteInt(1); w.WriteBool(true); });
     }
 
     // InteractObject: 11 and 12 a count and the names as ASCII strings (stateinteractdata.cpp:434, 458,

@@ -267,8 +267,8 @@ public class DungeonClaimOrderTests {
         session.Dungeon.MailSeasonRewards();
 
         Assert.That(Mails(), Is.EqualTo(new[] { SeasonMail.ToString() }));
-        Assert.That(record.CurrentRecord, Is.EqualTo(0));
-        Assert.That(StoredRecord(SeasonRoom)?.Score, Is.EqualTo((short) 0));
+        Assert.That(record.CurrentRecord, Is.EqualTo(DungeonRecord.NoSeasonScore));
+        Assert.That(StoredRecord(SeasonRoom)?.Score, Is.EqualTo(DungeonRecord.NoSeasonScore));
     }
 
     // A refused store mails nothing and keeps the week's scores, so the next run mails the week once.
@@ -288,7 +288,7 @@ public class DungeonClaimOrderTests {
 
         session.Dungeon.MailSeasonRewards();
         Assert.That(Mails(), Has.Count.EqualTo(1));
-        Assert.That(record.CurrentRecord, Is.EqualTo(0));
+        Assert.That(record.CurrentRecord, Is.EqualTo(DungeonRecord.NoSeasonScore));
     }
 
     // A World error at the account lock other than an unreachable World (here Internal) refuses the clear's store

@@ -86,7 +86,7 @@ public class WorldDownGuardTests {
         var handler = new DungeonRoomHandler { TableMetadata = test.TableMetadata, World = test.World };
 
         Assert.DoesNotThrow(() => handler.Handle(test.Session, TestGameSession.Packet(writer => {
-            writer.WriteByte(mode);
+            writer.WriteDungeonMode(mode);
             writer.WriteInt(Room);
         })));
 
@@ -108,7 +108,7 @@ public class WorldDownGuardTests {
         var handler = new DungeonRoomHandler { TableMetadata = test.TableMetadata, World = test.World };
 
         handler.Handle(test.Session, TestGameSession.Packet(writer => {
-            writer.WriteByte(mode);
+            writer.WriteDungeonMode(mode);
             writer.WriteInt(Room);
         }));
 

@@ -10,7 +10,7 @@ public class DungeonStagePacketTests {
         Assert.That(RoomStageDungeonPacket.Clear().ToArray(), Is.EqualTo(new byte[] { 0xFF, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00 }));
     }
 
-    [Test]
+    [Test, KmsClientOnly]
     public void SetBytes() {
         Assert.That(RoomStageDungeonPacket.Set(0x01020304).ToArray(),
             Is.EqualTo(new byte[] { 0xFF, 0x00, 0x00, 0x04, 0x03, 0x02, 0x01, 0x00, 0x00 }));

@@ -102,7 +102,7 @@ public class DungeonSeasonMailTests {
             Assert.That(held, Is.EqualTo(0));
             Assert.That(mailsWhileHeld, Is.EqualTo(0), "nothing mailed before the clear's store gave its lock back");
             Assert.That(Mails(test).Select(mail => mail.Content), Is.EqualTo(new[] { MailId.ToString() }));
-            Assert.That(session.Dungeon.Records[OtherRoom].CurrentRecord, Is.EqualTo(0));
+            Assert.That(session.Dungeon.Records[OtherRoom].CurrentRecord, Is.EqualTo(DungeonRecord.NoSeasonScore));
         });
         session.Dungeon.MailSeasonRewards();
         Assert.That(Mails(test), Has.Count.EqualTo(1));
@@ -125,7 +125,7 @@ public class DungeonSeasonMailTests {
         using var context = new Ms2Context(test.Options);
         Assert.That(context.Item.AsNoTracking().Where(item => item.OwnerId == mail.Id).Select(item => new { item.ItemId, item.Amount }).ToList(),
             Is.EqualTo(new[] { new { ItemId = DungeonScoreRules.SeasonTokenId, Amount = 150 } }));
-        Assert.That(record.CurrentRecord, Is.EqualTo(0));
+        Assert.That(record.CurrentRecord, Is.EqualTo(DungeonRecord.NoSeasonScore));
         Assert.That(test.Errors, Is.Empty);
     }
 
@@ -139,9 +139,9 @@ public class DungeonSeasonMailTests {
         session.Dungeon.MailSeasonRewards();
 
         Assert.That(Mails(test), Is.Empty);
-        Assert.That(record.CurrentRecord, Is.EqualTo(0));
+        Assert.That(record.CurrentRecord, Is.EqualTo(DungeonRecord.NoSeasonScore));
         using var context = new Ms2Context(test.Options);
-        Assert.That(context.DungeonRecord.AsNoTracking().Single(row => row.DungeonId == Room).CurrentRecord, Is.EqualTo(0),
+        Assert.That(context.DungeonRecord.AsNoTracking().Single(row => row.DungeonId == Room).CurrentRecord, Is.EqualTo(DungeonRecord.NoSeasonScore),
             "stored, so the next login has nothing to try");
     }
 

@@ -44,7 +44,7 @@ public class DungeonUnitedRewardResetTests {
     }
 
     private List<string> Reset() {
-        new DungeonRoomHandler { TableMetadata = test.TableMetadata, World = test.World }.Handle(session, TestGameSession.Packet(writer => writer.WriteByte(0x15)));
+        new DungeonRoomHandler { TableMetadata = test.TableMetadata, World = test.World }.Handle(session, TestGameSession.Packet(writer => writer.WriteDungeonMode(0x15)));
         return test.TakeSent().Select(Convert.ToHexString).ToList();
     }
 
@@ -120,7 +120,7 @@ public class DungeonUnitedRewardResetTests {
     private static Maple2.PacketLib.Tools.ByteWriter Raw(byte command, Action<Maple2.PacketLib.Tools.ByteWriter> body) {
         var writer = new Maple2.PacketLib.Tools.ByteWriter();
         writer.Write<ushort>((ushort) Maple2.Server.Core.Constants.SendOp.RoomDungeon);
-        writer.WriteByte(command);
+        writer.WriteByte(TestRequests.DungeonReply(command));
         body(writer);
         return writer;
     }

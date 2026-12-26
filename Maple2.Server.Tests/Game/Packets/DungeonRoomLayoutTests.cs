@@ -135,7 +135,7 @@ public class DungeonRoomLayoutTests {
     };
 
     // 5: i32 n, n x (u32 key, record); 6: one record.
-    [Test]
+    [Test, KmsClientOnly]
     public void Records() {
         var load = new ByteWriter();
         load.WriteByte(5);
@@ -152,7 +152,7 @@ public class DungeonRoomLayoutTests {
     }
 
     // 7: u8 kind, i32 value. 0x12: i32 error, i32 arg. 0x13: i32 n, n x (u32 key, u32 id, i32, i64).
-    [Test]
+    [Test, KmsClientOnly]
     public void NoticeErrorRewards() {
         var modify = new ByteWriter();
         modify.WriteByte(7);
@@ -180,7 +180,7 @@ public class DungeonRoomLayoutTests {
 
     // 10 (UIDungeonClosingPhotoDialog::OnClosingPhotoPacket, uidungeonclosingphotodialog.cpp:377): u8 result,
     // i32 n, n x (i64 character, i32 rank, i32 record type, i32 value).
-    [Test]
+    [Test, KmsClientOnly]
     public void DungeonResult() {
         var result = new DungeonUserResult(0x0102030405060708, DungeonAccumulationRecordType.TotalHealing, 0x61) {
             MissionRank = DungeonMissionRank.S,
@@ -198,7 +198,7 @@ public class DungeonRoomLayoutTests {
     }
 
     // 0: i32 dungeon, u8, bool; 1: i32 0 (read by GMS2 client before ClearStage, ignored by KMS2).
-    [Test]
+    [Test, KmsClientOnly]
     public void RoomStageDungeon() {
         var set = new ByteWriter();
         set.WriteByte(0);
