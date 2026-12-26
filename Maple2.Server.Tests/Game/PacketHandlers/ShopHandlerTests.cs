@@ -1255,26 +1255,28 @@ public class ShopHandlerTests {
     // sent again.
     [Test]
     public void Inventory_SortMergesStacks() {
+        // Both stacks come from the store: an item put into the bag joins the stack that is there.
+        Item second = null!;
+        beforeStart = () => second = test.Store(bagItem.Metadata, amount: 2);
         GameSession session = Login();
-        Item second = new Item(bagItem.Metadata, amount: 2);
-        Assert.That(session.Item.Inventory.Add(second), Is.True);
-        Item? added = session.Item.Inventory.Find(20000003).FirstOrDefault(item => item.Uid != bagItem.Uid);
-        Assume.That(added, Is.Not.Null, "the second stack was stacked at the add");
+        Assert.That(session.Item.Inventory.Find(20000003).Select(item => (item.Uid, item.Amount)),
+            Is.EquivalentTo(new[] { (bagItem.Uid, 5), (second.Uid, 2) }));
         test.TakeSent();
 
         new ItemInventoryHandler().Handle(session, TestGameSession.Packet(writer => {
-            writer.WriteByte(8);
+            writer.WriteByte((byte) (ClientVersion.IsGms2 ? 10 : 8));
             writer.WriteByte(bagItem.Inventory.ToClient());
             writer.WriteBool(false);
         }));
 
         List<byte[]> sent = test.TakeSent();
         Assert.That(sent.Take(3).Select(Convert.ToHexString), Is.EqualTo(new[] {
-            Hex(ItemInventoryPacket.Remove(added!.Uid)),
+            Hex(ItemInventoryPacket.Remove(second.Uid)),
             Hex(ItemInventoryPacket.UpdateAmount(bagItem.Uid, 7)),
             Hex(ItemInventoryPacket.Reset(bagItem.Inventory)),
         }));
-        Assert.That(sent.Skip(3).Select(packet => (TestGameSession.Op(packet), Sub(packet))), Is.All.EqualTo((SendOp.ItemInventory, (byte) 8)));
+        Assert.That(sent.Skip(3).Select(packet => (TestGameSession.Op(packet), Sub(packet))), Is.Not.Empty.And.All.EqualTo((SendOp.ItemInventory, (byte) (ClientVersion.IsGms2 ? 10 : 8))));
+        Assert.That(session.Item.Inventory.Find(20000003).Select(item => (item.Uid, item.Amount)), Is.EqualTo(new[] { (bagItem.Uid, 7) }));
     }
 
     // KMS2 drop of a whole stack that cannot go to the field: the item leaves the bag, nothing else.
