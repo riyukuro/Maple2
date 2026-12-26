@@ -93,8 +93,14 @@ public class MeretMarketListTests {
         })!.Id;
     }
 
+    // The dearest fee either client's dialog shows, for the tests in which the fee shown does not matter.
+    private const long ShownFee = 390;
+
+    // The fee the dialog shows with one listing on sale.
+    private static long SecondFee => ClientVersion.IsGms2 ? 290 : 30;
+
     // ListItem and RelistItem share a layout: the id, the price, the promote flag, tags, description, the fee.
-    private List<byte[]> Send(byte command, long id, long price, string tags = "tag", string description = "description") {
+    private List<byte[]> Send(byte command, long id, long price, string tags = "tag", string description = "description", long fee = ShownFee) {
         var words = new MetadataContext(new DbContextOptionsBuilder().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
         words.BanWordMetadata.Add(new BanWordMetadata(0, BannedWord));
         words.BanWordMetadata.Add(new BanWordMetadata(0, "tit", BanWordKind.BanWordAll));
@@ -108,7 +114,7 @@ public class MeretMarketListTests {
                 writer.WriteBool(false);
                 writer.WriteUnicodeString(tags);
                 writer.WriteUnicodeString(description);
-                writer.WriteLong(0);
+                writer.WriteLong(fee);
             }));
         lastSent = test.TakeSent();
         return lastSent.Where(p => TestGameSession.Op(p) == SendOp.MeretMarket).ToList();
@@ -212,6 +218,34 @@ public class MeretMarketListTests {
         List<byte[]> sent = Send(13, itemUid, 500);
         Assert.That(sent.Select(Convert.ToHexString), Is.EqualTo(new[] { Error(13, 0x88, itemUid) }));
         Assert.That(session.Currency.Meret, Is.EqualTo(10));
+    }
+
+    // The seller's listings on sale changed after the dialog was drawn (a relist, a listing on another window): the fee
+    // is now above the one shown, so nothing is taken and nothing is listed. Before, the dearer fee was charged.
+    [TestCase((byte) 13)]
+    [TestCase((byte) 18)]
+    public void FeeAboveTheOneShownIsRefused(byte command) {
+        Start(listings: 1, endTime: command == 18 ? DateTime.Now.AddDays(-1).ToEpochSeconds() : 0);
+        long id = command == 18 ? firstListing : itemUid;
+
+        AssertRefused(Send(command, id, 800, fee: SecondFee - 1), command, 0x68, id);
+
+        Assert.Multiple(() => {
+            Assert.That(session.UgcMarket.ListingCount, Is.EqualTo(1));
+            Assert.That(StoredListing(firstListing).Price, Is.EqualTo(500));
+            Assert.That(StoredMeret(), Is.EqualTo(StoredMeretBefore));
+        });
+    }
+
+    // The fee shown is the one taken, and one the server finds lower is taken at the lower price.
+    [TestCase(0)]
+    [TestCase(20)]
+    public void FeeShownOrLowerIsTaken(int above) {
+        Start(listings: 1);
+
+        Send(13, itemUid, 500, fee: SecondFee + above);
+
+        Assert.That(session.Currency.Meret, Is.EqualTo(WalletAfterFee));
     }
 
     [Test]

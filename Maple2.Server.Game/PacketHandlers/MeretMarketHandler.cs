@@ -208,7 +208,7 @@ public class MeretMarketHandler : FieldPacketHandler {
         string tagText = packet.ReadUnicodeString();
         string[] tags = tagText.Split(",");
         string description = packet.ReadUnicodeString();
-        packet.ReadLong(); // the fee the dialog worked out; the server charges its own
+        long shownFee = packet.ReadLong(); // the fee the dialog showed: the server charges its own, never more than this
 
         // A refusal answers MeretMarket 0x00 with the client's own code, in the order the register dialog checks
         // before it sends (uimeratmarketregisterdialog.cpp:966): already listed, not a design it may list, 100
@@ -289,6 +289,12 @@ public class MeretMarketHandler : FieldPacketHandler {
         // Before, the row was stored first and the wallet after it, so a crash in between kept the listing and gave the
         // fee back.
         long listingFee = UgcMarketRules.RegisterFee(session.UgcMarket.ActiveListingCount(), score, promote, Constants.UGCShopAdFeeMerat, Target.LOCALE == "CN", ClientVersion.IsGms2);
+        if (listingFee > shownFee) {
+            // The seller's listings on sale changed since the dialog was drawn. No answer of the client names a changed
+            // fee, so it is the general one.
+            Refuse(MeretMarketError.Common);
+            return;
+        }
         if (Pay(session, listingFee, MeretMarketCurrencyType.Meret, notify: false) != StringCode.s_empty_string) {
             Refuse(MeretMarketError.LackMerat);
             return;
@@ -404,7 +410,7 @@ public class MeretMarketHandler : FieldPacketHandler {
         string tagText = packet.ReadUnicodeString();
         string[] tags = tagText.Split(",");
         string description = packet.ReadUnicodeString();
-        packet.ReadLong(); // the fee the dialog worked out; the server charges its own
+        long shownFee = packet.ReadLong(); // the fee the dialog showed: the server charges its own, never more than this
 
         void Refuse(int error) => session.Send(MeretMarketPacket.Error((byte) Command.RelistItem, error, ugcId: ugcMarketItemId));
 
@@ -435,6 +441,12 @@ public class MeretMarketHandler : FieldPacketHandler {
         bool score = new ItemType(item.ItemMetadata.Id).IsMusicScore;
         // Held and stored with the listing's row, as for a new listing.
         long listingFee = UgcMarketRules.RegisterFee(session.UgcMarket.ActiveListingCount(), score, promote, Constants.UGCShopAdFeeMerat, Target.LOCALE == "CN", ClientVersion.IsGms2);
+        if (listingFee > shownFee) {
+            // The seller's listings on sale changed since the dialog was drawn. No answer of the client names a changed
+            // fee, so it is the general one.
+            Refuse(MeretMarketError.Common);
+            return;
+        }
         if (Pay(session, listingFee, MeretMarketCurrencyType.Meret, notify: false) != StringCode.s_empty_string) {
             Refuse(MeretMarketError.LackMerat);
             return;
