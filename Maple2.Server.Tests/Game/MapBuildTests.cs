@@ -140,6 +140,34 @@ public class MapBuildTests {
         return fails || mapId != Target ? null : target;
     }
 
+    // Going to a player in a home names the home's room: that home is entered, not a second one made of it. A planner is
+    // asked for with -1 and is made.
+    [Test]
+    public void TheRoomOfAHome_IsTheHomeThatRuns_APlannerIsMade() {
+        using var host = new TestGameSession().Start();
+        test.EnterHome();
+        var home = (HomeFieldManager) session.Field!;
+        SetFactory("homes", new ConcurrentDictionary<long, HomeFieldManager> { [home.OwnerId] = home });
+        test.SetServerTable(new InstanceFieldTable(new Dictionary<int, InstanceFieldMetadata> {
+            [home.MapId] = new(home.MapId, InstanceType.ugcMap, 0, false, 0, false, 0, 0, 0, 0),
+        }));
+        SetFactory("<ServerTableMetadata>k__BackingField", session.ServerTableMetadata);
+        SetFactory("<TableMetadata>k__BackingField", session.TableMetadata);
+        var rooms = new List<int>();
+        factory.FieldMaker = (_, _, roomId) => { rooms.Add(roomId); return null; };
+        FieldManager? Get(long ownerId, int roomId) => (FieldManager?) typeof(FieldManager.Factory).GetMethod("GetInternal", Any)!
+            .Invoke(factory, [home.MapId, ownerId, roomId]);
+
+        Assert.Multiple(() => {
+            Assert.That(Get(home.OwnerId, home.RoomId), Is.SameAs(home));
+            Assert.That(Get(home.OwnerId, 0), Is.SameAs(home));
+            Assert.That(rooms, Is.Empty);
+        });
+        Get(home.OwnerId, -1);
+        Get(home.OwnerId + 1, home.RoomId + 1); // a home that does not run here any more is made as that home
+        Assert.That(rooms, Is.EqualTo(new[] { -1, 0 }));
+    }
+
     // Another player on the same channel, in a field of its own.
     private TestGameSession AnotherPlayer() {
         var second = new TestGameSession();
