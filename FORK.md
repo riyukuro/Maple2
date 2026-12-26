@@ -144,7 +144,9 @@ How it is built:
   the item record with its options, the item bag, and what a player needs to walk around: the login by the text of the client's launcher, the
   player, field player and character list records, equip slots (by name there, by number in the Korean client), job, skill book and skill points,
   the movement records of players, mounts and guides, map properties, dropped items, character info, emotes, mounts, home profile, interact
-  requests and the triggers of a map (a movie, a cutscene, a guide; every mode from 7 on is one lower there). The other packets still have the Korean layout.
+  requests and the triggers of a map (a movie, a cutscene, a guide; every mode from 7 on is one lower there). For fights: skill use, damage (its
+  totals are an int there), region skills, buffs, the skill book and its presets, macros, attribute points, monsters, tombstones and revival, ride
+  requests, the PvP score, and the question for the key layout, which only the global client has. The other packets still have the Korean layout.
 - **Packets the global client lacks** are never sent. `WireNumbers.Lacks(op, mode)` marks one in the packet's own class; a packet whose number has no
   global counterpart is found by itself. The connection drops it before it is counted for a resumed session, with one log line per kind.
 - **Error codes** of the shop, the beauty shop and the Meret Market are numbered differently (`ClientCodes`). The numbered texts (`StringCode`) are the
@@ -153,11 +155,16 @@ How it is built:
   database without a stored version is a Korean server's. If it cannot be written, a Korean server warns and starts, a global one stops. Values that differ (stats, bag tabs, texts) are kept in the global numbering in either case.
 - **Tests.** The whole suite runs in a third process with `CLIENT_VERSION=12`. A test that compares a packet with the Korean client's form has the mark
   `[KmsClientOnly]` and is left out there. Tests for the global form are in `Maple2.Server.Tests/Global`.
-- **Rules** that differ come from the global data (start map and items of each job, level cap, the rest exp bonus of 100 %) and need no switch.
+- **Rules** that differ come from the global data where they can (start map and items of each job, level cap, the rest exp bonus of 100 %, monster stats
+  by the global scale) and need no switch. Where the client's code differs, the server follows it: `GlobalCastRules` has the tests of a cast (the sub
+  type a buff forbids, the targets an effect adds, the next lower level of a region skill that has no data for the one asked for), `JobSkillRules` the
+  skills a sub job may learn. A player glides without a glider item. The ingest reads a mount's seats and a dungeon's time where the
+  global files keep them.
 
 What works: login, a refused login with the client's own text, the character list, creation and deletion, the first map of each job with its
-cutscenes and npcs, walking, jumping, climbing, mounts, chat, map change, channel change, and going back to the character select. What does not:
-fights (the packets of skills, damage and effects), quest and shop windows, party, guild, club and group chat, homes, enchanting and the
+cutscenes and npcs, walking, jumping, climbing, mounts, chat, map change, channel change, going back to the character select, and fights: the skill
+window and its points, attribute points, skills, damage, effects, monsters, drops, experience and levels, death and both revivals. What does not:
+quest and shop windows, party, guild, club and group chat, homes, enchanting and the
 other item windows, dungeons, player-made designs and the Meret Market. A window of these may stay empty, or the client may lose the connection.
 
 ## Fixes so far, by system
