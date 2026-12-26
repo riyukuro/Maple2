@@ -19,6 +19,10 @@ Three clients play on it:
 
 The restored and stock clients get retail packets only; outside Mushking Royale the server treats them the same.
 
+**The last global client (GMS2, version 12) cannot play here yet.** A mode for it is being built (`CLIENT_VERSION=12`); so
+far it covers the packet numbers, the version check, the server list and the item bag, and nobody can log in with it. See
+[The global client's mode](FORK.md#the-global-clients-mode).
+
 [FORK.md](FORK.md) is the full record: every change, by system, with the client function it follows.
 
 ## Goals
