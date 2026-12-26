@@ -9,7 +9,8 @@ namespace Maple2.Server.Game.Packets;
 // HideAndSeek 0x12B (client CSceneStateGame::OnHideAndSeek): a byte mode, then the int object id of the player it is
 // about. Mode 3 is an int object id; for the client's own character it ends the hide-and-seek slot mode, shows the
 // hud again (the hide reason the arcade's PlayArcade 0 set) and closes the arcade life bar dialog. The arcades close
-// their life bar with it. The Hide and Seek game (HideAndSeekField) sends all nine modes.
+// their life bar with it. The Hide and Seek game (HideAndSeekField) sends all nine modes. The global client has no mode
+// 1 and the later ones one lower (WireNumbers).
 public static class HideAndSeekPacket {
     private enum Command : byte {
         Info = 0,
@@ -112,14 +113,16 @@ public static class HideAndSeekPacket {
     }
 
     // 7: the watch dialog (0x4f91) for the client's own character: an int the dialog keeps (never read), show (open
-    // or close) and the dialog's fold flag.
+    // or close) and the dialog's fold flag, which the global client does not have.
     public static ByteWriter Watch(int objectId, int value, bool show, bool fold) {
         var pWriter = Packet.Of(SendOp.HideAndSeek);
         pWriter.WriteByte((byte) Command.Watch);
         pWriter.WriteInt(objectId);
         pWriter.WriteInt(value);
         pWriter.WriteBool(show);
-        pWriter.WriteBool(fold);
+        if (!ClientVersion.IsGms2) {
+            pWriter.WriteBool(fold);
+        }
         return pWriter;
     }
 

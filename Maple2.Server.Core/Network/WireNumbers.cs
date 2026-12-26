@@ -101,14 +101,17 @@ public static class WireNumbers {
     private static bool LacksMode(SendOp op, byte mode) => op switch {
         SendOp.Guild => mode is 49 or 52 or 98,
         SendOp.Party => mode is 54,
+        SendOp.HideAndSeek => mode is 1,
         _ => false,
     };
 
-    // Guild and Party answers are numbered on without the modes only the Korean client has: 49, 52 (the event fund) and 98
-    // of Guild (140a91fd0), 54 of Party (140b86ae0). The other packets' modes are the same or differ in their packet class.
+    // Guild, Party and HideAndSeek answers are numbered on without the modes only the Korean client has: 49, 52 (the event
+    // fund) and 98 of Guild (140a91fd0), 54 of Party (140b86ae0), 1 (the map props to hide) of HideAndSeek. The other
+    // packets' modes are the same or differ in their packet class.
     private static byte ModeToGms2(SendOp op, byte mode) => op switch {
         SendOp.Guild => (byte) (mode - (mode > 98 ? 3 : mode > 52 ? 2 : mode > 49 ? 1 : 0)),
         SendOp.Party => (byte) (mode - (mode > 54 ? 1 : 0)),
+        SendOp.HideAndSeek => (byte) (mode - (mode > 1 ? 1 : 0)),
         _ => mode,
     };
 

@@ -66,6 +66,23 @@ public class GlobalModeTests {
         });
     }
 
+    // CSceneStateGame::OnHideAndSeek of the global client: without the props to hide every later mode is one lower, and
+    // the watch dialog has no fold flag. An arcade closes its life gauge with 2 at the end.
+    [Test]
+    public void HideAndSeek_HasTheClientsModes() {
+        static string Sent(ByteWriter packet) => Convert.ToHexString(WireNumbers.ForGms2(packet.ToArray())!);
+        Assert.Multiple(() => {
+            Assert.That(Sent(HideAndSeekPacket.Info(5, true, false, 9, 2, 2)), Is.EqualTo("2D01" + "00" + "05000000" + "010000" + "0900000000000000" + "02000000" + "02"));
+            Assert.That(Sent(HideAndSeekPacket.LifeBar(5, 1, 3, 2, 3)), Is.EqualTo("2D01" + "01" + "05000000" + "0100" + "03000000" + "02000000" + "03000000"));
+            Assert.That(Sent(HideAndSeekPacket.End(5)), Is.EqualTo("2D01" + "02" + "05000000"));
+            Assert.That(Sent(HideAndSeekPacket.Life(5, 2, 3)), Is.EqualTo("2D01" + "03" + "05000000" + "02000000" + "03000000"));
+            Assert.That(Sent(HideAndSeekPacket.AddSkillSet(5, 7)), Is.EqualTo("2D01" + "04" + "05000000" + "07000000"));
+            Assert.That(Sent(HideAndSeekPacket.RemoveSkillSet(5, 7)), Is.EqualTo("2D01" + "05" + "05000000" + "07000000"));
+            Assert.That(Sent(HideAndSeekPacket.Watch(5, 7, true, true)), Is.EqualTo("2D01" + "06" + "05000000" + "07000000" + "01"));
+            Assert.That(Sent(HideAndSeekPacket.Result(5, 2, 7, 3)), Is.EqualTo("2D01" + "07" + "05000000" + "02000000" + "07000000" + "00000000" + "03000000"));
+        });
+    }
+
     [Test]
     public void APrivateHome_IsAFailedVisit() {
         Assert.That(EnterUgcMapPacket.Private().ToArray(), Is.EqualTo(EnterUgcMapPacket.VisitFailed().ToArray()));

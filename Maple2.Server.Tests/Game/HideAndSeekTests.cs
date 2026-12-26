@@ -21,6 +21,7 @@ using Serilog;
 using Serilog.Core;
 using Serilog.Events;
 using Microsoft.EntityFrameworkCore;
+using Maple2.Tools;
 
 namespace Maple2.Server.Tests.Game;
 
@@ -311,12 +312,13 @@ public class HideAndSeekTests {
     [Test]
     public void WatchPacket() {
         ByteWriter watch = HideAndSeekPacket.Watch(6, 7, true, false);
-        Assert.That(watch.Length, Is.EqualTo(2 + 1 + 4 + 6));
+        Assert.That(watch.Length, Is.EqualTo(2 + 1 + 4 + (ClientVersion.IsGms2 ? 5 : 6)));
         ByteReader reader = Read(watch, 7, 6);
         Assert.Multiple(() => {
             Assert.That(reader.ReadInt(), Is.EqualTo(7));
             Assert.That(reader.ReadBool(), Is.True);
-            Assert.That(reader.ReadBool(), Is.False);
+            if (!ClientVersion.IsGms2) Assert.That(reader.ReadBool(), Is.False);
+            Assert.That(reader.Available, Is.Zero);
         });
     }
 

@@ -142,8 +142,9 @@ How it is built:
 
 - **Numbers.** The server's code keeps the Korean packet numbers (`SendOp`, `RecvOp`). They are changed at the edge of the connection
   (`WireNumbers`). A number the global client does not know, or that only the global client has, reaches no handler; the log shows it with 0x8000 added.
-  The mode numbers inside the guild and party packets differ too (28 guild modes moved) and are changed at the same place, so the handlers keep one set.
-  The modes that client lacks (guild 49, 52 and 98, party 54) are not sent: they would arrive as the message that has the number there.
+  The mode numbers inside the guild, party and hide-and-seek packets differ too (28 guild modes moved; the end of an arcade uses the last) and are
+  changed at the same place, so the handlers keep one set. The modes that client lacks (guild 49, 52 and 98, party 54, hide-and-seek 1) are not sent:
+  they would arrive as the message that has the number there.
 - **Layouts.** Where a record differs, the code that writes it asks `ClientVersion.IsGms2` at that place. Done: the client's hello, the server list,
   the item record with its options (behind the amount it has one number more, the titles collected of a title item: always 0), the item bag, and what a player needs to walk around: the login by the text of the client's launcher, the
   player, field player and character list records, equip slots (by name there, by number in the Korean client), job, skill book and skill points,

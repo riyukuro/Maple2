@@ -53,7 +53,7 @@ public class ClientVersionTests {
         Assert.That(WireNumbers.FromGms2(0xAF), Is.EqualTo(RecvOp.Lapenshard));
     }
 
-    // Guild and Party answers and guild requests are numbered on without the modes only the Korean client has.
+    // Guild, Party and HideAndSeek answers and guild requests are numbered on without the modes only the Korean client has.
     [TestCase(SendOp.Guild, 48, 48)]
     [TestCase(SendOp.Guild, 50, 49)]
     [TestCase(SendOp.Guild, 53, 51)]
@@ -62,6 +62,9 @@ public class ClientVersionTests {
     [TestCase(SendOp.Guild, 120, 117)]
     [TestCase(SendOp.Party, 53, 53)]
     [TestCase(SendOp.Party, 55, 54)]
+    [TestCase(SendOp.HideAndSeek, 0, 0)]
+    [TestCase(SendOp.HideAndSeek, 2, 1)]
+    [TestCase(SendOp.HideAndSeek, 8, 7)]
     [TestCase(SendOp.Club, 99, 99)]
     public void SentModes(SendOp op, byte mode, byte sent) {
         byte[] packet = [(byte) op, (byte) ((ushort) op >> 8), mode, 99];
@@ -94,6 +97,7 @@ public class ClientVersionTests {
     // A guild request comes back to the mode its answer has.
     [TestCase(SendOp.Guild, new[] { 49, 52, 98 })]
     [TestCase(SendOp.Party, new[] { 54 })]
+    [TestCase(SendOp.HideAndSeek, new[] { 1 })]
     [TestCase(SendOp.Club, new int[0])]
     public void EveryMode(SendOp op, int[] lacking) {
         ushort request = 0;
