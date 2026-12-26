@@ -144,6 +144,7 @@ public class TriggerFieldDropTests {
 
     // Ten of nineteen points picked: ten FieldAddItem, each OrbAmount x the box's item at its own point, fixed,
     // anyone's (no receiver), of drop kind trigger.
+    [KmsClientOnly]
     [Test]
     public void SpawnItemRange_SendsOneFieldAddItemPerPickedPoint() {
         const int itemId = 39990019;

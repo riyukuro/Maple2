@@ -56,6 +56,7 @@ public class RemoteMotionTests {
     private static void Record(IByteWriter writer, ActorState state, short x, byte subState = 0) {
         writer.WriteByte((byte) state);
         writer.WriteByte(subState);
+        writer.WriteSyncFlagsFirst();
         writer.WriteShort(x);
         writer.WriteShort(200);
         writer.WriteShort(300);
@@ -67,7 +68,7 @@ public class RemoteMotionTests {
         writer.WriteByte(2);
         writer.WriteShort(4);
         writer.WriteShort(5);
-        writer.WriteByte(0);
+        writer.WriteSyncFlagsLast();
         writer.WriteInt(6);
     }
 
@@ -232,7 +233,7 @@ public class RemoteMotionTests {
             writer.WriteInt(2000);
             writer.WriteByte(1);
             Record(writer, ActorState.Walk, 100, subState);
-            writer.WriteInt(111);
+            writer.WriteSyncTick(111);
         }));
 
         byte[] sent = original.TakeSent().Single(packet => TestGameSession.Op(packet) == SendOp.RideSync);

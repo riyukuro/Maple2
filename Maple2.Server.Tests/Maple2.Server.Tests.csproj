@@ -27,9 +27,9 @@
       <ProjectReference Include="..\Maple2.Lab\Maple2.Lab.csproj" />
     </ItemGroup>
 
-    <!-- The client's own packet readers (Global/ClientReaderTests.cs): only with -p:Ms2NetDll=<path of Ms2.Net.dll>. -->
+    <!-- The client's own packet readers (Global/ClientReaderTests*.cs): only with -p:Ms2NetDll=<path of Ms2.Net.dll>. -->
     <ItemGroup Condition="'$(Ms2NetDll)' == ''">
-      <Compile Remove="Global/ClientReaderTests.cs" />
+      <Compile Remove="Global/ClientReaderTests*.cs" />
     </ItemGroup>
     <ItemGroup Condition="'$(Ms2NetDll)' != ''">
       <Reference Include="Ms2.Net" HintPath="$(Ms2NetDll)" />

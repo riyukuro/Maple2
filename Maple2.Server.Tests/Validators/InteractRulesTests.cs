@@ -7,6 +7,7 @@ using Maple2.PacketLib.Tools;
 namespace Maple2.Server.Tests.Validators;
 
 public class InteractRulesTests {
+    [KmsClientOnly] // the global client sends one name: ClientReaderTests.InteractRequests
     [Test]
     public void NamesBytes() {
         var writer = new ByteWriter();

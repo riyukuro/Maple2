@@ -14,6 +14,7 @@ using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Database.Extensions;
 using Maple2.Database.Storage;
+using Maple2.Server.Core.Packets.Helper;
 
 namespace Maple2.Server.Tests.Game.PacketHandlers;
 
@@ -26,7 +27,7 @@ public class ItemEquipHandlerTests {
         handler.Handle(session, TestGameSession.Packet(writer => {
             writer.WriteByte(0);
             writer.WriteLong(item.Uid);
-            writer.WriteByte((byte) slot);
+            writer.WriteSlot(slot);
             writer.WriteByte(0);
         }));
     }
@@ -274,7 +275,7 @@ public class ItemEquipHandlerTests {
         handler.Handle(session, TestGameSession.Packet(writer => {
             writer.WriteByte(0);
             writer.WriteLong(cap.Uid);
-            writer.WriteByte((byte) EquipSlot.CP);
+            writer.WriteSlot(EquipSlot.CP);
             writer.WriteByte(2);
         }));
 

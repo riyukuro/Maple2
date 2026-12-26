@@ -18,6 +18,7 @@ public class UgcMapLayoutTests {
 
     // 0: i32; 1: i32, i32; 2: i32 n x i32; 3: n x (i32, u8); 4: n x i32; 8: n x (i32, i32); 9: n x (i32, u8);
     // 10: n x (i16, i32); 11: i16, i32; 12: n x (i32, i64); 13: i32, i64.
+    [KmsClientOnly]
     [Test]
     public void UserEnv() {
         var expected = new ByteWriter();

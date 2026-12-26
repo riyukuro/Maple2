@@ -23,6 +23,7 @@ public class FieldDropItemTests {
 
     // CSceneStateGame::OnFieldAddItem: objId, itemId, amount, long receiver, Vector3, owner objId, u8 type, int rarity,
     // u16 drop kind, bool fixed, bool, then the item stream.
+    [KmsClientOnly]
     [Test]
     public void DropItemWritesDropKindAndReceiver() {
         var fieldItem = new FieldItem(null!, 7001, ItemOf(TransferType.Tradable)) {

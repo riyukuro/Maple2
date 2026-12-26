@@ -68,7 +68,7 @@ public class ProgressionOrderTests {
         handler.Handle(session, TestGameSession.Packet(writer => {
             writer.WriteByte(2);
             writer.WriteByte((byte) BasicAttribute.Strength);
-            writer.WriteInt(2);
+            if (!Maple2.Tools.ClientVersion.IsGms2) writer.WriteInt(2);
         }));
         // The stat block follows each answer in the server; the test session's stats have no actor and send none.
         Assert.That(Only(test.TakeSentOps(), SendOp.AttributePoint, SendOp.Notice, SendOp.Stat),

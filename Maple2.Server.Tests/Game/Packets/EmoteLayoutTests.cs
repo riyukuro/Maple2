@@ -19,6 +19,7 @@ public class EmoteLayoutTests {
         return reader;
     }
 
+    [KmsClientOnly]
     [Test]
     public void LoadLearnError() {
         ByteReader reader = Read(EmotePacket.Load([new Emote(90200001, learnTime: 1700000000, favorite: true, expiryTime: 5)]), SendOp.Emote);

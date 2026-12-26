@@ -204,8 +204,7 @@ public class QuestConditionWiringTests : TriggerTestBase {
         test.AddInteract(InteractRow(objectId, type), new InteractMeshObject(entityId, new Ms2InteractMesh(objectId, Vector3.Zero, Vector3.Zero)));
         new InteractObjectHandler().Handle(test.Session, TestGameSession.Packet(writer => {
             writer.WriteByte(12);
-            writer.WriteInt(1);
-            writer.WriteString(entityId);
+            writer.WriteInteractNames(entityId);
         }));
     }
 

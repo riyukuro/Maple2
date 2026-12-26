@@ -24,7 +24,7 @@ namespace Maple2.Server.Tests.Game.Packets;
 public class JobLayoutTests {
     private const BindingFlags Any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
 
-    private static SkillInfo Info() {
+    internal static SkillInfo Info() {
         var jobTable = new JobTable(new Dictionary<JobCode, JobTable.Entry> {
             [JobCode.Thief] = new(new JobTable.Tutorial(0, 0, 0, [], [], [], []), new Dictionary<SkillRank, JobTable.Skill[]> {
                 [SkillRank.Basic] = [new JobTable.Skill(10700081, [], 10, 11)],
@@ -40,6 +40,7 @@ public class JobLayoutTests {
         return info;
     }
 
+    [KmsClientOnly]
     [Test]
     public void EveryModeCarriesTheJobSystemBlock() {
         var test = new TestGameSession();

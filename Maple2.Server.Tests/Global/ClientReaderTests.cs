@@ -30,7 +30,7 @@ namespace Maple2.Server.Tests.Global;
 // requests that library writes, read by this server. Built only with -p:Ms2NetDll=<path of Ms2.Net.dll>, run with
 // CLIENT_VERSION=12 in the environment.
 [NonParallelizable] // the reader's item tables are process wide
-public class ClientReaderTests {
+public partial class ClientReaderTests {
     private const int GearId = 11300001;
     private const int BadgeId = 70100001;
     private const int PetId = 60000001;

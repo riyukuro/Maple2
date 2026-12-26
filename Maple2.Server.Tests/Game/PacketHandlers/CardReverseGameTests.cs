@@ -96,8 +96,7 @@ public class CardReverseGameTests {
             new InteractUiObject("ab", new Ms2SimpleUiObject(31000002, Vector3.Zero, Vector3.Zero)));
         new InteractObjectHandler().Handle(session, TestGameSession.Packet(writer => {
             writer.WriteByte(12);
-            writer.WriteInt(1);
-            writer.WriteString("ab");
+            writer.WriteInteractNames("ab");
         }));
         test.TakeSent();
 
@@ -158,8 +157,7 @@ public class CardReverseGameTests {
         test.AddInteract(row, new InteractUiObject(entityId, new Ms2SimpleUiObject(row.Id, Vector3.Zero, Vector3.Zero)));
         new InteractObjectHandler().Handle(session, TestGameSession.Packet(writer => {
             writer.WriteByte(12);
-            writer.WriteInt(1);
-            writer.WriteString(entityId);
+            writer.WriteInteractNames(entityId);
         }));
         test.TakeSent();
     }
@@ -275,8 +273,7 @@ public class CardReverseGameTests {
             new InteractUiObject("ab", new Ms2SimpleUiObject(31000001, Vector3.Zero, Vector3.Zero)));
         new InteractObjectHandler().Handle(session, TestGameSession.Packet(writer => {
             writer.WriteByte(12);
-            writer.WriteInt(1);
-            writer.WriteString("ab");
+            writer.WriteInteractNames("ab");
         }));
         test.TakeSent();
 
@@ -309,8 +306,7 @@ public class CardReverseGameTests {
     private static void Use(TestGameSession test, string entityId) {
         new InteractObjectHandler().Handle(test.Session, TestGameSession.Packet(writer => {
             writer.WriteByte(12);
-            writer.WriteInt(1);
-            writer.WriteString(entityId);
+            writer.WriteInteractNames(entityId);
         }));
     }
 

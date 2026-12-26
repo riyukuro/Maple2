@@ -13,6 +13,7 @@ namespace Maple2.Server.Tests.Game.Packets;
 // (OnBadgeEquip, scenestategame.cpp:11006): byte mode; 0 an int object id, int item id, int64 uid, int rarity, byte badge
 // slot and the item; 1 an int object id and a byte slot; 4 a short error.
 public class EquipLayoutTests {
+    [KmsClientOnly]
     [Test]
     public void PutOnPutOffAndTheBadgeModes() {
         var test = new TestGameSession();

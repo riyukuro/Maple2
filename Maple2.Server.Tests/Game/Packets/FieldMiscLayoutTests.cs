@@ -20,6 +20,7 @@ public class FieldMiscLayoutTests {
 
     // 0: u32 n, n x (u8 type, the type's fields); 1: u8 type, fields; 2: u8 type. Every server type is 1-11, the
     // types the client's factory creates, so the list never stops early.
+    [KmsClientOnly]
     [Test]
     public void FieldProperty() {
         var load = new ByteWriter();

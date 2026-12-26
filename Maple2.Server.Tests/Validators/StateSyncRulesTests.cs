@@ -14,6 +14,7 @@ public class StateSyncRulesTests {
         var writer = new ByteWriter();
         writer.WriteByte((byte) ActorState.Idle);
         writer.WriteByte(subState);
+        writer.WriteSyncFlagsFirst();
         writer.WriteShort(1);
         writer.WriteShort(2);
         writer.WriteShort(3);
@@ -29,7 +30,7 @@ public class StateSyncRulesTests {
         writer.WriteByte(afterSpeed);
         writer.WriteShort(0);
         writer.WriteShort(0);
-        writer.WriteByte(0);
+        writer.WriteSyncFlagsLast();
         writer.WriteInt(7);
         return writer.ToArray();
     }

@@ -8,6 +8,7 @@ using Maple2.Model.Enum;
 using Maple2.Model.Metadata;
 using Maple2.Model.Validators;
 using Maple2.Server.Core.Helpers;
+using Maple2.Server.Core.Packets.Helper;
 using Maple2.Server.Core.Packets;
 using Maple2.Server.Login.PacketHandlers;
 using Maple2.Server.Login.Session;
@@ -92,7 +93,7 @@ public class CharacterCreateOutfitTests {
             writer.WriteByte((byte) items.Length);
             foreach ((int id, EquipSlot slot) in items) {
                 writer.WriteInt(id);
-                writer.WriteByte((byte) slot);
+                writer.WriteSlot(slot);
                 Color(writer, colorIndex);
                 if (slot == EquipSlot.HR) {
                     writer.WriteFloat(1.5f);

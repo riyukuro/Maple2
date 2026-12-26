@@ -42,6 +42,7 @@ public class GuideObjectSyncHandlerTests {
     private static void Record(IByteWriter writer, short z, short rotation) {
         writer.WriteByte((byte) ActorState.Idle);
         writer.WriteByte(0);
+        writer.WriteSyncFlagsFirst();
         writer.WriteShort(10);
         writer.WriteShort(20);
         writer.WriteShort(z);
@@ -53,7 +54,7 @@ public class GuideObjectSyncHandlerTests {
         writer.WriteByte(2);
         writer.WriteShort(0);
         writer.WriteShort(0);
-        writer.WriteByte(0);
+        writer.WriteSyncFlagsLast();
         writer.WriteInt(1);
     }
 
@@ -63,7 +64,7 @@ public class GuideObjectSyncHandlerTests {
             writer.WriteByte((byte) count);
             for (int i = 0; i < count; i++) {
                 Record(writer, (short) (30 + i), (short) (900 + i));
-                writer.WriteInt(123456);
+                writer.WriteSyncTick(123456);
             }
         }));
     }

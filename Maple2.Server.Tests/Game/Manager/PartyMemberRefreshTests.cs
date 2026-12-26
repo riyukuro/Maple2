@@ -15,6 +15,7 @@ using Maple2.Model.Game.Party;
 using Maple2.Model.Metadata;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Core.Packets.Helper;
 using Maple2.Server.Core.Sync;
 using Maple2.Server.Game;
 using Maple2.Server.Game.Manager;
@@ -423,7 +424,7 @@ public class PartyMemberRefreshTests {
         equipHandler.Handle(leader, TestGameSession.Packet(w => {
             w.WriteByte(0);
             w.WriteLong(leaderWeapon.Uid);
-            w.WriteByte((byte) EquipSlot.RH);
+            w.WriteSlot(EquipSlot.RH);
             w.WriteByte(0);
         }));
         FlushSync();
@@ -431,7 +432,7 @@ public class PartyMemberRefreshTests {
         equipHandler.Handle(member, TestGameSession.Packet(w => {
             w.WriteByte(0);
             w.WriteLong(memberWeapon.Uid);
-            w.WriteByte((byte) EquipSlot.RH);
+            w.WriteSlot(EquipSlot.RH);
             w.WriteByte(0);
         }));
         FlushSync();

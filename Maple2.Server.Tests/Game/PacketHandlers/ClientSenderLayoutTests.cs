@@ -1,5 +1,7 @@
 using System;
+using Maple2.Model.Enum;
 using Maple2.PacketLib.Tools;
+using Maple2.Server.Core.Packets.Helper;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Core.PacketHandlers;
 using Maple2.Server.Game.Session;
@@ -48,7 +50,7 @@ public class ClientSenderLayoutTests {
     // CStatPointManager::RequestAdd and RequestReset (statpointmanager.cpp:123-151): 2 stat int, 3.
     [Test]
     public void AttributePoint_Modes2_3() {
-        ReadsAll(new AttributePointHandler(), w => { w.WriteByte(2); w.WriteByte(1); w.WriteInt(1); });
+        ReadsAll(new AttributePointHandler(), w => { w.WriteByte(2); w.WriteByte(1); if (!Maple2.Tools.ClientVersion.IsGms2) w.WriteInt(1); });
         ReadsAll(new AttributePointHandler(), w => w.WriteByte(3));
     }
 
@@ -63,9 +65,9 @@ public class ClientSenderLayoutTests {
     // equipslot.cpp:168-180): 0 uid slot kind, 1 uid, 2 uid slot.
     [Test]
     public void ItemEquip_Modes0_1_2() {
-        Consumes(new ItemEquipHandler(), w => { w.WriteByte(0); w.WriteLong(1); w.WriteByte(1); w.WriteByte(0); });
+        Consumes(new ItemEquipHandler(), w => { w.WriteByte(0); w.WriteLong(1); w.WriteSlot(EquipSlot.HR); w.WriteByte(0); });
         Consumes(new ItemEquipHandler(), w => { w.WriteByte(1); w.WriteLong(1); });
-        Consumes(new ItemEquipHandler(), w => { w.WriteByte(2); w.WriteLong(1); w.WriteByte(1); });
+        Consumes(new ItemEquipHandler(), w => { w.WriteByte(2); w.WriteLong(1); w.WriteSlot(EquipSlot.HR); });
     }
 
     // CPCInfo party menu (uipartydialog.cpp:3151): the character id as 8 bytes.

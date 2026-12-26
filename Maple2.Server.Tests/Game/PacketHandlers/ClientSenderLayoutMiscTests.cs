@@ -530,8 +530,8 @@ public class ClientSenderLayoutMiscTests {
     [Test]
     public void InteractObject_Modes11_12() {
         var handler = new InteractObjectHandler();
-        ReadsAll(handler, w => { w.WriteByte(11); w.WriteInt(1); w.WriteString("name"); });
-        ReadsAll(handler, w => { w.WriteByte(12); w.WriteInt(1); w.WriteString("name"); });
+        ReadsAll(handler, w => { w.WriteByte(11); w.WriteInteractNames("name"); });
+        ReadsAll(handler, w => { w.WriteByte(12); w.WriteInteractNames("name"); });
     }
 
     // The small ones: the field key (cubemapinformationservice_3.cpp:5703, scenestategame.cpp:2284), the dps window flag
