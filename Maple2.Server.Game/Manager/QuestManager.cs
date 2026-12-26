@@ -834,7 +834,7 @@ public sealed class QuestManager {
                 && (byte) limit >= 10) {
             return false;
         }
-        if (require.DungeonBeginner != null && require.DungeonBeginner.Length > 0 && require.DungeonBeginner.All(CanClaimHelperReward)) {
+        if (require.DungeonBeginner != null && require.DungeonBeginner.Length > 0 && require.DungeonBeginner.All(session.Dungeon.CanClaimHelperReward)) {
             return false;
         }
         return true;
@@ -847,12 +847,6 @@ public sealed class QuestManager {
 
     private int DungeonClears(int dungeonId) =>
         session.Dungeon.Records.TryGetValue(dungeonId, out DungeonRecord? record) ? record.TotalClears : 0;
-
-    // A room the table lacks reads false (CanClaimHelperReward, dungeonrecordcli.cpp:509).
-    private bool CanClaimHelperReward(int dungeonId) =>
-        session.TableMetadata.DungeonRoomTable.Entries.TryGetValue(dungeonId, out DungeonRoomMetadata? room)
-        && DungeonRoomRules.CanClaimHelperReward(session.Dungeon.Records.TryGetValue(dungeonId, out DungeonRecord? record) ? record : null,
-            room.HelperRequireClearCount);
 
     private bool HasState(int questId, QuestState state) => TryGetQuest(questId, out Quest? quest) && quest.State == state;
 

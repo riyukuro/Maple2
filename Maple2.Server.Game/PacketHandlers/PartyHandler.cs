@@ -416,9 +416,7 @@ public class PartyHandler : FieldPacketHandler {
             session.Send(FieldEntrancePacket.Error(roomId, limit.Value));
             return;
         }
-        if (helper && !DungeonRoomRules.CanClaimHelperReward(
-                session.TableMetadata.DungeonRoomTable.Entries.TryGetValue(roomId, out DungeonRoomMetadata? room) ? room : null,
-                session.Dungeon.Records.TryGetValue(roomId, out DungeonRecord? record) ? record : null)) {
+        if (helper && !session.Dungeon.CanClaimHelperReward(roomId)) {
             Logger.Debug("Helper join refused for {CharacterId}: no helper reward for dungeon {DungeonId}", session.CharacterId, roomId);
             return;
         }

@@ -4,6 +4,7 @@ using Maple2.Model.Game;
 using Maple2.Model.Game.Dungeon;
 using Maple2.Model.Metadata;
 using Maple2.Server.Game.Session;
+using Maple2.Tools;
 
 namespace Maple2.Server.Tests.Game.Manager;
 
@@ -92,13 +93,20 @@ public class QuestDungeonRequireTests {
     // the room's 3 clears. A room the table lacks, a rookie's record or too few clears reads "cannot claim".
     [TestCase(true, 3, true, 3, false)]
     [TestCase(true, 3, true, 2, true)]
-    [TestCase(true, 3, false, 9, true)]
     [TestCase(false, 0, false, 0, true)]
     public void DungeonBeginner(bool veteranA, int clearsA, bool veteranB, int clearsB, bool canStart) {
         SetRooms(Room, OtherRoom);
         Clears(Room, clearsA, veteranA);
         Clears(OtherRoom, clearsB, veteranB);
         Assert.That(session.Quest.CanStart(Register(Require() with { DungeonBeginner = [Room, OtherRoom] })), Is.EqualTo(canStart));
+    }
+
+    // The Korean client waits for the veteran flag of its button; the global one goes by the clears alone.
+    [Test]
+    public void DungeonBeginner_TheClearsWithoutTheVeteranFlag() {
+        SetRooms(Room);
+        Clears(Room, 9);
+        Assert.That(session.Quest.CanStart(Register(Require() with { DungeonBeginner = [Room] })), Is.EqualTo(!ClientVersion.IsGms2));
     }
 
     [Test]

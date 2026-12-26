@@ -417,11 +417,14 @@ public sealed class TestGameSession {
     }
 
     // A dungeon room without limits whose clear gives no exp, mesos or items; rewardCount clears count per period.
+    // The clears that make a veteran of a test room (dungeonHelperRequireClearCount; 10 is what most rooms name).
+    public const int HelperClears = 10;
+
     public static DungeonRoomMetadata DungeonRoom(int id, int lobbyFieldId, int rewardCount = 10) {
         var reward = new DungeonRoomRewardMetadata(false, rewardCount, 0, 0, 0f, 0, [], [], 0, 0, 0);
         var limit = new DungeonRoomLimitMetadata(1, 4, 0, 0, 0, false, [], [], [], false, false, false, false, false, 0);
         return new DungeonRoomMetadata(id, 1, DungeonPlayType.none, DungeonGroupType.none, DungeonCooldownType.dayOfWeeks, 0, 0, lobbyFieldId,
-            [lobbyFieldId], reward, limit, 0, 0, 0, false, 0, 0, false, [], [], false, DungeonTimerType.clock, false);
+            [lobbyFieldId], reward, limit, 0, 0, HelperClears, false, 0, 0, false, [], [], false, DungeonTimerType.clock, false);
     }
 
     // A client table (TableMetadata) or a server table (ServerTableMetadata) the handler reads.

@@ -233,6 +233,10 @@ public class DungeonRoomHandler : FieldPacketHandler {
     private void HandleChangeExpert(GameSession session, IByteReader packet) {
         int dungeonId = packet.ReadInt();
 
+        // The global client shows the button only for a room with dungeonHelperManualChange, and no global room has it.
+        if (ClientVersion.IsGms2) {
+            return;
+        }
         // The same tests the client makes before it shows the button.
         if (!TableMetadata.DungeonRoomTable.Entries.TryGetValue(dungeonId, out DungeonRoomMetadata? metadata) || metadata.HelperRequireClearCount == 0) {
             return;

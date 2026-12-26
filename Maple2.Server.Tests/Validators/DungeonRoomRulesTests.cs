@@ -255,6 +255,27 @@ public class DungeonRoomRulesTests {
         });
     }
 
+    // The global client's rule: a normal room below level 50 is a veteran's to a level 50 player without any clear, any
+    // other room by its clears alone; a room without a count is a veteran's, but claims nothing without a record.
+    [TestCase(DungeonGroupType.normal, 28, 50, null, 10, true, true)]
+    [TestCase(DungeonGroupType.normal, 28, 49, null, 10, false, false)]
+    [TestCase(DungeonGroupType.normal, 28, 49, 10, 10, true, true)]
+    [TestCase(DungeonGroupType.normal, 50, 60, 9, 10, false, false)]
+    [TestCase(DungeonGroupType.normal, 50, 60, 10, 10, true, true)]
+    [TestCase(DungeonGroupType.raid, 28, 60, 9, 10, false, false)]
+    [TestCase(DungeonGroupType.guildRaid, 50, 60, null, 0, true, false)]
+    [TestCase(DungeonGroupType.guildRaid, 50, 60, 0, 0, true, true)]
+    public void GlobalVeteran_ByLevelOrClears(DungeonGroupType group, int minLevel, int level, int? clears, int requireCount, bool veteran, bool claim) {
+        DungeonRoomMetadata room = HelperRoom(requireCount);
+        room = room with { GroupType = group, Limit = room.Limit with { MinLevel = minLevel } };
+        DungeonRecord? record = clears is { } count ? HelperRecord(count, false) : null;
+        Assert.Multiple(() => {
+            Assert.That(DungeonRoomRules.IsGlobalVeteran(room, record, level, 50), Is.EqualTo(veteran));
+            Assert.That(DungeonRoomRules.CanClaimGlobalHelperReward(room, record, level, 50), Is.EqualTo(claim));
+            Assert.That(DungeonRoomRules.CanClaimGlobalHelperReward(null, record, level, 50), Is.False);
+        });
+    }
+
     private static DungeonRoomMetadata HelperRoom(int requireCount) {
         var limit = new DungeonRoomLimitMetadata(0, 4, 0, 0, 0, false, [], [], [], false, false, false, false, false, 0);
         var reward = new DungeonRoomRewardMetadata(false, 0, 0, 0, 0, 0, [], [], 0, 0, 0);

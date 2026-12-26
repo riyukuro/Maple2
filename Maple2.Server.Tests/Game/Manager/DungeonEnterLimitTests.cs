@@ -5,6 +5,7 @@ using Maple2.Model.Game.Dungeon;
 using Maple2.Model.Metadata;
 using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Session;
+using Maple2.Tools;
 
 namespace Maple2.Server.Tests.Game.Manager;
 
@@ -51,13 +52,36 @@ public class DungeonEnterLimitTests {
     }
 
     [Test]
-    public void ARoomWithoutLimits_Rookie_ThenVeteranOnceTheFlagIsSet() {
+    public void ARoomWithoutLimits_Rookie_ThenVeteran() {
         Start(Limit());
         Assert.That(Current, Is.EqualTo(DungeonEnterLimit.Rookie));
 
+        // The flag makes a veteran for the Korean client, the clears for the global one.
         session.Dungeon.Records[Room].Flag |= DungeonRecordFlag.Veteran;
+        session.Dungeon.Records[Room].TotalClears = TestGameSession.HelperClears;
         session.Dungeon.UpdateDungeonEnterLimit();
         Assert.That(Current, Is.EqualTo(DungeonEnterLimit.Veteran));
+    }
+
+    // The global client's rule: a normal room below level 50 is a veteran's from level 50 on without any clear, any
+    // room is with the clears it names.
+    [TestCase(DungeonGroupType.normal, 10, 50, 0, DungeonEnterLimit.Veteran)]
+    [TestCase(DungeonGroupType.normal, 10, 49, 0, DungeonEnterLimit.Rookie)]
+    [TestCase(DungeonGroupType.normal, 10, 49, 10, DungeonEnterLimit.Veteran)]
+    [TestCase(DungeonGroupType.normal, 50, 50, 9, DungeonEnterLimit.Rookie)]
+    [TestCase(DungeonGroupType.raid, 10, 60, 0, DungeonEnterLimit.Rookie)]
+    public void TheGlobalVeteran_ByLevelOrClears(DungeonGroupType group, int minLevel, int level, int clears, DungeonEnterLimit expected) {
+        if (!ClientVersion.IsGms2) Assert.Ignore("CLIENT_VERSION=12 needed");
+        Start(Limit());
+        test.SetTable(new DungeonRoomTable(new Dictionary<int, DungeonRoomMetadata> {
+            [Room] = TestGameSession.DungeonRoom(Room, 90000301) with { Limit = Limit(minLevel: minLevel), GroupType = group },
+        }));
+        test.SetServerTable(session.ServerTableMetadata.ConstantsTable with { FindDungeonHelpEasyDungeonLevel = 50 });
+        session.Player.Value.Character.Level = (short) level;
+        session.Dungeon.Records[Room].TotalClears = clears;
+        session.Dungeon.UpdateDungeonEnterLimit();
+        Assert.That(Current, Is.EqualTo(expected));
+        Assert.That(session.Dungeon.CanClaimHelperReward(Room), Is.EqualTo(expected == DungeonEnterLimit.Veteran));
     }
 
     [Test]

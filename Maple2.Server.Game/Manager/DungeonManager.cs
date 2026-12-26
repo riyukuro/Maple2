@@ -19,6 +19,7 @@ using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util.Sync;
 using Maple2.Server.Game.Util;
 using Maple2.Server.World.Service;
+using Maple2.Tools;
 using Maple2.Tools.Extensions;
 using Serilog;
 using Serilog.Events;
@@ -517,11 +518,7 @@ public class DungeonManager {
             }
         }
 
-        if (GetRecord(metadata.Id).Flag.HasFlag(DungeonRecordFlag.Veteran)) {
-            return DungeonEnterLimit.Veteran;
-        }
-
-        return DungeonEnterLimit.Rookie;
+        return IsVeteran(metadata.Id) ? DungeonEnterLimit.Veteran : DungeonEnterLimit.Rookie;
     }
 
     public void SetDungeon(DungeonFieldManager field) {
@@ -867,9 +864,28 @@ public class DungeonManager {
     // (UIDungeonHelper::GetHelperRewardCountText, uidungeonhelper.cpp:441, GetWeeklyRewardCountText(0x3eb)).
     public const int HelperRewardRoomId = 1003;
 
-    // Whether this player's record of the room is a veteran's (RoomDungeon 17 sets it).
-    public bool IsVeteran(int dungeonId) =>
-        Records.TryGetValue(dungeonId, out DungeonRecord? record) && record.Flag.HasFlag(DungeonRecordFlag.Veteran);
+    // Whether this player's record of the room is a veteran's (RoomDungeon 17 sets it; in global mode the clears and the
+    // level do).
+    public bool IsVeteran(int dungeonId) {
+        Records.TryGetValue(dungeonId, out DungeonRecord? record);
+        if (ClientVersion.IsGms2) {
+            return session.TableMetadata.DungeonRoomTable.Entries.TryGetValue(dungeonId, out DungeonRoomMetadata? room)
+                && DungeonRoomRules.IsGlobalVeteran(room, record, session.Player.Value.Character.Level, EasyDungeonLevel);
+        }
+        return record != null && record.Flag.HasFlag(DungeonRecordFlag.Veteran);
+    }
+
+    // Whether the player gets the room's helper reward for a clear with a rookie, as the client tells it
+    // (CanClaimHelperReward, dungeonrecordcli.cpp:509): a room the table lacks reads false.
+    public bool CanClaimHelperReward(int dungeonId) {
+        session.TableMetadata.DungeonRoomTable.Entries.TryGetValue(dungeonId, out DungeonRoomMetadata? room);
+        Records.TryGetValue(dungeonId, out DungeonRecord? record);
+        return ClientVersion.IsGms2
+            ? DungeonRoomRules.CanClaimGlobalHelperReward(room, record, session.Player.Value.Character.Level, EasyDungeonLevel)
+            : DungeonRoomRules.CanClaimHelperReward(room, record);
+    }
+
+    private int EasyDungeonLevel => session.ServerTableMetadata.ConstantsTable.FindDungeonHelpEasyDungeonLevel;
 
     /// <summary>
     /// A Dark Stream run that cleared its last round, counted as one of its room's reward runs. The Dark Stream
@@ -1161,7 +1177,7 @@ public class DungeonManager {
         }
         DungeonRecord record = GetRecord(Metadata.Id);
         // Tested on the record the player entered with, before this clear counts.
-        bool helper = withRookie && DungeonRoomRules.CanClaimHelperReward(record, Metadata.HelperRequireClearCount);
+        bool helper = withRookie && CanClaimHelperReward(Metadata.Id);
         List<int> rewardIds = [];
         List<int> roundRewardIds = [];
 

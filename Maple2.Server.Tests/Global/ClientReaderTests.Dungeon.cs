@@ -239,8 +239,9 @@ public partial class ClientReaderTests {
         Send(new RoomDungeonFavoriteRequest(Room, true));
         Assert.That(test.Session.Dungeon.Records[Room].Flag, Is.EqualTo(DungeonRecordFlag.Favorite));
         Send(new RoomDungeonFavoriteRequest(Room, false));
+        // Read, but it changes nothing: the clears make a veteran for the global client.
         Send(new RoomDungeonChangeExpertRequest(Room));
-        Assert.That(test.Session.Dungeon.Records[Room].Flag, Is.EqualTo(DungeonRecordFlag.Veteran));
+        Assert.That(test.Session.Dungeon.Records[Room].Flag, Is.EqualTo(DungeonRecordFlag.None));
         Send(new RoomDungeonFindHelperRequest(Room));
         Send(new RoomDungeonFindMemberRequest(Room));
         Assert.That(recruits, Is.EqualTo(new[] { (int) DungeonRecruitKind.Helper, (int) DungeonRecruitKind.Member }));
