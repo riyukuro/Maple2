@@ -4,6 +4,7 @@ using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Maple2.Tools;
 
 namespace Maple2.Server.Tests.Game.PacketHandlers;
 
@@ -22,6 +23,7 @@ public class HomeOpenTypeTests {
     [TestCase("", HomeOpenRules.Public)]
     [TestCase("123456", HomeOpenRules.Password)]
     [TestCase(HomeOpenRules.PrivatePasscode, HomeOpenRules.Private)]
+    [KmsClientOnly]
     public void UpdateProfile_EndsWithTheOpenType(string passcode, byte expected) {
         var test = new TestGameSession();
         GameSession session = test.Start();
@@ -53,6 +55,6 @@ public class HomeOpenTypeTests {
         Assert.That(session.Player.Value.Home.Passcode, Is.EqualTo(stored));
         byte[][] cube = test.TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.ResponseCube).ToArray();
         Assert.That(cube.Select(packet => packet[2]), Is.EqualTo(new byte[] { 0x18, 0x14 }));
-        Assert.That(cube[1][^1], Is.EqualTo(kind));
+        if (!ClientVersion.IsGms2) Assert.That(cube[1][^1], Is.EqualTo(kind)); // the global record has no open type
     }
 }

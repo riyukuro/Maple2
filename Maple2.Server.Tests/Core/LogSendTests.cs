@@ -3,11 +3,13 @@ using System.Collections.Generic;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Helpers;
+using Maple2.Server.Core.Network;
 using Maple2.Server.Core.Packets;
 using Maple2.Server.Login.PacketHandlers;
 using Maple2.Server.Login.Session;
 using Maple2.Server.Tests.Game;
 using Maple2.Server.Tests.Login;
+using Maple2.Tools;
 using Serilog;
 using Serilog.Core;
 using Serilog.Events;
@@ -105,7 +107,8 @@ public class LogSendTests {
             writer.WriteByte();
             writer.Write<ulong>(0xA55AA55AA55AA55A);
             session.Send(writer);
-            Log("sock_exception", $"CGameSocket::ProcessPacket [type={(int) op}][offset=14][hint=4]");
+            int number = ClientVersion.IsGms2 ? WireNumbers.ToGms2(op) : (int) op; // as the client knows it
+            Log("sock_exception", $"CGameSocket::ProcessPacket [type={number}][offset=14][hint=4]");
         } finally {
             Serilog.Log.Logger = before;
         }
