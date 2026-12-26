@@ -2,11 +2,16 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
+using Maple2.Database.Context;
+using Maple2.Database.Storage;
 using Maple2.Model.Enum;
 using Maple2.Model.Error;
 using Maple2.Model.Game;
+using Maple2.Model.Game.Event;
+using Maple2.Model.Metadata;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Core.Helpers;
 using Maple2.Server.Core.Network;
 using Maple2.Server.Login.Session;
 using Maple2.Server.Game.PacketHandlers;
@@ -99,6 +104,68 @@ public class GlobalModeTests {
         var writer = new ByteWriter();
         writer.WriteClass<T>(part);
         return writer.ToArray();
+    }
+
+    // Behind an item's amount: the titles collected of a title item, whose options the client turns on once the count is
+    // reached (read unsigned: -1 would always reach it), and then the -1 the Korean item has there.
+    [Test]
+    public void AnItemsTitleCount_IsNone() {
+        var item = new Item(TestGameSession.Metadata(11300001), 4, 3);
+        var packet = new ByteReader(Bytes(item), 0);
+        Assert.That((packet.ReadInt(), packet.ReadInt(), packet.ReadInt(), packet.ReadLong()), Is.EqualTo((3, 0, -1, item.CreationTime)));
+    }
+
+    // The event mails are only the id of a text. The Korean events' ids are not in the global text table, whose client shows
+    // the number instead: such a mail is not sent. An id of the host's own is.
+    [Test]
+    public void EventMailsWithKoreanTexts_ComeOnlyForAnItem() {
+        const long now = 1794484800;
+        Assert.Multiple(() => {
+            // The returner gift has an item: its mail comes without the text.
+            Assert.That(Mails(160331001, 170531002, 170531001), Is.EqualTo(new[] { "" }));
+            Assert.That(Mails(160331001, 170531002, 160616101), Is.EqualTo(new[] { "" }));
+            Assert.That(Mails(1, 2, 3), Is.EqualTo(new[] { "1", "2", "3" }));
+        });
+
+        static string[] Mails(int firstConnect, int returnUser, int yearRound) {
+            GameEventMetadata[] running = [
+                Row(1, GameEventType.CharacterFirstConnect, new CharacterFirstConnectMail(firstConnect)),
+                Row(2, GameEventType.SendMail, new SendMailEvent("ReturnUser", returnUser, MailType.Notice, 90)),
+                Row(3, GameEventType.ReturnUserYearRound, new ReturnUserYearRound(yearRound, new RewardItem(20303031, 1, 1), 30, 90)),
+            ];
+            const long lastOnline = now - 100 * 86400;
+            return EventMailRules.FirstConnect(running, 1)
+                .Concat(EventMailRules.ReturnUser(running, 1, lastOnline, now))
+                .Concat(EventMailRules.YearRound(running, 1, lastOnline, now, _ => null).Select(gift => gift.Mail))
+                .Select(mail => mail.Content).ToArray();
+        }
+
+        static GameEventMetadata Row(int id, GameEventType type, GameEventData data) =>
+            new(id, type, DateTime.MinValue, DateTime.MaxValue, TimeSpan.Zero, TimeSpan.Zero, [], data, "", "", "", "");
+    }
+
+    // The mails of the Mapleopoly tickets (the daily login's and the play time's) have no text in the global client either.
+    // They bring items, so they come, with no text instead of its number.
+    [TestCase(200926008, "")]
+    [TestCase(20021201, "20021201")]
+    public void AnItemMailWithoutAText_ComesWithoutTheNumber(int text, string content) {
+        const int ticket = 30001179;
+        var test = new TestGameSession();
+        test.Register(TestGameSession.Metadata(ticket));
+        test.AddEvent(120153, GameEventType.DailyLoginReward, new DailyLoginReward(text, [new RewardItem(ticket, 1, 2)]));
+        GameSession session = test.Start();
+
+        session.GameEvent.Update(1000);
+
+        using var context = new Ms2Context(test.Options);
+        long id = context.Mail.Single(mail => mail.ReceiverId == test.CharacterId).Id;
+        using var db = test.Storage.Context();
+        Mail stored = db.GetMail(id, test.CharacterId)!;
+        Assert.Multiple(() => {
+            Assert.That(stored.Content, Is.EqualTo(content));
+            Assert.That(stored.Items.Select(item => (item.Id, item.Amount)), Is.EqualTo(new[] { (ticket, 2) }));
+            Assert.That(test.Errors, Is.Empty);
+        });
     }
 
     // The servers' own bytes of an item (a guild storage gift on its way to the World) have one layout with either client:

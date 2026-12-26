@@ -111,13 +111,16 @@ One server speaks one version, so this is a server of its own, with its own two 
 2. **Settings.** In `.env`: `CLIENT_VERSION=12`, `LOCALE=NA`, `MS2_DATA_FOLDER` (that copy), `MS2_PLAYED_CLIENT_XML` (the `Xml.m2d` in
    that copy), and names for `DATA_DB_NAME` and `GAME_DB_NAME` that no other server uses. A database made by a server of the
    other version is refused.
-3. **Ingest and start** as above. The ingest needs up to 16 GB of memory.
+3. **Ingest and start** as above. The ingest needs up to 16 GB of memory. The submodule has no navigation mesh for 374 of
+   the global maps. The Game server says so at its start, and these maps cannot be entered until `Maple2.File.Ingest --run-navmesh`
+   has built the missing ones (some hours) and the servers are built again.
 4. **Client.** The global client has no login dialog: its launcher hands it a text, and the client sends that text. Start it with
    `MapleStory2.exe <login port> --stage=<server address> --nxapp=nxl`, never without `--stage`, and with a launcher library that
    hands over one of these:
    - a login ticket of this server (`POST /login/ticket`, see [the settings](#operator-settings)): the way for a server with
      other people on it;
-   - an account name, only with `TEST_ACCOUNTS=true`: no password is asked, so only for a server nobody else can reach.
+   - an account name, only with `TEST_ACCOUNTS=true`: no password is asked, so only for a server nobody else can reach. A name that has a password
+     (one used in MS2Godot, for example) is refused here.
 
    MS2Godot with the global client's `Data` folder works too. It has its own login dialog and needs no launcher:
    `--ip=<server address> --port=<login port>`. Players on both clients see each other.
