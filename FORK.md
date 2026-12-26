@@ -161,9 +161,15 @@ How it is built:
   The server sends its own English words for those (`GlobalMailText`).
 
 What works: login, a refused login with the client's own text, the character list, creation and deletion, the first map of each job with its
-cutscenes and npcs, walking, jumping, climbing, mounts, chat, map change, channel change, and going back to the character select. What does not:
-fights (the packets of skills, damage and effects), quest and shop windows, party, guild, club and group chat, homes, enchanting and the
-other item windows, dungeons, player-made designs and the Meret Market. A window of these may stay empty, or the client may lose the connection.
+cutscenes and npcs, walking, jumping, climbing, mounts, chat, map change, channel change, and going back to the character select. Also friends
+and blocked players, whispers, group chat, parties (invitation, ready check, leader, party finder, party summons), clubs with name and buff,
+guilds (founding, applications, ranks and rights, notes, check-in, donation, buffs, services, the guild house and its upgrade), and mail:
+letters between players, guild mail and system mail with items. Not open there: guild championship and guild battles (the global data has
+them off) and the older guild system's paid places (levels give the places).
+
+What does not work: fights (the packets of skills, damage and effects), quest and shop windows, homes, enchanting and the other item windows,
+dungeons, player-made designs (a guild's emblem and poster with them) and the Meret Market. A window of these may stay empty, or the client
+may lose the connection.
 
 ## Fixes so far, by system
 
