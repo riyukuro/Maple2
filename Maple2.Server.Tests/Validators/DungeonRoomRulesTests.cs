@@ -256,8 +256,11 @@ public class DungeonRoomRulesTests {
     }
 
     // The global client's rule: a normal room below level 50 is a veteran's to a level 50 player without any clear, any
-    // other room by its clears alone; a room without a count is a veteran's, but claims nothing without a record.
+    // other room by its clears alone; a room without a count is a veteran's, but claims nothing without a record unless it is
+    // such an easy room.
     [TestCase(DungeonGroupType.normal, 28, 50, null, 10, true, true)]
+    [TestCase(DungeonGroupType.normal, 28, 50, null, 0, true, true)]
+    [TestCase(DungeonGroupType.normal, 28, 49, null, 0, true, false)]
     [TestCase(DungeonGroupType.normal, 28, 49, null, 10, false, false)]
     [TestCase(DungeonGroupType.normal, 28, 49, 10, 10, true, true)]
     [TestCase(DungeonGroupType.normal, 50, 60, 9, 10, false, false)]
