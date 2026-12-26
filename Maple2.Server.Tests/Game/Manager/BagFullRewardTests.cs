@@ -316,7 +316,7 @@ public class BagFullRewardTests {
             Assert.That(reader.ReadByte(), Is.EqualTo(63));
             Assert.That(reader.ReadByte(), Is.EqualTo(1));
             Assert.That(reader.ReadLong(), Is.EqualTo(held.Uid));
-            Assert.That(session.StagedUgcItem, Is.SameAs(held));
+            Assert.That(session.Item.Inventory.Get(held.Uid), Is.SameAs(held)); // where the upload looks for it
             Assert.That(session.Currency.Meret, Is.EqualTo(700));
             Assert.That(LayoutRows(), Is.EqualTo(1));
             Assert.That(test.Errors, Is.Empty);
