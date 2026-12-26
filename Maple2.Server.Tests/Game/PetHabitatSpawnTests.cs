@@ -85,6 +85,21 @@ public class PetHabitatSpawnTests : TriggerTestBase {
         Assert.That(Pets(Add(Row(new Dictionary<int, int>()), other.Id)), Is.Empty);
     }
 
+    // petspawninfo names 100 pets that never came out (KR and global): their item is in the data, their pet row is
+    // not. Picked, such a pet does not come, and the group had none though another of its pets could.
+    [Test]
+    public void PetWithoutAPetRow_IsNotPicked() {
+        const int unreleased = 61000024;
+        NpcMetadata other = Npc(29000310, "02020111_M_slime02", [GuideSlime]);
+        StartField(null, GuideMob, other);
+        FieldInfo petToItem = typeof(ItemMetadataStorage).GetField("petToItem", Any)!;
+        ((ConcurrentDictionary<int, ItemMetadata>) petToItem.GetValue(Field.ItemMetadata)!)[unreleased] = TestGameSession.Metadata(unreleased);
+        var petIds = new Dictionary<int, int> { [GuideMob.Id] = SlimePet, [other.Id] = unreleased };
+
+        Assert.That(Pets(Add(Row(petIds), GuideMob.Id, other.Id)), Is.EqualTo(new[] { SlimePet }));
+        Assert.That(Pets(Add(Row(petIds), other.Id)), Is.Empty);
+    }
+
     // The petspawninfo row of the npc comes first, whatever its model; a row without a pet rate reads no field pets.
     [Test]
     public void PetSpawnInfoRow_ComesFirst() {

@@ -891,7 +891,8 @@ public partial class FieldManager {
                 continue;
             }
 
-            if (!ItemMetadata.TryGetPet(petId, out ItemMetadata? pet)) {
+            // Not a pet the data has no pet row for: petspawninfo names 100 that never came out, and SpawnPet brings none of them.
+            if (!ItemMetadata.TryGetPet(petId, out ItemMetadata? pet) || !ItemMetadata.TryGetPet(petId, out PetMetadata? _)) {
                 continue;
             }
 
