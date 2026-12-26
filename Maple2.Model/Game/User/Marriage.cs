@@ -105,6 +105,15 @@ public class MarriageInfo : IByteSerializable {
         writer.WriteShort((short) Status);
         writer.WriteUnicodeString(Partner1Name);
         writer.WriteUnicodeString(Partner2Name);
+        if (ClientVersion.IsGms2) {
+            // One time instead of two: that of the state (global client 0x14041c850).
+            writer.WriteLong(Status switch {
+                MaritalStatus.Engaged => CreationTime,
+                MaritalStatus.Married => MarriageTime,
+                _ => 0,
+            });
+            return;
+        }
         writer.WriteLong(Status == MaritalStatus.Engaged ? CreationTime : 0);
         writer.WriteLong(Status == MaritalStatus.Married ? MarriageTime : 0);
     }

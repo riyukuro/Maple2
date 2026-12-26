@@ -14,6 +14,7 @@ using Maple2.Server.Game.Manager.Config;
 using Maple2.Server.Game.Util;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Session;
+using Maple2.Tools;
 using Maple2.Tools.Extensions;
 
 namespace Maple2.Server.Game.Packets;
@@ -151,6 +152,10 @@ public static class FieldPacket {
         pWriter.WriteInt();
         // The user tag: a guild vs game player's team (the script's UserTagSymbol marks), 0 elsewhere.
         pWriter.WriteByte(session.Field?.GuildVsGame != null ? (byte) session.Player.TagId : (byte) 0);
+        if (ClientVersion.IsGms2) {
+            pWriter.WriteInt(); // the squad survival's tail count
+            pWriter.WriteInt(); // and its skins: a count, then kind (i32) and value (narrow string) of each
+        }
         pWriter.WriteShort();
 
         return pWriter;
@@ -240,6 +245,25 @@ public static class FieldPacket {
         return pWriter;
     }
 
+    // The global client has a list of receivers (none = everyone's) and one more number behind the source's object id.
+    private static void WriteReceiver(IByteWriter writer, long receiverId) {
+        if (!ClientVersion.IsGms2) {
+            writer.WriteLong(receiverId);
+            return;
+        }
+        writer.WriteBool(receiverId != 0); // the count
+        if (receiverId != 0) {
+            writer.WriteLong(receiverId);
+        }
+    }
+
+    private static void WriteDropSource(IByteWriter writer, FieldItem fieldItem) {
+        writer.WriteInt(fieldItem.Owner?.ObjectId ?? 0);
+        if (ClientVersion.IsGms2) {
+            writer.WriteInt();
+        }
+    }
+
     public static ByteWriter DropItem(FieldItem fieldItem) {
         Item item = fieldItem;
 
@@ -250,10 +274,10 @@ public static class FieldPacket {
 
         // KMS 2525 CSceneStateGame::OnFieldAddItem (0x141711e70) reads the receiver as a plain int64, no presence bool,
         // and the owner object id is followed directly by the drop type byte.
-        pWriter.WriteLong(fieldItem.ReceiverId);
+        WriteReceiver(pWriter, fieldItem.ReceiverId);
 
         pWriter.Write<Vector3>(fieldItem.Position);
-        pWriter.WriteInt(fieldItem.Owner?.ObjectId ?? 0);
+        WriteDropSource(pWriter, fieldItem);
         pWriter.WriteByte((byte) fieldItem.Type);
         pWriter.WriteInt(item.Rarity);
         pWriter.WriteShort(fieldItem.DropKind);
@@ -280,10 +304,10 @@ public static class FieldPacket {
         pWriter.WriteInt(item.Amount);
 
         // Same layout as DropItem (client 0x141711e70): plain int64 receiver, owner object id, then the drop type byte.
-        pWriter.WriteLong(fieldItem.ReceiverId);
+        WriteReceiver(pWriter, fieldItem.ReceiverId);
 
         pWriter.Write<Vector3>(position);
-        pWriter.WriteInt(fieldItem.Owner?.ObjectId ?? 0);
+        WriteDropSource(pWriter, fieldItem);
         pWriter.WriteByte((byte) fieldItem.Type);
         pWriter.WriteInt(item.Rarity);
         pWriter.WriteShort(unkShort);

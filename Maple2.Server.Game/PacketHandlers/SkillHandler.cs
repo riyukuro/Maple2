@@ -340,6 +340,7 @@ public class SkillHandler : FieldPacketHandler {
             Level = record.Level,
             MotionPoint = record.MotionPoint,
             AttackPoint = attackPoint,
+            StartTick = (int) session.Field.FieldTick,
             Records = tags.Select(tag => (tag[0].Uid, tag[0].Unknown)).ToList(),
             Origin = position,
             MaxDistance = control.MaxDistance,

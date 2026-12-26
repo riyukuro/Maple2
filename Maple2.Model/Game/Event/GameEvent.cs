@@ -27,7 +27,9 @@ public class GameEvent : IByteSerializable {
         or CharacterFirstConnectMail or SendMailEvent or ReturnUserYearRound or DailyLoginReward or RankDuelRewardRate or PlayGift
         or ReverseRaidDungeonOpen or ReverseOxQuiz)
         && (RestoredSurvivalClient || Metadata.Data is not (ShutdownMapleSurvival or ShutdownMapleSurvivalSquad
-            or ShutdownMapleSurvivalPass or ShutdownSurvivalObserver or MapleSurvivalPassBundle));
+            or ShutdownMapleSurvivalPass or ShutdownSurvivalObserver or MapleSurvivalPassBundle))
+        // The global client has no class for these two, and an unknown name ends its reading of the packet.
+        && !(ClientVersion.IsGms2 && Metadata.Data is LongTermAttendGift or ShutdownSkillItem);
 
     // The server serves the restored client's Maple Survival unless MS2_SURVIVAL_CLIENT=0 (an operator with stock clients).
     public static bool RestoredSurvivalClient => Environment.GetEnvironmentVariable("MS2_SURVIVAL_CLIENT") != "0";
