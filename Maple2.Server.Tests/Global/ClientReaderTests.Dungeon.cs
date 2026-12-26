@@ -39,16 +39,6 @@ public partial class ClientReaderTests {
         return sent[sizeof(ushort)..];
     }
 
-    private static ByteReader Request(IOutPacket packet, RecvOp op) {
-        var writer = new ByteWriter();
-        writer.Write<ushort>(Client.Number(packet.Op));
-        packet.Write(writer);
-        byte[] bytes = writer.ToArray();
-        WireNumbers.ReadGms2(bytes, bytes.Length);
-        Assert.That((RecvOp) BitConverter.ToUInt16(bytes), Is.EqualTo(op));
-        return new ByteReader(bytes, sizeof(ushort));
-    }
-
     private static RoomDungeonReply DungeonReply(ByteWriter packet) {
         ByteReader reader = Wire(packet, Inbound.RoomDungeon);
         RoomDungeonReply reply = RoomDungeonReply.Read(reader, Client);
