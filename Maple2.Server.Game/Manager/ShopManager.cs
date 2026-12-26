@@ -374,7 +374,9 @@ public sealed class ShopManager {
             npcId => session.NpcMetadata.TryGet(npcId, out _));
     }
 
-    public void InstantRestock() {
+    // shownCost is the price the window showed (UIShopDialog::ResetList sends it). It is only compared: the price taken
+    // is the server's own.
+    public void InstantRestock(int shownCost) {
         if (!ShopOpen() || !ShopRules.CanInstantRestock(activeShop.Metadata.EnableReset, activeShop.RestockData.ResetType,
                 activeShop.RestockData.DisableInstantRestock)) {
             return;
@@ -387,6 +389,13 @@ public sealed class ShopManager {
         (ShopCurrencyType currencyType, int cost) = activeShop.RestockCost;
         // The window shows the price lowered by the shop's NpcShopResetPriceSale event; the packet keeps the full one.
         cost = EventSaleRules.NpcShopResetPrice(cost, EventSaleRules.NpcShopResetRate(session.FindEvent(GameEventType.NpcShopResetPriceSale), activeShop.Id));
+        // A sale that began or ended since the window showed its price: nothing is taken, the client says the price
+        // changed (its own code) and gets the shop again. Before, the player paid a price they had not seen.
+        if (cost != shownCost) {
+            session.Send(ShopPacket.Error(ShopError.s_shop_err_change_reset_price));
+            SendShop(activeShop);
+            return;
+        }
         TryGetShopData(shop.Id, out CharacterShopData? data);
         if (!PayRestock(new ShopCost { Amount = cost, Type = currencyType }, cost, shop.Metadata, data)) {
             session.Send(ShopPacket.Error(ShopError.s_err_lack_shopitem)); // not neccessarily the right error.
