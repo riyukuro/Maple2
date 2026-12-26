@@ -107,7 +107,7 @@ public class ItemEnchantManager {
     }
 
     // The dialog's item choice (talk event 1). For an item that can be enchanted the client asks for the stage as well,
-    // which answers. For one that cannot (at its last grade, limit broken, with a time limit, locked...) it empties its
+    // which answers. For one that cannot (at its last grade, limit broken, with a time limit...) it empties its
     // slot and sends this event alone (UIItemEnchantDialog::OnSelectItem, uiitemenchantdialog.cpp:721), so the npc's line
     // is all the player gets: at the last grade the select line of that level (scriptEventCondition 1198 for +15), else
     // the invalid-item line (event 2, error 1). An npc without such a line: the client's own notice of error 1.
@@ -118,7 +118,9 @@ public class ItemEnchantManager {
             return false;
         }
         int enchants = item.Enchant?.Enchants ?? 0;
-        if (!item.IsLocked && CanEnchant(item, enchants)) {
+        // The player's item lock does not count: the lock window lists enchanting among what a locked item still may do, and
+        // the client's test in OnSelectItem (CItem @0x140527030) does not ask for it.
+        if (CanEnchant(item, enchants)) {
             return false;
         }
 
