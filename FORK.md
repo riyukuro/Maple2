@@ -160,12 +160,14 @@ How it is built:
   login and of the play time, whose texts the global client lacks as well) comes with no text instead. A row with a text the global client has is unchanged.
 - **Rules** that differ come from the global data where they can (start map and items of each job, level cap, the rest exp bonus of 100 %, monster stats
   by the global scale) and need no switch. Where the client's code differs, the server follows it: `GlobalCastRules` has the tests of a cast (the sub
-  type a buff forbids, the targets an effect adds, the next lower level of a region skill that has no data for the one asked for), `JobSkillRules` the
+  type a buff forbids, the targets an effect takes off, the next lower level of a region skill that has no data for the one asked for), `JobSkillRules` the
   skills a sub job may learn. A player glides without a glider item, by a glide that is free
   or that a skill book taught them. The ingest reads a mount's seats and a dungeon's time where the
   global files keep them.
 - **Holes in the data.** The global files name 334 buff levels and 22 region skill levels they do not have. Such a buff is not put on, and the log says so
   once for each level. A level that is missing is looked for in the database once and then remembered, in every mode, until the metadata is reloaded.
+
+Tried with our own full build of that client's program, made from the decompiled source, not with its original file.
 
 What works: login, a refused login with the client's own text, the character list, creation and deletion, the first map of each job with its
 cutscenes and npcs, walking, jumping, climbing, mounts, chat, map change, channel change, going back to the character select, and fights: the skill

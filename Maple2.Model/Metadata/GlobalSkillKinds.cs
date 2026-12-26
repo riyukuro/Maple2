@@ -5,7 +5,8 @@ namespace Maple2.Model.Metadata;
 /// <summary>
 /// The global client keeps a skill's type, sub type, state and emotion type apart (skill::Kinds), where the KMS client
 /// folds them into one main type. The server's rules are written for the main type, so a global skill gets the one
-/// the KMS data gives the same skill: read off the 9,166 skills both packs have, which agree on every combination.
+/// the KMS data gives the same skill: read off the 9,166 skills both packs have. KMS main types the global fields have no
+/// combination for (30 and 31) stay 0 here, and skill 10100061 is an active skill of sub type 2 there, a passive one in KMS.
 /// The rules where the two clients differ read the global fields themselves (GlobalCastRules).
 /// </summary>
 public static class GlobalSkillKinds {
