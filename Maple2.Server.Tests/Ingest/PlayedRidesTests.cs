@@ -52,6 +52,7 @@ public class PlayedRidesTests {
             Assert.That(metadata.Basic.EnableSwim, Is.False);
             Assert.That(metadata.Basic.FallDamageDown, Is.EqualTo(0));
             Assert.That(metadata.Basic.DisablePickUp, Is.False);
+            Assert.That(metadata.Basic.EnableRideOffUi, Is.False);
             Assert.That(metadata.Basic.Passengers, Is.EqualTo(0));
             Assert.That(metadata.Stats, Is.Empty);
             // RideeData::Collision::Collision: 100 by 100 by 100, no physic; RideeData::Basic scale 1.
@@ -67,7 +68,7 @@ public class PlayedRidesTests {
             <riding>
               <basic id="99910051" type="battle" nif="ride_nif" kfm="99910051_R_Golem" skillSetID="99910050" rideSummonCastTime="0.08"
                      walkSpeed="2" runSpeed="5.25" runXSpeed="7" swimSpeed="1.5" enableSwim="1" runXConsumeEp="15"
-                     fallDamageDown="30" disablePickUp="1" scale="2.3" />
+                     fallDamageDown="30" disablePickUp="1" enableRideOffUI="true" scale="2.3" />
               <collision width="160" height="350" physic="1" />
               <stat hp="5000" pap="120" />
               <passengers>
@@ -89,6 +90,7 @@ public class PlayedRidesTests {
             Assert.That(metadata.Basic.RunXStamina, Is.EqualTo(15));
             Assert.That(metadata.Basic.FallDamageDown, Is.EqualTo(30));
             Assert.That(metadata.Basic.DisablePickUp, Is.True);
+            Assert.That(metadata.Basic.EnableRideOffUi, Is.True);
             // The seat of a feature that is not open is not read (FUN_140784010 checks each <passenger>).
             Assert.That(metadata.Basic.Passengers, Is.EqualTo(2));
             Assert.That(metadata.Stats, Is.EquivalentTo(new Dictionary<BasicAttribute, long> {
@@ -164,7 +166,7 @@ public class PlayedRidesTests {
             Assert.That(counts.Speed, Is.EqualTo(1));
             Assert.That(counts.Stats, Is.EqualTo(1));
             Assert.That(counts.Model + counts.Type + counts.SkillSetId + counts.SummonTime + counts.RunXStamina + counts.EnableSwim
-                + counts.FallDamageDown + counts.DisablePickUp, Is.EqualTo(0));
+                + counts.FallDamageDown + counts.DisablePickUp + counts.EnableRideOffUi, Is.EqualTo(0));
         });
     }
 

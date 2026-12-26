@@ -132,8 +132,9 @@ public class RideHandler : FieldPacketHandler {
             session.Send(RidePacket.Stop(session.Player.ObjectId, action));
             return;
         }
-        if (!RideShare.MayRideOff(session.Ride.Ride.Metadata.Basic.Type, action.Type)) {
-            Logger.Debug("Ride-off {Type} of a {RideType} mount refused: the client sends none", action.Type, session.Ride.Ride.Metadata.Basic.Type);
+        Maple2.Model.Metadata.RideMetadataBasic basic = session.Ride.Ride.Metadata.Basic;
+        if (!RideShare.MayRideOff(basic.Type, action.Type, basic.EnableRideOffUi)) {
+            Logger.Debug("Ride-off {Type} of a {RideType} mount refused: the client sends none", action.Type, basic.Type);
             return;
         }
         session.Ride.Dismount(action);

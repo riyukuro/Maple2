@@ -18,7 +18,9 @@ public record RideMetadataBasic(
     bool EnableSwim,
     int FallDamageDown,
     int Passengers,
-    bool DisablePickUp = false);
+    bool DisablePickUp = false,
+    // Whether the ride has the get-off button (riding/<id>.xml <basic enableRideOffUI>); null in data ingested before it was read.
+    bool? EnableRideOffUi = null);
 
 public record RideMetadataSpeed(
     float WalkSpeed,

@@ -37,10 +37,10 @@ public class RideStopTests {
         new RideMetadataSpeed(0, 0, 0, 0), new Dictionary<BasicAttribute, long>());
 
     // What the client sends for the quickslot toggle while riding: Stop, ride-off type Default, not forced.
-    private void SendStop() {
+    private void SendStop(RideOffType type = RideOffType.Default) {
         new RideHandler { RideMetadata = null! }.Handle(session, TestGameSession.Packet(writer => {
             writer.WriteByte(1);
-            writer.WriteByte(0);
+            writer.WriteByte((byte) type);
             writer.WriteBool(false);
         }));
     }
@@ -60,6 +60,20 @@ public class RideStopTests {
 
         Assert.That(session.Ride.Ride, Is.Null);
         Assert.That(SentStops(), Is.EqualTo(new[] { Stop(session.Player.ObjectId) }));
+    }
+
+    // The get-off button (RidingUI) of a ride without one: the client sends nothing, so the ride goes on.
+    [TestCase(false, true)]
+    [TestCase(true, false)]
+    public void TheGetOffButton_EndsOnlyARideThatHasIt(bool button, bool rides) {
+        Item item = test.Store(TestGameSession.Metadata(50600001));
+        RideMetadata ride = Duck with { Basic = Duck.Basic with { EnableRideOffUi = button } };
+        session.Ride.Ride = new Ride(session.Player.ObjectId, ride, new RideOnActionDefault(ride.Id, 1, item));
+
+        SendStop(RideOffType.RidingUi);
+
+        Assert.That(session.Ride.Ride != null, Is.EqualTo(rides));
+        Assert.That(SentStops(), Has.Count.EqualTo(rides ? 0 : 1));
     }
 
     // The server has no ride for the player but the client still rides (a lost Stop, or a ride the server ended

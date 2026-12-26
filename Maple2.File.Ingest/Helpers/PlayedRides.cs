@@ -21,6 +21,7 @@ namespace Maple2.File.Ingest.Helpers;
 /// - kfm (:348), the model; the server only stores it;
 /// - skillSetID (:357), the skill set a battle mount casts from (RideManager, SkillSetStack);
 /// - disablePickUp (:359), whether a rider may pick up items (PickupRules);
+/// - enableRideOffUI (:355), whether the ride has the get-off button (RideShare.MayRideOff);
 /// - rideSummonCastTime (:361-362), in seconds; with none the client's SummonRideeDuration constant
 ///   (clientconstants.h:296, table/constants.xml, in ms) is the cast time (:157), 5000 ms when constants.xml has no
 ///   row for it (constantsblocks.cpp:880). The server only stores it;
@@ -51,6 +52,7 @@ public static class PlayedRides {
         public int FallDamageDown;
         public int Passengers;
         public int DisablePickUp;
+        public int EnableRideOffUi;
         public int Speed;
         public int Stats;
         public int Collision;
@@ -142,7 +144,8 @@ public static class PlayedRides {
                 EnableSwim: Int("enableSwim") != 0,
                 FallDamageDown: Int("fallDamageDown"),
                 Passengers: seats.Count,
-                DisablePickUp: Int("disablePickUp") != 0),
+                DisablePickUp: Int("disablePickUp") != 0,
+                EnableRideOffUi: RideOffUi(riding)),
             Speed: new RideMetadataSpeed(
                 WalkSpeed: Float("walkSpeed", 1f),
                 RunSpeed: Float("runSpeed", 0),
@@ -171,6 +174,7 @@ public static class PlayedRides {
         if (pack.Basic.FallDamageDown != ride.Basic.FallDamageDown) counts.FallDamageDown++;
         if (pack.Basic.Passengers != ride.Basic.Passengers) counts.Passengers++;
         if (pack.Basic.DisablePickUp != ride.Basic.DisablePickUp) counts.DisablePickUp++;
+        if (pack.Basic.EnableRideOffUi != ride.Basic.EnableRideOffUi) counts.EnableRideOffUi++;
         if (pack.Speed != ride.Speed) counts.Speed++;
         if (!SameStats(pack.Stats, ride.Stats)) counts.Stats++;
         if (pack.Collision is { } packBox && ride.Collision is { } box ? packBox with { Scale = 1f } != box with { Scale = 1f }
@@ -184,10 +188,15 @@ public static class PlayedRides {
         float.TryParse((riding.SelectSingleNode("basic") as XmlElement)?.GetAttribute("scale"), NumberStyles.Float, CultureInfo.InvariantCulture,
             out float scale) ? scale : 1f;
 
-    // Each ride's <basic scale> of a pack's riding/<id>.xml by id, from its last available row (the last row when none
-    // is). The pack's parser does not read the attribute; every row of a ride names the same scale.
-    public static Dictionary<int, float> Scales(M2dReader reader) {
-        var result = new Dictionary<int, float>();
+    // A <riding> row's <basic enableRideOffUI>, false where the row leaves it out (ridingtable.cpp:249, :355). The
+    // client reads it with TinyXML's QueryBoolAttribute (XmlGetBool); the rows say "true" and "false".
+    public static bool RideOffUi(XmlElement riding) =>
+        (riding.SelectSingleNode("basic") as XmlElement)?.GetAttribute("enableRideOffUI").ToLowerInvariant() is "true" or "yes" or "1";
+
+    // Each ride's <basic scale> and enableRideOffUI of a pack's riding/<id>.xml by id, from its last available row (the
+    // last row when none is). The pack's parser does not read the attributes; every row of a ride names the same scale.
+    public static Dictionary<int, (float Scale, bool RideOffUi)> Unparsed(M2dReader reader) {
+        var result = new Dictionary<int, (float Scale, bool RideOffUi)>();
         foreach (PackFileEntry file in reader.Files) {
             Match match = RideFile.Match(file.Name);
             if (!match.Success || !int.TryParse(match.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int id)) {
@@ -196,7 +205,7 @@ public static class PlayedRides {
             XmlDocument document = reader.GetXmlDocument(file);
             XmlElement? row = Last(document) ?? document.SelectNodes("ms2/riding")!.OfType<XmlElement>().LastOrDefault();
             if (row != null) {
-                result[id] = Scale(row);
+                result[id] = (Scale(row), RideOffUi(row));
             }
         }
         return result;

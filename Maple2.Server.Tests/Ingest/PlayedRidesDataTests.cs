@@ -157,6 +157,7 @@ public class PlayedRidesDataTests {
                 Check("runXConsumeEp", (long) I("runXConsumeEp"), ride.Basic.RunXStamina);
                 Check("fallDamageDown", I("fallDamageDown"), ride.Basic.FallDamageDown);
                 Check("disablePickUp", I("disablePickUp") != 0, ride.Basic.DisablePickUp);
+                Check("enableRideOffUI", Attr("enableRideOffUI") == "true", ride.Basic.EnableRideOffUi == true);
                 Check("passengers", seats, ride.Basic.Passengers);
                 Check("stat count", stats.Count, ride.Stats.Count);
                 foreach (BasicAttribute attribute in stats.Keys.Union(ride.Stats.Keys).Order()) {

@@ -85,6 +85,19 @@ public class RideShareTests {
         Assert.That(RideShare.MayRideOff(dataType, type), Is.EqualTo(expected));
     }
 
+    // The get-off button's request, by the ride's enableRideOffUI (SendRequestRideMode1); null: data from before it was read.
+    [TestCase(RideOnType.Default, RideOffType.RidingUi, false, false)]
+    [TestCase(RideOnType.Battle, RideOffType.RidingUi, false, false)]
+    [TestCase(RideOnType.Object, RideOffType.RidingUi, false, false)]
+    [TestCase(RideOnType.Default, RideOffType.RidingUi, true, true)]
+    [TestCase(RideOnType.Battle, RideOffType.RidingUi, true, true)]
+    [TestCase(RideOnType.Battle, RideOffType.RidingUi, null, true)]
+    [TestCase(RideOnType.Default, RideOffType.Default, false, true)]
+    [TestCase(RideOnType.Battle, RideOffType.Groggy, false, true)]
+    public void MayRideOff_TheButtonOnlyWhereTheRideHasIt(RideOnType dataType, RideOffType type, bool? rideOffUi, bool expected) {
+        Assert.That(RideShare.MayRideOff(dataType, type, rideOffUi), Is.EqualTo(expected));
+    }
+
     // The ride-off button of a battle mount with enableRideOffUI: RidingUI with arg 0, as the client sends it
     // (new RideOffActionRidingUI(0)), and DisableField the same.
     [TestCase(RideOffType.RidingUi)]

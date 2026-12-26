@@ -67,10 +67,13 @@ public static class RideShare {
     // MyPC::SendRequestRideMode1 (mypc.cpp:3574): the client asks to get off a battle or object mount only with an
     // action whose RideOffAction +0x20 is 1, a constant of the type that is not sent (rideonaction.cpp: DisableField,
     // Dead, AdditionalEffect, RidingUI, Groggy, HideAndSeek); any other shows notice 0x655 and sends nothing.
-    public static bool MayRideOff(RideOnType dataType, RideOffType type) =>
-        dataType is not (RideOnType.Battle or RideOnType.Object)
+    // The get-off button's RidingUI it sends for no ride whose row leaves enableRideOffUI off, of any type (:3586); data
+    // ingested before that was read does not tell (null) and lets it through.
+    public static bool MayRideOff(RideOnType dataType, RideOffType type, bool? rideOffUi = null) =>
+        (type is not RideOffType.RidingUi || rideOffUi is not false)
+        && (dataType is not (RideOnType.Battle or RideOnType.Object)
         || type is RideOffType.DisableField or RideOffType.Dead or RideOffType.AdditionalEffect or RideOffType.RidingUi
-            or RideOffType.Groggy or RideOffType.HideAndSeek;
+            or RideOffType.Groggy or RideOffType.HideAndSeek);
 
     // A hit that takes health knocks the mount's owner off when the attack's unrideOnHit has the ride type's bit
     // (1 a mount item, 2 a battle mount, 4 an object mount): KMS2 sends ride-off type UnRideSkill after a monster
