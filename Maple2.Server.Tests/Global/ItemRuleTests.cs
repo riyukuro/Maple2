@@ -17,6 +17,7 @@ using Maple2.Server.Game.Util;
 using Maple2.Server.Tests.Game;
 using Maple2.Tools;
 using Maple2.Tools.Extensions;
+using GameLua = Maple2.Server.Game.LuaFunctions.Lua;
 
 namespace Maple2.Server.Tests.Global;
 
@@ -493,6 +494,90 @@ public class ItemRuleTests {
             Assert.That(Held(session, ItemTag.DustBlue), Is.EqualTo(40));
             Assert.That(session.Currency.Meso, Is.EqualTo(4000));
             Assert.That(session.Item.Inventory.Find(NextId).Sum(item => item.Amount), Is.EqualTo(1));
+        });
+    }
+
+    // calcItemLevel of the global client's script, by its outputs: gear score, rarity, kind (the id's digits) and
+    // enchants to the level without the enchant and the enchant's part.
+    [TestCase(0, 4, 14, 10, 0, 0)]
+    [TestCase(10, 1, 31, 0, 100, 0)]
+    [TestCase(10, 3, 13, 10, 23, 10)]
+    [TestCase(52, 1, 51, 9, 520, 150)]
+    [TestCase(50, 4, 51, 0, 1149, 0)]
+    [TestCase(55, 5, 56, 15, 2472, 4944)]
+    [TestCase(57, 6, 33, 15, 9587, 19174)]
+    [TestCase(67, 4, 14, 0, 2673, 0)]
+    [TestCase(80, 4, 14, 10, 8811, 4405)]
+    [TestCase(70, 5, 14, 10, 6387, 3193)]
+    [TestCase(80, 6, 22, 15, 58131, 116262)]
+    [TestCase(90, 5, 19, 12, 35134, 29513)]
+    [TestCase(75, 1, 31, 12, 750, 787)]
+    [TestCase(85, 2, 41, 12, 855, 897)]
+    public void ItemLevel_IsTheGlobalScripts(int gearScore, int rarity, int kind, int enchants, int level, int enchantLevel) {
+        Assert.That(GearScoreRules.GlobalItemLevel(gearScore, rarity, kind, enchants, limitBreakLevel: 0), Is.EqualTo((level + enchantLevel, enchantLevel)));
+    }
+
+    // calcOHItemAdditionalLevel of the global client's script, by its outputs.
+    [TestCase(0, 0, 0)]
+    [TestCase(0, 5, 2)]
+    [TestCase(1000, 1000, 1000)]
+    [TestCase(1000, 1400, 1285)]
+    [TestCase(1400, 1000, 1285)]
+    [TestCase(1000, 20000, 10000)]
+    [TestCase(105, 116, 116)]
+    public void PairLevel_IsTheGlobalScripts(int first, int second, int expected) {
+        Assert.That(GearScoreRules.GlobalPairLevel(first, second), Is.EqualTo(expected));
+    }
+
+    // The sum of the global client (pc.cpp): the right hand's level and kind (one-hand or not), the left hand's, the sum
+    // with 100 for the other slots.
+    [TestCase(1000, false, 0, false, 1100)] // a two-hand weapon, or a sword alone
+    [TestCase(1000, false, 700, false, 1100)] // the shield adds nothing
+    [TestCase(1000, true, 0, false, 600)] // a single dagger counts half
+    [TestCase(1000, true, 700, false, 600)] // the left hand of another kind counts 0
+    [TestCase(1000, true, 1000, true, 1100)]
+    [TestCase(1000, true, 1400, true, 1385)]
+    [TestCase(0, false, 1000, true, 600)] // the left dagger alone
+    [TestCase(1000, false, 1400, true, 1100)]
+    public void GearScore_IsTheGlobalClientsSum(int right, bool rightOneHand, int left, bool leftOneHand, int expected) {
+        Assert.That(GearScoreRules.GlobalTotal([
+            new GearScoreRules.Worn(1, rightOneHand, right, 0),
+            new GearScoreRules.Worn(2, leftOneHand, left, 0),
+            new GearScoreRules.Worn(0, false, 60, 0),
+            new GearScoreRules.Worn(0, false, 40, 0),
+        ]), Is.EqualTo(expected));
+    }
+
+    // CItem::UpdateItemLevel of the global client: the item's own rarity (not the data's rank), the
+    // limit break's part on top, and a one-hand weapon by the first slot name of its data.
+    [Test]
+    public void GearScore_ReadsTheItemsRarityAndFirstSlot() {
+        ItemMetadata Gear(int id, EquipSlot slot, int gearScore, int type = 1) {
+            ItemMetadata data = TestGameSession.Metadata(id, slot, type: type, slotMax: 1);
+            return data with { Property = data.Property with { GearScore = gearScore, Rank = 6 } };
+        }
+        var coat = new Item(Gear(11400001, EquipSlot.CL, 80), rarity: 4) { Enchant = new ItemEnchant(enchants: 10) };
+        var broken = new Item(Gear(11400001, EquipSlot.CL, 80), rarity: 4) { LimitBreak = new ItemLimitBreak(1, new Dictionary<BasicAttribute, BasicOption>(), new Dictionary<SpecialAttribute, SpecialOption>()) };
+        var dagger = new Item(Gear(13100001, EquipSlot.OH, 10), rarity: 1);
+        var rightOnly = new Item(Gear(13100002, EquipSlot.RH, 10), rarity: 1);
+        var other = new Item(Gear(11400001, EquipSlot.CL, 80, type: 0), rarity: 4);
+
+        Assert.Multiple(() => {
+            Assert.That(StatsManager.GlobalGearScore(coat), Is.EqualTo(new GearScoreRules.Worn(0, false, 8811 + 4405, 4405)));
+            Assert.That(StatsManager.GlobalGearScore(broken).EnchantLevel, Is.EqualTo(GearScoreRules.LimitBreakLevel(1)));
+            Assert.That(StatsManager.GlobalGearScore(broken).Level, Is.EqualTo(8811 + GearScoreRules.LimitBreakLevel(1)));
+            Assert.That(StatsManager.GlobalGearScore(dagger).Paired, Is.True);
+            Assert.That(StatsManager.GlobalGearScore(rightOnly).Paired, Is.False);
+            Assert.That(StatsManager.GlobalGearScore(other).Level, Is.Zero);
+        });
+    }
+
+    // The global client's script gives nothing back of a dismantled merat skin's socket unlock cost, and no reward.
+    [Test]
+    public void MeratSkin_GivesNoRefundAndNoReward([Values(0, 1, 2, 3, 4, 5, 99)] int skinType, [Values(1, 3, 4, 6)] int rarity) {
+        Assert.Multiple(() => {
+            Assert.That(GameLua.CalcMeratSkinItemBreakRefundPercent(), Is.Zero);
+            Assert.That(GameLua.CalcMeratSkinItemBreakReward(50, rarity, 990, skinType).Item2, Is.Zero);
         });
     }
 }
