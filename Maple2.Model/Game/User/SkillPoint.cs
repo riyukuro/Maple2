@@ -34,7 +34,9 @@ public class SkillPoint : IByteSerializable {
             writer.WriteInt((int) source);
             writer.WriteClass<PointRank>(point);
         }
-        writer.WriteInt();
+        if (!ClientVersion.IsGms2) {
+            writer.WriteInt(); // points every rank gets on top; the global client has none
+        }
     }
 
     public class PointRank : IByteSerializable {
@@ -56,8 +58,9 @@ public class SkillPoint : IByteSerializable {
             foreach ((short rank, int points) in Ranks) {
                 // Ranks are stored 0 (base job) and 1 (awakening), as chapter book
                 // and trophy rewards give them. The client keys its points by job
-                // rank (job code % 10): 1 for the base job, 2 for awakening.
-                writer.WriteShort((short) (rank + 1));
+                // rank (job code % 10): 1 for the base job, 2 for awakening. The
+                // global client counts them from 0.
+                writer.WriteShort(ClientVersion.IsGms2 ? rank : (short) (rank + 1));
                 writer.WriteInt(points);
             }
         }

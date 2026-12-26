@@ -384,6 +384,7 @@ public class ItemBoxHandlerTests {
 
     // A full bag, as KMS2: the item that does not fit goes to the mail, the box that gave it counts as opened and
     // the multi-open stops with error 4.
+    [KmsClientOnly]
     [Test]
     public void OpenItemBox_MultiOpen_FullBagMailsTheItemAndStops() {
         GameSession session = Login(ItemFunction.OpenItemBox, $"0,0,0,{DropBoxId}", amount: 5, rewardSlotMax: 3, tabCount: [2, 0]);

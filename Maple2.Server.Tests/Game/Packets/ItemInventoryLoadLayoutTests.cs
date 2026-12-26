@@ -38,6 +38,7 @@ public class ItemInventoryLoadLayoutTests {
         new Item(Metadata(20000002), 4, 1) { Uid = 0x1112131415161718, Slot = 7 },
     ];
 
+    [KmsClientOnly]
     [Test]
     public void Load_Mode6() {
         Item[] items = Items();
@@ -50,6 +51,7 @@ public class ItemInventoryLoadLayoutTests {
         Assert.That(reader.Available, Is.Zero);
     }
 
+    [KmsClientOnly]
     [Test]
     public void LoadTab_Mode8() {
         Item[] items = Items();

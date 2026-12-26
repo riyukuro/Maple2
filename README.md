@@ -19,6 +19,10 @@ Three clients play on it:
 
 The restored and stock clients get retail packets only; outside Mushking Royale the server treats them the same.
 
+**The last global client (GMS2, version 12) can log in and walk around, no more yet.** With `CLIENT_VERSION=12` a server speaks to
+that client instead of a Korean one: login, characters, maps, walking and channels work; fights, quests, shops, guilds, homes
+and most windows do not. It is there to try, not to play. See [Trying the global client](#trying-the-global-client).
+
 [FORK.md](FORK.md) is the full record: every change, by system, with the client function it follows.
 
 ## Goals
@@ -96,6 +100,30 @@ The servers listen on loopback (127.0.0.1) only, unlike upstream. To serve other
 [Running a public server](#running-a-public-server) first. Login listens on port 20001, each Game channel on 20002 plus its channel id, and Web
 on 4000 (`WEB_PORT`). With `docker compose`, the servers bind all interfaces inside their containers (so they
 reach each other), and `MS2_BIND_IP` in `.env` is the host address their ports are published on, loopback when unset.
+
+### Trying the global client
+
+One server speaks one version, so this is a server of its own, with its own two databases. What works and what does not is in
+[The global client's mode](FORK.md#the-global-clients-mode).
+
+1. **Data.** Copy the `Data` folder of the last global client and add only `Server.m2d` and `Server.m2h` of the data pack. Unlike
+   above, the client keeps its own `Xml.m2d` and `Xml.m2h` there: they hold the global client's items, maps and quests.
+2. **Settings.** In `.env`: `CLIENT_VERSION=12`, `LOCALE=NA`, `MS2_DATA_FOLDER` (that copy), `MS2_PLAYED_CLIENT_XML` (the `Xml.m2d` in
+   that copy), and names for `DATA_DB_NAME` and `GAME_DB_NAME` that no other server uses. A database made by a server of the
+   other version is refused.
+3. **Ingest and start** as above. The ingest needs up to 16 GB of memory. The submodule has no navigation mesh for 374 of
+   the global maps. The Game server says so at its start, and these maps cannot be entered until `Maple2.File.Ingest --run-navmesh`
+   has built the missing ones (some hours) and the servers are built again.
+4. **Client.** The global client has no login dialog: its launcher hands it a text, and the client sends that text. Start it with
+   `MapleStory2.exe <login port> --stage=<server address> --nxapp=nxl`, never without `--stage`, and with a launcher library that
+   hands over one of these:
+   - a login ticket of this server (`POST /login/ticket`, see [the settings](#operator-settings)): the way for a server with
+     other people on it;
+   - an account name, only with `TEST_ACCOUNTS=true`: no password is asked, so only for a server nobody else can reach. A name that has a password
+     (one used in MS2Godot, for example) is refused here.
+
+   MS2Godot with the global client's `Data` folder works too. It has its own login dialog and needs no launcher:
+   `--ip=<server address> --port=<login port>`. Players on both clients see each other.
 
 ## Operator settings
 

@@ -1,8 +1,10 @@
 ﻿using Maple2.Model.Game;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Core.Network;
 using Maple2.Server.Core.Packets;
 using Maple2.Server.Game.Model;
+using Maple2.Tools;
 using Maple2.Tools.Extensions;
 
 namespace Maple2.Server.Game.Packets;
@@ -39,6 +41,7 @@ public static class GuideObjectPacket {
     // Mode 3: the client stops the guide where it is (CSkillMagicControlGuide::ReleaseGuide, cubecraft_1.cpp:1380); it
     // stays until its remove.
     public static ByteWriter Release(FieldGuideObject guideObject) {
+        if (ClientVersion.IsGms2) return WireNumbers.Lacks(SendOp.GuideObject, (byte) Command.Release);
         var pWriter = Packet.Of(SendOp.GuideObject);
         pWriter.Write<Command>(Command.Release);
         pWriter.WriteInt(guideObject.ObjectId);

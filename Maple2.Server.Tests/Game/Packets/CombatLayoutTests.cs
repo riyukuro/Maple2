@@ -363,6 +363,7 @@ public class CombatLayoutTests {
         Assert.That(reader.ReadInt(), Is.EqualTo(99));
     }
 
+    [KmsClientOnly]
     [TestCase((byte) 0, StateSync.Flag.None)]
     [TestCase((byte) 0x81, StateSync.Flag.None)]
     [TestCase((byte) 0, (StateSync.Flag) 0x3f)]
@@ -379,6 +380,7 @@ public class CombatLayoutTests {
     }
 
     // State 0x3a's object (CoupleEmotion): the base, then int, int, byte, six floats.
+    [KmsClientOnly]
     [Test]
     public void UserSyncCoupleEmotion() {
         var sync = (StateSyncCoupleEmotion) Sync(new StateSyncCoupleEmotion {
@@ -467,12 +469,14 @@ public class CombatLayoutTests {
     [Test]
     public void StateSkillAndSkillMacro() {
         FieldPlayer caster = Player();
-        ByteReader state = Reader(SkillPacket.StateSkill(caster, 10200001, 9_000_000_001), SendOp.StateSkill);
+        ByteReader state = Reader(SkillPacket.StateSkill(caster, 10200001, 9_000_000_001, 77), SendOp.StateSkill);
         Assert.That(state.ReadByte(), Is.EqualTo(6));
         Assert.That(state.ReadInt(), Is.EqualTo(caster.ObjectId));
+        if (Maple2.Tools.ClientVersion.IsGms2) Assert.That(state.ReadInt(), Is.Zero);
         Assert.That(state.ReadLong(), Is.EqualTo(9_000_000_001));
         Assert.That(state.ReadInt(), Is.EqualTo(10200001));
         state.ReadInt();
+        if (Maple2.Tools.ClientVersion.IsGms2) Assert.That(state.ReadInt(), Is.EqualTo(77));
         Assert.That(state.Available, Is.Zero);
 
         var macro = new SkillMacro("Combo", 77, [10200001, 10200002]);

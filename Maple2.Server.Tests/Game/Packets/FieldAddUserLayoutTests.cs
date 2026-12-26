@@ -38,7 +38,7 @@ public class FieldAddUserLayoutTests {
     }
 
     // A session on a field with the test skill info and no ride; the equipment is stored by the caller before Start.
-    private static GameSession Prepare(TestGameSession test) {
+    internal static GameSession Prepare(TestGameSession test) {
         test.Start();
         test.EnterMap(TestGameSession.Map(2000023));
         GameSession session = test.Session;
@@ -62,6 +62,7 @@ public class FieldAddUserLayoutTests {
         return session;
     }
 
+    [KmsClientOnly]
     [Test]
     public void TailAfterSkillInfo() {
         var test = new TestGameSession();
@@ -137,6 +138,7 @@ public class FieldAddUserLayoutTests {
 
     // PC::FUN_141661b20 (pc.cpp:2644), after the buffs: i32 end tick, i32 count of the death penalty. A player who enters
     // the field later reads the others' penalty here; one that is over is sent as none.
+    [KmsClientOnly]
     [TestCase(60000, 2, true)]
     [TestCase(-1, 2, false)]
     [TestCase(60000, 0, false)]
@@ -163,6 +165,7 @@ public class FieldAddUserLayoutTests {
     // the item stream), bool, i64, i64, u8 outfit count x the same entry (the second outfit tab, variant 2). The gear comes
     // before the first outfit tab. The item stream is read back against CItem::ReadFromStream in ItemLayoutTests, so it is
     // compared as the shared Item writer's bytes.
+    [KmsClientOnly]
     [Test]
     public void EquippedItemsBlock() {
         var test = new TestGameSession();

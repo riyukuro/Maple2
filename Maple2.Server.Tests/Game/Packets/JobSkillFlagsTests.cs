@@ -13,6 +13,7 @@ public class JobSkillFlagsTests {
         return (reader.ReadInt(), reader.ReadInt(), reader.ReadBool(), reader.ReadBool(), reader.ReadBool());
     }
 
+    [KmsClientOnly]
     [Test]
     public void ASkillLearnedNowIsChangedOnceAndNeverExtra() {
         var skill = new SkillInfo.Skill(10200011, 0, 10);
@@ -22,6 +23,7 @@ public class JobSkillFlagsTests {
         Assert.That(Write(skill), Is.EqualTo((10200011, 1, false, true, false)));
     }
 
+    [KmsClientOnly]
     [Test]
     public void ASkillNotLearnedIsNeitherChangedNorLearned() {
         var skill = new SkillInfo.Skill(10200011, 0, 10);
@@ -29,6 +31,7 @@ public class JobSkillFlagsTests {
         Assert.That(Write(skill), Is.EqualTo((10200011, 1, false, false, false)));
     }
 
+    [KmsClientOnly]
     [Test]
     public void ARaisedLevelIsNotChanged() {
         var skill = new SkillInfo.Skill(10200011, 1, 10);

@@ -20,6 +20,7 @@ public class TriggerUiCameraLayoutTests {
         return reader;
     }
 
+    [KmsClientOnly]
     [Test]
     public void CameraPathAndLookCenter() {
         ByteReader reader = Read(TriggerPacket.CameraStart(new[] { 3, 4 }, true));
@@ -50,6 +51,7 @@ public class TriggerUiCameraLayoutTests {
         Assert.That(reader.Available, Is.Zero);
     }
 
+    [KmsClientOnly]
     [Test]
     public void UiSubModes() {
         ByteReader reader = Read(TriggerPacket.UiGuide(77));
@@ -85,6 +87,7 @@ public class TriggerUiCameraLayoutTests {
         Assert.That(reader.Available, Is.Zero);
     }
 
+    [KmsClientOnly]
     [Test]
     public void TimerVisibleUiDuelBarAndEffects() {
         var timer = new TickTimer(5000, autoRemove: false, vOffset: 40, type: "Normal");

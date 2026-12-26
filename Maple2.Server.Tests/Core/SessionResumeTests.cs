@@ -19,7 +19,6 @@ namespace Maple2.Server.Tests.Core;
 // with the client's next one with nothing lost and nothing twice.
 public class SessionResumeTests {
     private const int HeaderSize = 6;
-    private const uint BlockIv = 23;
     private const SendOp State = SendOp.Notice; // any packet of the game
     private const RecvOp Request = RecvOp.UserChat; // any request of the client
     private const int Wait = 5000;
@@ -85,7 +84,7 @@ public class SessionResumeTests {
         return packet;
     }
 
-    private static byte[] Bytes(RecvOp op, int value) => Bytes((SendOp) (ushort) op, value);
+    private static byte[] Bytes(RecvOp op, int value) => Bytes((SendOp) WireOps.Number(op), value);
 
     // The client's side of a connection, with the numbers and the kept packets it takes from one to the next.
     private sealed class Client : IDisposable {
@@ -121,9 +120,9 @@ public class SessionResumeTests {
                 }
                 resuming = true;
                 tcp = next;
-                cipher = new MapleCipher.Encryptor(CoreSession.VERSION, BitConverter.ToUInt32(hello, HeaderSize + 6), BlockIv);
+                cipher = new MapleCipher.Encryptor(CoreSession.VERSION, BitConverter.ToUInt32(hello, HeaderSize + 6), WireOps.BlockIv);
             }
-            var decryptor = new MapleCipher.Decryptor(CoreSession.VERSION, BitConverter.ToUInt32(hello, HeaderSize + 10), BlockIv);
+            var decryptor = new MapleCipher.Decryptor(CoreSession.VERSION, BitConverter.ToUInt32(hello, HeaderSize + 10), WireOps.BlockIv);
             new Thread(() => Read(next, decryptor, hello)) { IsBackground = true }.Start();
             return session;
         }
@@ -210,7 +209,7 @@ public class SessionResumeTests {
 
         private void Take(ByteReader packet) {
             Received++;
-            var op = packet.Read<SendOp>();
+            SendOp op = WireOps.Sending(packet.Read<ushort>());
             ops.Add(op);
             if (packet.Available < 4) return;
             int value = packet.ReadInt();
@@ -302,6 +301,29 @@ public class SessionResumeTests {
     }
 
     private static int[] Range(int first, int last) => Enumerable.Range(first, last - first + 1).ToArray();
+
+    // A packet the global client lacks never reaches it, so it may not count as sent: the client's number would be
+    // another one from then on, and the session could not be resumed.
+    [Test]
+    public void APacketTheClientLacks_IsNotCounted() {
+        if (!Maple2.Tools.ClientVersion.IsGms2) Assert.Ignore("CLIENT_VERSION=12 needed");
+        using var client = new Client();
+        using HeldSession session = Login(client);
+        Send(session, 1);
+        session.Send(Bytes(SendOp.DpsStat, 9));
+        session.Send(WireNumbers.Lacks(SendOp.ItemMerge, 0));
+        Send(session, 2);
+        Until(() => client.Got().Length == 2, "the states came");
+
+        Hold(client, session);
+        Send(session, 3);
+        session.Send(Bytes(SendOp.HomeBlock, 9));
+        using CoreSession by = Reconnect(client, session);
+        Send(session, 4);
+        Until(() => client.Got().Length >= 4, "all came");
+        Assert.That(client.Got(), Is.EqualTo(Range(1, 4)));
+        Assert.That(session.GetLastSentPacket(SendOp.DpsStat), Is.Null);
+    }
 
     [Test]
     public void ALostConnection_HoldsTheSession_AndAResumeSendsWhatWasMissed() {

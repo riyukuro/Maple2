@@ -50,8 +50,7 @@ public class InteractAnswerOrderTests {
     private void Send(GameSession session, byte command, string name) {
         handler.Handle(session, TestGameSession.Packet(writer => {
             writer.WriteByte(command);
-            writer.WriteInt(1);
-            writer.WriteString(name);
+            writer.WriteInteractNames(name);
         }));
     }
 

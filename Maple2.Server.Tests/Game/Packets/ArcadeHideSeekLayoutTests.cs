@@ -81,6 +81,7 @@ public class ArcadeHideSeekLayoutTests {
         Assert.That(reader.Available, Is.EqualTo(0));
     }
 
+    [KmsClientOnly]
     [Test]
     public void HideAndSeek_InfoResultAndTheShortModes() {
         ByteReader reader = Read(HideAndSeekPacket.Info(5, true, false, 900, 2, 1, 33), SendOp.HideAndSeek);

@@ -49,6 +49,7 @@ public class SkillMagicControlGuide : IGuideObject {
     public short Level { get; init; }
     public byte MotionPoint { get; init; }
     public byte AttackPoint { get; init; }
+    public int StartTick { get; init; }
     public IReadOnlyList<(long TagSub, byte Index)> Records { get; init; } = [];
 
     // Server side only: where it was made (the owner may steer it up to MaxDistance from here, on the same z), when it
@@ -64,6 +65,9 @@ public class SkillMagicControlGuide : IGuideObject {
         writer.WriteShort(Level);
         writer.WriteByte(MotionPoint);
         writer.WriteByte(AttackPoint);
+        if (ClientVersion.IsGms2) {
+            writer.WriteInt(StartTick); // when the cast began; the Korean client does not take it
+        }
         writer.WriteByte((byte) Records.Count);
         foreach ((long tagSub, byte index) in Records) {
             writer.WriteLong(tagSub);

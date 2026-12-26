@@ -1132,6 +1132,7 @@ public class BuffAttributeTests {
     // heals the holder's health, spirit and stamina by its heal record, sends the holder's stat update and a
     // SkillDamage Heal, and with the DPS meter open the health restored after the cap: as given and as received for a
     // self-cast heal, nothing for a holder at full health.
+    [KmsClientOnly]
     [TestCase(true)]
     [TestCase(false)]
     public void Recovery_HealsTheHolderAndSendsTheRestoredPart(bool hurt) {

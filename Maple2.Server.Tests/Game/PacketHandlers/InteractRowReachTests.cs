@@ -27,8 +27,7 @@ public class InteractRowReachTests {
         test.TakeSent();
         new InteractObjectHandler().Handle(session, TestGameSession.Packet(writer => {
             writer.WriteByte(12);
-            writer.WriteInt(1);
-            writer.WriteString("ab");
+            writer.WriteInteractNames("ab");
         }));
         return test.TakeSent().Count;
     }

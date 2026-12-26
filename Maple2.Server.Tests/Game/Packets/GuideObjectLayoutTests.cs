@@ -30,6 +30,7 @@ public class GuideObjectLayoutTests {
         Assert.That(reader.Read<Vector3>(), Is.EqualTo(new Vector3(0, 0, 90)));
     }
 
+    [KmsClientOnly]
     [Test]
     public void Create_ByType() {
         ByteReader reader = Read(GuideObjectPacket.Create(Guide(new ConstructionGuideObject())));

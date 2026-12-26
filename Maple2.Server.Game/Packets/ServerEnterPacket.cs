@@ -4,6 +4,7 @@ using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Packets;
 using Maple2.Server.Game.Model;
+using Maple2.Tools;
 using Maple2.Tools.Extensions;
 
 namespace Maple2.Server.Game.Packets;
@@ -39,6 +40,9 @@ public static class ServerEnterPacket {
 
         pWriter.WriteUnicodeString(player.Character.Picture);
         pWriter.WriteByte();
+        if (ClientVersion.IsGms2) {
+            pWriter.WriteByte(); // the state of a Maple Survival match the player is in (the client's OnServerEnter)
+        }
         pWriter.WriteShort((short) player.Unlock.Maps.Count);
         foreach (int mapId in player.Unlock.Maps) {
             pWriter.WriteInt(mapId);
@@ -54,6 +58,9 @@ public static class ServerEnterPacket {
         pWriter.WriteUnicodeString(MaviewUrl(Target.WebUri));
         pWriter.WriteUnicodeString();
         pWriter.WriteUnicodeString(AllowedUrls(Target.WebUri));
+        if (ClientVersion.IsGms2) {
+            pWriter.WriteUnicodeString(); // one more text the global client keeps
+        }
 
         return pWriter;
     }

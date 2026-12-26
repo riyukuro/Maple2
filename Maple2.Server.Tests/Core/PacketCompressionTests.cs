@@ -24,7 +24,7 @@ namespace Maple2.Server.Tests.Core;
 [NonParallelizable] // Target is process wide
 public class PacketCompressionTests {
     private const int HeaderSize = 6;
-    private const uint BlockIv = 23;
+    private static uint BlockIv => WireOps.BlockIv;
 
     [TearDown]
     public void TearDown() {
@@ -274,7 +274,7 @@ public class PacketCompressionTests {
             }
         }
         byte[][] expected = [..packets[1..], packets[0]];
-        Assert.That(got.Select(Convert.ToHexString), Is.EqualTo(expected.Select(Convert.ToHexString)));
+        Assert.That(got.Select(Convert.ToHexString), Is.EqualTo(expected.Select(WireOps.OnTheLine).Select(Convert.ToHexString)));
         Assert.That(plain, Is.EqualTo(1));
         Assert.That(frames, Is.InRange(2, 3));
 

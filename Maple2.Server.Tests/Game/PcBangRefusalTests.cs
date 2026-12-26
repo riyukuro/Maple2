@@ -51,7 +51,7 @@ public class PcBangRefusalTests {
             writer.WriteByte((byte) RideOnType.Default);
             writer.WriteInt(21000021);
             writer.WriteInt(0); // object id
-            writer.WriteBool(false);
+            writer.WriteRideFlag(false);
             writer.WriteInt(0);
             writer.WriteLong(item.Uid);
         }));

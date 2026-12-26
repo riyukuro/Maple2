@@ -273,6 +273,7 @@ public class HideAndSeekTests {
         Assert.That(state.PickRide(new HideAndSeekTable.Field([], new Dictionary<int, IReadOnlyList<int>>()), random), Is.EqualTo((0, 0)));
     }
 
+    [KmsClientOnly]
     [Test]
     public void HidePropsPacket() {
         ByteWriter packet = HideAndSeekPacket.HideProps(new byte[] { 3, 200 });

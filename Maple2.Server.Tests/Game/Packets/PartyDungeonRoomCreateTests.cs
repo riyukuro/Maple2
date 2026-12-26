@@ -6,6 +6,7 @@ namespace Maple2.Server.Tests.Game.Packets;
 
 public class PartyDungeonRoomCreateTests {
     // Client: CPartyManager::OnPartyDungeonRoomCreate (partymanager.cpp:1503), party mode 56: one int, the dungeon id.
+    [KmsClientOnly]
     [Test]
     public void DungeonRoomCreateIsOneInt() {
         ByteWriter writer = PartyPacket.DungeonRoomCreate(23000001);

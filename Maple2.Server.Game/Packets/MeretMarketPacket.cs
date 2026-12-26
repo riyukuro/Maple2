@@ -2,7 +2,9 @@
 using Maple2.Model.Game;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Core.Network;
 using Maple2.Server.Core.Packets;
+using Maple2.Tools;
 using Maple2.Tools.Extensions;
 
 namespace Maple2.Server.Game.Packets;
@@ -104,7 +106,7 @@ public static class MeretMarketPacket {
         var pWriter = Packet.Of(SendOp.MeretMarket);
         pWriter.Write<Command>(Command.Error);
         pWriter.WriteByte(kind);
-        pWriter.WriteInt(error);
+        pWriter.WriteInt(ClientCodes.OfMeretMarket(error));
         pWriter.WriteInt(premiumId);
         pWriter.WriteLong(ugcId);
         pWriter.WriteLong(value);
@@ -318,7 +320,7 @@ public static class MeretMarketPacket {
         var pWriter = Packet.Of(SendOp.MeretMarket);
         pWriter.WriteByte((byte) Command.FailPurchase);
         WriteBuyRecord(pWriter, kind, flag, childMarketItemId, bookmarkId, totalQuantity, itemIndex, unknown, price, premiumMarketId, ugcMarketItemId, gift, receiver, message, payType);
-        pWriter.WriteInt(error);
+        pWriter.WriteInt(ClientCodes.OfMeretMarket(error));
         return pWriter;
     }
 
@@ -350,6 +352,7 @@ public static class MeretMarketPacket {
     // Client reader: CMeratMarketMan::OnRandomCouponPick (meratmarketman.cpp:2581), mode 0x72: i32 product id,
     // i32 random sale id, i32 rate, u8 effect level (1..3), i64 sale day (epoch seconds). Opens UIRandomCoupon.
     public static ByteWriter RandomCouponPick(int productId, RandomSalePick pick) {
+        if (ClientVersion.IsGms2) return WireNumbers.Lacks(SendOp.MeretMarket, (byte) Command.RandomCouponPick);
         var pWriter = Packet.Of(SendOp.MeretMarket);
         pWriter.Write<Command>(Command.RandomCouponPick);
         pWriter.WriteInt(productId);

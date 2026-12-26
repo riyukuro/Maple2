@@ -132,6 +132,7 @@ public class TermTagTests {
     }
 
     // The entry load lists the table's finished terms (the table's dates are past).
+    [KmsClientOnly]
     [Test]
     public void Entry_LoadsTheTable() {
         (_, TestGameSession[] tests) = Channel(new TermTagTable(new Dictionary<int, TermTagTable.Entry> { [153] = Cats }));
@@ -141,6 +142,7 @@ public class TermTagTests {
 
     // "termtag start" sends the started term to every player of the channel, and a later entry lists it running;
     // "termtag end" sends its end, and a later entry lists it finished.
+    [KmsClientOnly]
     [Test]
     public void Command_StartAndEnd() {
         (_, TestGameSession[] tests) = Channel(new TermTagTable(new Dictionary<int, TermTagTable.Entry> { [153] = Cats, [7] = Old }));
@@ -169,6 +171,7 @@ public class TermTagTests {
 
     // A started term ends in the online clients when its end passes (TermTag mode 2), once; a term "termtag end"
     // ended is not sent a second end.
+    [KmsClientOnly]
     [Test]
     public void Start_EndsWhenItsEndPasses() {
         (GameServer server, TestGameSession[] tests) = Channel(new TermTagTable(new Dictionary<int, TermTagTable.Entry> { [153] = Cats, [7] = Old }));
@@ -196,6 +199,7 @@ public class TermTagTests {
 
     // A table term starts and ends in the online clients when its start and end pass (TermTag mode 1, then 2), each
     // once; the first pass takes the terms as the players loaded them and sends nothing.
+    [KmsClientOnly]
     [Test]
     public void TableTerm_StartsAndEndsWhenItsEdgesPass() {
         var table = new TermTagTable(new Dictionary<int, TermTagTable.Entry> { [153] = Cats, [7] = Old with { Start = 500 } });
@@ -221,6 +225,7 @@ public class TermTagTests {
 
     // A second start of a running term ends the running one first: the client's start does not replace a term it
     // holds, its end removes it.
+    [KmsClientOnly]
     [Test]
     public void Command_RestartEndsTheRunningTermFirst() {
         (_, TestGameSession[] tests) = Channel(new TermTagTable(new Dictionary<int, TermTagTable.Entry> { [153] = Cats }));

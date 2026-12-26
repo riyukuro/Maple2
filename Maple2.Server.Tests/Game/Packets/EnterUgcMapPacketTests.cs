@@ -19,6 +19,7 @@ public class EnterUgcMapPacketTests {
         Assert.That(reader.Available, Is.EqualTo(0));
     }
 
+    [KmsClientOnly]
     [Test]
     public void MessageBoxModes_AreOneByte() {
         AssertMode(EnterUgcMapPacket.NoRoom(), 0);

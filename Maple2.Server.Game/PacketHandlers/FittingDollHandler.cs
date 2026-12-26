@@ -6,6 +6,7 @@ using Maple2.Model.Metadata;
 using Maple2.Model.Validators;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Core.Packets.Helper;
 using Maple2.Server.Game.Manager.Items;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.PacketHandlers.Field;
@@ -35,14 +36,14 @@ public class FittingDollHandler : FieldPacketHandler {
         switch (command) {
             case Command.PutOn:
                 long itemUid = packet.ReadLong();
-                var slot = (EquipSlot) packet.ReadByte();
+                EquipSlot slot = packet.ReadSlot();
                 Send(session, PutOn(session, dollUid, itemUid, slot));
                 return;
             case Command.Transform:
                 Send(session, Transform(session, dollUid));
                 return;
             case Command.PutOff:
-                Send(session, PutOff(session, dollUid, (EquipSlot) packet.ReadByte()));
+                Send(session, PutOff(session, dollUid, packet.ReadSlot()));
                 return;
             case Command.Destroy:
                 Send(session, Destroy(session, dollUid, packet.ReadLong()));

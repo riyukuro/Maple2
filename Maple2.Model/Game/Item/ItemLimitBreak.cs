@@ -34,12 +34,21 @@ public sealed class ItemLimitBreak : IByteSerializable, IByteDeserializable {
         writer.WriteInt(BasicOptions.Count);
         foreach ((BasicAttribute type, BasicOption option) in BasicOptions) {
             writer.WriteShort(type.ClientStat());
-            writer.Write<BasicOption>(option);
+            if (ClientVersion.IsGms2) {
+                option.WriteGms2(writer, BasicOption.IsRatio(type));
+            } else {
+                writer.Write<BasicOption>(option);
+            }
         }
-        writer.WriteInt(SpecialOptions.Count);
+        writer.WriteInt(ClientVersion.IsGms2 ? SpecialOptions.Keys.Count(SpecialAttributeIds.IsInGms2) : SpecialOptions.Count);
         foreach ((SpecialAttribute type, SpecialOption option) in SpecialOptions) {
+            if (ClientVersion.IsGms2 && !type.IsInGms2()) continue;
             writer.WriteShort((short) type);
-            writer.WriteInt(option.Value);
+            if (ClientVersion.IsGms2) {
+                option.WriteGms2(writer, type);
+            } else {
+                writer.WriteInt(option.Value);
+            }
         }
     }
 

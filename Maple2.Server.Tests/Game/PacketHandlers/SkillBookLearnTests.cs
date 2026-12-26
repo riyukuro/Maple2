@@ -111,6 +111,7 @@ public class SkillBookLearnTests {
 
     // A good book: one is taken, the skill is in the book as a learned extra skill marked changed (the client's
     // "learned skill" notice), and the answer is Job 7.
+    [KmsClientOnly]
     [Test]
     public void AGoodBookIsTakenAndItsSkillLearned() {
         Item book = Start(Book())[0];

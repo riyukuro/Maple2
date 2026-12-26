@@ -202,6 +202,7 @@ public class EventRewardClaimTests {
     private static void ClaimDay(GameSession session, int day) => Reward(session, 25, writer => writer.WriteInt(day));
 
     // 27 gives the day's point once: the points, the time of the grant, then the reply.
+    [KmsClientOnly]
     [Test]
     public void LongTerm_Open_GivesOnePointADay() {
         GameSession session = Login(GameEventType.LongTermAttendGift, LongTerm());
@@ -222,6 +223,7 @@ public class EventRewardClaimTests {
     }
 
     // 26 with a point: the points, then the days attended, then the reply. Without a point it is refused silently.
+    [KmsClientOnly]
     [Test]
     public void LongTerm_AttendWithPoint_TakesThePointAndCountsTheDay() {
         GameSession session = Login(GameEventType.LongTermAttendGift, LongTerm());
@@ -264,6 +266,7 @@ public class EventRewardClaimTests {
     }
 
     // 26 with merets: the price is taken, the day counted; without the merets nothing changes.
+    [KmsClientOnly]
     [Test]
     public void LongTerm_AttendWithMerets_TakesThePrice() {
         GameSession session = Login(GameEventType.LongTermAttendGift, LongTerm(merat: 30));
@@ -343,6 +346,7 @@ public class EventRewardClaimTests {
     }
 
     // 25: both items of the day's row land in the bag; the claimed days are sent, then the reply last.
+    [KmsClientOnly]
     [Test]
     public void LongTerm_ClaimDay_GivesBothItemsAndMarksTheDay() {
         GameSession session = LoginAttended(1);
@@ -388,6 +392,7 @@ public class EventRewardClaimTests {
         Assert.That(Value(session, GameEventUserValueType.LongTermAttendClaimedDays) ?? "", Is.Empty);
     }
 
+    [KmsClientOnly]
     [Test]
     public void LongTerm_ClaimDay_FullBagMailsTheItems() {
         GameSession session = LoginAttended(1, fullBag: true);

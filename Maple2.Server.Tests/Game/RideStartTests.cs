@@ -41,7 +41,7 @@ public class RideStartTests {
             writer.WriteByte((byte) type);
             writer.WriteInt(rideId);
             writer.WriteInt(0);
-            writer.WriteBool(false);
+            writer.WriteRideFlag(false);
             writer.WriteInt(0);
             writer.WriteLong(itemUid);
         }));
@@ -87,6 +87,7 @@ public class RideStartTests {
         Assert.That(test.TakeSent(), Is.Empty);
     }
 
+    [KmsClientOnly]
     [Test]
     public void RideAlone_IsToldToTheFieldWithoutARide() {
         Begin(fieldAllowsRide: true);

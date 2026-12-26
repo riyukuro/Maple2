@@ -58,7 +58,11 @@ public sealed class ItemBadge : IByteSerializable, IByteDeserializable {
     public void WriteTo(IByteWriter writer, int gemId) {
         writer.WriteByte(1);
         writer.WriteByte((byte) Type);
-        writer.WriteInt(gemId);
+        if (ClientVersion.IsGms2) {
+            writer.WriteUnicodeString(gemId.ToString());
+        } else {
+            writer.WriteInt(gemId);
+        }
 
         switch (Type) {
             case BadgeType.Transparency: // Flags for each slot

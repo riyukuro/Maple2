@@ -60,7 +60,7 @@ public static class BeautyPacket {
     public static ByteWriter Error(BeautyError error) {
         var pWriter = Packet.Of(SendOp.Beauty);
         pWriter.Write<Command>(Command.Error);
-        pWriter.Write<BeautyError>(error);
+        pWriter.WriteInt(ClientCodes.Of(error));
 
         return pWriter;
     }

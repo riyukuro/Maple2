@@ -2,6 +2,7 @@
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Packets;
+using Maple2.Tools;
 
 namespace Maple2.Server.Game.Packets;
 
@@ -76,6 +77,9 @@ public static class UserEnvPacket {
         foreach ((int recipeId, int count) in gatheringCounts) {
             pWriter.WriteInt(recipeId);
             pWriter.WriteInt(count);
+        }
+        if (ClientVersion.IsGms2) {
+            pWriter.WriteInt(); // a second list (id, value) only the global client has
         }
 
         return pWriter;

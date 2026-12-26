@@ -1,7 +1,9 @@
 ﻿using Maple2.Model.Game;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Core.Network;
 using Maple2.Server.Core.Packets;
+using Maple2.Tools;
 using Maple2.Tools.Extensions;
 
 namespace Maple2.Server.Game.Packets;
@@ -66,6 +68,7 @@ public static class RidePacket {
 
     // The client reads: object id of the player, then the "ride alone" option byte.
     public static ByteWriter RideAlone(int objectId, bool alone) {
+        if (ClientVersion.IsGms2) return WireNumbers.Lacks(SendOp.ResponseRide, (byte) Command.RideAlone);
         var pWriter = Packet.Of(SendOp.ResponseRide);
         pWriter.WriteByte((byte) Command.RideAlone);
         pWriter.WriteInt(objectId);

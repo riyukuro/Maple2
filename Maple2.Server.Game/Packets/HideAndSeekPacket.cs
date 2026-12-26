@@ -1,6 +1,8 @@
 ﻿using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Core.Network;
 using Maple2.Server.Core.Packets;
+using Maple2.Tools;
 
 namespace Maple2.Server.Game.Packets;
 
@@ -75,6 +77,7 @@ public static class HideAndSeekPacket {
     // 1: the map props to hide (a byte count, then a byte per prop): WorldService::HideEntities makes the xblock
     // entities whose ObjectSearchIndex is listed invisible and takes their collision away.
     public static ByteWriter HideProps(ICollection<byte> props) {
+        if (ClientVersion.IsGms2) return WireNumbers.Lacks(SendOp.HideAndSeek, (byte) Command.HideProps);
         var pWriter = Packet.Of(SendOp.HideAndSeek);
         pWriter.WriteByte((byte) Command.HideProps);
         pWriter.WriteByte((byte) props.Count);

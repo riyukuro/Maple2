@@ -16,6 +16,7 @@ using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Network;
 using Maple2.Server.Core.PacketHandlers;
 using Maple2.Server.Core.Packets;
+using Maple2.Server.Core.Packets.Helper;
 using Maple2.Server.Login.Session;
 using Maple2.Server.World.Service;
 using Maple2.Tools;
@@ -363,8 +364,7 @@ public class CharacterManagementHandler : PacketHandler<LoginSession> {
         int equipCount = packet.ReadByte();
         for (int i = 0; i < equipCount; i++) {
             int id = packet.ReadInt();
-            byte slotByte = packet.ReadByte();
-            EquipSlot slot = (EquipSlot) slotByte;
+            EquipSlot slot = packet.ReadSlot();
             if (slot is SK or OH or Unknown) {
                 session.Send(CharacterListPacket.CreateError(s_char_err_invalid_def_item));
                 return;

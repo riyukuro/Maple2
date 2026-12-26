@@ -50,7 +50,7 @@ public class UserSyncHandler : FieldPacketHandler {
             }
             stateSyncs[i] = stateSync;
 
-            ticks[i] = packet.ReadInt(); // ClientTicks
+            ticks[i] = StateSync.ReadTick(packet); // ClientTicks
         }
 
         // A place the player cannot have come to is not passed on, and the player is put back (MoveCheck).

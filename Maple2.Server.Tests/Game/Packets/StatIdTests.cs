@@ -11,6 +11,7 @@ namespace Maple2.Server.Tests.Game.Packets;
 // BonusAtk 33 and PetBonusAtk 34 (BasicAttributeIds). Every packet field of a basic stat id carries the client's id;
 // the models keep the server's.
 public class StatIdTests {
+    [KmsClientOnly]
     [Test]
     public void RoundTrips() {
         for (int id = 0; id < 0x23; id++) {
@@ -23,6 +24,7 @@ public class StatIdTests {
     }
 
     // CItemOption::Deserialize: per group i16 count, count x (i16 stat id, option), i16 count of specials.
+    [KmsClientOnly]
     [Test]
     public void ItemOption_BonusAttackIs29() {
         var basic = new Dictionary<BasicAttribute, BasicOption>[ItemStats.TYPE_COUNT];
@@ -45,6 +47,7 @@ public class StatIdTests {
         Assert.That(copy[ItemStats.Type.Static].Basic[BasicAttribute.BonusAtk], Is.EqualTo(new BasicOption(52)));
     }
 
+    [KmsClientOnly]
     [Test]
     public void Enchant_BonusAttackIs29() {
         var enchant = new ItemEnchant(basicOptions: new Dictionary<BasicAttribute, BasicOption> {
@@ -63,6 +66,7 @@ public class StatIdTests {
         Assert.That(copy.BasicOptions[BasicAttribute.PetBonusAtk], Is.EqualTo(new BasicOption(7)));
     }
 
+    [KmsClientOnly]
     [Test]
     public void LimitBreak_BonusAttackIs29() {
         var limitBreak = new ItemLimitBreak(3, new Dictionary<BasicAttribute, BasicOption> {
@@ -81,6 +85,7 @@ public class StatIdTests {
     // UnlimitedEnchantInfo::ReadFromStream (unlimitedenchantinfo.cpp:101) reads each special entry as u16 id and a
     // BaseOption, and BaseOption::Read (0x140266d60) is one int (the stream's int read, kept as m_nValue): the
     // special list is short + int per entry, the reader's last field.
+    [KmsClientOnly]
     [Test]
     public void LimitBreak_SpecialEntryIsShortAndInt() {
         var limitBreak = new ItemLimitBreak(5, new Dictionary<BasicAttribute, BasicOption>(), new Dictionary<SpecialAttribute, SpecialOption> {
@@ -103,6 +108,7 @@ public class StatIdTests {
     }
 
     // A kept basic option of 0x0075/0x0076 names the client's id; a special option's id is unchanged.
+    [KmsClientOnly]
     [Test]
     public void Lock_ClientIdToServer() {
         var writer = new ByteWriter();
@@ -117,6 +123,7 @@ public class StatIdTests {
     }
 
     // Black market search keys: group, percent, client stat id (FUN_1401bce20).
+    [KmsClientOnly]
     [Test]
     public void BlackMarketKey_ClientIdToServer() {
         Assert.That(BlackMarketHandler.ServerStatKey(29), Is.EqualTo((int) BasicAttribute.BonusAtk));
@@ -135,6 +142,7 @@ public class StatIdTests {
         Assert.That(BasicAttributeIds.TryServerStat(id, out _), Is.False);
     }
 
+    [KmsClientOnly]
     [TestCase(0, BasicAttribute.Strength)]
     [TestCase(29, BasicAttribute.BonusAtk)]
     [TestCase(33, BasicAttribute.Damage)]
@@ -168,6 +176,7 @@ public class StatIdTests {
     }
 
     // A valid basic lock next to a bad one does not save the request; the last id, 34, is a stat.
+    [KmsClientOnly]
     [Test]
     public void Lock_ValidNextToOutside_StillRefused_LastIdKept() {
         var writer = new ByteWriter();

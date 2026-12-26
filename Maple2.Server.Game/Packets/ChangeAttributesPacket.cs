@@ -3,7 +3,9 @@ using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Core.Network;
 using Maple2.Server.Core.Packets;
+using Maple2.Tools;
 using Maple2.Tools.Extensions;
 
 namespace Maple2.Server.Game.Packets;
@@ -33,6 +35,7 @@ public static class ChangeAttributesPacket {
     // long item uid, then CIngredientContainer (commonfiles/commonstruct_wa.cpp:255): byte count, count x
     // (int item id, int tag, int count). The dialog shows the list as the cost of the next change.
     public static ByteWriter StageItem(long itemUid, ICollection<IngredientInfo> ingredients) {
+        if (ClientVersion.IsGms2) return WireNumbers.Lacks(SendOp.ChangeAttributes, (byte) Command.StageItem);
         var pWriter = Packet.Of(SendOp.ChangeAttributes);
         pWriter.Write<Command>(Command.StageItem);
         pWriter.WriteLong(itemUid);
@@ -50,6 +53,7 @@ public static class ChangeAttributesPacket {
     // (TabContentsPetRemakeOption::OnRemakeResult, tabcontentspetremakeoption.cpp:1450): byte result. 0: no
     // change is pending, nothing follows.
     public static ByteWriter NoPending() {
+        if (ClientVersion.IsGms2) return WireNumbers.Lacks(SendOp.ChangeAttributes, (byte) Command.Pending);
         var pWriter = Packet.Of(SendOp.ChangeAttributes);
         pWriter.Write<Command>(Command.Pending);
         pWriter.WriteByte(0);
@@ -59,6 +63,7 @@ public static class ChangeAttributesPacket {
 
     // Result 2: int item id of the pending item, which the player no longer has.
     public static ByteWriter PendingItemGone(int itemId) {
+        if (ClientVersion.IsGms2) return WireNumbers.Lacks(SendOp.ChangeAttributes, (byte) Command.Pending);
         var pWriter = Packet.Of(SendOp.ChangeAttributes);
         pWriter.Write<Command>(Command.Pending);
         pWriter.WriteByte(2);
@@ -70,6 +75,7 @@ public static class ChangeAttributesPacket {
     // Any other result: int item id, long item uid, then the same block as the preview (long item uid and the
     // item with its new options). The dialog shows the pending choice again.
     public static ByteWriter PendingItem(Item item) {
+        if (ClientVersion.IsGms2) return WireNumbers.Lacks(SendOp.ChangeAttributes, (byte) Command.Pending);
         var pWriter = Packet.Of(SendOp.ChangeAttributes);
         pWriter.Write<Command>(Command.Pending);
         pWriter.WriteByte(1);

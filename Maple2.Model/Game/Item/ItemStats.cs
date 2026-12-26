@@ -10,6 +10,7 @@ public sealed class ItemStats : IByteSerializable, IByteDeserializable {
     public static readonly ItemStats Default = new ItemStats();
 
     public const int TYPE_COUNT = 5;
+    private const int GMS2_TYPE_COUNT = 9;
 
     public enum Type {
         Constant = 0,
@@ -98,6 +99,15 @@ public sealed class ItemStats : IByteSerializable, IByteDeserializable {
     }
 
     public void WriteTo(IByteWriter writer) {
+        if (ClientVersion.IsGms2) {
+            WriteGms2(writer);
+            return;
+        }
+        WriteKms(writer);
+    }
+
+    // The Korean client's record, and the one ReadFrom takes: the servers' own bytes have it with either client.
+    public void WriteKms(IByteWriter writer) {
         for (int i = 0; i < TYPE_COUNT; i++) {
             Option option = options[i];
             writer.WriteShort((short) option.Basic.Count);
@@ -113,6 +123,33 @@ public sealed class ItemStats : IByteSerializable, IByteDeserializable {
         }
 
         writer.WriteInt(MergeId);
+    }
+
+    // The global client's record: a byte that switches the title group on, then nine groups (five merge steps instead of
+    // one), each with its own merge id. The server knows one merge step, so the last four groups are empty.
+    private void WriteGms2(IByteWriter writer) {
+        writer.WriteBool(options[(int) Type.Title].Count != 0);
+        for (int i = 0; i < GMS2_TYPE_COUNT; i++) {
+            if (i >= TYPE_COUNT) {
+                writer.WriteShort();
+                writer.WriteShort();
+                writer.WriteInt();
+                continue;
+            }
+            Option option = options[i];
+            writer.WriteShort((short) option.Basic.Count);
+            foreach ((BasicAttribute type, BasicOption basicOption) in option.Basic) {
+                writer.WriteShort(type.ClientStat());
+                basicOption.WriteGms2(writer, BasicOption.IsGroupRate(type));
+            }
+            writer.WriteShort((short) option.Special.Keys.Count(SpecialAttributeIds.IsInGms2));
+            foreach ((SpecialAttribute type, SpecialOption specialOption) in option.Special) {
+                if (!type.IsInGms2()) continue;
+                writer.WriteShort((short) type);
+                specialOption.WriteGms2(writer, type);
+            }
+            writer.WriteInt(i == (int) Type.Empowerment ? MergeId : 0);
+        }
     }
 
     public void ReadFrom(IByteReader reader) {

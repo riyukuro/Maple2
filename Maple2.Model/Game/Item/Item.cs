@@ -434,6 +434,9 @@ public class Item : IByteSerializable, IByteDeserializable {
 
     public void WriteTo(IByteWriter writer) {
         writer.WriteInt(Amount);
+        if (ClientVersion.IsGms2) {
+            writer.WriteInt(); // a title item's titles collected
+        }
         writer.WriteInt(-1);
         writer.WriteLong(CreationTime);
         writer.WriteLong(ExpiryTime);

@@ -157,6 +157,7 @@ public class StatLayoutTests {
 
     // The client's stat 29 is bap and 30 bap_pet (statstringtable.xml); the panel's Bonus Attack row reads 0x1d
     // (uipcinfodialog.cpp:965). The server's BonusAtk and PetBonusAtk (33, 34) go out there.
+    [KmsClientOnly]
     [Test]
     public void OwnerForm_BonusAttackAtClientStat29() {
         Stats stats = Sample();
@@ -181,6 +182,7 @@ public class StatLayoutTests {
         Assert.That(totals[34], Is.EqualTo(0));
     }
 
+    [KmsClientOnly]
     [Test]
     public void ListForm_BonusAttackTypeIs29() {
         FieldPlayer player = Player();

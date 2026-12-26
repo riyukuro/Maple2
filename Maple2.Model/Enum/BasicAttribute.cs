@@ -1,4 +1,6 @@
-﻿namespace Maple2.Model.Enum;
+﻿using Maple2.Tools;
+
+namespace Maple2.Model.Enum;
 
 public enum BasicAttribute : byte {
     Strength = 0,
@@ -46,13 +48,14 @@ public enum BasicAttribute : byte {
 // server's numbers. The character panel's Bonus Attack row reads stat 0x1d (UIPCInfoDialog::vfunc_86,
 // uipcinfodialog.cpp:965).
 public static class BasicAttributeIds {
-    public static byte ClientStat(this BasicAttribute attribute) => attribute switch {
+    // The global client's numbers are the server's.
+    public static byte ClientStat(this BasicAttribute attribute) => ClientVersion.IsGms2 ? (byte) attribute : (byte) (attribute switch {
         BasicAttribute.BonusAtk => 29,
         BasicAttribute.PetBonusAtk => 30,
         BasicAttribute.Damage => 33,
         BasicAttribute.Unknown => 34,
         _ => (byte) attribute,
-    };
+    });
 
     // The client's basic stats are ids 0..34: its stat table holds 0x23 of them and refuses any id past that
     // (commonfiles stat.cpp: the table is resized to 0x23 when read, and each lookup refuses an index >= 0x23).
@@ -70,7 +73,7 @@ public static class BasicAttributeIds {
 
     // The server stat of a client stat id (the inverse of ClientStat), for an id already in 0..34; a packet's id goes
     // through TryServerStat.
-    public static BasicAttribute ServerStat(int id) => id switch {
+    public static BasicAttribute ServerStat(int id) => ClientVersion.IsGms2 ? (BasicAttribute) id : id switch {
         29 => BasicAttribute.BonusAtk,
         30 => BasicAttribute.PetBonusAtk,
         33 => BasicAttribute.Damage,

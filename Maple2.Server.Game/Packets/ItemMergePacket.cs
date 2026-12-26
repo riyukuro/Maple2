@@ -4,7 +4,9 @@ using Maple2.Model.Game;
 using Maple2.Model.Metadata;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Core.Network;
 using Maple2.Server.Core.Packets;
+using Maple2.Tools;
 using Maple2.Tools.Extensions;
 
 namespace Maple2.Server.Game.Packets;
@@ -24,6 +26,7 @@ public static class ItemMergePacket {
     // Client reader: uiitemmergeoptiondialog.cpp:799. The byte after the mode is 0 when no merge
     // result waits for the player's choice; the dialog then lets an item be picked.
     public static ByteWriter NoPendingChoice() {
+        if (ClientVersion.IsGms2) return WireNumbers.Lacks(SendOp.ItemMerge, (byte) Command.Info);
         var pWriter = Packet.Of(SendOp.ItemMerge);
         pWriter.Write<Command>(Command.Info);
         pWriter.WriteByte(0);
@@ -34,6 +37,7 @@ public static class ItemMergePacket {
     // Same reader: any byte but 0 and 2 is a merge result that waits for the player's choice. The dialog
     // takes the item and shows the old option against the new one.
     public static ByteWriter PendingChoice(int itemId, long itemUid, MergeRoll roll) {
+        if (ClientVersion.IsGms2) return WireNumbers.Lacks(SendOp.ItemMerge, (byte) Command.Info);
         var pWriter = Packet.Of(SendOp.ItemMerge);
         pWriter.Write<Command>(Command.Info);
         pWriter.WriteByte(1);
@@ -46,6 +50,7 @@ public static class ItemMergePacket {
 
     // Same reader, byte 2: the item of the waiting result is gone. The client names the item in a notice.
     public static ByteWriter PendingItemMissing(int itemId) {
+        if (ClientVersion.IsGms2) return WireNumbers.Lacks(SendOp.ItemMerge, (byte) Command.Info);
         var pWriter = Packet.Of(SendOp.ItemMerge);
         pWriter.Write<Command>(Command.Info);
         pWriter.WriteByte(2);
@@ -57,6 +62,7 @@ public static class ItemMergePacket {
     // Client CSceneStateGame::OnItemFusion mode 4 (scenestategame.cpp:5938): the option rolled for an item
     // that already has a merge option. The dialog shows both and asks which one to keep.
     public static ByteWriter Choice(MergeRoll roll) {
+        if (ClientVersion.IsGms2) return WireNumbers.Lacks(SendOp.ItemMerge, (byte) Command.Choice);
         var pWriter = Packet.Of(SendOp.ItemMerge);
         pWriter.Write<Command>(Command.Choice);
         pWriter.WriteMergeRoll(roll);
@@ -97,8 +103,9 @@ public static class ItemMergePacket {
         }
 
         // Special Attributes
-        pWriter.WriteInt(metadata.SpecialOptions.Count);
+        pWriter.WriteInt(ClientVersion.IsGms2 ? metadata.SpecialOptions.Keys.Count(SpecialAttributeIds.IsInGms2) : metadata.SpecialOptions.Count);
         foreach ((SpecialAttribute attribute, ItemMergeTable.Option mergeOption) in metadata.SpecialOptions) {
+            if (ClientVersion.IsGms2 && !attribute.IsInGms2()) continue;
             pWriter.WriteShort((short) attribute);
             pWriter.WriteMergeStat(mergeOption);
         }

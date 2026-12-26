@@ -66,7 +66,7 @@ public class GuideObjectSyncHandler : FieldPacketHandler {
         guide.Position = stateSyncs[^1].Position;
     }
 
-    // After the kind: u8 count, then per record the UserSync record and one i32, the client's tick.
+    // After the kind: u8 count, then per record the UserSync record and the client's tick (StateSync.ReadTick).
     // Null for no record or for a record the other clients' reader would fail on.
     public static StateSync[]? ReadRecords(IByteReader packet) => ReadRecords(packet, out _);
 
@@ -87,7 +87,7 @@ public class GuideObjectSyncHandler : FieldPacketHandler {
             }
             stateSyncs[i] = stateSync;
 
-            recordTicks[i] = packet.ReadInt(); // ClientTicks
+            recordTicks[i] = StateSync.ReadTick(packet); // ClientTicks
         }
 
         ticks = recordTicks;

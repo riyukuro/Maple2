@@ -430,6 +430,7 @@ public class PetLapenshardWardrobeHandlerTests {
     private const string Success = "0405000101000000250D000000000000";
 
     // KMS2 sends ItemPutOn before the bag remove for a closet item.
+    [KmsClientOnly]
     [Test]
     public void ClosetEquip_EndsWithTheSuccessNotice() {
         var test = new TestGameSession();
@@ -468,6 +469,7 @@ public class PetLapenshardWardrobeHandlerTests {
     }
 
     // Every item already worn: the notice alone, no "do not have" box.
+    [KmsClientOnly]
     [Test]
     public void ClosetEquip_OfWornItemsSendsTheNoticeAlone() {
         var test = new TestGameSession();
@@ -481,6 +483,7 @@ public class PetLapenshardWardrobeHandlerTests {
         Assert.That(test.TakeSent().Select(packet => Convert.ToHexString(packet)[4..]), Is.EqualTo(new[] { Success }));
     }
 
+    [KmsClientOnly]
     [Test]
     public void ClosetEquip_OfAnItemThatIsGoneSaysSo() {
         var test = new TestGameSession();

@@ -11,6 +11,7 @@ public class EmotePacketTests {
     private const int Learned = 90200999;
 
     // Client OnEmote mode 0: per entry i32 id, i32 level, bool permanent, i64 expiry, i64 learn time, bool favourite.
+    [KmsClientOnly]
     [Test]
     public void Load_WritesTheClientsEntry() {
         var unlock = new Unlock();
@@ -41,6 +42,7 @@ public class EmotePacketTests {
     }
 
     // Client OnEmote mode 1: i32 id, i32 level, i64 expiry, i64 learn time.
+    [KmsClientOnly]
     [Test]
     public void Learn_CarriesTheLearnTime() {
         var unlock = new Unlock();

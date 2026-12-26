@@ -17,6 +17,7 @@ namespace Maple2.Server.Tests.Validators;
 
 public class ItemMergePacketTests {
     // ItemMerge 0x003F mode 0 has no payload; the answer the client reads is u8 mode 0, u8 0.
+    [KmsClientOnly]
     [Test]
     public void InfoAnswerIsModeZeroAndNothingPending() {
         byte[] bytes = ItemMergePacket.NoPendingChoice().ToArray();
@@ -28,6 +29,7 @@ public class ItemMergePacketTests {
     }
 
     // Mode 0 with a waiting result: u8 1, int item id, long item uid, then the three ints of mode 4.
+    [KmsClientOnly]
     [Test]
     public void InfoAnswerWithPendingChoice() {
         byte[] bytes = ItemMergePacket.PendingChoice(11200001, 77L, new MergeRoll(BasicAttribute.Dexterity, SpecialAttribute.None, 12)).ToArray();
@@ -43,6 +45,7 @@ public class ItemMergePacketTests {
     }
 
     // Mode 0, u8 2: only the item id follows.
+    [KmsClientOnly]
     [Test]
     public void InfoAnswerWithMissingItem() {
         byte[] bytes = ItemMergePacket.PendingItemMissing(11200001).ToArray();
@@ -54,6 +57,7 @@ public class ItemMergePacketTests {
     }
 
     // Mode 4: basic attribute or -1, special attribute, value.
+    [KmsClientOnly]
     [Test]
     public void ChoiceOfSpecialOptionHasNoBasicAttribute() {
         byte[] bytes = ItemMergePacket.Choice(new MergeRoll(null, SpecialAttribute.Experience, 35)).ToArray();
@@ -66,6 +70,7 @@ public class ItemMergePacketTests {
     }
 
     // The basic attribute is the client's stat id: the bonus attacks are 29 and 30 there, 33 and 34 on the server.
+    [KmsClientOnly]
     [Test]
     public void ChoiceAndPendingChoiceWriteTheClientStatId() {
         var choice = new ByteReader(ItemMergePacket.Choice(new MergeRoll(BasicAttribute.BonusAtk, SpecialAttribute.None, 12)).ToArray(), 2);
@@ -132,6 +137,7 @@ public class ItemMergePacketTests {
     }
 
     // The merge option is the only one of its group and the crystal's id is the int after the groups.
+    [KmsClientOnly]
     [Test]
     public void MergeOptionReplacesTheOldOneAndTravelsWithTheItemStats() {
         var stats = new ItemStats();
@@ -355,6 +361,7 @@ public class ItemMergePacketTests {
 
     // After the revert the Empowerment group is empty and the int after the groups is 0; the answer
     // (mode 6) is the item's uid and the item.
+    [KmsClientOnly]
     [Test]
     public void RevertClearsTheGroupAndTheMergeId() {
         Item item = Merged(11300001, 4);

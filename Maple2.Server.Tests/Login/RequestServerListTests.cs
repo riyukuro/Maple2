@@ -99,6 +99,7 @@ public class RequestServerListTests {
     }
 
     // The server list's per-server byte is the account's character count (the list's charCnt), not a constant.
+    [KmsClientOnly]
     [Test]
     public void TheServerListCountsTheAccountsCharacters() {
         var test = new TestLoginSession();
@@ -121,6 +122,7 @@ public class RequestServerListTests {
 
     // The list's first string is the server type name: "live" (the client's parser gives 5, not a test server), sent as
     // a short length then its bytes, by both the list and its error. "dev" made every server a test server.
+    [KmsClientOnly]
     [Test]
     public void TheServerTypeIsLive() {
         ByteWriter load = ServerListPacket.Load("s", [], [1], 0);
@@ -131,6 +133,7 @@ public class RequestServerListTests {
         });
     }
 
+    [KmsClientOnly]
     [Test]
     public void TheCountIsClampedToAByte() {
         ByteWriter writer = ServerListPacket.Load("s", [], [1], 300);
@@ -157,6 +160,7 @@ public class RequestServerListTests {
         Assert.That(ServerListPacket.TrafficPercent(online, channels, capacity), Is.EqualTo(expected));
     }
 
+    [KmsClientOnly]
     [TestCase(0)]
     [TestCase(3)]
     public void TheServerListSendsTheWorldsTraffic(int online) {

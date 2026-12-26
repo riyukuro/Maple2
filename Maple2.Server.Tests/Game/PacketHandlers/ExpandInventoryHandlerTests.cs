@@ -92,6 +92,7 @@ public class ExpandInventoryHandlerTests {
     }
 
     // The client's tab names (CItemTabNameTable), tab 0 to 14.
+    [KmsClientOnly]
     [Test]
     public void TabNames() {
         string[] names = ["game", "skin", "summon", "material", "life", "quest", "gem", "misc", "mastery", "pet", "activeskill", "coin", "badge", "lapenshard", "piece"];
@@ -111,6 +112,7 @@ public class ExpandInventoryHandlerTests {
     }
 
     // The Meret button, as KMS2 answers it: the Meret update, the tab's new count, then the completion.
+    [KmsClientOnly]
     [Test]
     public void MeretButton_ChargesOneRowPrice() {
         GameSession session = Login(meret: 911);
@@ -126,6 +128,7 @@ public class ExpandInventoryHandlerTests {
         Assert.That(session.Player.Value.Unlock.Expand[InventoryType.Gear], Is.EqualTo(6));
     }
 
+    [KmsClientOnly]
     [Test]
     public void MeretButton_WithoutMeretExpandsNothing() {
         GameSession session = Login(meret: 389);

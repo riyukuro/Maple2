@@ -124,8 +124,7 @@ public class FieldInteractEventTests {
     private static void Open(GameSession session, string entityId) {
         new InteractObjectHandler().Handle(session, TestGameSession.Packet(writer => {
             writer.WriteByte(12);
-            writer.WriteInt(1);
-            writer.WriteString(entityId);
+            writer.WriteInteractNames(entityId);
         }));
     }
 

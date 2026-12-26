@@ -10,6 +10,7 @@ using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Core.Packets.Helper;
 using Maple2.Server.Core.Packets;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
@@ -73,7 +74,7 @@ public class FittingDollPutOnTests {
             writer.WriteByte(2);
             writer.WriteLong(doll.Uid);
             writer.WriteLong(item.Uid);
-            writer.WriteByte((byte) slot);
+            writer.WriteSlot(slot);
         }));
         return test.TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.FittingDoll).ToList();
     }

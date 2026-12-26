@@ -76,6 +76,7 @@ public class AdminBlockPacketTests {
     }
 
     // FUN_141276f80: a Penalty shows 0x433 (s_admin_block_velma_notice_chat), another chat kind 0x442 (s_admin_block_chat).
+    [KmsClientOnly]
     [Test]
     public void ChatRefusal_UsesTheClientsText() {
         Assert.That(AccountBlockRules.ChatRefusal([Block(2, 5_000)], 4_000), Is.EqualTo(StringCode.s_admin_block_velma_notice_chat));

@@ -72,8 +72,7 @@ public class ItemDismantleHandlerTests {
         test.AddInteract(row, new InteractUiObject(entityId, new Ms2SimpleUiObject(row.Id, Vector3.Zero, Vector3.Zero)));
         new InteractObjectHandler().Handle(session, TestGameSession.Packet(writer => {
             writer.WriteByte(12);
-            writer.WriteInt(1);
-            writer.WriteString(entityId);
+            writer.WriteInteractNames(entityId);
         }));
         test.TakeSent();
     }

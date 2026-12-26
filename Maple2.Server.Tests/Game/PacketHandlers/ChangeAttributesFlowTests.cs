@@ -96,6 +96,7 @@ public class ChangeAttributesFlowTests {
 
     private static string Hex(ByteWriter packet) => Convert.ToHexString(packet.ToArray());
 
+    [KmsClientOnly]
     [Test]
     public void AnEarringPutInTheSlot_IsAnsweredWithTheCost() {
         Handle(writer => {
@@ -144,6 +145,7 @@ public class ChangeAttributesFlowTests {
         });
     }
 
+    [KmsClientOnly]
     [Test]
     public void Reopening_ShowsThePendingChange() {
         Change();
@@ -151,6 +153,7 @@ public class ChangeAttributesFlowTests {
         Assert.That(Sent(), Is.EqualTo(new[] { Hex(ChangeAttributesPacket.PendingItem(Waiting!.PutOn(item))) }));
     }
 
+    [KmsClientOnly]
     [Test]
     public void ReopeningWithNothingPending_SaysSo() {
         Reopen();
@@ -158,6 +161,7 @@ public class ChangeAttributesFlowTests {
     }
 
     // The pet tab (kind 2) does not resume the earring's change.
+    [KmsClientOnly]
     [Test]
     public void ThePetTab_DoesNotResumeTheEarringsChange() {
         Change();
@@ -172,6 +176,7 @@ public class ChangeAttributesFlowTests {
     }
 
     // The dialog says the earring is gone; the change waits for it to come back (from the storage, a trade).
+    [KmsClientOnly]
     [Test]
     public void ReopeningWithTheEarringGone_KeepsTheChangeForItsReturn() {
         Change();
@@ -188,6 +193,7 @@ public class ChangeAttributesFlowTests {
 
     // The next login (a relog, a channel change, a restart) reads the change from the database: the dialog shows it and
     // the keep puts it on the earring, once.
+    [KmsClientOnly]
     [Test]
     public void ALaterSession_ShowsAndKeepsTheChange() {
         Change();

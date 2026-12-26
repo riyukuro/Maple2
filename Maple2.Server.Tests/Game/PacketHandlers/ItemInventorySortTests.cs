@@ -40,6 +40,7 @@ public class ItemInventorySortTests {
     private static string Hex(Maple2.PacketLib.Tools.ByteWriter packet) => Convert.ToHexString(packet.ToArray());
 
     // On the answer to remove them, the expired items go, except a locked one: the lock guards it.
+    [KmsClientOnly]
     [Test]
     public void RemoveExpired_KeepsTheLockedAndTheRunning() {
         GameSession session = Login();
@@ -79,6 +80,7 @@ public class ItemInventorySortTests {
 
     // Two stacks of one item merge into the first: the emptied one is removed and the kept one updated before the
     // reload.
+    [KmsClientOnly]
     [Test]
     public void MergesStacks_RemoveThenUpdateThenReload() {
         GameSession session = Login();

@@ -179,6 +179,7 @@ public class ClientSenderLayoutMiscTests {
 
     // invenslot.cpp:1145 (3: uid, short slot), networkservice.cpp:514 (4: uid, int amount) and 516 (5: uid),
     // uiinventorydialog.cpp:1600 (8: tab byte, stack flag), inventory.cpp:1303 (9: tab byte).
+    [KmsClientOnly]
     [Test]
     public void ItemInventory_Modes3_4_5_8_9() {
         var handler = new ItemInventoryHandler();
@@ -529,8 +530,8 @@ public class ClientSenderLayoutMiscTests {
     [Test]
     public void InteractObject_Modes11_12() {
         var handler = new InteractObjectHandler();
-        ReadsAll(handler, w => { w.WriteByte(11); w.WriteInt(1); w.WriteString("name"); });
-        ReadsAll(handler, w => { w.WriteByte(12); w.WriteInt(1); w.WriteString("name"); });
+        ReadsAll(handler, w => { w.WriteByte(11); w.WriteInteractNames("name"); });
+        ReadsAll(handler, w => { w.WriteByte(12); w.WriteInteractNames("name"); });
     }
 
     // The small ones: the field key (cubemapinformationservice_3.cpp:5703, scenestategame.cpp:2284), the dps window flag

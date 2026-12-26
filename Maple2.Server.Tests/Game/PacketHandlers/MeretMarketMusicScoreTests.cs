@@ -129,6 +129,7 @@ public class MeretMarketMusicScoreTests {
         });
     }
 
+    [KmsClientOnly]
     [Test]
     public void ListedScoreIsAlreadyListed() {
         Start();
@@ -136,6 +137,7 @@ public class MeretMarketMusicScoreTests {
         AssertRefused(List(scoreUid), MeretMarketError.AlreadyListed);
     }
 
+    [KmsClientOnly]
     [TestCase("feature")]
     [TestCase("locked")]
     [TestCase("author")]
@@ -170,6 +172,7 @@ public class MeretMarketMusicScoreTests {
     }
 
     // FUN_140633d50: the item data's enableRegisterMeratMarket, and each socketed gem's.
+    [KmsClientOnly]
     [TestCase(false)]
     [TestCase(true)]
     public void ScoreTheMarketDoesNotTakeIsRefused(bool gem) {

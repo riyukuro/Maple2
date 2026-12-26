@@ -10,6 +10,7 @@ using Maple2.Server.Core.Packets.Helper;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
+using Maple2.Tools;
 using Maple2.Tools.Extensions;
 
 namespace Maple2.Server.Game.Packets;
@@ -113,19 +114,10 @@ public static class PlayerInfoPacket {
                 buffer.WriteLong(fieldPlayer.Stats.Values[BasicAttributeIds.ServerStat(j)][i]);
             }
         }
-        // Client: CPCData::Read (commonfiles/pcdata.cpp:101): after the 3 x 35 longs an int pair count, then per pair
-        // a short special attribute and an int value. Only the non-zero ones are listed.
-        var specials = new List<(short Type, int Value)>();
-        for (int i = 0; i < Stats.SPECIAL_TOTAL; i++) {
-            long total = fieldPlayer.Stats.Values[(SpecialAttribute) i].Total;
-            if (total != 0) {
-                specials.Add(((short) i, (int) Math.Clamp(total, int.MinValue, int.MaxValue)));
-            }
-        }
-        buffer.WriteInt(specials.Count);
-        foreach ((short type, int value) in specials) {
-            buffer.WriteShort(type);
-            buffer.WriteInt(value);
+        if (ClientVersion.IsGms2) {
+            WriteGms2Specials(buffer, fieldPlayer);
+        } else {
+            WriteSpecials(buffer, fieldPlayer);
         }
         #endregion
 
@@ -152,5 +144,40 @@ public static class PlayerInfoPacket {
         WriteArchitectScores(buffer, player.Home);
         buffer.Write<SkinColor>(player.Character.SkinColor);
         buffer.WriteClass<MarriageInfo>(player.Character.MarriageInfo);
+    }
+
+    // Client: CPCData::Read (commonfiles/pcdata.cpp:101): after the 3 x 35 longs an int pair count, then per pair
+    // a short special attribute and an int value. Only the non-zero ones are listed.
+    private static void WriteSpecials(PoolByteWriter buffer, FieldPlayer fieldPlayer) {
+        var specials = new List<(short Type, int Value)>();
+        for (int i = 0; i < Stats.SPECIAL_TOTAL; i++) {
+            long total = fieldPlayer.Stats.Values[(SpecialAttribute) i].Total;
+            if (total != 0) {
+                specials.Add(((short) i, (int) Math.Clamp(total, int.MinValue, int.MaxValue)));
+            }
+        }
+        buffer.WriteInt(specials.Count);
+        foreach ((short type, int value) in specials) {
+            buffer.WriteShort(type);
+            buffer.WriteInt(value);
+        }
+    }
+
+    // The global client has fixed tables in their place (0x14041c850): a float for each of the 35 basic attributes (a
+    // rate in percent), then one for each of 180 special ones as rates and once more as values.
+    private const int GMS2_SPECIALS = 180;
+
+    private static void WriteGms2Specials(PoolByteWriter buffer, FieldPlayer fieldPlayer) {
+        for (int i = 0; i < Stats.BASIC_TOTAL; i++) {
+            buffer.WriteFloat();
+        }
+        for (int table = 0; table < 2; table++) {
+            for (int i = 0; i < GMS2_SPECIALS; i++) {
+                var attribute = (SpecialAttribute) i;
+                long total = i < Stats.SPECIAL_TOTAL && attribute.IsInGms2() ? fieldPlayer.Stats.Values[attribute].Total : 0;
+                bool isValue = attribute.IsValue();
+                buffer.WriteFloat(isValue != (table == 1) ? 0 : isValue ? total : total / 1000f);
+            }
+        }
     }
 }

@@ -1,6 +1,7 @@
 ﻿using System.Net;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
+using Maple2.Tools;
 
 namespace Maple2.Server.Core.Packets;
 
@@ -18,10 +19,17 @@ public static class ServerListPacket {
 
     public static ByteWriter Error() {
         var pWriter = Packet.Of(SendOp.ServerList);
-        pWriter.WriteString(ServerType); // the client reads this string before the result byte (as in Load)
+        WriteServerType(pWriter); // the client reads this string before the result byte (as in Load)
         pWriter.Write<Command>(Command.Error);
 
         return pWriter;
+    }
+
+    // The global client's packet starts with the command.
+    private static void WriteServerType(IByteWriter writer) {
+        if (!ClientVersion.IsGms2) {
+            writer.WriteString(ServerType);
+        }
     }
 
     // UIServerListDialog::ReceiveServerList (uiserverlistdialog.cpp:310): the login scene reads the byte after the
@@ -30,7 +38,7 @@ public static class ServerListPacket {
     // charCnt, uiserverlistdialog.cpp:483), the addresses, the traffic percent (trafficPercent, :484) and the channels.
     public static ByteWriter Load(string serverName, IList<IPEndPoint> serverIps, ICollection<int> channels, int characters, int online = 0) {
         var pWriter = Packet.Of(SendOp.ServerList);
-        pWriter.WriteString(ServerType);
+        WriteServerType(pWriter);
         pWriter.Write<Command>(Command.Load); // one server
         pWriter.WriteInt(1); // server id
         pWriter.WriteUnicodeString(serverName);

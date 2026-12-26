@@ -461,6 +461,7 @@ public class PaidItemChangeTests {
         return answer.Select(packet => Convert.ToHexString(packet.ToArray())).ToArray();
     }
 
+    [KmsClientOnly]
     [TestCase("merge", SendOp.ItemMerge)]
     [TestCase("merge again", SendOp.ItemMerge)]
     [TestCase("keep the merge", SendOp.ItemMerge)]

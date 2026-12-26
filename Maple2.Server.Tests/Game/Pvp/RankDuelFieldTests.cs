@@ -506,6 +506,7 @@ public class RankDuelFieldTests {
     // An onlooker (the observe offer's join) entering during the fight becomes an onlooker (Pvp 0x13 false) and gets the
     // duel's observer dialog (Trigger dialog kind 5) with both duelists; at the result the dialog closes and 0x13 true
     // ends it.
+    [KmsClientOnly]
     [Test]
     public void Observer_DuringTheFight() {
         Duel duel = Start();
@@ -597,6 +598,7 @@ public class RankDuelFieldTests {
     // The duelists get the duel's observer dialog too (Trigger dialog kind 5): at the fight start with the fight's 180 s
     // (its timer) and both sides, after a round with the new win marks, and closed (character ids 0) at the result.
     // Before, only onlookers got it, and the live duelists saw no timer and no opponent's bar.
+    [KmsClientOnly]
     [Test]
     public void Duelists_GetTheDuelDialog() {
         Duel duel = Start();

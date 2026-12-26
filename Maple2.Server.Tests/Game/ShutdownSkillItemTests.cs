@@ -37,6 +37,7 @@ public class ShutdownSkillItemTests {
     }
 
     // GameEventShutdownSkillItem::vfunc_4: the id, then the count and each item id.
+    [KmsClientOnly]
     [Test]
     public void Packet() {
         var gameEvent = new GameEvent(Row(900001, new ShutdownSkillItem([50200001, 50200002])));

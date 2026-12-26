@@ -30,6 +30,7 @@ public class TaxiAdminFieldTests {
     }
 
     // The refusal is the client's own text: a message box with the client string id 2461 (0x99d), no arguments.
+    [KmsClientOnly]
     [Test]
     public void Refusal_IsTheClientsString() {
         ByteWriter writer = NoticePacket.MessageBox(StringCode.s_field_limit_admin);

@@ -5,6 +5,7 @@ using Maple2.Model.Validators;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Packets;
+using Maple2.Server.Core.Packets.Helper;
 using Maple2.Server.Game.Model;
 using Maple2.Tools.Extensions;
 
@@ -16,7 +17,7 @@ public static class EquipPacket {
         pWriter.WriteInt(player.ObjectId);
         pWriter.WriteInt(item.Id);
         pWriter.WriteLong(item.Uid);
-        pWriter.Write<EquipSlot>(item.EquipSlot());
+        pWriter.WriteSlot(item.EquipSlot());
         pWriter.WriteInt(item.Rarity);
         pWriter.WriteByte(type); // 0, 1, 2 (rest invalid)
         pWriter.WriteClass<Item>(item);

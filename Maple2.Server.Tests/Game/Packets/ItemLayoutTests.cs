@@ -92,6 +92,7 @@ public class ItemLayoutTests {
 
     // CItemOption::Deserialize (itemoptiondata_1.cpp:242): five groups of {i16 n, {i16 id, i32}×n, i16 m,
     // {i16 id, i32}×m}, then i32 merge id.
+    [KmsClientOnly]
     [Test]
     public void Stats_AreFiveGroupsThenMergeId() {
         var basic = new Dictionary<BasicAttribute, BasicOption>[ItemStats.TYPE_COUNT];
@@ -125,6 +126,7 @@ public class ItemLayoutTests {
 
     // CItemEnchantInfo::Read (itemenchantinfo.cpp:194): i32 level, i32 exp, u8 charges; the history
     // (:30: i64, i32, i32, bool, i32); then u8 count and {i32 id, i32 value}×count.
+    [KmsClientOnly]
     [Test]
     public void Enchant_IsLevelExpChargesHistoryAndOptions() {
         var enchant = new ItemEnchant(7, 3500, 2, 9, new Dictionary<BasicAttribute, BasicOption> {
@@ -147,6 +149,7 @@ public class ItemLayoutTests {
 
     // UnlimitedEnchantInfo::ReadFromStream (unlimitedenchantinfo.cpp:101): i32 level, i32 n {i16, i32}×n,
     // i32 m {i16, i32}×m.
+    [KmsClientOnly]
     [Test]
     public void LimitBreak_IsLevelAndTwoIntCountedLists() {
         var limitBreak = new ItemLimitBreak(3,
@@ -261,6 +264,7 @@ public class ItemLayoutTests {
 
     // CItemGem::vfunc_4 (itemgem.cpp:1004): bool has, u8 type, i32 gem id, then the type's own reader:
     // Transparency (1) reads 10 u8, PetSkin (11) one i32, every other type nothing.
+    [KmsClientOnly]
     [Test]
     public void Badge_Transparency_IsTenFlags() {
         bool[] flags = [true, false, true, false, false, false, false, false, false, true];
@@ -274,6 +278,7 @@ public class ItemLayoutTests {
         End(reader);
     }
 
+    [KmsClientOnly]
     [Test]
     public void Badge_PetSkin_IsOnePetId() {
         ByteReader reader = Serialize(new ItemBadge(70100000) { PetSkinId = 60000012 });
@@ -284,6 +289,7 @@ public class ItemLayoutTests {
         End(reader);
     }
 
+    [KmsClientOnly]
     [Test]
     public void Badge_OtherType_EndsOnTheGemId() {
         ByteReader reader = Serialize(new ItemBadge(70200001));
@@ -296,6 +302,7 @@ public class ItemLayoutTests {
     // An item writes its badge's gem data id (ItemMetadataProperty.GemId) in the gem block, the id the client
     // creates the gem with (CItemGem::vfunc_4, itemgem.cpp:1004-1014): a fishing rod badge sends its rod's id
     // (CGemFishing::GetDataId, itemgem.cpp:784). Without one it sends the item id, and nothing else of the item changes.
+    [KmsClientOnly]
     [TestCase(70700001, 32000028, BadgeType.Fishing)]
     [TestCase(70100001, 70100001, BadgeType.Transparency)]
     [TestCase(70500001, 70500001, BadgeType.Tombstone)]
@@ -325,6 +332,7 @@ public class ItemLayoutTests {
     }
 
     // A zero GemId falls back to Badge.Id just like null (CItemGem::vfunc_4 expects a valid gem id, itemgem.cpp:1004-1014).
+    [KmsClientOnly]
     [TestCase(70700001, BadgeType.Fishing)]
     [TestCase(70500001, BadgeType.Tombstone)]
     public void Item_Badge_ZeroGemId_FallsBackToItemId(int id, BadgeType type) {
@@ -446,6 +454,7 @@ public class ItemLayoutTests {
 
     // CItem::ReadFromStream as a whole: the header, appearance, options, enchant, limit break, the item's one
     // extra block (here a badge), transfer, sockets, couple and the binding (i64 + ustr), which ends the item.
+    [KmsClientOnly]
     [Test]
     public void Item_HeaderBlocksInOrder_EndsOnTheBinding() {
         var item = new Item(TestGameSession.Metadata(70200001, EquipSlot.HR)) {

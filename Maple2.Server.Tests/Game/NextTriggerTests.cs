@@ -97,7 +97,7 @@ public class NextTriggerTests {
     }
 
     private static void Send(TestGameSession test, byte command) =>
-        new TriggerHandler().Handle(test.Session, TestGameSession.Packet(writer => writer.WriteByte(command)));
+        new TriggerHandler().Handle(test.Session, TestGameSession.Packet(writer => writer.WriteTriggerMode(command)));
 
     // Trigger 0x04 as the client sends it (a bare mode byte): from a GM, every trigger of the field moves on.
     [Test]

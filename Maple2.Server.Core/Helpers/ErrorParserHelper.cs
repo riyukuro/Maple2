@@ -1,6 +1,8 @@
 ﻿using System.Text.RegularExpressions;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Core.Network;
+using Maple2.Tools;
 
 namespace Maple2.Server.Core.Helpers;
 
@@ -19,7 +21,7 @@ public static partial class ErrorParserHelper {
         }
 
         SockExceptionInfo info;
-        info.SendOp = (SendOp) op;
+        info.SendOp = ClientVersion.IsGms2 ? WireNumbers.SentAs(op) : (SendOp) op;
         info.Offset = offset;
         info.Hint = match.Groups[3].Value.ToSockHint();
 

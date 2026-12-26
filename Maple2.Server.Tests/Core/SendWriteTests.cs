@@ -12,6 +12,7 @@ using Maple2.PacketLib.Crypto;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Network;
+using Maple2.Tools;
 using CoreSession = Maple2.Server.Core.Network.Session;
 
 namespace Maple2.Server.Tests.Core;
@@ -19,7 +20,6 @@ namespace Maple2.Server.Tests.Core;
 // How a session's packets reach its socket: what waits together in one write, in order, and nothing waits for more.
 public class SendWriteTests {
     private const int HeaderSize = 6;
-    private const uint BlockIv = 23;
 
     private sealed class LinkSession(TcpClient client) : CoreSession(client) {
         protected override PatchType Type => PatchType.Ignore;
@@ -63,7 +63,7 @@ public class SendWriteTests {
             typeof(CoreSession).GetField("networkStream", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(Session, Stream);
             Session.Start();
             while (have < HeaderSize || have < HeaderSize + BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(2))) Fill();
-            cipher = new MapleCipher.Decryptor(CoreSession.VERSION, BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(HeaderSize + 10)), BlockIv);
+            cipher = new MapleCipher.Decryptor(CoreSession.VERSION, BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(HeaderSize + 10)), WireOps.BlockIv);
             Next(); // the hello is plain, but the cipher goes on with its header
             lock (Stream.Sizes) Stream.Sizes.Clear();
         }

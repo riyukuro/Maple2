@@ -114,6 +114,7 @@ public class PcBangTests {
         Assert.That(Target.ParseNetworks(""), Is.Empty);
     }
 
+    [KmsClientOnly]
     [Test]
     public void InfoLayout() {
         PcBangTable table = Kr;
@@ -182,6 +183,7 @@ public class PcBangTests {
 
     private int Count(int itemId) => test.Session.Item.Inventory.Find(itemId).Sum(item => item.Amount);
 
+    [KmsClientOnly]
     [Test]
     public void ClaimAtPcBang() {
         StartSession();

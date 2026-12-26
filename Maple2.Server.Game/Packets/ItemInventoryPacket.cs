@@ -5,6 +5,7 @@ using Maple2.Model.Game;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Packets;
+using Maple2.Tools;
 using Maple2.Tools.Extensions;
 
 namespace Maple2.Server.Game.Packets;
@@ -25,13 +26,25 @@ public static class ItemInventoryPacket {
         UpdateItem = 14,
     }
 
+    // The global client has three commands more on the way (6, 9 and 11), so it numbers the later ones higher.
+    private static void WriteCommand(this IByteWriter writer, Command command) {
+        writer.WriteByte((byte) (!ClientVersion.IsGms2 ? command : command switch {
+            >= Command.LoadTab => command + 2,
+            >= Command.Load => command + 1,
+            _ => command,
+        }));
+    }
+
     public static ByteWriter Add(Item item) {
         var pWriter = Packet.Of(SendOp.ItemInventory);
-        pWriter.Write<Command>(Command.Add);
+        pWriter.WriteCommand(Command.Add);
         pWriter.WriteInt(item.Id);
         pWriter.WriteLong(item.Uid);
         pWriter.WriteShort(item.Slot);
         pWriter.WriteInt(item.Rarity);
+        if (ClientVersion.IsGms2) {
+            pWriter.WriteUnicodeString(); // read and not used
+        }
         pWriter.WriteClass<Item>(item);
 
         return pWriter;
@@ -39,7 +52,7 @@ public static class ItemInventoryPacket {
 
     public static ByteWriter Remove(long uid) {
         var pWriter = Packet.Of(SendOp.ItemInventory);
-        pWriter.Write<Command>(Command.Remove);
+        pWriter.WriteCommand(Command.Remove);
         pWriter.WriteLong(uid);
 
         return pWriter;
@@ -47,7 +60,7 @@ public static class ItemInventoryPacket {
 
     public static ByteWriter UpdateAmount(long uid, int amount) {
         var pWriter = Packet.Of(SendOp.ItemInventory);
-        pWriter.Write<Command>(Command.UpdateAmount);
+        pWriter.WriteCommand(Command.UpdateAmount);
         pWriter.WriteLong(uid);
         pWriter.WriteInt(amount);
 
@@ -56,7 +69,7 @@ public static class ItemInventoryPacket {
 
     public static ByteWriter Move(long srcUid, short srcSlot, long dstUid, short dstSlot) {
         var pWriter = Packet.Of(SendOp.ItemInventory);
-        pWriter.Write<Command>(Command.Move);
+        pWriter.WriteCommand(Command.Move);
         pWriter.WriteLong(srcUid);
         pWriter.WriteShort(srcSlot);
         pWriter.WriteLong(dstUid);
@@ -67,7 +80,7 @@ public static class ItemInventoryPacket {
 
     public static ByteWriter Load(ICollection<Item> items) {
         var pWriter = Packet.Of(SendOp.ItemInventory);
-        pWriter.Write<Command>(Command.Load);
+        pWriter.WriteCommand(Command.Load);
         pWriter.WriteShort((short) items.Count);
         foreach (Item item in items) {
             pWriter.WriteInt(item.Id);
@@ -82,7 +95,7 @@ public static class ItemInventoryPacket {
 
     public static ByteWriter NotifyNew(long uid, int amount) {
         var pWriter = Packet.Of(SendOp.ItemInventory);
-        pWriter.Write<Command>(Command.NotifyNew);
+        pWriter.WriteCommand(Command.NotifyNew);
         pWriter.WriteLong(uid);
         pWriter.WriteInt(amount);
         pWriter.WriteUnicodeString();
@@ -92,7 +105,7 @@ public static class ItemInventoryPacket {
 
     public static ByteWriter LoadTab(InventoryType type, ICollection<Item> items) {
         var pWriter = Packet.Of(SendOp.ItemInventory);
-        pWriter.Write<Command>(Command.LoadTab);
+        pWriter.WriteCommand(Command.LoadTab);
         pWriter.WriteInt(type.ToClient());
         pWriter.WriteShort((short) items.Count);
         foreach (Item item in items) {
@@ -109,14 +122,14 @@ public static class ItemInventoryPacket {
     // s_msg_expand_inven_complete: Your inventory has been expanded.
     public static ByteWriter ExpandComplete() {
         var pWriter = Packet.Of(SendOp.ItemInventory);
-        pWriter.Write<Command>(Command.ExpandComplete);
+        pWriter.WriteCommand(Command.ExpandComplete);
 
         return pWriter;
     }
 
     public static ByteWriter Reset(InventoryType type) {
         var pWriter = Packet.Of(SendOp.ItemInventory);
-        pWriter.Write<Command>(Command.Reset);
+        pWriter.WriteCommand(Command.Reset);
         pWriter.WriteInt(type.ToClient());
 
         return pWriter;
@@ -124,7 +137,7 @@ public static class ItemInventoryPacket {
 
     public static ByteWriter ExpandCount(InventoryType type, int expansion) {
         var pWriter = Packet.Of(SendOp.ItemInventory);
-        pWriter.Write<Command>(Command.ExpandCount);
+        pWriter.WriteCommand(Command.ExpandCount);
         pWriter.WriteByte(type.ToClient());
         pWriter.WriteInt(expansion);
 
@@ -138,7 +151,7 @@ public static class ItemInventoryPacket {
             throw new ArgumentException($"{error} carries an item and a level: use ErrorRestrictedByLevel", nameof(error));
         }
         var pWriter = Packet.Of(SendOp.ItemInventory);
-        pWriter.Write<Command>(Command.Error);
+        pWriter.WriteCommand(Command.Error);
         pWriter.WriteInt((int) error);
 
         return pWriter;
@@ -147,7 +160,7 @@ public static class ItemInventoryPacket {
     // Errors 40 and 41 (drop or pickup needs a level): int error, int item id, short level (the "{1}" of the message).
     public static ByteWriter ErrorRestrictedByLevel(bool pickup, int itemId, short level) {
         var pWriter = Packet.Of(SendOp.ItemInventory);
-        pWriter.Write<Command>(Command.Error);
+        pWriter.WriteCommand(Command.Error);
         pWriter.WriteInt((int) (pickup ? ItemInventoryError.s_itempickup_error_restricted_by_user_level_ex : ItemInventoryError.s_itemdrop_error_restricted_by_user_level_ex));
         pWriter.WriteInt(itemId);
         pWriter.WriteShort(level);
@@ -157,7 +170,7 @@ public static class ItemInventoryPacket {
 
     public static ByteWriter UpdateItem(Item item) {
         var pWriter = Packet.Of(SendOp.ItemInventory);
-        pWriter.Write<Command>(Command.UpdateItem);
+        pWriter.WriteCommand(Command.UpdateItem);
         pWriter.WriteLong(item.Uid);
         pWriter.WriteClass<Item>(item);
 

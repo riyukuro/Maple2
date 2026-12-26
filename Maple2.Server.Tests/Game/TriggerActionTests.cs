@@ -566,6 +566,7 @@ public class TriggerFieldObjectTests : TriggerTestBase {
 public class TriggerTimerTests : TriggerTestBase {
     // set_timer (5570): the field keeps the timer; a shown one sends its dialog (start tick, duration in ms, auto
     // remove, offset, type).
+    [KmsClientOnly]
     [Test]
     public void SetTimer_KeepsAndShowsTheTimer() {
         Start();
@@ -606,6 +607,7 @@ public class TriggerTimerTests : TriggerTestBase {
     }
 
     // reset_timer (1629): the timer starts again from now and a shown one sends its dialog again.
+    [KmsClientOnly]
     [Test]
     public void ResetTimer_StartsAgain() {
         Start();
@@ -1841,6 +1843,7 @@ public class TriggerFieldStateTests : TriggerTestBase {
     }
 
     // The look-centre camera (trigger command 6): sub 0 the setting, 1 the inner check, 2 the yaw; box 0 is everyone.
+    [KmsClientOnly]
     [Test]
     public void LookCenterCamera_SubTypesToTheBox() {
         StartWithBoxes();
@@ -2061,6 +2064,7 @@ public class TriggerNpcTests : TriggerTestBase {
 
     // add_effect_nif (1353), remove_effect_nif: the spawn point's npcs get the nif (kept for a later entrant) and
     // the Trigger AddEffect (17), then lose it with RemoveEffect (18).
+    [KmsClientOnly]
     [Test]
     public void EffectNif_AddsThenRemoves() {
         Mob(9001, 5);
@@ -2081,6 +2085,7 @@ public class TriggerNpcTests : TriggerTestBase {
     // add_effect_nif without is_outline or scale defaults to outline true and scale 1, and its rotate_z is a float, as
     // the client's effect reads them (GameObjectEffectNifCtx, gameobjecteffectnifctx.cpp:34-37 and 46-75).
     // Explicit is_outline="0" still turns the outline off.
+    [KmsClientOnly]
     [Test]
     public void EffectNif_ScaleOneWhenLeftOutAndAFloatRotation() {
         Mob(9001, 5);
@@ -2140,6 +2145,7 @@ public class TriggerNpcTests : TriggerTestBase {
 
     // set_npc_duel_hp_bar (123): Trigger DuelHpBar (21) opens on the spawn point's npc with the time and hp step;
     // the close is the flag alone (CTriggerService::OnNpcDuelHpBar), sent when the npc is already gone.
+    [KmsClientOnly]
     [Test]
     public void SetNpcDuelHpBar_OpenThenCloseWithoutTheNpc() {
         // The npc lookup also reads the field's pets, whose table the skipped ctor did not make.
@@ -2486,9 +2492,10 @@ public class TriggerItemTests : TriggerTestBase {
             reader.ReadInt();
             int itemId = reader.ReadInt();
             int amount = reader.ReadInt();
-            long receiver = reader.ReadLong();
+            long receiver = !Maple2.Tools.ClientVersion.IsGms2 || reader.ReadBool() ? reader.ReadLong() : 0;
             var position = new Vector3(reader.ReadFloat(), reader.ReadFloat(), reader.ReadFloat());
             reader.ReadInt();
+            if (Maple2.Tools.ClientVersion.IsGms2) reader.ReadInt();
             reader.ReadByte();
             reader.ReadInt();
             return (itemId, amount, receiver, position, reader.ReadShort(), reader.ReadBool());
@@ -2848,6 +2855,7 @@ public class TriggerFieldGameTests : TriggerTestBase {
 public class TriggerInterfaceTests : TriggerTestBase {
     // show_guide_summary (1392), hide_guide_summary (680): Trigger Ui (9) ShowSummary (2) with the entity, text and
     // duration, HideSummary (3) with the entity (the client reads one int).
+    [KmsClientOnly]
     [Test]
     public void GuideSummary_ShowThenHide() {
         Start();
@@ -2943,6 +2951,7 @@ public class TriggerInterfaceTests : TriggerTestBase {
 
     // set_pc_emotion_loop (169): Trigger Ui (9) EmotionLoop (8) as the client reads it: byte loop flag, int
     // duration, unicode sequence name.
+    [KmsClientOnly]
     [Test]
     public void SetPcEmotionLoop_Packet() {
         Start();
@@ -3041,6 +3050,7 @@ public class TriggerInterfaceTests : TriggerTestBase {
 
     // set_ambient_light (82): the AmbientLight (8) property is added with the colour, the fade flag and the fade
     // seconds; a colour written where the flag goes ("0,0,0", two KR rows) is no fade.
+    [KmsClientOnly]
     [Test]
     public void SetAmbientLight_AddsTheProperty() {
         StartWithProperties();
@@ -3069,6 +3079,7 @@ public class TriggerInterfaceTests : TriggerTestBase {
 
     // face_emotion (122): Trigger Ui (9) FaceEmotion (9) with the actor and the emotion; spawn 0 is the player.
     // A spawn point with no npc sends nothing.
+    [KmsClientOnly]
     [Test]
     public void FaceEmotion_PlayerOrNpc() {
         Start();
@@ -3106,6 +3117,7 @@ public class TriggerInterfaceTests : TriggerTestBase {
 
     // set_directional_light (69): the DirectionalLight (9) property is added with both colours, the fade flag and the
     // fade seconds.
+    [KmsClientOnly]
     [Test]
     public void SetDirectionalLight_AddsTheProperty() {
         StartWithProperties();
@@ -3129,6 +3141,7 @@ public class TriggerInterfaceTests : TriggerTestBase {
     }
 
     // play_scene_movie (100): Trigger Ui (9) StartMovie (4) with the file and the movie id.
+    [KmsClientOnly]
     [Test]
     public void PlaySceneMovie_Packet() {
         Start();
@@ -3167,13 +3180,14 @@ public class TriggerInterfaceTests : TriggerTestBase {
     // The client's movie stop: Trigger UpdateWidget (9) SceneMovie (5) with the movie id.
     private static void StopMovie(GameSession session) {
         new TriggerHandler().Handle(session, TestGameSession.Packet(writer => {
-            writer.WriteByte(9);
+            writer.WriteTriggerMode(9);
             writer.WriteByte(5);
             writer.WriteInt(1);
         }));
     }
 
     // set_pc_emotion_sequence (91): Trigger Ui (9) EmotionSequence (7) with the count and each sequence name.
+    [KmsClientOnly]
     [Test]
     public void SetPcEmotionSequence_Packet() {
         Start();
@@ -3250,6 +3264,7 @@ public class TriggerInterfaceTests : TriggerTestBase {
     }
 
     // guide_event (15): Trigger Ui (9) Guide (1) with the event id.
+    [KmsClientOnly]
     [Test]
     public void GuideEvent_Packet() {
         Start();
@@ -3287,6 +3302,7 @@ public class TriggerInterfaceTests : TriggerTestBase {
 
     // set_visible_ui (17): Trigger command 20 as CTriggerService::FUN_141862d30 (triggerservice.cpp:709) reads it: the
     // state byte, then the names in one narrow string that the client splits on ",".
+    [KmsClientOnly]
     [Test]
     public void SetVisibleUi_Packet() {
         Start();
@@ -3842,6 +3858,7 @@ public class TriggerEventUiTests : TriggerTestBase {
 
     // side_npc_talk (675), side_npc_talk_bottom (76), side_npc_cutin (23), side_npc_movie (16), as 02020051_bf,
     // 82000002_survival, 83000002_colosseum and 02000410_bf write them.
+    [KmsClientOnly]
     [Test]
     public void SideNpc_PopupKinds() {
         Start();

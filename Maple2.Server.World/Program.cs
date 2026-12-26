@@ -37,6 +37,11 @@ if (!Locale.TryRead(out _, out string localeError)) {
     Console.Error.WriteLine(localeError);
     Environment.Exit(1);
 }
+// The same for a CLIENT_VERSION that is neither client's.
+if (!ClientVersion.TryRead(Environment.GetEnvironmentVariable("CLIENT_VERSION"), out _, out string versionError)) {
+    Console.Error.WriteLine(versionError);
+    Environment.Exit(1);
+}
 // The same for a missing database setting, or one name for both databases.
 if (DatabaseSettings.Problem() is { } databaseProblem) {
     Console.Error.WriteLine(databaseProblem);
@@ -173,7 +178,11 @@ try {
     if (worldLock.Take() is { } taken) {
         Refuse(taken);
     }
-} catch (MySqlException ex) {
+    if (StoredClientVersion.Problem(context, ClientVersion.Number, store: true, notStored: ex => Log.Warning(ex,
+            "The client version could not be written into the game database; the next start tries it again")) is { } otherClient) {
+        Refuse(otherClient);
+    }
+} catch (Exception ex) when (GameDbModule.IsDatabase(ex)) {
     Refuse(noDatabase, ex);
 }
 worldLock.Watch(() => {

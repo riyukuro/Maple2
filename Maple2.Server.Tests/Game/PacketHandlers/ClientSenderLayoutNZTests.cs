@@ -576,8 +576,8 @@ public class ClientSenderLayoutNZTests {
         ReadsAll(trade, w => { w.WriteByte(10); w.WriteLong(1); });
         ReadsAll(new StateSkillHandler(), w => { w.WriteByte(0); w.WriteLong(1); w.WriteInt(1); w.WriteInt(1); w.WriteShort(1); w.WriteInt(1); w.WriteInt(1); w.WriteLong(0); });
         var trigger = new TriggerHandler();
-        ReadsAll(trigger, w => { w.WriteByte(11); w.WriteInt(1); });
-        ReadsAll(trigger, w => { w.WriteByte(22); w.WriteInt(1); });
-        ReadsAll(trigger, w => { w.WriteByte(13); w.WriteInt(1); w.WriteString("<xml/>"); });
+        ReadsAll(trigger, w => { w.WriteTriggerMode(11); w.WriteInt(1); });
+        ReadsAll(trigger, w => { w.WriteTriggerMode(22); w.WriteInt(1); });
+        ReadsAll(trigger, w => { w.WriteTriggerMode(13); w.WriteInt(1); w.WriteString("<xml/>"); });
     }
 }

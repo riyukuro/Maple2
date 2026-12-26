@@ -12,6 +12,7 @@ using Maple2.Server.Core.Packets;
 using Maple2.Server.Game.Manager.Config;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Packets;
+using Maple2.Tools;
 
 namespace Maple2.Server.Tests.Game.Packets;
 
@@ -41,7 +42,9 @@ public class MiscLayoutTests {
         Assert.That(Hex(FittingDollPacket.Load(doll, Array.Empty<Item>())),
             Is.EqualTo("7B00" + "00" + "28230000" + Uid + "C1FDFD02" + Hex(doll.Position) + Hex(doll.Rotation) + "00"));
         Assert.That(Hex(FittingDollPacket.Remove(doll)), Is.EqualTo("7B00" + "01" + "28230000"));
-        Assert.That(Hex(FittingDollPacket.PutOff(doll, EquipSlot.CL)), Is.EqualTo("7B00" + "07" + Uid + ((byte) EquipSlot.CL).ToString("X2")));
+        // The global client's slot is its name.
+        string slot = ClientVersion.IsGms2 ? "020043004C00" : ((byte) EquipSlot.CL).ToString("X2");
+        Assert.That(Hex(FittingDollPacket.PutOff(doll, EquipSlot.CL)), Is.EqualTo("7B00" + "07" + Uid + slot));
         Assert.That(Hex(FittingDollPacket.Transform(doll, FittingDollRules.TransformResult.Partial)),
             Is.EqualTo("7B00" + "08" + Uid + "18000000"));
         Assert.That(Hex(FittingDollPacket.Error(FittingDollRules.Error.InvalidOwner)), Is.EqualTo("7B00" + "0B" + "02000000"));

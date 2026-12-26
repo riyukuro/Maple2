@@ -7,6 +7,7 @@ using Maple2.Server.Core.Packets;
 using Maple2.Server.Global.Service;
 using Maple2.Server.Login.Session;
 using Maple2.Server.World.Service;
+using Maple2.Tools;
 using GlobalClient = Maple2.Server.Global.Service.Global.GlobalClient;
 using WorldClient = Maple2.Server.World.Service.World.WorldClient;
 
@@ -47,8 +48,13 @@ public class LoginHandler : PacketHandler<LoginSession> {
                 ClientIp = session.ExtractIp(),
                 MachineId = machineId.ToString(),
             };
-        } else if (!Target.PasswordLogin) {
-            // PASSWORD_LOGIN=false: only ticket logins get in.
+        } else if (ClientVersion.IsGms2 && string.IsNullOrWhiteSpace(request.User)) {
+            // The launcher form with no text in it: started without a launcher. Never an account, on a test server either.
+            session.Send(LoginResultPacket.Error((byte) LoginResponse.Types.Code.ErrorId, "", 0));
+            session.Disconnect();
+            return;
+        } else if (!Target.PasswordLogin || (ClientVersion.IsGms2 && request.User.Length > ResponseLoginData.MaxLauncherName)) {
+            // PASSWORD_LOGIN=false: only ticket logins get in. A longer text is the publisher's own ticket, not a name.
             session.Send(LoginResultPacket.Error((byte) LoginResponse.Types.Code.ErrorPassport, "", 0));
             session.Disconnect();
             return;

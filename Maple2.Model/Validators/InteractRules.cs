@@ -1,6 +1,7 @@
 ﻿using System.Numerics;
 using Maple2.Model.Enum;
 using Maple2.PacketLib.Tools;
+using Maple2.Tools;
 
 namespace Maple2.Model.Validators;
 
@@ -14,6 +15,7 @@ public static class InteractRules {
     public const int MaxStarted = 64;
 
     public static List<string> ReadNames(IByteReader packet) {
+        if (ClientVersion.IsGms2) return [packet.ReadString()]; // that client sends one name and no count
         int count = packet.ReadInt();
         var names = new List<string>();
         for (int i = 0; i < count; i++) {

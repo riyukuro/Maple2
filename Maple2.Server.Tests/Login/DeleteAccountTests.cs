@@ -39,12 +39,14 @@ public class DeleteAccountTests {
 
     // Nothing blocks: the KR client would walk its terms boxes into the identity step, which does nothing outside
     // CN (FUN_1418f2480), and the delete is never sent. The check answers the identity-check failure instead.
+    [KmsClientOnly]
     [Test]
     public void Check_NothingBlocks_AnswersTheIdentityCheckFailure() {
         Assert.That(Check(), Is.EqualTo("3201" + "20000000" + "0000000000000000"));
     }
 
     // The guild is not a character column (GuildMember holds it): a member's account is blocked.
+    [KmsClientOnly]
     [Test]
     public void Check_GuildMember_NamesTheCharacter() {
         using (GameStorage.Request db = test.Storage.Context()) {
@@ -55,6 +57,7 @@ public class DeleteAccountTests {
     }
 
     // The marriage is its own table; an engaged character blocks too (any status but single).
+    [KmsClientOnly]
     [Test]
     public void Check_Married_NamesTheCharacter() {
         using (GameStorage.Request db = test.Storage.Context()) {
@@ -66,6 +69,7 @@ public class DeleteAccountTests {
         Assert.That(Check(), Is.EqualTo(Hex(DeleteAccountPacket.Check(DeleteAccountRules.Wedding, test.CharacterId))));
     }
 
+    [KmsClientOnly]
     [Test]
     public void Check_UnreadMail_NamesTheCharacter() {
         using (GameStorage.Request db = test.Storage.Context()) {
@@ -76,6 +80,7 @@ public class DeleteAccountTests {
     }
 
     // The client's mail list hides an expired mail (CMailInfo::IsExpired), so it can never be read: it blocks nothing.
+    [KmsClientOnly]
     [Test]
     public void Check_ExpiredUnreadMail_DoesNotBlock() {
         using (GameStorage.Request db = test.Storage.Context()) {
@@ -85,6 +90,7 @@ public class DeleteAccountTests {
         Assert.That(Check(), Is.EqualTo(Hex(DeleteAccountPacket.Check(DeleteAccountRules.CertQueryFail))));
     }
 
+    [KmsClientOnly]
     [Test]
     public void Check_PendingDelete_NamesTheCharacter() {
         long other = test.AddCharacter("Waiting");
@@ -96,6 +102,7 @@ public class DeleteAccountTests {
     }
 
     // Another account's blocks are not this account's.
+    [KmsClientOnly]
     [Test]
     public void Check_OtherAccount_IsNotLooked_At() {
         long other = test.AddCharacter("Elsewhere", accountId: test.AccountId + 1);
@@ -106,6 +113,7 @@ public class DeleteAccountTests {
         Assert.That(Check(), Is.EqualTo(Hex(DeleteAccountPacket.Check(DeleteAccountRules.CertQueryFail))));
     }
 
+    [KmsClientOnly]
     [Test]
     public void Delete_IsRefused() {
         new DeleteAccountHandler().Handle(session, TestGameSession.Packet(writer => {

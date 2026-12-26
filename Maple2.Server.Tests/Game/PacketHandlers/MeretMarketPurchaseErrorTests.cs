@@ -134,6 +134,7 @@ public class MeretMarketPurchaseErrorTests {
         AssertRefused(0x6A);
     }
 
+    [KmsClientOnly]
     [Test]
     public void Premium_SaleEndedIsExpired() {
         SetPremium(0, DateTime.Now.AddDays(-1).ToEpochSeconds());
@@ -149,6 +150,7 @@ public class MeretMarketPurchaseErrorTests {
     }
 
     // A pcCafe product is bought only at a PC bang (the client's FUN_140ebfe30); elsewhere the answer is 0xB7.
+    [KmsClientOnly]
     [Test]
     public void Premium_PcCafeProductNeedsAPcBang() {
         SetPremium(0, 0, pcCafe: true);
@@ -170,6 +172,7 @@ public class MeretMarketPurchaseErrorTests {
         Assert.That(session.Currency.Meret, Is.EqualTo(4900));
     }
 
+    [KmsClientOnly]
     [Test]
     public void Design_OwnListingIsRefused() {
         long id = List(session.AccountId);
@@ -187,6 +190,7 @@ public class MeretMarketPurchaseErrorTests {
         AssertRefused(0x6A);
     }
 
+    [KmsClientOnly]
     [Test]
     public void Design_PastItsListingTimeIsExpired() {
         long id = List(session.AccountId + 1, endTime: DateTimeOffset.UtcNow.AddDays(-1).ToUnixTimeSeconds());
@@ -195,6 +199,7 @@ public class MeretMarketPurchaseErrorTests {
     }
 
     // A design listed again at another price since the page was drawn: 0x95, nothing paid.
+    [KmsClientOnly]
     [Test]
     public void Design_AtAnotherPriceIsThePriceChangeError() {
         long id = List(session.AccountId + 1);

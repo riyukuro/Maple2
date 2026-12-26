@@ -36,6 +36,7 @@ public class RideSyncRiderTests {
             writer.WriteByte(1);
             writer.WriteByte((byte) ActorState.Walk);
             writer.WriteByte(0);
+            writer.WriteSyncFlagsFirst();
             writer.WriteShort(100);
             writer.WriteShort(200);
             writer.WriteShort(300);
@@ -47,9 +48,9 @@ public class RideSyncRiderTests {
             writer.WriteByte(2);
             writer.WriteShort(0);
             writer.WriteShort(0);
-            writer.WriteByte(0);
+            writer.WriteSyncFlagsLast();
             writer.WriteInt(0);
-            writer.WriteInt(111);
+            writer.WriteSyncTick(111);
         }));
     }
 

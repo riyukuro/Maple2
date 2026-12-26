@@ -144,6 +144,7 @@ public class MagicControlGuideTests : TriggerTestBase {
             writer.WriteByte(1);
             writer.WriteByte((byte) ActorState.Idle);
             writer.WriteByte(0);
+            writer.WriteSyncFlagsFirst();
             writer.WriteShort((short) MathF.Round(to.X));
             writer.WriteShort((short) MathF.Round(to.Y));
             writer.WriteShort((short) MathF.Round(to.Z));
@@ -155,9 +156,9 @@ public class MagicControlGuideTests : TriggerTestBase {
             writer.WriteByte(2);
             writer.WriteShort(0);
             writer.WriteShort(0);
-            writer.WriteByte(0);
+            writer.WriteSyncFlagsLast();
             writer.WriteInt(1);
-            writer.WriteInt(123456);
+            writer.WriteSyncTick(123456);
         }));
     }
 
@@ -193,6 +194,7 @@ public class MagicControlGuideTests : TriggerTestBase {
                 Assert.That(reader.ReadShort(), Is.EqualTo(1));
                 Assert.That(reader.ReadByte(), Is.EqualTo(0), "motion point");
                 Assert.That(reader.ReadByte(), Is.EqualTo(0), "attack point");
+                if (Maple2.Tools.ClientVersion.IsGms2) reader.ReadInt(); // when the cast began
                 Assert.That(reader.ReadByte(), Is.EqualTo(1), "one magic");
                 Assert.That(reader.ReadLong(), Is.EqualTo(100));
                 Assert.That(reader.ReadByte(), Is.EqualTo(3));
@@ -261,6 +263,7 @@ public class MagicControlGuideTests : TriggerTestBase {
         });
     }
 
+    [KmsClientOnly]
     [Test]
     public void TheNextCast_ReleasesTheGuide_ItEndsAfterItsDuration() {
         SetUpSkill(Steered);

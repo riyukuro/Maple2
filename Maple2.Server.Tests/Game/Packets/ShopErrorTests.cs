@@ -8,6 +8,7 @@ namespace Maple2.Server.Tests.Game.Packets;
 public class ShopErrorTests {
     // Client: mode 15 (client/ms2/uishopdialog.cpp:1858) reads an int code, a byte and an int, then
     // switches on the code.
+    [KmsClientOnly]
     [TestCase(ShopError.s_err_lack_shopitem, 2)]
     [TestCase(ShopError.s_err_invalid_item, 7)]
     [TestCase(ShopError.s_msg_cant_sell, 10)]

@@ -33,6 +33,7 @@ public class GuideObjectSyncHandlerTests {
         for (int number = 1; number <= records; number++) {
             writer.WriteByte((byte) state);
             writer.WriteByte(0);
+            writer.WriteSyncFlagsFirst();
             writer.WriteShort(10);
             writer.WriteShort(20);
             writer.WriteShort((short) (30 + number));
@@ -44,9 +45,9 @@ public class GuideObjectSyncHandlerTests {
             writer.WriteByte(byteAfterSpeed);
             writer.WriteShort(0);
             writer.WriteShort(0);
-            writer.WriteByte(0);
+            writer.WriteSyncFlagsLast();
             writer.WriteInt(number);
-            writer.WriteInt(123456);
+            writer.WriteSyncTick(123456);
         }
         return new ByteReader(writer.ToArray(), 0);
     }
@@ -104,7 +105,7 @@ public class GuideObjectSyncHandlerTests {
             _ => new StateSyncWeddingEmotion { State = state },
         };
         typed.WriteTo(writer);
-        writer.WriteInt(77);
+        writer.WriteSyncTick(77);
         var packet = new ByteReader(writer.ToArray(), 0);
 
         StateSync[]? records = GuideObjectSyncHandler.ReadRecords(packet, out int[] ticks);

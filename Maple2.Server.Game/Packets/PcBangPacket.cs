@@ -1,8 +1,10 @@
-﻿using Maple2.Model.Metadata;
+﻿using System.Numerics;
+using Maple2.Model.Metadata;
 using Maple2.Model.Validators;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Packets;
+using Maple2.Tools;
 
 namespace Maple2.Server.Game.Packets;
 
@@ -54,7 +56,7 @@ public static class PcBangPacket {
         var pWriter = Packet.Of(SendOp.PcBangBonus);
         pWriter.WriteByte((byte) Command.Played);
         pWriter.WriteByte((byte) index);
-        pWriter.WriteByte((byte) claimed);
+        WriteClaimed(pWriter, claimed);
         return pWriter;
     }
 
@@ -89,11 +91,20 @@ public static class PcBangPacket {
         return pWriter;
     }
 
+    // The global client counts the gifts received, the Korean one has a bit for each.
+    private static void WriteClaimed(ByteWriter pWriter, int claimed) {
+        if (ClientVersion.IsGms2) {
+            pWriter.WriteInt(BitOperations.PopCount((uint) claimed));
+            return;
+        }
+        pWriter.WriteByte((byte) claimed);
+    }
+
     private static void WriteStatus(ByteWriter pWriter, int grade, int startTick, long playMs, int claimed) {
         pWriter.WriteByte((byte) grade);
         pWriter.WriteInt(startTick);
         pWriter.WriteInt((int) Math.Clamp(playMs, 0, int.MaxValue));
-        pWriter.WriteByte((byte) claimed);
+        WriteClaimed(pWriter, claimed);
     }
 
     // ItemEntity::Read: item id, rank (rarity), count and four flags.

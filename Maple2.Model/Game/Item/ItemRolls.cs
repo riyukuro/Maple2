@@ -12,7 +12,7 @@ public static class ItemRolls {
         var writer = new ByteWriter();
         writer.WriteBool(item.Stats != null);
         if (item.Stats != null) {
-            writer.WriteClass<ItemStats>(item.Stats);
+            item.Stats.WriteKms(writer); // what ReadFrom reads, whatever the client
         }
         writer.WriteBool(item.Socket != null);
         if (item.Socket != null) {

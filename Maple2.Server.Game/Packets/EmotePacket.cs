@@ -3,6 +3,7 @@ using Maple2.Model.Game;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Packets;
+using Maple2.Tools;
 
 namespace Maple2.Server.Game.Packets;
 
@@ -20,6 +21,10 @@ public static class EmotePacket {
         foreach (Emote emote in emotes) {
             pWriter.WriteInt(emote.Id);
             pWriter.WriteInt(emote.Level);
+            if (ClientVersion.IsGms2) {
+                pWriter.WriteLong(emote.ExpiryTime); // all the global client keeps: no favourites, no learn time
+                continue;
+            }
             pWriter.WriteBool(emote.Permanent);
             pWriter.WriteLong(emote.ExpiryTime);
             pWriter.WriteLong(emote.LearnTime);
@@ -35,7 +40,9 @@ public static class EmotePacket {
         pWriter.WriteInt(emote.Id);
         pWriter.WriteInt(emote.Level);
         pWriter.WriteLong(emote.ExpiryTime);
-        pWriter.WriteLong(emote.LearnTime);
+        if (!ClientVersion.IsGms2) {
+            pWriter.WriteLong(emote.LearnTime);
+        }
 
         return pWriter;
     }

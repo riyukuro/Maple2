@@ -118,6 +118,7 @@ public class FieldPropertyAmbientLight : IFieldProperty {
     public void WriteTo(IByteWriter writer) {
         writer.Write<FieldProperty>(Type);
         writer.Write<Byte3>(Color);
+        if (ClientVersion.IsGms2) return; // that client sets the colour at once
         writer.WriteBool(Fade);
         writer.WriteFloat(FadeSeconds);
     }
@@ -138,6 +139,7 @@ public class FieldPropertyDirectionalLight : IFieldProperty {
         writer.Write<FieldProperty>(Type);
         writer.Write<Byte3>(DiffuseColor);
         writer.Write<Byte3>(SpecularColor);
+        if (ClientVersion.IsGms2) return;
         writer.WriteBool(Fade);
         writer.WriteFloat(FadeSeconds);
     }

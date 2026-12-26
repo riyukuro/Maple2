@@ -249,7 +249,38 @@ public class SkillInfo : IByteSerializable {
         return 0;
     }
 
+    // The global client's record (JobSystem::vfunc_7 there): the job itself in place of the rank, then the classes, here
+    // always one: its job group and a list for each of the four skill types, with both ranks' skills together.
+    private void WriteGms2(IByteWriter writer) {
+        writer.WriteInt((int) Job);
+        writer.WriteByte(1);
+        writer.WriteInt((int) Job.Code());
+        List<Skill>[] lists = new List<Skill>[SKILL_TYPES];
+        for (int i = 0; i < SKILL_TYPES; i++) {
+            lists[i] = [];
+            for (int j = 0; j < SKILL_RANKS; j++) {
+                lists[i].AddRange(Skills[i, j].Values);
+                lists[i].AddRange(SubSkills[i, j].Values);
+            }
+        }
+        foreach (Skill extra in WrittenExtraSkills(0)) {
+            int type = skillMetadata.TryGet(extra.Id, 1, out SkillMetadata? metadata) ? (int) metadata.Property.Type : 0;
+            lists[type].Add(extra);
+        }
+        foreach (List<Skill> list in lists) {
+            int count = Math.Min(list.Count, byte.MaxValue);
+            writer.WriteByte((byte) count);
+            foreach (Skill skill in list.Take(count)) {
+                writer.WriteClass<Skill>(skill);
+            }
+        }
+    }
+
     public void WriteTo(IByteWriter writer) {
+        if (ClientVersion.IsGms2) {
+            WriteGms2(writer);
+            return;
+        }
         // JobSystem's rank, which decides which skills the client shows as learned (rank >= the skill's
         // job level). The client computes it as JobTable::GetJobRank: the last digit of the job + 1,
         // so 1 for a first job and 2 after the awakening.
@@ -320,7 +351,18 @@ public class SkillInfo : IByteSerializable {
         // just now: the client's "learned skill" reward notice and the tree's newSkill mark. Extra is a skill granted
         // outside the job tree, which the skill tree leaves out (UISkillBookTreeDialog::RefreshAll): a skill learned
         // from a skill book item.
+        // The global client has changed and learned in front of the id.
         public void WriteTo(IByteWriter writer) {
+            if (ClientVersion.IsGms2) {
+                writer.WriteBool(Notify);
+                writer.WriteBool(Level > 0);
+                writer.WriteInt(Id);
+                writer.WriteInt(Math.Max((int) Level, 1));
+                writer.WriteBool(Extra);
+
+                Notify = false;
+                return;
+            }
             writer.WriteInt(Id);
             writer.WriteInt(Math.Max((int) Level, 1));
             writer.WriteBool(Notify);

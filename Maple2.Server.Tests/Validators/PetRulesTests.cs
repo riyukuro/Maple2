@@ -61,6 +61,7 @@ public class PetRulesTests {
         Assert.That(Read(Body(new string('\u4E00', 7)), 2, 12, "CN"), Is.False);
     }
 
+    [KmsClientOnly]
     [Test]
     public void OnlyASendableBannedNameGetsTheFilterMessage() {
         System.Func<string, bool> banned = name => name.Contains("bad") || name.Trim().Length == 0;
