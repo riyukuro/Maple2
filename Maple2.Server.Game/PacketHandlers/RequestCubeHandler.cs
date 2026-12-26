@@ -953,7 +953,7 @@ public class RequestCubeHandler : FieldPacketHandler {
         // the Saved Layouts and the blueprint designer share one slot dialog and one "save the home" text in the client
         // (UIHomeSaveSlotDialog, which sends 0x2e or 0x40 and shows only a name and a time), and a load that left the
         // look as it was brought the furniture back in another interior.
-        HomeLayout? layout = StoreLayoutSlot(session, home.Layouts, new HomeLayout(slot, name, area, height, DateTimeOffset.Now, plot.Cubes.Values.ToList()) {
+        HomeLayout? layout = StoreLayoutSlot(session, home.Layouts, new HomeLayout(slot, name, area, height, DateTimeOffset.Now, SlotCubes(plot)) {
             Background = home.Background,
             Lighting = home.Lighting,
             Camera = home.Camera,
@@ -965,6 +965,11 @@ public class RequestCubeHandler : FieldPacketHandler {
 
         session.Send(CubePacket.SaveLayout(session.AccountId, layout));
     }
+
+    // The cubes a slot keeps: all but the assistants. With one placed, both clients say before they save a layout or a
+    // blueprint that assistants are not saved (UIHomeMenuDialog::OnDesignSave and OnBlueprintSave, text
+    // s_err_ugcmap_cant_save_maid). Before, a load placed the assistant too, and hired a new one when none was in storage.
+    private static List<PlotCube> SlotCubes(Plot plot) => plot.Cubes.Values.Where(cube => cube.Metadata.Housing?.MaidId is not > 0).ToList();
 
     // Puts a new layout in its slot of the home's saved layouts or blueprints. The new layout, the home row (which
     // lists the slots) and the removal of the slot's old layout are one transaction, and the slots in memory are put
@@ -1295,7 +1300,7 @@ public class RequestCubeHandler : FieldPacketHandler {
 
         byte area = home.PlannerArea;
         byte height = home.PlannerHeight;
-        var homeLayout = new HomeLayout(slot, name, area, height, DateTimeOffset.Now, plot.Cubes.Values.ToList()) {
+        var homeLayout = new HomeLayout(slot, name, area, height, DateTimeOffset.Now, SlotCubes(plot)) {
             Background = home.Background,
             Lighting = home.Lighting,
             Camera = home.Camera,
