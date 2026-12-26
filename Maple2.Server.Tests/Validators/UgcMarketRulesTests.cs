@@ -15,6 +15,7 @@ public class UgcMarketRulesTests {
     [TestCase(200000, 40)]
     [TestCase(200001, 20)]
     [TestCase(long.MaxValue, 20)]
+    [KmsClientOnly]
     public void SharePercent_ByStep(long salesTotal, int expected) {
         Assert.That(UgcMarketRules.SharePercent(UgcMarketRules.CostRows, salesTotal), Is.EqualTo(expected));
     }
@@ -33,6 +34,7 @@ public class UgcMarketRulesTests {
     [TestCase(0, 1, 0)]
     [TestCase(0, 0, 0)]
     [TestCase(0, -5, 0)]
+    [KmsClientOnly]
     public void Profit_ByStep(long salesTotal, long price, long expected) {
         Assert.That(UgcMarketRules.Profit(UgcMarketRules.CostRows, salesTotal, price), Is.EqualTo(expected));
     }
