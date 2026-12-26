@@ -262,7 +262,9 @@ public class QuestHandler : FieldPacketHandler {
     private void HandleComplete(GameSession session, IByteReader packet) {
         int questId = packet.ReadInt();
         // The talk npc's object id, then an int the client always writes as 0 (CQuestCompleteCinematicComponent,
-        // cinematiccomponent.cpp: a local set to 0, so the client has no reward choice to send).
+        // cinematiccomponent.cpp: a local set to 0, so the client has no reward choice to send). The global client writes
+        // the item id of the reward the player chose there; no quest of its data offers a choice, and all 627 recorded
+        // requests have 0, so it is not read.
         int npcObjectId = packet.ReadInt();
 
         // A quest that is not held, is already completed or has an open condition: the client's own text (Quest 0),

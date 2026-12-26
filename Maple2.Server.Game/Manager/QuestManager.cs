@@ -700,7 +700,8 @@ public sealed class QuestManager {
 
         // Client: CQuestCommon (questdata.cpp:358-363, :1585) offers an eventTag quest only while the term tag of that
         // name is registered and active (TermTagContext::IsActiveAt), not on a QuestTag game event (that one fills
-        // the client's event quest list, gameevent.cpp:1255).
+        // the client's event quest list, gameevent.cpp:1255). The global client has no term tags and does ask the
+        // event (Term).
         if (metadata.Basic.EventTag != string.Empty && !StampQuests().Contains(metadata.Id) &&
             (Term(metadata.Basic.EventTag) is not { } term || !TermTagState.Running(term, DateTimeOffset.UtcNow.ToUnixTimeSeconds()))) {
             return false;
