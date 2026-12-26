@@ -138,8 +138,9 @@ public static class PlayedClientRooms {
     // is NA-only, so their clears gave no reward at all (DungeonManager finds no union room and stops); 6 kept an
     // NA seasonRankRewardID, the Colosseum 24096001 NA's exp and meso (685000, 14000; KR none) and the event room
     // 29006001 NA's account-wide reward count.
+    // durationInTicks: the global client reads its room's time from durationTick, in ms.
     public static Dictionary<int, PlayedRoomRules> Rules(XmlDocument roomTable, Func<XmlElement, bool> available,
-            Func<XmlElement, XmlElement, XmlElement> select) {
+            Func<XmlElement, XmlElement, XmlElement> select, bool durationInTicks = false) {
         var selected = new Dictionary<int, XmlElement>();
         XmlNodeList? rows = roomTable.SelectNodes("ms2/dungeonRoom");
         if (rows == null) {
@@ -164,7 +165,8 @@ public static class PlayedClientRooms {
                 DisableMesoRevival: IsOn(row.GetAttribute("limitMesoRevival")),
                 DisableMeretRevival: IsOn(row.GetAttribute("limitMeratRevival")),
                 MaxRevivalCount: Number(row, "defaultRevivalLimitCount"),
-                DurationTick: (int) Math.Min(Math.Max(Number(row, "durationSeconds"), 0) * 1000L, int.MaxValue),
+                DurationTick: durationInTicks ? Math.Max(Number(row, "durationTick"), 0)
+                    : (int) Math.Min(Math.Max(Number(row, "durationSeconds"), 0) * 1000L, int.MaxValue),
                 LimitedDropBoxIds2: BoxIds(row.GetAttribute("rewardLimitedDropBoxIds2")),
                 UseRandomMatch: IsOn(row.GetAttribute("isUseRandomMatch")),
                 Reward: new PlayedRoomReward(
