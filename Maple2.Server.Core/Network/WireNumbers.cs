@@ -85,13 +85,31 @@ public static class WireNumbers {
 
         var copy = (byte[]) packet.Clone();
         BinaryPrimitives.WriteUInt16LittleEndian(copy, number);
+        if (copy.Length > sizeof(ushort)) {
+            copy[sizeof(ushort)] = ModeToGms2((SendOp) BinaryPrimitives.ReadUInt16LittleEndian(packet), copy[sizeof(ushort)]);
+        }
         return copy;
     }
+
+    // Guild and Party answers are numbered on without the modes only the Korean client has: 49, 52 (the event fund) and 98
+    // of Guild (140a91fd0), 54 of Party (140b86ae0). The other packets' modes are the same or differ in their packet class.
+    private static byte ModeToGms2(SendOp op, byte mode) => op switch {
+        SendOp.Guild => (byte) (mode - (mode > 98 ? 3 : mode > 52 ? 2 : mode > 49 ? 1 : 0)),
+        SendOp.Party => (byte) (mode - (mode > 54 ? 1 : 0)),
+        _ => mode,
+    };
+
+    // Guild requests are numbered as the answers are. What follows the last one stays behind every mode here.
+    private static byte GuildModeFromGms2(byte mode) =>
+        (byte) Math.Min(mode + (mode > 95 ? 3 : mode > 50 ? 2 : mode > 48 ? 1 : 0), byte.MaxValue);
 
     // In place: the buffer is this connection's own.
     public static void ReadGms2(byte[] packet, int length) {
         if (length < sizeof(ushort)) return;
         RecvOp op = FromGms2(BinaryPrimitives.ReadUInt16LittleEndian(packet));
         BinaryPrimitives.WriteUInt16LittleEndian(packet, (ushort) op);
+        if (op is RecvOp.Guild && length > sizeof(ushort)) {
+            packet[sizeof(ushort)] = GuildModeFromGms2(packet[sizeof(ushort)]);
+        }
     }
 }
