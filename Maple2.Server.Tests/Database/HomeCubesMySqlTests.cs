@@ -12,6 +12,7 @@ using Maple2.Model.Common;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
+using Maple2.Model.Validators;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Packets;
@@ -20,6 +21,7 @@ using Maple2.Server.Game.Util;
 using Maple2.Server.Tests.Game;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using MySqlConnector;
 
 namespace Maple2.Server.Tests.Database;
 
@@ -151,6 +153,42 @@ public class HomeCubesMySqlTests {
             // The one INSERT is sent on the connection itself, past the hook; the save's own would be counted.
             Assert.That(inserts, Is.LessThanOrEqualTo(1));
         });
+    }
+
+    // 3,000 cubes with a full notice are 21 MB of rows, more than a database with room for 16 MB takes in one statement.
+    [Test]
+    public void ALayoutLargerThanAPacket_IsStored() {
+        const int count = 3000;
+        string notice = new('\uAC00', HomeEditRules.MaxNoticeLength);
+        var function = new FunctionCubeMetadata(FirstItem, 0, ConfigurableCubeType.UGCNotice, default, default, [], 0, null);
+        var cubes = new List<PlotCube>();
+        for (int i = 0; i < count; i++) {
+            var position = new Vector3B(-(i % 25), -(i / 25 % 25), 1 + i / (25 * 25));
+            cubes.Add(new PlotCube(furniture[i % Kinds], 0) {
+                Position = position,
+                Type = PlotCube.CubeType.Default,
+                Interact = new InteractCube($"4_{position.ConvertToInt()}", function, null, new CubeNoticeSettings { Notice = notice }),
+            });
+        }
+        using var admin = new MySqlConnection(Connection);
+        admin.Open();
+        long before = Convert.ToInt64(new MySqlCommand("SELECT @@global.max_allowed_packet", admin).ExecuteScalar());
+        new MySqlCommand("SET GLOBAL max_allowed_packet=16777216", admin).ExecuteNonQuery();
+        MySqlConnection.ClearAllPools(); // a connection keeps the size it was opened with
+        try {
+            HomeLayout? stored;
+            using (GameStorage.Request db = test.Storage.Context()) {
+                stored = db.SaveHomeLayout(new HomeLayout(1, "large", 25, 5, DateTimeOffset.UtcNow, cubes));
+            }
+            Assert.That(stored, Is.Not.Null);
+            session.Player.Value.Home.Layouts.Add(stored!); // removed with the test's others
+            using var context = new Ms2Context(options);
+            Assert.That(context.UgcCubeLayout.Where(row => row.HomeLayoutId == stored!.Uid).OrderBy(row => row.Id).Select(row => new { row.X, row.Y, row.Z })
+                .AsEnumerable().Select(row => new Vector3B(row.X, row.Y, row.Z)), Is.EqualTo(cubes.Select(cube => cube.Position)));
+        } finally {
+            new MySqlCommand($"SET GLOBAL max_allowed_packet={before}", admin).ExecuteNonQuery();
+            MySqlConnection.ClearAllPools();
+        }
     }
 
     // The cubes of a layout that cannot be stored leave no layout behind, and what the caller wrote before stays.

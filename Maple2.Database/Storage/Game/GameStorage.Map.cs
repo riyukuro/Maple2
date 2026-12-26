@@ -960,8 +960,16 @@ public partial class GameStorage {
             }
         }
 
-        // The one INSERT, in the open transaction. owner names the property that holds ownerId, whose rows these are.
-        private bool InsertRows<TRow>(long ownerId, string owner, List<TRow> models) where TRow : class, ICubeRow {
+        // MySQL takes no statement over its max_allowed_packet (64 MB, MariaDB 16 MB). A cube's row has up to 7 KB when its
+        // notice is full (1,024 characters, six bytes each in JSON and one more for the backslash), and a home 10,000 cubes.
+        private const int MaxInsertRows = 2000;
+
+        // The rows in one INSERT, a home over MaxInsertRows cubes in as few as it takes, in the open transaction. owner names
+        // the property that holds ownerId, whose rows these are.
+        private bool InsertRows<TRow>(long ownerId, string owner, List<TRow> models) where TRow : class, ICubeRow =>
+            models.Chunk(MaxInsertRows).All(rows => InsertRowsAtOnce(ownerId, owner, rows));
+
+        private bool InsertRowsAtOnce<TRow>(long ownerId, string owner, TRow[] models) where TRow : class, ICubeRow {
             DbTransaction transaction = Context.Database.CurrentTransaction!.GetDbTransaction();
             IEntityType type = Context.Model.FindEntityType(typeof(TRow))!;
             StoreObjectIdentifier table = StoreObjectIdentifier.Create(type, StoreObjectType.Table)!.Value;
@@ -991,7 +999,7 @@ public partial class GameStorage {
                     return false;
                 }
                 first = ids.GetInt64(0);
-                last = first + (models.Count - 1) * ids.GetInt64(1);
+                last = first + (models.Length - 1) * ids.GetInt64(1);
             }
 
             var rows = Context.Set<TRow>().AsNoTracking()
@@ -1007,7 +1015,7 @@ public partial class GameStorage {
                 model.Id = row.Id;
             }
             if (cells.Count > 0) {
-                Logger.LogError("{Count} of the {Total} rows written to {Table} for {OwnerId} were not found again", cells.Count, models.Count, table.Name, ownerId);
+                Logger.LogError("{Count} of the {Total} rows written to {Table} for {OwnerId} were not found again", cells.Count, models.Length, table.Name, ownerId);
             }
             return cells.Count == 0;
         }
