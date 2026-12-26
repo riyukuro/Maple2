@@ -10,6 +10,7 @@ using Maple2.Server.Game.Manager.Config;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Util;
+using Maple2.Tools;
 
 namespace Maple2.Server.Tests.Game;
 
@@ -66,7 +67,9 @@ public class HoldAttackCastTests : TriggerTestBase {
             writer.WriteInt(0);
             writer.WriteBool(false);
             writer.WriteLong(0);
-            writer.WriteLong(0);
+            if (!ClientVersion.IsGms2) {
+                writer.WriteLong(0);
+            }
             // The attach tail: set only for the hold attack, with the held actor's id and the attach node.
             bool attach = attached && skillId == HoldAttack;
             writer.WriteBool(attach);

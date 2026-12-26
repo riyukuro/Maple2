@@ -44,7 +44,9 @@ public class SkillBookSaveTests {
             MaxLevel = 10,
         };
         var level = (SkillMetadataLevel) RuntimeHelpers.GetUninitializedObject(typeof(SkillMetadataLevel));
-        cache.GetType().GetMethod("AddReplace")!.Invoke(cache, [(SkillId, (short) 1), new SkillMetadata(SkillId, 1, null, property, null!, level)]);
+        for (short i = 1; i <= property.MaxLevel; i++) {
+            cache.GetType().GetMethod("AddReplace")!.Invoke(cache, [(SkillId, i), new SkillMetadata(SkillId, i, null, property, null!, level)]);
+        }
         typeof(GameSession).GetField("<SkillMetadata>k__BackingField", Any)!.SetValue(session, skills);
         typeof(ConfigManager).GetField("hotBars", Any)!.SetValue(session.Config, new List<HotBar> { new() });
         typeof(ConfigManager).GetField("skillPoints", Any)!.SetValue(session.Config, new SkillPoint());
