@@ -192,6 +192,7 @@ How it is built:
   - Limit break is on (`UnlimitedEnchant`), option merge is off (`ItemMerge` has a level above the live one in the client's data). A merge request is
     refused while it is off. With the feature on, a merge is one step; the client's steps 2 to 5 are not made.
   - A gem without a stated rarity is made at the gem grade 4, the only one whose options the data holds.
+  - The piercing of a limit break is sent as a rate (3 or 6 %), as `UnlimitedEnchantOption.xml` holds it; it went out as a value of 30 or 60.
   - The global client has no request that splits a stack inside the bag: a part of a stack is dropped, stored or traded by its count.
   - Item options come from the option tables of the global data (`itemoption`): its items name them in the older form, none has a `constantID` or
     `randomID`. The ingest's line "client item options: 0 items" is right there.

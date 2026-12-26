@@ -81,7 +81,7 @@ public partial class ClientReaderTests {
             new() { [SpecialAttribute.TotalDamage] = new SpecialOption(12) },
         ], 40300001),
         Enchant = new ItemEnchant(7, 3500, 2, 9, new() { [BasicAttribute.MinWeaponAtk] = new BasicOption(251), [BasicAttribute.Health] = new BasicOption(30) }),
-        LimitBreak = new ItemLimitBreak(3, new Dictionary<BasicAttribute, BasicOption> { [BasicAttribute.MaxWeaponAtk] = new BasicOption(120) },
+        LimitBreak = new ItemLimitBreak(3, new Dictionary<BasicAttribute, BasicOption> { [BasicAttribute.MaxWeaponAtk] = new BasicOption(120), [BasicAttribute.Piercing] = new BasicOption(60) },
             new Dictionary<SpecialAttribute, SpecialOption> { [SpecialAttribute.BossNpcDamage] = new SpecialOption(15) }),
         Socket = new ItemSocket(3, [new ItemGemstone(40000001, new ItemBinding(44, "owner"), new ItemStats()), null]),
     };
@@ -99,6 +99,7 @@ public partial class ClientReaderTests {
             Assert.That(read.Options.MergeIds, Is.EqualTo(new[] { 0, 0, 0, 0, 40300001, 0, 0, 0, 0 }));
             Assert.That((read.Enchant.Level, read.Enchant.OptionRates[(int) BasicAttribute.MinWeaponAtk], read.Enchant.Options[(int) BasicAttribute.Health]), Is.EqualTo((7, 0.251f, 30)));
             Assert.That((read.LimitBreak.Level, read.LimitBreak.StatRate[(int) BasicAttribute.MaxWeaponAtk], read.LimitBreak.SpecialRate[(int) SpecialAttribute.BossNpcDamage]), Is.EqualTo((3, 0.12f, 0.015f)));
+            Assert.That(read.LimitBreak.StatRate[(int) BasicAttribute.Piercing], Is.EqualTo(0.06f));
             Assert.That((read.Socket.MaxSlot, read.Socket.Gems.Count, read.Socket.Gems[0].BindName, read.Socket.Gems[1]), Is.EqualTo(((byte) 3, 2, "owner", (SocketGem?) null)));
         });
     }

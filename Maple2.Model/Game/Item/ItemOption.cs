@@ -23,6 +23,10 @@ public readonly record struct BasicOption(int Value) {
         return attribute is BasicAttribute.Piercing or BasicAttribute.PerfectGuard;
     }
 
+    // The basic options a limit break holds as a rate: the ratio stats, and piercing, which the global client's
+    // UnlimitedEnchantOption.xml gives a rate and no value (UnlimitedEnchantTable::Load keeps the two apart).
+    public static bool IsLimitBreakRate(BasicAttribute attribute) => IsRatio(attribute) || IsGroupRate(attribute);
+
     // The global client keeps the value (int) and the rate (float) apart, and reads both.
     public void WriteGms2(IByteWriter writer, bool isRate) {
         writer.WriteInt(isRate ? 0 : Value);
