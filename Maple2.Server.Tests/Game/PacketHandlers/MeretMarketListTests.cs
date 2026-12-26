@@ -12,6 +12,7 @@ using Maple2.Server.Core.Packets;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Maple2.Tools;
 using Maple2.Database.Extensions;
 using Microsoft.EntityFrameworkCore;
 
@@ -92,8 +93,14 @@ public class MeretMarketListTests {
         })!.Id;
     }
 
+    // The dearest fee either client's dialog shows, for the tests in which the fee shown does not matter.
+    private const long ShownFee = 390;
+
+    // The fee the dialog shows with one listing on sale.
+    private static long SecondFee => ClientVersion.IsGms2 ? 290 : 30;
+
     // ListItem and RelistItem share a layout: the id, the price, the promote flag, tags, description, the fee.
-    private List<byte[]> Send(byte command, long id, long price, string tags = "tag", string description = "description") {
+    private List<byte[]> Send(byte command, long id, long price, string tags = "tag", string description = "description", long fee = ShownFee) {
         var words = new MetadataContext(new DbContextOptionsBuilder().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
         words.BanWordMetadata.Add(new BanWordMetadata(0, BannedWord));
         words.BanWordMetadata.Add(new BanWordMetadata(0, "tit", BanWordKind.BanWordAll));
@@ -107,7 +114,7 @@ public class MeretMarketListTests {
                 writer.WriteBool(false);
                 writer.WriteUnicodeString(tags);
                 writer.WriteUnicodeString(description);
-                writer.WriteLong(0);
+                writer.WriteLong(fee);
             }));
         lastSent = test.TakeSent();
         return lastSent.Where(p => TestGameSession.Op(p) == SendOp.MeretMarket).ToList();
@@ -137,7 +144,7 @@ public class MeretMarketListTests {
     }
 
     private void AssertRefused(List<byte[]> sent, byte kind, int error, long ugcId) {
-        Assert.That(sent.Select(Convert.ToHexString), Is.EqualTo(new[] { Error(kind, error, ugcId) }));
+        Assert.That(sent.Select(Convert.ToHexString), Is.EqualTo(new[] { Error(kind, ClientCodes.OfMeretMarket(error), ugcId) }));
         Assert.That(session.Currency.Meret, Is.EqualTo(5000));
     }
 
@@ -147,7 +154,6 @@ public class MeretMarketListTests {
             Is.EqualTo(Error(13, 0x7D, 42)));
     }
 
-    [KmsClientOnly]
     [Test]
     public void MatchItemIsRefusedAsDisabled() {
         Start(survival: true);
@@ -156,7 +162,6 @@ public class MeretMarketListTests {
 
     // FUN_140633d50 (the dialog checks it for designs too): the item data's enableRegisterMeratMarket, and each
     // socketed gem's.
-    [KmsClientOnly]
     [TestCase(false)]
     [TestCase(true)]
     public void DesignTheMarketDoesNotTakeIsRefusedAsDisabled(bool gem) {
@@ -169,21 +174,18 @@ public class MeretMarketListTests {
         Assert.That(session.UgcMarket.ListingCount, Is.EqualTo(0));
     }
 
-    [KmsClientOnly]
     [Test]
     public void ItemWithoutDesignIsRefusedAsDisabled() {
         Start();
         AssertRefused(Send(13, 99999, 500), 13, 0x9A, 99999);
     }
 
-    [KmsClientOnly]
     [Test]
     public void ForeignDesignIsRefusedAsDisabled() {
         Start(designAccount: 424242);
         AssertRefused(Send(13, itemUid, 500), 13, 0x9A, itemUid);
     }
 
-    [KmsClientOnly]
     [Test]
     public void DesignOnSaleIsRefusedAsAlreadyListed() {
         Start(listings: 1, listedDesign: DesignUid);
@@ -212,10 +214,38 @@ public class MeretMarketListTests {
     [Test]
     public void FeeOverTheMeretsIsLackMerat() {
         Start(listings: 1);
-        session.Currency.Meret = 10; // one listing on sale: the fee is 30
+        session.Currency.Meret = 10; // one listing on sale: the fee is 30, the global client's 290
         List<byte[]> sent = Send(13, itemUid, 500);
         Assert.That(sent.Select(Convert.ToHexString), Is.EqualTo(new[] { Error(13, 0x88, itemUid) }));
         Assert.That(session.Currency.Meret, Is.EqualTo(10));
+    }
+
+    // The seller's listings on sale changed after the dialog was drawn (a relist, a listing on another window): the fee
+    // is now above the one shown, so nothing is taken and nothing is listed. Before, the dearer fee was charged.
+    [TestCase((byte) 13)]
+    [TestCase((byte) 18)]
+    public void FeeAboveTheOneShownIsRefused(byte command) {
+        Start(listings: 1, endTime: command == 18 ? DateTime.Now.AddDays(-1).ToEpochSeconds() : 0);
+        long id = command == 18 ? firstListing : itemUid;
+
+        AssertRefused(Send(command, id, 800, fee: SecondFee - 1), command, 0x68, id);
+
+        Assert.Multiple(() => {
+            Assert.That(session.UgcMarket.ListingCount, Is.EqualTo(1));
+            Assert.That(StoredListing(firstListing).Price, Is.EqualTo(500));
+            Assert.That(StoredMeret(), Is.EqualTo(StoredMeretBefore));
+        });
+    }
+
+    // The fee shown is the one taken, and one the server finds lower is taken at the lower price.
+    [TestCase(0)]
+    [TestCase(20)]
+    public void FeeShownOrLowerIsTaken(int above) {
+        Start(listings: 1);
+
+        Send(13, itemUid, 500, fee: SecondFee + above);
+
+        Assert.That(session.Currency.Meret, Is.EqualTo(WalletAfterFee));
     }
 
     [Test]
@@ -256,7 +286,6 @@ public class MeretMarketListTests {
     }
 
     // A placed cube with no design, or another account's design, is refused as for a stack.
-    [KmsClientOnly]
     [TestCase(false)]
     [TestCase(true)]
     public void PlacedCubeWithoutOwnDesignIsRefused(bool foreign) {
@@ -271,7 +300,6 @@ public class MeretMarketListTests {
         AssertRefused(Send(18, 31337, 500), 18, 0x77, 31337);
     }
 
-    [KmsClientOnly]
     [Test]
     public void RelistOfRunningListingIsAlreadySale() {
         Start(listings: 1);
@@ -292,7 +320,7 @@ public class MeretMarketListTests {
 
     [Test]
     public void ListingTheDatabaseRefusesIsCommonAndRefunded() {
-        Start(listings: 1); // one listing on sale: the fee is 30
+        Start(listings: 1); // one listing on sale: the fee is 30, the global client's 290
         FailMarketSaves();
         AssertRefused(Send(13, itemUid, 500), 13, 0x68, itemUid);
         AssertBalanceShown();
@@ -334,16 +362,19 @@ public class MeretMarketListTests {
         return context.UgcMarketItem.AsNoTracking().Count();
     }
 
+    // The wallet's 5000 less the fee of a second listing.
+    private static int WalletAfterFee => ClientVersion.IsGms2 ? 4710 : 4970;
+
     // The fee and the listing are stored together: the stored wallet has the fee taken once the listing is there.
     [Test]
     public void ListingFeeIsStoredWithTheListing() {
-        Start(listings: 1); // one listing on sale: the fee is 30
+        Start(listings: 1); // one listing on sale: the fee is 30, the global client's 290
 
         Send(13, itemUid, 500);
 
         Assert.Multiple(() => {
-            Assert.That(session.Currency.Meret, Is.EqualTo(4970));
-            Assert.That(StoredMeret(), Is.EqualTo(4970));
+            Assert.That(session.Currency.Meret, Is.EqualTo(WalletAfterFee));
+            Assert.That(StoredMeret(), Is.EqualTo(WalletAfterFee));
             Assert.That(StoredListings(), Is.EqualTo(2));
         });
     }
@@ -374,8 +405,8 @@ public class MeretMarketListTests {
         Send(18, firstListing, 800);
 
         Assert.Multiple(() => {
-            Assert.That(session.Currency.Meret, Is.EqualTo(4970));
-            Assert.That(StoredMeret(), Is.EqualTo(4970));
+            Assert.That(session.Currency.Meret, Is.EqualTo(WalletAfterFee));
+            Assert.That(StoredMeret(), Is.EqualTo(WalletAfterFee));
             Assert.That(StoredListing(firstListing).Price, Is.EqualTo(800));
         });
     }
@@ -410,7 +441,6 @@ public class MeretMarketListTests {
 
     // The dialogs' ValidateTexts, asked again here: a banned word in the tag line or the description, or a
     // description over 200 characters, is refused with the ban word reply (0xAD) before any fee.
-    [KmsClientOnly]
     [TestCase("tag,badword", "description")]
     [TestCase("tag", "a BADWORD here")]
     public void BannedWordIsRefused(string tags, string description) {
@@ -435,7 +465,6 @@ public class MeretMarketListTests {
         Assert.That(session.UgcMarket.ListingCount, Is.EqualTo(listed ? 1 : 0));
     }
 
-    [KmsClientOnly]
     [Test]
     public void DescriptionOverTwoHundredIsRefused() {
         Start();
@@ -444,7 +473,6 @@ public class MeretMarketListTests {
         Assert.That(session.UgcMarket.ListingCount, Is.EqualTo(1));
     }
 
-    [KmsClientOnly]
     [Test]
     public void RelistWithABannedWordIsRefused() {
         Start(listings: 1, endTime: DateTime.Now.AddDays(-1).ToEpochSeconds());

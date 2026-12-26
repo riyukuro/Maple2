@@ -13,6 +13,7 @@ using Maple2.Server.Game.Model;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Maple2.Tools;
 
 namespace Maple2.Server.Tests.Game.PacketHandlers;
 
@@ -152,19 +153,22 @@ public class ItemDropHandlerTests {
     [TestCase(TransferFlag.Trade | TransferFlag.Split)]
     [TestCase(TransferFlag.Trade)]
     public void TradeableItem_DropsTheChosenCount(TransferFlag flag) {
+        // The global client asks for the split bit, which its server sends; without it the count is destroyed.
+        bool lands = !ClientVersion.IsGms2 || flag.HasFlag(TransferFlag.Split);
         GameSession session = Start();
         session.Item.Inventory.Get(stack.Uid)!.Transfer = new ItemTransfer(flag);
 
         Drop(session, 2);
 
         Assert.That(session.Item.Inventory.Get(stack.Uid)!.Amount, Is.EqualTo(3));
-        Assert.That(Ground(session).Select(item => item.Value.Amount), Is.EqualTo(new[] { 2 }));
+        Assert.That(Ground(session).Select(item => item.Value.Amount), Is.EqualTo(lands ? new[] { 2 } : []));
     }
 
     // The client sends mode 4 for a black-market-only item: its trade bit passes CanDestroy, so the drag out drops
     // it and no destroy box comes up. The chosen count lands at its trade rarity too; mode 5 still destroys it.
     [TestCase(1)]
     [TestCase(2)]
+    [KmsClientOnly] // the global rule gives this type the split bit below its trade rarity only
     public void BlackMarketOnly_Drop(int tradeMaxRarity) {
         ItemMetadata metadata = TestGameSession.Metadata(20000001, type: 2);
         GameSession session = Start(metadata with { Limit = metadata.Limit with { TransferType = TransferType.BlackMarketOnly, TradeMaxRarity = tradeMaxRarity } });
@@ -196,12 +200,14 @@ public class ItemDropHandlerTests {
         Assert.That(Ground(session), Is.Empty);
     }
 
-    // A bound item or one with no trade bit never lands on the field.
+    // A bound item or one with no trade bit (global: no split bit) never lands on the field.
     [Test]
     public void IsFieldDrop() {
         var item = new Item(TestGameSession.Metadata(20000001, type: 2));
-        item.Transfer = new ItemTransfer(TransferFlag.Trade);
+        item.Transfer = new ItemTransfer(TransferFlag.Trade | TransferFlag.Split);
         Assert.That(ItemInventoryHandler.IsFieldDrop(item), Is.True);
+        item.Transfer = new ItemTransfer(TransferFlag.Trade);
+        Assert.That(ItemInventoryHandler.IsFieldDrop(item), Is.EqualTo(!ClientVersion.IsGms2));
         item.Transfer = new ItemTransfer(TransferFlag.LimitTrade, 1);
         Assert.That(ItemInventoryHandler.IsFieldDrop(item), Is.False);
         item.Transfer = new ItemTransfer(TransferFlag.Trade | TransferFlag.Bind, binding: new ItemBinding(1, "a"));

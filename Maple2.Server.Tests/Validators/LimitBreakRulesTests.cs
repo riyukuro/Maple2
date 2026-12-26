@@ -51,6 +51,8 @@ public class LimitBreakRulesTests {
     }
 
     // The fee in crystal fragments (meso / 1000), paid in owned fragments first and 1000 meso for each one lacking.
+    // The global client shows the limit break fee in mesos alone: Global/ItemRuleTests.
+    [KmsClientOnly]
     [TestCase(6228500, 0, 6228, 0, 6228000)]
     [TestCase(6228500, 228, 6228, 228, 6000000)]
     [TestCase(6228500, 9000, 6228, 6228, 0)]

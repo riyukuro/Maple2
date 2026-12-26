@@ -6,6 +6,7 @@ using Maple2.Model.Metadata;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Packets;
+using Maple2.Tools;
 using Maple2.Tools.Extensions;
 
 namespace Maple2.Server.Game.Packets;
@@ -172,7 +173,9 @@ public static class BeautyPacket {
     private static void WriteBeautyShopItems(this IByteWriter pWriter, BeautyShopItem[] items, byte styleSlots, byte savedStyles) {
         pWriter.WriteByte(styleSlots);
         pWriter.WriteByte(savedStyles);
-        pWriter.WriteLong(); // KMS2 sends a date here (yyyymmddhhmmss as a number); the client sends this value back in the random hair request (sub-type 7)
+        if (!ClientVersion.IsGms2) {
+            pWriter.WriteLong(); // KMS2 sends a date here (yyyymmddhhmmss as a number); the client sends this value back in the random hair request (sub-type 7)
+        }
         pWriter.WriteShort((short) items.Length);
         foreach (BeautyShopItem item in items) {
             pWriter.WriteInt(item.Id);

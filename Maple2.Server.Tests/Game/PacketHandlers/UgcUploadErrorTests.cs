@@ -8,6 +8,7 @@ using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Session;
+using Maple2.Tools;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -83,7 +84,7 @@ public class UgcUploadErrorTests {
         writer.WriteUnicodeString("");
         writer.WriteByte(0);
         writer.WriteByte(0);
-        writer.WriteUnicodeString("");
+        if (!ClientVersion.IsGms2) writer.WriteUnicodeString(""); // path
         writer.WriteLong(0);
         writer.WriteInt(Design);
         writer.WriteInt(1);

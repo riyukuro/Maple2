@@ -1,3 +1,4 @@
+using Maple2.Tools;
 using System;
 using System.Collections.Generic;
 using Maple2.Model.Enum;
@@ -122,8 +123,12 @@ public static class ItemRemakeRules {
     // An attribute change is paid in the crystal fragments the player owns and in 1000 meso for each one
     // lacking, for a pet (PetRemakeOptionBoard::FillIngredientList, tabcontentspetremakeoption.cpp:646) and
     // for gear (UIItemRemakeOptionDialog::CanPayRemakePrice, itemremakeoptiondialog.cpp:797-800); the other
-    // materials must be owned.
+    // materials must be owned. The global client refuses a change with too few fragments itself (CanPayRemakePrice
+    // has no meso part): all of them must be owned.
     public static (int Fragments, long Meso) FragmentFee(int need, long owned) {
+        if (ClientVersion.IsGms2) {
+            return (Math.Max(need, 0), 0);
+        }
         int fragments = (int) Math.Clamp(owned, 0, Math.Max(need, 0));
         return (fragments, (Math.Max(need, 0) - fragments) * FragmentMeso);
     }

@@ -9,6 +9,7 @@ using Maple2.Model.Metadata;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Session;
+using Maple2.Tools;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 
@@ -63,7 +64,7 @@ public class MeretMarketHomeTests {
             .SetValue(Server, banners.ToImmutableList());
     }
 
-    // The FeaturedPremium answer: op (2), command, section, tab, three group counts, a byte, the slot count, then per
+    // The FeaturedPremium answer: op (2), command, section, tab, three group counts (not for the global client), a byte, the slot count, then per
     // slot an exists flag and a product (is-ugc flag, id, ...). Returns the slot count and which test products it holds
     // (found by their exists flag, is-ugc flag and id bytes; the ids are chosen not to occur elsewhere).
     private (byte slots, bool blank, bool gift) Featured() {
@@ -76,7 +77,7 @@ public class MeretMarketHomeTests {
         byte[] packet = test.TakeSent().Single(p => TestGameSession.Op(p) == SendOp.MeretMarket);
         string hex = Convert.ToHexString(packet);
         bool Holds(int id) => hex.Contains("0100" + Convert.ToHexString(BitConverter.GetBytes(id)));
-        return (packet[9], Holds(Blank), Holds(Gift));
+        return (packet[ClientVersion.IsGms2 ? 6 : 9], Holds(Blank), Holds(Gift));
     }
 
     [Test]

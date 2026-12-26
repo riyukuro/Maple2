@@ -4,6 +4,7 @@ using Maple2.Model.Game;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Packets;
+using Maple2.Tools;
 using Maple2.Tools.Extensions;
 
 namespace Maple2.Server.Game.Packets;
@@ -18,11 +19,14 @@ public static class LimitBreakPacket {
 
     // UIUnlimitedEnchantDialog preview (uiunlimitedenchantdialog.cpp:223): item uid, the ingredient container
     // (commonstruct_wa.cpp:255), then the result item. There is no meso field; the client works out its fee
-    // text from the ingredients.
-    public static ByteWriter StageItem(Item item, Item upgradeItem, ICollection<IngredientInfo> catalysts) {
+    // text from the ingredients. The global client reads the fee it shows (FUN_140fb6310) behind the item uid.
+    public static ByteWriter StageItem(Item item, Item upgradeItem, ICollection<IngredientInfo> catalysts, long fee = 0) {
         var pWriter = Packet.Of(SendOp.LimitBreak);
         pWriter.Write<Command>(Command.StageItem);
         pWriter.WriteLong(item.Uid);
+        if (ClientVersion.IsGms2) {
+            pWriter.WriteLong(fee);
+        }
         pWriter.WriteByte((byte) catalysts.Count);
 
         foreach (IngredientInfo ingredient in catalysts) {

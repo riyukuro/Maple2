@@ -23,6 +23,9 @@ public static class ItemMergePacket {
         Remove = 6,
     }
 
+    // Merging in further steps, one behind the other, is not done: the steps 2 to 5 of the global client stay closed.
+    private const int FIRST_STEP = 1;
+
     // Client reader: uiitemmergeoptiondialog.cpp:799. The byte after the mode is 0 when no merge
     // result waits for the player's choice; the dialog then lets an item be picked.
     public static ByteWriter NoPendingChoice() {
@@ -72,7 +75,7 @@ public static class ItemMergePacket {
 
     public static ByteWriter Stage(ICollection<long> crystals) {
         var pWriter = Packet.Of(SendOp.ItemMerge);
-        pWriter.Write<Command>(Command.Stage);
+        pWriter.WriteCommand(Command.Stage);
         pWriter.WriteInt(crystals.Count);
         foreach (long uid in crystals) {
             pWriter.WriteLong(uid);
@@ -83,9 +86,16 @@ public static class ItemMergePacket {
 
     public static ByteWriter Select(ItemMergeTable.Entry metadata, int materialMultiplier = 1) {
         var pWriter = Packet.Of(SendOp.ItemMerge);
-        pWriter.Write<Command>(Command.Select);
+        pWriter.WriteCommand(Command.Select);
         // Client 2525 CItemMergeOptionProxy::Read (itemmergeoptiontable.cpp:245).
+        if (ClientVersion.IsGms2) {
+            // The merge steps of one material (CItemMergeOptionProxy::Read): the dialog shows and uses the first only.
+            pWriter.WriteInt(1);
+        }
         pWriter.WriteLong(metadata.MesoCost * materialMultiplier);
+        if (ClientVersion.IsGms2) {
+            pWriter.WriteInt(FIRST_STEP);
+        }
         pWriter.WriteByte((byte) metadata.Materials.Length);
         foreach (ItemComponent ingredient in metadata.Materials) {
             pWriter.WriteInt(ingredient.ItemId);
@@ -115,7 +125,7 @@ public static class ItemMergePacket {
 
     public static ByteWriter Empower(Item item, ItemMergeError error = ItemMergeError.ok) {
         var pWriter = Packet.Of(SendOp.ItemMerge);
-        pWriter.Write<Command>(Command.Empower);
+        pWriter.WriteCommand(Command.Empower);
         pWriter.Write<ItemMergeError>(error);
         pWriter.WriteLong(item.Uid);
         pWriter.WriteClass<Item>(item);
@@ -125,7 +135,7 @@ public static class ItemMergePacket {
 
     public static ByteWriter Error(ItemMergeError error) {
         var pWriter = Packet.Of(SendOp.ItemMerge);
-        pWriter.Write<Command>(Command.Error);
+        pWriter.WriteCommand(Command.Error);
         pWriter.Write<ItemMergeError>(error);
 
         return pWriter;
@@ -133,7 +143,7 @@ public static class ItemMergePacket {
 
     public static ByteWriter Remove(Item item) {
         var pWriter = Packet.Of(SendOp.ItemMerge);
-        pWriter.Write<Command>(Command.Remove);
+        pWriter.WriteCommand(Command.Remove);
         pWriter.WriteLong(item.Uid);
         pWriter.WriteClass<Item>(item);
 
@@ -142,8 +152,26 @@ public static class ItemMergePacket {
 
     private static void WriteMergeStat(this IByteWriter pWriter, ItemMergeTable.Option option) {
         ItemMergeTable.Range<int> bounds = option.Bounds();
+        if (ClientVersion.IsGms2) {
+            // The value's range and the rate's, one of them 0.
+            bool isRate = option.IsRate;
+            pWriter.WriteInt(isRate ? 0 : bounds.Min);
+            pWriter.WriteInt(isRate ? 0 : bounds.Max);
+            pWriter.WriteFloat(isRate ? bounds.Min / 1000f : 0f);
+            pWriter.WriteFloat(isRate ? bounds.Max / 1000f : 0f);
+            return;
+        }
         pWriter.WriteInt(bounds.Min);
         pWriter.WriteInt(bounds.Max);
+    }
+
+    // The global client has no question for a pending choice (0) and no choice (4): its option takes effect at once.
+    private static void WriteCommand(this IByteWriter writer, Command command) {
+        byte mode = (byte) command;
+        if (ClientVersion.IsGms2) {
+            mode -= (byte) (command > Command.Choice ? 2 : 1);
+        }
+        writer.WriteByte(mode);
     }
 
     // UIItemMergeOptionDialog::FUN_1419d1490 (uiitemmergeoptiondialog.cpp:864): basic attribute or -1,

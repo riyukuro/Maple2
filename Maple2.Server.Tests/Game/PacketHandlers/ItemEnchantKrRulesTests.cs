@@ -191,6 +191,8 @@ public class ItemEnchantKrRulesTests {
     }
 
     // Fragments paid for in mesos were not taken from the bag: they are not among the spent materials.
+    // The global client has no price in mesos for fragments: Global/ItemRuleTests.
+    [KmsClientOnly]
     [Test]
     public void Peachy_FragmentsPaidInMesosAreNotSpent() {
         GameSession session = Login(4, new ItemEnchant(enchants: 6));

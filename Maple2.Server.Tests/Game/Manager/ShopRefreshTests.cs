@@ -10,6 +10,7 @@ using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Session;
+using Maple2.Tools;
 
 namespace Maple2.Server.Tests.Game.Manager;
 
@@ -18,6 +19,7 @@ public class ShopRefreshTests {
     private const int ShopId = 109;
     private const int ProductId = 12;
     private const int ItemId = 20000002;
+    private static readonly int WireId = ShopItem.WireIdOf(ShopId, ProductId, ClientVersion.IsGms2);
 
     private static GameSession Open(out TestGameSession test) {
         test = new TestGameSession();
@@ -54,7 +56,7 @@ public class ShopRefreshTests {
     [Test]
     public void Refresh_BeforeTheRestockTime_KeepsTheBoughtStock() {
         GameSession session = Open(out TestGameSession test);
-        Send(test, session, 4, ProductId, 5, ShopId);
+        Send(test, session, 4, WireId, 5, ShopId);
         Assert.That(Held(session), Is.EqualTo(5));
         long meso = session.Currency.Meso;
         test.TakeSent();
@@ -62,7 +64,7 @@ public class ShopRefreshTests {
         Send(test, session, 10);
         // The client emptied its window before it asked: it gets the kept list.
         Assert.That(test.TakeSentOps(), Has.Some.EqualTo(SendOp.Shop));
-        Send(test, session, 4, ProductId, 5, ShopId);
+        Send(test, session, 4, WireId, 5, ShopId);
 
         Assert.Multiple(() => {
             Assert.That(test.Errors, Is.Empty);
@@ -74,12 +76,12 @@ public class ShopRefreshTests {
     [Test]
     public void Refresh_AfterTheRestockTime_GivesNewStock() {
         GameSession session = Open(out TestGameSession test);
-        Send(test, session, 4, ProductId, 5, ShopId);
+        Send(test, session, 4, WireId, 5, ShopId);
         var shop = (Shop) typeof(ShopManager).GetField("activeShop", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(session.Shop)!;
         shop.RestockTime = DateTimeOffset.UtcNow.ToUnixTimeSeconds() - 60;
 
         Send(test, session, 10);
-        Send(test, session, 4, ProductId, 5, ShopId);
+        Send(test, session, 4, WireId, 5, ShopId);
 
         Assert.Multiple(() => {
             Assert.That(test.Errors, Is.Empty);

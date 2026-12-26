@@ -14,6 +14,7 @@ using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Microsoft.EntityFrameworkCore;
+using Maple2.Tools;
 
 namespace Maple2.Server.Tests.Game.PacketHandlers;
 
@@ -710,7 +711,9 @@ public class TradeHandlerTests {
     public void AddItem_BlackMarketOnly(int tradeMaxRarity) {
         ItemMetadata metadata = TestGameSession.Metadata(20000001, type: 2);
         StartTrade(metadata with { Limit = metadata.Limit with { TransferType = TransferType.BlackMarketOnly, TradeMaxRarity = tradeMaxRarity } });
-        Assert.That(giver.Item.Inventory.Get(item.Uid)!.Transfer!.Flag, Is.EqualTo(TransferFlag.Trade));
+        // The global rule adds the split bit below the trade rarity.
+        Assert.That(giver.Item.Inventory.Get(item.Uid)!.Transfer!.Flag,
+            Is.EqualTo(ClientVersion.IsGms2 && tradeMaxRarity > 1 ? TransferFlag.Trade | TransferFlag.Split : TransferFlag.Trade));
 
         Send(giver, 8, writer => {
             writer.WriteLong(item.Uid);
@@ -1166,7 +1169,8 @@ public class TradeHandlerTests {
         StartTrade(Ruled(type, trades), takerBagFull: end == "refused");
         string[] before = Rows(giver.Item.Inventory.Find(20000001));
         Assert.That(before, Has.Length.EqualTo(1));
-        bool offered = type is not TransferType.Untradeable;
+        // The global rule counts the trades of an untradeable item too.
+        bool offered = type is not TransferType.Untradeable || ClientVersion.IsGms2 && trades > 0;
 
         OfferItem(amount);
         Assert.That(Held(giver), Is.EqualTo(offered ? 3 - amount : 3));

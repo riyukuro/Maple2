@@ -59,6 +59,8 @@ public class LimitBreakMarketLockHandlerTests {
 
     // The preview: the uid, then five ingredients (int 0, client tag, amount). The fifth is the fee in crystal
     // fragments (client tag 0x60), a thousandth of the meso fee.
+    // The global client shows the limit break fee in mesos alone: Global/ItemRuleTests.
+    [KmsClientOnly]
     [Test]
     public void LimitBreak_PreviewNamesTheFeeInFragments() {
         GameSession session = LimitBreakLogin(fragments: 0, meso: 0);
@@ -78,6 +80,8 @@ public class LimitBreakMarketLockHandlerTests {
 
     // The upgrade: the meso first, then the materials, then the result. Owned fragments are taken and only the
     // lacking ones cost 1000 meso each.
+    // The global client shows the limit break fee in mesos alone: Global/ItemRuleTests.
+    [KmsClientOnly]
     [TestCase(0, 1171000)]
     [TestCase(171, 1000000)]
     [TestCase(2000, 0)]
@@ -241,6 +245,8 @@ public class LimitBreakMarketLockHandlerTests {
     }
 
     // Two upgrade requests on one preview: the second takes nothing and the level stays.
+    // The global client shows the limit break fee in mesos alone: Global/ItemRuleTests.
+    [KmsClientOnly]
     [Test]
     public void LimitBreak_TwiceOnOnePreviewPaysOnce() {
         GameSession session = LimitBreakLogin(fragments: 171, meso: 2000000);

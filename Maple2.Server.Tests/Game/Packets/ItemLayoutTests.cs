@@ -363,14 +363,14 @@ public class ItemLayoutTests {
     }
 
     // CItemTransfer::vfunc_2 (itemsocketsystemutil.cpp:2711): i32 rule, bool, i32, i32, u8, u8, bool bound and
-    // the binding when set. Split is a server rule and goes out cleared.
+    // the binding when set. Split is a server rule and goes out cleared, but the global client reads it.
     [Test]
     public void Transfer_Bound_EndsOnTheBindingName() {
         var transfer = new ItemTransfer(TransferFlag.Split | TransferFlag.Trade, 3, 2, new ItemBinding(44, "owner")) {
             DisableBreak = true,
         };
         ByteReader reader = Serialize(transfer);
-        Assert.That(reader.ReadInt(), Is.EqualTo((int) TransferFlag.Trade));
+        Assert.That(reader.ReadInt(), Is.EqualTo((int) (ClientVersion.IsGms2 ? transfer.Flag : TransferFlag.Trade)));
         Assert.That(reader.ReadBool(), Is.False);
         Assert.That(reader.ReadInt(), Is.EqualTo(3));
         Assert.That(reader.ReadInt(), Is.EqualTo(2));

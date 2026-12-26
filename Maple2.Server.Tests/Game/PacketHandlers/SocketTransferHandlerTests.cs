@@ -9,6 +9,7 @@ using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Maple2.Tools;
 using Maple2.Tools.Extensions;
 using static Maple2.Model.Error.ItemSocketError;
 
@@ -246,7 +247,7 @@ public class SocketTransferHandlerTests {
     [TestCase(2, 0, 0)]
     public void TransferCost(int open, int skinType, int expected) {
         Assert.That(ItemSocketRules.TransferCost(open, skinType), Is.EqualTo(expected));
-        Assert.That(ItemTagMap.ToClient(ItemSocketRules.TransferCostTag), Is.EqualTo(0x58));
+        Assert.That(ItemTagMap.ToClient(ItemSocketRules.TransferCostTag), Is.EqualTo(ClientVersion.IsGms2 ? 0x5c : 0x58));
     }
 
     // The flag goes out as CItemTransfer m_b42 and is read back.

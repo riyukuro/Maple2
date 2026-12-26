@@ -1,3 +1,4 @@
+using Maple2.Tools;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -38,8 +39,9 @@ public class PaidItemChangeTests {
     private static readonly string? Connection = Environment.GetEnvironmentVariable("MS2_TEST_GAME_DB");
 
     // Each changes something at each run, as often as it is run.
+    // The global client's merge is done at once: no result waits to be kept.
     private static readonly string[] Changes = [
-        "merge", "merge again", "keep the merge", "revert", "change options", "keep the options",
+        "merge", "merge again", .. ClientVersion.IsGms2 ? Array.Empty<string>() : ["keep the merge"], "revert", "change options", "keep the options",
         "enchant", "enchant with exp", "peachy", "limit break", "bag slots", "storage slots", "maid salary", "maid merets",
     ];
 
@@ -82,8 +84,8 @@ public class PaidItemChangeTests {
         (int Id, ItemTag Tag)[] materials = [(OnyxId, ItemTag.Onix), (40100024, ItemTag.ChaosOnix), (40100003, ItemTag.PrismShard),
             (40100004, ItemTag.PrismStone), (FragmentId, ItemTag.CrystalPiece), (40100962, ItemTag.RedCrystal), (40100963, ItemTag.MetaCell), (40100964, ItemTag.GreenCrystal)];
         foreach ((int id, ItemTag tag) in materials) {
-            // Few fragments: the rest is paid in mesos.
-            test.Store(Material(id, tag), amount: tag == ItemTag.CrystalPiece ? 5 : 30000);
+            // Few fragments: the rest is paid in mesos, which the global client does not offer.
+            test.Store(Material(id, tag), amount: tag == ItemTag.CrystalPiece && !ClientVersion.IsGms2 ? 5 : 30000);
         }
 
         var mergeOption = new ItemMergeTable.Option([new ItemMergeTable.Range<int>(5, 5)], [new ItemMergeTable.Range<int>(0, 0)], [1]);
@@ -197,9 +199,9 @@ public class PaidItemChangeTests {
 
     private void Merge() {
         var handler = new ItemMergeHandler();
-        Send(handler, 1, gear.Uid);
-        Send(handler, 2, gear.Uid, crystal.Uid);
-        Send(handler, 3, gear.Uid, crystal.Uid);
+        Send(handler, ItemWindowCommands.Merge(1), gear.Uid);
+        Send(handler, ItemWindowCommands.Merge(2), gear.Uid, crystal.Uid);
+        Send(handler, ItemWindowCommands.Merge(3), gear.Uid, crystal.Uid);
     }
 
     private ChangeAttributesHandler Attributes => new() { ItemStatsCalc = new ItemStatsCalculator { TableMetadata = test.TableMetadata } };
@@ -247,7 +249,7 @@ public class PaidItemChangeTests {
                 Send(new ItemMergeHandler(), 4, true);
                 break;
             case "revert":
-                Send(new ItemMergeHandler(), 6, revert.Uid, gear.Uid);
+                Send(new ItemMergeHandler(), ItemWindowCommands.Merge(6), revert.Uid, gear.Uid);
                 break;
             case "change options":
                 ChangeOptions();
@@ -418,6 +420,9 @@ public class PaidItemChangeTests {
     [TestCase("merge again", "keep the merge")]
     [TestCase("change options", "keep the options")]
     public void AWaitingResult_IsKeptOverASessionAndChosenOnce(string paid, string choice) {
+        if (ClientVersion.IsGms2 && choice == "keep the merge") {
+            Assert.Ignore("the global client's merge has no choice");
+        }
         Login(mysql: false);
         Prepare(paid);
         Run(paid);

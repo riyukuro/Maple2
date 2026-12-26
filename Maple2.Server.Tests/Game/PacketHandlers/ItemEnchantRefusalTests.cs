@@ -136,6 +136,8 @@ public class ItemEnchantRefusalTests {
     // fragment fee was taken first, so only what was left over could go and the try is made. Before, the fee was
     // looked at, the catalysts were taken and then the fee; that take threw on the short balance with the
     // catalysts gone.
+    // The global client has no price in mesos for fragments: Global/ItemRuleTests.
+    [KmsClientOnly]
     [Test]
     public void Ophelia_TheFragmentFeeIsTakenBeforeTheCatalysts() {
         GameSession session = Login(30000, 30000, 0, 0);

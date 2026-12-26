@@ -10,6 +10,7 @@ using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Session;
+using Maple2.Tools;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -69,7 +70,7 @@ public class UgcGuildUploadTests {
             writer.WriteUnicodeString("");
             writer.WriteByte(0);
             writer.WriteByte(0);
-            writer.WriteUnicodeString("");
+            if (!ClientVersion.IsGms2) writer.WriteUnicodeString(""); // path
             writer.WriteLong(guildId);
             if (posterId != null) {
                 writer.WriteInt(posterId.Value);

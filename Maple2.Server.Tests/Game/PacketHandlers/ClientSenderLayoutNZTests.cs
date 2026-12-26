@@ -1,3 +1,4 @@
+using Maple2.Tools;
 using System;
 using System.Runtime.CompilerServices;
 using Maple2.Database.Storage;
@@ -327,7 +328,7 @@ public class ClientSenderLayoutNZTests {
     public void Shop_AndSystemShop_Modes() {
         var shop = new ShopHandler { GameStorage = test.Storage };
         ReadsAll(shop, w => { w.WriteByte(3); w.WriteInt(1); });
-        ReadsAll(shop, w => { w.WriteByte(4); w.WriteInt(1); w.WriteInt(1); w.WriteInt(1); });
+        ReadsAll(shop, w => { w.WriteByte(4); w.WriteInt(1); w.WriteInt(1); if (!ClientVersion.IsGms2) w.WriteInt(1); });
         ReadsAll(shop, w => { w.WriteByte(5); w.WriteLong(1); w.WriteInt(1); });
         ReadsAll(shop, w => { w.WriteByte(9); w.WriteInt(1); });
         ReadsAll(shop, w => w.WriteByte(10));

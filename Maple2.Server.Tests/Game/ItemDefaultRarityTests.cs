@@ -5,6 +5,7 @@ using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
 using Maple2.Server.Game.Session;
+using Maple2.Tools;
 
 namespace Maple2.Server.Tests.Game;
 
@@ -137,7 +138,8 @@ public class ItemDefaultRarityTests {
         ItemMetadata onyx = Ranked(40100024, 15, 4, 4, 9999);
         onyx = onyx with { Limit = onyx.Limit with { TransferType = TransferType.BlackMarketOnly, TradeMaxRarity = 4 } };
         Item stored = StoreOld(onyx, 245);
-        Assert.That(stored.Transfer!.Flag, Is.EqualTo(TransferFlag.Trade));
+        // The global rule adds the split bit below the trade rarity.
+        Assert.That(stored.Transfer!.Flag, Is.EqualTo(ClientVersion.IsGms2 ? TransferFlag.Trade | TransferFlag.Split : TransferFlag.Trade));
         GameSession session = Started(onyx);
 
         Item held = session.Item.Inventory.Filter(item => item.Uid == stored.Uid).Single();
