@@ -373,6 +373,14 @@ public partial class ClientReaderTests {
         }
     }
 
+    // The global client's own mode (0x140ad2530, by hand: the client library does not have it).
+    [Test]
+    public void KeyLayoutQuestion() {
+        ByteReader reader = Wire(KeyTablePacket.AskLayout(), Inbound.KeyTable);
+        Assert.That(reader.ReadByte(), Is.EqualTo(9));
+        AtEnd(reader);
+    }
+
     // The global client's row of a player ends at the deaths. Its team record (0x6d, by hand: the client library reads
     // the Korean form of it) is one int shorter too.
     [Test]
