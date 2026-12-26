@@ -153,9 +153,14 @@ public static class PlayedRides {
         return new Ride(metadata, Text("nif"));
     }
 
-    // The ride both have: the played client's fields, each one that differs from the pack's counted.
-    public static RideMetadata Merge(RideMetadata pack, Ride played, Counts counts) {
+    // The ride both have: the played client's fields, each one that differs from the pack's counted. passengerFiles:
+    // the global client keeps the seats in riding/passenger/<id>.xml and not in the ride's own file, so the seats
+    // stay as the pack's parser counted them there.
+    public static RideMetadata Merge(RideMetadata pack, Ride played, Counts counts, bool passengerFiles = false) {
         RideMetadata ride = played.Metadata;
+        if (passengerFiles) {
+            ride = ride with { Basic = ride.Basic with { Passengers = pack.Basic.Passengers } };
+        }
         counts.Rides++;
         if (pack.Model != ride.Model) counts.Model++;
         if (pack.Basic.Type != ride.Basic.Type) counts.Type++;
