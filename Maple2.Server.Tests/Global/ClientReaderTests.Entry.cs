@@ -38,7 +38,7 @@ namespace Maple2.Server.Tests.Global;
 
 // The packets of the way from the character list to a map and of the walking there.
 public partial class ClientReaderTests {
-    private static void AtEnd(ByteReader reader) => Assert.That(reader.Available, Is.Zero, "the client reads to the end");
+    internal static void AtEnd(ByteReader reader) => Assert.That(reader.Available, Is.Zero, "the client reads to the end");
 
     // The movement record's payloads by the server's names: the skill and its level, the vector and text, the number and
     // text, the animation, and the two the global client has alone.
