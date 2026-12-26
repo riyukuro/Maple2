@@ -13,6 +13,7 @@ using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Network;
 using Maple2.Server.Core.Packets;
+using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Util;
 using Maple2.Server.Tests.Game;
@@ -155,6 +156,19 @@ public partial class ClientReaderTests {
 
         BeautyStylePacket save = ReadAll(BeautyPacket.SaveShop(Salon()), Inbound.Beauty, reader => BeautyStylePacket.Read(reader, Client));
         Assert.That((save.Mode, save.Shop.ShopId), Is.EqualTo((2, 508)));
+    }
+
+    // A black market search names a basic stat by the server's own number.
+    [TestCase(30)]
+    [TestCase(1031)]
+    [TestCase(10013)]
+    public void BlackMarketStatKeys(int key) => Assert.That(BlackMarketHandler.ServerStatKey(key), Is.EqualTo(key));
+
+    // The one recorded row: every seller of a design gets 75 of 100 merets, rounded down.
+    [TestCase(0, 100, 75)]
+    [TestCase(1000000, 333, 249)]
+    public void DesignSellersShare(long salesTotal, long price, long expected) {
+        Assert.That(UgcMarketRules.Profit(UgcMarketRules.CostRows, salesTotal, price), Is.EqualTo(expected));
     }
 
     // Recorded global shop heads: the field behind the returned voucher is the item tag of the shop's own voucher.
