@@ -159,6 +159,8 @@ How it is built:
   set (`EventSaleRules`): enchanting, design price, housing plots, chat, pet experience and mastery, pet merging, prestige experience. The global
   client forgets the value when any of the two ends; the server keeps the one that still runs, so a price shown without it is refused until the next login.
 - **Highest price per item on the black market.** The global client has a table for it, but it is empty, so there is no such limit.
+- **No gifts from the Meret Market.** `feature.xml` gives `Gift`, `GiftPremium` and `GiftUgc` the version 99 for NA, and the live client is at 47:
+  the bill has no gift button, whatever the product's own flag says, and the server refuses a gift asked for all the same.
 - **Database.** The World stores the version at the first start. A server of the other version does not start on that database and says so; a used
   database without a stored version is a Korean server's. If it cannot be written, a Korean server warns and starts, a global one stops. Values that differ (stats, bag tabs, texts) are kept in the global numbering in either case.
 - **Tests.** The whole suite runs in a third process with `CLIENT_VERSION=12`. A test that compares a packet with the Korean client's form has the mark
