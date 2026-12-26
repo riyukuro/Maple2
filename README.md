@@ -117,8 +117,8 @@ build of the global exe, not with the original binary.
    `C:/Maple2-global/`), and names for `DATA_DB_NAME` and `GAME_DB_NAME` that no other server uses. Leave `MS2_PLAYED_CLIENT_XML` out. The
    ingest and the servers stop with one line when the region, the data folder or a database is another client's.
 3. **Ingest.** Run `Maple2.File.Ingest --missing-navmesh`. It needs up to 16 GB of memory and took about 20 minutes here. The submodule has no
-   navigation mesh for 374 of the global maps, and a map without one cannot be entered; with `--missing-navmesh` the ingest builds these too, which took
-   6 minutes of that time, six maps at a time. (`--run-navmesh` builds the mesh of every map anew.) Build and start the servers after it, as above.
+   navigation mesh for 374 of the global maps, and a map without one cannot be entered; with `--missing-navmesh` the ingest builds 371 of them, which took
+   6 minutes of that time (the other three are test maps without a floor), six maps at a time. (`--run-navmesh` builds the mesh of every map anew.) Build and start the servers after it, as above.
    With docker, comment out `MS2_DATA_FOLDER` and `DB_IP`, set `MS2_DOCKER_DATA_FOLDER` to the copy, run
    `docker compose --profile ingest run --rm file-ingest --missing-navmesh`, then `docker compose build` and `docker compose up -d`.
    The compose file names its containers and ports, so it runs one server on a computer, Korean or global.

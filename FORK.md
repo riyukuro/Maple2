@@ -267,9 +267,10 @@ original file was not tried.
   rights given and taken away, a helper buying from the furnishing budget, an invitation, going to a player's home, the passcode, sending the guests
   out, the doctor and the bank button, the prices of a plot and its extension, the furnishing quest and the furnishing score's reward; an assistant
   hired, stored, placed again and talked to by owner and guest, who crafts a ring that is finished with merets; the massage chair, used by the guest;
-  a mannequin placed and taken back a dozen times before both clients, dressed, and its hat back in the bag. A nest was placed, but not fed: that
-  needs a running `QuestTag` event. Of a blueprint only the window was seen, as it asks for a picture. The rest of homes, life skills and events is
-  covered by the packet tests only. The global version has no guest book (its data switches the feature off).
+  a mannequin placed and taken back a dozen times before both clients, dressed, and its hat back in the bag. The cats' nest: placed, refused a wrong food, fed up to its
+  second stage with that stage's gift, and played with by a guest, of which the owner gets a letter (it needs a running `QuestTag` event, which had to be added to the data
+  for this). A blueprint: planned in the designer, named, with its icon and preview uploaded, paid with merets and in the bag; it was not used or sold. The rest
+  of homes, life skills and events is covered by the packet tests only. The global version has no guest book (its data switches the feature off).
 - **Shops and trades,** with the price, the limit and the stock checked each time: npc shops (buying, selling, buying back, sold out, limits,
   restock), the arena shop opened from the game menu, the Meret Market (buying, cart, search), making a design, listing it and buying it as another
   player, the black market (list, buy, cancel, collect), hair, face, make-up, skin colour, dye and hat position with money and with vouchers, the
@@ -280,8 +281,14 @@ After all of it was put together, two clients played one evening on it, from two
 dungeon with its boss and result, shop, a home with the first two furnishing quests, a visit, and a new login. When a guild's member logs in, the client says
 by itself that the guild can take part in the guild battle; no guild battle runs, so that line means nothing.
 
-Not looked at in this mode: Mushking Royale. Not tried by hand: the PC bang bonus, the PvP fields, the arcade and the games of a map. A window of
-these may stay empty, or the client may lose the connection.
+A second evening tried what was left. Enchanting to +1, with its materials and the result in the bag. The arcade (Teraspring Farm) from the menu's
+window: practice round, points, lives, result with best score and reward. Maple OX Quiz: question, countdown, answer, the floor that opens under a wrong
+answer, and the result window. A PvP team field (Treasure Island): teams, a kill with its messages and points, the way back into the fight, the end and the
+result window with its players. Two faults came out of it and are repaired: the end of an arcade was a read error in the client, and that result window was empty.
+
+Not open to a player there: Mapleopoly. `/mapleopoly start` makes a board live, but the object that opens it (31000006) stands on no map of the global
+data. Not looked at in this mode: Mushking Royale, whose packets still have the Korean client's form. Not tried by hand: the PC bang bonus, the other
+arcades, map games and PvP fields. A window of these may stay empty, or the client may lose the connection.
 
 Some quests cannot be finished there; no other quest that can be taken needs one of them:
 333 wait for an event the server's data does not name. 10003440 to 10003443 need a quest whose feature is off, and 10002570 to 10002572, 10002621, 10002622
