@@ -159,8 +159,9 @@ How it is built:
   shop data start again in every shop, so a buy that reached the server after another shop had opened could take that shop's product of the same
   number. In this mode the number sent holds the shop too (`ShopItem.WireId`), and a number of another shop buys nothing.
 - **Two sale events of one kind at a time.** The Korean client shows the highest rate, the global client one value that the event started last has
-  set (`EventSaleRules`): enchanting, design price, housing plots, chat, pet experience and mastery, pet merging, prestige experience. The global
-  client forgets the value when any of the two ends; the server keeps the one that still runs, so a price shown without it is refused until the next login.
+  set (`EventSaleRules`): enchanting, design price, housing plots, chat, pet experience and mastery, pet merging, prestige experience. Guild skill
+  prices and the gathering time follow the event started last in both clients. A client with one value forgets it when any of the two ends; the server
+  keeps the one that still runs, so it then takes less than the window shows, never more.
 - **Highest price per item on the black market.** The global client has a table for it, but it is empty, so there is no such limit.
 - **No gifts from the Meret Market.** `feature.xml` gives `Gift`, `GiftPremium` and `GiftUgc` the version 99 for NA, and the live client is at 47:
   the bill has no gift button, whatever the product's own flag says, and the server refuses a gift asked for all the same.

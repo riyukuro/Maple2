@@ -16,36 +16,36 @@ public static class EventSaleRules {
     public static GameEvent? LastStarted(IEnumerable<GameEvent> events) =>
         events.OrderBy(gameEvent => gameEvent.Metadata.StartTime).ThenBy(gameEvent => gameEvent.Id).LastOrDefault();
 
-    // The event types of one rate for which the global client keeps a single value, set by each event as it starts
-    // (the OnStart of these events), where the Korean client keeps one per event and reads the highest.
-    private static bool GlobalKeepsLast(GameEventType type) => type is GameEventType.SaleEnchant
-        or GameEventType.PetBattleExp or GameEventType.PetComposeSale or GameEventType.AdventureLevelBonusExpRate;
+    // The event types of one rate for which the client keeps a single value, set by each event as it starts (the OnStart
+    // of these events). For the first three both clients do (commonfiles/gameevent.cpp:3202-3594); for the others the
+    // Korean client keeps one per event and reads the highest.
+    private static bool KeepsLast(GameEventType type, bool global) => type switch {
+        GameEventType.GuildSkillSale or GameEventType.GuildPersonalSkillSale or GameEventType.MasteryReduce => true,
+        GameEventType.SaleEnchant or GameEventType.PetBattleExp or GameEventType.PetComposeSale
+            or GameEventType.AdventureLevelBonusExpRate => global,
+        _ => false,
+    };
 
     // The rate that counts of the running events of one EventRate type, as the client of this server shows it.
     public static int RunningRate(IEnumerable<GameEvent> events) => RunningRate(events, ClientVersion.IsGms2);
 
+    // The highest is the client's Unk_GameRuleRateMap::Recompute (gamerule.h:85; CGameRule::GetSaleGemStoneUpgradeRate and
+    // GetPetComposeSaleRate read entry 0); 0 when none runs.
     public static int RunningRate(IEnumerable<GameEvent> events, bool global) {
-        if (!global) {
-            return HighestRate(events);
-        }
-        List<GameEvent> running = events.ToList();
-        if (running.Count > 1 && GlobalKeepsLast(running[0].Metadata.Type)) {
-            return LastStarted(running)?.Metadata.Data is EventRate { Rate: > 0 } last ? last.Rate : 0;
-        }
-        return HighestRate(running);
-    }
-
-    // The rate of the running events of one EventRate type: the client keeps each event's rate under its id and reads
-    // the highest (Unk_GameRuleRateMap::Recompute, gamerule.h:85; CGameRule::GetSaleGemStoneUpgradeRate and
-    // GetPetComposeSaleRate read entry 0), 0 when none runs.
-    private static int HighestRate(IEnumerable<GameEvent> events) {
-        int rate = 0;
+        GameEvent? last = null;
+        int highest = 0;
         foreach (GameEvent gameEvent in events) {
-            if (gameEvent.Metadata.Data is EventRate eventRate && eventRate.Rate > rate) {
-                rate = eventRate.Rate;
+            if (last == null || (gameEvent.Metadata.StartTime, gameEvent.Id).CompareTo((last.Metadata.StartTime, last.Id)) > 0) {
+                last = gameEvent;
+            }
+            if (gameEvent.Metadata.Data is EventRate eventRate && eventRate.Rate > highest) {
+                highest = eventRate.Rate;
             }
         }
-        return rate;
+        if (last == null || !KeepsLast(last.Metadata.Type, global)) {
+            return highest;
+        }
+        return last.Metadata.Data is EventRate { Rate: > 0 } lastRate ? lastRate.Rate : 0;
     }
 
     // Whether a running ShutdownSkillItem event lists the item (MyPC::FUN_141525580, client/ms2/mypc.cpp:2507). The

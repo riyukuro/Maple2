@@ -391,19 +391,23 @@ public class EventSaleTypesTests {
     }
 
     // Two running events of one type, the higher rate started first: the Korean client shows the highest, the global
-    // client one value that the last started event set. The two upgrade sales are kept per event in both.
-    [TestCase(GameEventType.SaleEnchant, 1000)]
-    [TestCase(GameEventType.PetBattleExp, 1000)]
-    [TestCase(GameEventType.PetComposeSale, 1000)]
-    [TestCase(GameEventType.AdventureLevelBonusExpRate, 1000)]
-    [TestCase(GameEventType.SaleGemStoneUpgrade, 3000)]
-    [TestCase(GameEventType.SaleLapenshardUpgradeRGB, 3000)]
-    public void TwoEventsOfOneType_TheRateThatCounts(GameEventType type, int global) {
+    // client one value that the last started event set. The two upgrade sales are kept per event in both, the guild
+    // skill sales and the gather time are one value in both.
+    [TestCase(GameEventType.SaleEnchant, 3000, 1000)]
+    [TestCase(GameEventType.PetBattleExp, 3000, 1000)]
+    [TestCase(GameEventType.PetComposeSale, 3000, 1000)]
+    [TestCase(GameEventType.AdventureLevelBonusExpRate, 3000, 1000)]
+    [TestCase(GameEventType.SaleGemStoneUpgrade, 3000, 3000)]
+    [TestCase(GameEventType.SaleLapenshardUpgradeRGB, 3000, 3000)]
+    [TestCase(GameEventType.GuildSkillSale, 1000, 1000)]
+    [TestCase(GameEventType.GuildPersonalSkillSale, 1000, 1000)]
+    [TestCase(GameEventType.MasteryReduce, 1000, 1000)]
+    public void TwoEventsOfOneType_TheRateThatCounts(GameEventType type, int korean, int global) {
         var test = new TestGameSession();
         GameEvent last = test.AddEvent(1, type, new EventRate(1000), DateTime.Now.AddDays(-1));
         GameEvent first = test.AddEvent(2, type, new EventRate(3000), DateTime.Now.AddDays(-2));
         Assert.Multiple(() => {
-            Assert.That(EventSaleRules.RunningRate([last, first], false), Is.EqualTo(3000));
+            Assert.That(EventSaleRules.RunningRate([last, first], false), Is.EqualTo(korean));
             Assert.That(EventSaleRules.RunningRate([last, first], true), Is.EqualTo(global));
         });
     }
