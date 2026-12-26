@@ -12,6 +12,7 @@ using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Tests.Game.Manager;
 using Maple2.Server.Tests.Game.PacketHandlers;
+using Maple2.Tools;
 
 namespace Maple2.Server.Tests.Game.Pvp;
 
@@ -81,6 +82,8 @@ public class PvpZoneFieldTests {
 
     private static string Int(int value) => Convert.ToHexString(BitConverter.GetBytes(value));
     private static string Long(long value) => Convert.ToHexString(BitConverter.GetBytes(value));
+    // A ranking row (0x67) ends with one more number; the global client reads no such number.
+    private static string RowEnd => ClientVersion.IsGms2 ? "" : "00000000";
 
     // Each shipped set_pvp_zone with its script's box, type and box list: 1 the Red Arena, 2 the free-for-all, 3
     // Treasure Island, 5 and 6 61000035's rounds, 4 64000001's guild championship.
@@ -117,7 +120,7 @@ public class PvpZoneFieldTests {
         Assert.That(start[0], Is.EqualTo("B600" + "66"));
         Assert.That(start.Where(packet => packet.StartsWith("B60064")).Count(), Is.EqualTo(3));
         Assert.That(start, Does.Contain("B600" + "64" + Int(arena.Player(1).ObjectId) + "66000000" + "00" + "02"));
-        Assert.That(start, Does.Contain("B600" + "67" + Long(arena.Tests[2].CharacterId) + "00000000" + "00000000" + "00000000" + "00000000"));
+        Assert.That(start, Does.Contain("B600" + "67" + Long(arena.Tests[2].CharacterId) + "00000000" + "00000000" + "00000000" + RowEnd));
         Assert.That(arena.Field.PlayerHostile(arena.Player(0), arena.Player(1)), Is.True);
 
         arena.Tests[1].TakeSent();
@@ -127,8 +130,8 @@ public class PvpZoneFieldTests {
         Assert.That(Pvp(arena.Tests[2]), Is.EqualTo(new[] { "B600" + "6A" + Long(arena.Tests[0].CharacterId) + "28000000" }));
         arena.Field.PvpZone.Death(arena.Player(1));
         List<string> kill = Pvp(arena.Tests[2]);
-        Assert.That(kill[0], Is.EqualTo("B600" + "67" + Long(arena.Tests[0].CharacterId) + "64000000" + "01000000" + "00000000" + "00000000"));
-        Assert.That(kill[1], Is.EqualTo("B600" + "67" + Long(arena.Tests[1].CharacterId) + "CEFFFFFF" + "00000000" + "01000000" + "00000000"));
+        Assert.That(kill[0], Is.EqualTo("B600" + "67" + Long(arena.Tests[0].CharacterId) + "64000000" + "01000000" + "00000000" + RowEnd));
+        Assert.That(kill[1], Is.EqualTo("B600" + "67" + Long(arena.Tests[1].CharacterId) + "CEFFFFFF" + "00000000" + "01000000" + RowEnd));
         Assert.That(kill[2], Does.StartWith("A300" + "00"));
 
         // The end: ranks 1 (the killer), 2 and 3; the first gets the win pose, 30 tokens and the arena's winner item.

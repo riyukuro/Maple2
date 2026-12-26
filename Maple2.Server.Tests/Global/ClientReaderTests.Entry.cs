@@ -132,22 +132,24 @@ public partial class ClientReaderTests {
         });
     }
 
-    [Test]
-    public void JobAndSkills() {
+    [TestCase(Job.Thief)]
+    [TestCase(Job.ThiefII)]
+    public void JobAndSkills(Job job) {
         var test = new TestGameSession();
         test.Start();
         FieldPlayer player = test.Session.Player;
         foreach ((Func<ByteWriter> make, int mode) in new (Func<ByteWriter>, int)[] {
-                     (() => ServerJobPacket.Notify(player, JobLayoutTests.Info()), 0),
-                     (() => ServerJobPacket.Load(player, JobLayoutTests.Info()), 8),
-                     (() => ServerJobPacket.Update(player, JobLayoutTests.Info()), 9),
+                     (() => ServerJobPacket.Notify(player, JobLayoutTests.Info(job)), 0),
+                     (() => ServerJobPacket.Advance(player, JobLayoutTests.Info(job)), 2),
+                     (() => ServerJobPacket.Load(player, JobLayoutTests.Info(job)), 8),
+                     (() => ServerJobPacket.Update(player, JobLayoutTests.Info(job)), 9),
                  }) {
             ByteReader reader = Wire(make(), Inbound.Job);
             ReadJobPacket read = ReadJobPacket.Read(reader, Client);
             AtEnd(reader);
             Assert.Multiple(() => {
                 Assert.That((read.ObjectId, read.Mode), Is.EqualTo((player.ObjectId, mode)));
-                Assert.That((read.Book.Rank, read.Book.JobGroup), Is.EqualTo(((int) Job.Thief % 10 + 1, (int) Job.Thief.Code())));
+                Assert.That((read.Book.Rank, read.Book.JobGroup), Is.EqualTo(((int) job % 10 + 1, (int) JobCode.Thief)));
                 Assert.That(read.Book.Skills, Is.EqualTo(new[] { new BookSkill(10700081, 3, true, true, false) }));
             });
         }
