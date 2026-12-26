@@ -16,6 +16,7 @@ public class FunctionCubeNurturingTests {
     // Client: functioncubeobject.cpp:2554-2596 and MyPC::ReadDailyRecords (mypc.cpp:4060): long character id, text
     // cube id, long mark time, int count x long (fed today), int count x long (played today).
     [Test]
+    [KmsClientOnly]
     public void FeedCarriesDailyRecord() {
         ByteWriter writer = FunctionCubePacket.Feed(77, CubeOf("4_12"), 1700000000, [501], [601, 602]);
         var reader = new ByteReader(writer.Buffer, 0);
@@ -35,6 +36,7 @@ public class FunctionCubeNurturingTests {
 
     // Client: functioncubeobject.cpp:2554-2576: 12 is read as 11 and makes the pet act without the notice.
     [Test]
+    [KmsClientOnly]
     public void ActWithoutNoticeIsMode12() {
         ByteWriter writer = FunctionCubePacket.Feed(77, CubeOf("4_12"), 1700000000, [501, 501], [], notice: false);
         var reader = new ByteReader(writer.Buffer, 0);
@@ -53,6 +55,7 @@ public class FunctionCubeNurturingTests {
 
     // Client: functioncubeobject.cpp:2580: long character id, text cube id, int error.
     [Test]
+    [KmsClientOnly]
     public void NurturingErrorIsMode13() {
         ByteWriter writer = FunctionCubePacket.NurturingError(77, CubeOf("4_12"), 4);
         var reader = new ByteReader(writer.Buffer, 0);

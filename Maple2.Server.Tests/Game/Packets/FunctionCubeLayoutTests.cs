@@ -80,6 +80,7 @@ public class FunctionCubeLayoutTests {
     // 6: long, unicode, byte in use. 9: long, unicode, long time, int count. 10: long, unicode, long time. The time
     // is the server's clock and is skipped.
     [Test]
+    [KmsClientOnly]
     public void FurnitureAndLifeSkill() {
         InteractCube cube = Cube("4_1", InteractCubeState.InUse);
         var furniture = new ByteWriter();

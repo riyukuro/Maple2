@@ -11,6 +11,7 @@ using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Session;
+using Maple2.Tools;
 
 namespace Maple2.Server.Tests.Game.PacketHandlers;
 
@@ -234,6 +235,20 @@ public class InteractAnswerOrderTests {
         Assert.That(session.Config.GatheringCounts[RecipeId], Is.EqualTo(1));
     }
 
+    // The Korean client names the cube when the harvest begins and when it ends, the global one only at the end.
+    private void Harvest(FunctionCubeHandler cubeHandler, string cubeId) {
+        if (!ClientVersion.IsGms2) {
+            cubeHandler.Handle(test.Session, TestGameSession.Packet(writer => {
+                writer.WriteByte(4);
+                writer.WriteInt(1);
+                writer.WriteUnicodeString(cubeId);
+                writer.WriteByte(0);
+            }));
+        }
+        test.TakeSent();
+        cubeHandler.Handle(test.Session, TestGameSession.UseCube(cubeId, 0));
+    }
+
     // A harvested cube: the mastery, the drop, the cube's update (3) and the success (9), then the experience.
     [Test]
     public void CubeHarvest_SendsMasteryDropUpdateSuccessExp() {
@@ -244,21 +259,13 @@ public class InteractAnswerOrderTests {
         var cubeHandler = new FunctionCubeHandler {
             FunctionCubeMetadataStorage = session.FunctionCubeMetadata, ServerTableMetadataStorage = test.ServerTableMetadata,
         };
-        foreach (byte command in new byte[] { 4, 5 }) {
-            test.TakeSent();
-            cubeHandler.Handle(session, TestGameSession.Packet(writer => {
-                writer.WriteByte(command);
-                writer.WriteInt(1);
-                writer.WriteUnicodeString(cube.Id);
-                writer.WriteByte(0);
-            }));
-        }
+        Harvest(cubeHandler, cube.Id);
 
         Assert.That(test.Errors, Is.Empty);
         List<byte[]> sent = test.TakeSent();
         SendOp[] order = [SendOp.Mastery, SendOp.FieldAddItem, SendOp.FunctionCube, SendOp.FunctionCube, SendOp.ExpUp];
         Assert.That(sent.Select(TestGameSession.Op).Where(op => order.Contains(op)), Is.EqualTo(order));
-        Assert.That(sent.Where(packet => TestGameSession.Op(packet) == SendOp.FunctionCube).Select(packet => packet[2]), Is.EqualTo(new byte[] { 3, 9 }));
+        Assert.That(sent.Where(packet => TestGameSession.Op(packet) == SendOp.FunctionCube).Select(packet => packet[2]), Is.EqualTo(new byte[] { 3, TestGameSession.CubeMode(9) }));
     }
 
     // Farming efficiency 1 makes a cube harvest two: two drops, one update and one success.
@@ -272,22 +279,14 @@ public class InteractAnswerOrderTests {
         var cubeHandler = new FunctionCubeHandler {
             FunctionCubeMetadataStorage = session.FunctionCubeMetadata, ServerTableMetadataStorage = test.ServerTableMetadata,
         };
-        foreach (byte command in new byte[] { 4, 5 }) {
-            test.TakeSent();
-            cubeHandler.Handle(session, TestGameSession.Packet(writer => {
-                writer.WriteByte(command);
-                writer.WriteInt(1);
-                writer.WriteUnicodeString(cube.Id);
-                writer.WriteByte(0);
-            }));
-        }
+        Harvest(cubeHandler, cube.Id);
 
         Assert.That(test.Errors, Is.Empty);
         List<byte[]> sent = test.TakeSent();
         Assert.That(sent.Count(packet => TestGameSession.Op(packet) == SendOp.FieldAddItem), Is.EqualTo(2));
-        Assert.That(sent.Where(packet => TestGameSession.Op(packet) == SendOp.FunctionCube).Select(packet => packet[2]), Is.EqualTo(new byte[] { 3, 9 }));
+        Assert.That(sent.Where(packet => TestGameSession.Op(packet) == SendOp.FunctionCube).Select(packet => packet[2]), Is.EqualTo(new byte[] { 3, TestGameSession.CubeMode(9) }));
         // The success answer's last i32 is the count the client adds to the recipe's gathers today.
-        byte[] success = sent.Last(packet => TestGameSession.Op(packet) == SendOp.FunctionCube && packet[2] == 9);
+        byte[] success = sent.Last(packet => TestGameSession.Op(packet) == SendOp.FunctionCube && packet[2] == TestGameSession.CubeMode(9));
         Assert.That(BitConverter.ToInt32(success, success.Length - 4), Is.EqualTo(2));
         Assert.That(session.Config.GatheringCounts[RecipeId], Is.EqualTo(2));
     }

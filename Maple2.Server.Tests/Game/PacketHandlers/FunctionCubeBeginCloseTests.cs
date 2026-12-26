@@ -18,7 +18,7 @@ namespace Maple2.Server.Tests.Game.PacketHandlers;
 
 // FunctionCube 0x002E as the client writes it: mode 4 (StateHomemade::SendFunctionCubeMode4) is an i32 count and
 // then (wstr cube id, u8) per cube, the farming and breeding cubes a gathering state begins on; mode 7 is the cube's
-// id alone, sent when the dialog opened from the cube closes.
+// id alone, sent when the dialog opened from the cube closes. The global client sends no begin (ClientReaderTests.Homes).
 public class FunctionCubeBeginCloseTests {
     private const float Reach = 300;
 
@@ -61,15 +61,13 @@ public class FunctionCubeBeginCloseTests {
     }
 
     private void Close(string id) {
-        handler.Handle(session, TestGameSession.Packet(writer => {
-            writer.WriteByte(7);
-            writer.WriteUnicodeString(id);
-        }));
+        handler.Handle(session, TestGameSession.CloseCube(id));
     }
 
     // The begin keeps the farming and breeding cubes in reach and drops the names of the last begin; a cube out of
     // reach, a cube of another kind and a name the field does not have are not kept.
     [Test]
+    [KmsClientOnly]
     public void Begin_KeepsTheGatheringCubesInReach() {
         Start();
         FieldFunctionInteract farm = Cube(1, InteractCubeControlType.Farming);
@@ -87,6 +85,7 @@ public class FunctionCubeBeginCloseTests {
     // A count over the client's reach list (32) or below 0 is not read and changes nothing.
     [TestCase(-1)]
     [TestCase(33)]
+    [KmsClientOnly]
     public void Begin_CountOutOfRange_IsDropped(int count) {
         Start();
         session.CubeStarted.Add("4_old");
@@ -138,16 +137,11 @@ public class FunctionCubeBeginCloseTests {
     }
 
     private void Use(FieldFunctionInteract cube) {
-        handler.Handle(session, TestGameSession.Packet(writer => {
-            writer.WriteByte(5);
-            writer.WriteInt(1);
-            writer.WriteUnicodeString(cube.InteractCube.Id);
-            writer.WriteByte(1);
-        }));
+        handler.Handle(session, TestGameSession.UseCube(cube.InteractCube.Id));
     }
 
     // FunctionCube 6 (UseFurniture): u8 6, i64 character, wstr cube id, then the flag the client opens the dialog on.
-    private static bool UseFlag(byte[] packet) => packet[2] == 6 && packet[^1] == 1;
+    private static bool UseFlag(byte[] packet) => packet[2] == TestGameSession.CubeMode(6) && packet[^1] == 1;
 
     // A bank cube (FunctionUI, DefaultState 1) used by the action key goes to state 2, held by the user, and the use reply
     // has its flag set: the client opens the dialog only in state 2 (OpenSubKindDialog, FUN_14122e6d0,

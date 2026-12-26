@@ -25,6 +25,7 @@ using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
 using Maple2.Server.Game.Util.Sync;
 using Maple2.Server.World.Service;
+using Maple2.Tools;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -651,6 +652,25 @@ public sealed class TestGameSession {
         write(writer);
         return new ByteReader(writer.ToArray(), 0);
     }
+
+    // FunctionCube from the running client: the use of one cube (the global client's mode is one lower and has no
+    // count), and the close of its dialog.
+    public static ByteReader UseCube(string id, byte via = 1) => Packet(writer => {
+        writer.WriteByte(CubeMode(5));
+        if (!ClientVersion.IsGms2) {
+            writer.WriteInt(1);
+        }
+        writer.WriteUnicodeString(id);
+        writer.WriteByte(via);
+    });
+
+    public static ByteReader CloseCube(string id) => Packet(writer => {
+        writer.WriteByte(CubeMode(7));
+        writer.WriteUnicodeString(id);
+    });
+
+    // The running client's number of a FunctionCube mode from the furniture use on.
+    public static byte CubeMode(byte mode) => (byte) (ClientVersion.IsGms2 ? mode - 1 : mode);
 
     // The packets sent since the last call, in the order they were sent; each starts with its opcode.
     // A quest the player holds in the given state (an account quest, as the event quests are). Only its id is

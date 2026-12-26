@@ -189,12 +189,7 @@ public class HomeShrinkAndFurnitureReachTests {
         new FunctionCubeHandler {
             FunctionCubeMetadataStorage = session.FunctionCubeMetadata,
             ServerTableMetadataStorage = test.ServerTableMetadata,
-        }.Handle(session, TestGameSession.Packet(writer => {
-            writer.WriteByte(5);
-            writer.WriteInt(1);
-            writer.WriteUnicodeString(cube.InteractCube.Id);
-            writer.WriteByte(via);
-        }));
+        }.Handle(session, TestGameSession.UseCube(cube.InteractCube.Id, via));
     }
 
     [TestCase(InteractCubeControlType.None, 0f, true, TestName = "Furniture_InReach_TakenIntoUse")]

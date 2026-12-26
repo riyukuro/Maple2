@@ -539,12 +539,7 @@ public class QuestConditionWiringTests : TriggerTestBase {
         var handler = new FunctionCubeHandler {
             FunctionCubeMetadataStorage = test.Session.FunctionCubeMetadata, ServerTableMetadataStorage = test.ServerTableMetadata,
         };
-        void Use(FieldFunctionInteract interact) => handler.Handle(test.Session, TestGameSession.Packet(writer => {
-            writer.WriteByte(5);
-            writer.WriteInt(1);
-            writer.WriteUnicodeString(interact.InteractCube.Id);
-            writer.WriteByte(0);
-        }));
+        void Use(FieldFunctionInteract interact) => handler.Handle(test.Session, TestGameSession.UseCube(interact.InteractCube.Id, 0));
 
         Use(other);
         Assert.That(quest.Conditions[0].Counter, Is.EqualTo(0));

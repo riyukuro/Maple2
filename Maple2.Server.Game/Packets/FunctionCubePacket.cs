@@ -4,6 +4,7 @@ using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Packets;
 using Maple2.Server.Game.Model;
+using Maple2.Tools;
 using Maple2.Tools.Extensions;
 using Maple2.Server.Game.Util;
 
@@ -21,6 +22,10 @@ public static class FunctionCubePacket {
         NurturingError = 13,
     }
 
+    // The global client's modes are one lower from the furniture use on (0x1409ae1b8); the bodies are the same.
+    private static void WriteCommand(this IByteWriter pWriter, Command command) =>
+        pWriter.WriteByte((byte) (ClientVersion.IsGms2 && command >= Command.Furniture ? command - 1 : command));
+
     // The client reads a cube's state and the byte after it only for a cube id it holds (CFunctionCubeService::
     // ReadCubeState); an unknown id ends the record after the id. The client holds every placed function cube under
     // "4_<cell>" (all install objects are item subtypes 5, 6 and 7, object code 4), the id InteractCube sends,
@@ -29,7 +34,7 @@ public static class FunctionCubePacket {
     // a single Add or Update for one only leaves its tail unread at the end of the packet.
     public static ByteWriter SendCubes(ICollection<FieldFunctionInteract> cubes) {
         var pWriter = Packet.Of(SendOp.FunctionCube);
-        pWriter.Write<Command>(Command.SendCubes);
+        pWriter.WriteCommand(Command.SendCubes);
         pWriter.WriteInt(cubes.Count);
         foreach (FieldFunctionInteract cube in cubes) {
             pWriter.WriteClass<InteractCube>(cube.InteractCube);
@@ -49,7 +54,7 @@ public static class FunctionCubePacket {
 
     private static ByteWriter WriteFunctionCube(InteractCube interactCube, byte state) {
         var pWriter = Packet.Of(SendOp.FunctionCube);
-        pWriter.Write<Command>(Command.Add);
+        pWriter.WriteCommand(Command.Add);
         pWriter.WriteClass<InteractCube>(interactCube);
         pWriter.WriteByte(state); // 0 Add, 1 Update
         return pWriter;
@@ -57,7 +62,7 @@ public static class FunctionCubePacket {
 
     public static ByteWriter UseFurniture(long characterId, InteractCube interactCube) {
         var pWriter = Packet.Of(SendOp.FunctionCube);
-        pWriter.Write<Command>(Command.Furniture);
+        pWriter.WriteCommand(Command.Furniture);
         pWriter.WriteLong(characterId);
         pWriter.WriteUnicodeString(interactCube.Id);
         pWriter.WriteBool(FunctionCubeUseRule.IsTaken(interactCube.Metadata.ControlType, interactCube.State, interactCube.Metadata.DefaultState));
@@ -66,7 +71,7 @@ public static class FunctionCubePacket {
 
     public static ByteWriter SuccessLifeSkill(long characterId, InteractCube interactCube, int count = 1) {
         var pWriter = Packet.Of(SendOp.FunctionCube);
-        pWriter.Write<Command>(Command.SuccessLifeSkill);
+        pWriter.WriteCommand(Command.SuccessLifeSkill);
         pWriter.WriteLong(characterId);
         pWriter.WriteUnicodeString(interactCube.Id);
         pWriter.WriteLong(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
@@ -76,7 +81,7 @@ public static class FunctionCubePacket {
 
     public static ByteWriter FailLifeSkill(long characterId, InteractCube interactCube) {
         var pWriter = Packet.Of(SendOp.FunctionCube);
-        pWriter.Write<Command>(Command.FailLifeSkill);
+        pWriter.WriteCommand(Command.FailLifeSkill);
         pWriter.WriteLong(characterId);
         pWriter.WriteUnicodeString(interactCube.Id);
         pWriter.WriteLong(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
@@ -91,7 +96,7 @@ public static class FunctionCubePacket {
     // only and has no writer here.
     public static ByteWriter Feed(long characterId, InteractCube cube, long markTime, IReadOnlyCollection<long> fedToday, IReadOnlyCollection<long> playedToday, bool notice = true) {
         var pWriter = Packet.Of(SendOp.FunctionCube);
-        pWriter.Write<Command>(notice ? Command.Feed : Command.NurturingAct);
+        pWriter.WriteCommand(notice ? Command.Feed : Command.NurturingAct);
         pWriter.WriteLong(characterId);
         pWriter.WriteUnicodeString(cube.Id);
         pWriter.WriteLong(markTime);
@@ -110,7 +115,7 @@ public static class FunctionCubePacket {
     // shows: 1 no feed item, 2 fed the day's maximum, 3 played the day's maximum, 4 already played with this one.
     public static ByteWriter NurturingError(long characterId, InteractCube cube, int error) {
         var pWriter = Packet.Of(SendOp.FunctionCube);
-        pWriter.Write<Command>(Command.NurturingError);
+        pWriter.WriteCommand(Command.NurturingError);
         pWriter.WriteLong(characterId);
         pWriter.WriteUnicodeString(cube.Id);
         pWriter.WriteInt(error);
