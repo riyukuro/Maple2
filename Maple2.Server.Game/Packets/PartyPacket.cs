@@ -3,7 +3,9 @@ using Maple2.Model.Error;
 using Maple2.Model.Game;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Core.Network;
 using Maple2.Server.Core.Packets;
+using Maple2.Tools;
 using Maple2.Tools.Extensions;
 using Maple2.Model.Game.Party;
 // ReSharper disable RedundantTypeArgumentsOfMethod
@@ -237,6 +239,7 @@ public static class PartyPacket {
     // Client: CPartyManager::OnPartyDungeonRoomCreate (partymanager.cpp:1503): int dungeon id. A member who is not the
     // leader gets a yes/no box naming the dungeon; yes sends RoomDungeon 3 (enter the lobby). The leader's client ignores it.
     public static ByteWriter DungeonRoomCreate(int dungeonId) {
+        if (ClientVersion.IsGms2) return WireNumbers.Lacks(SendOp.Party, (byte) Command.DungeonRoomCreate);
         var pWriter = Packet.Of(SendOp.Party);
         pWriter.Write<Command>(Command.DungeonRoomCreate);
         pWriter.WriteInt(dungeonId);

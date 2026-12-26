@@ -1,6 +1,8 @@
 using System;
+using Maple2.Model.Error;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Network;
+using Maple2.Server.Game.Packets;
 using Maple2.Tools;
 
 namespace Maple2.Server.Tests.Core;
@@ -40,14 +42,65 @@ public class ClientVersionTests {
     [Test]
     public void ReceivedNumbers() {
         var seen = new System.Collections.Generic.HashSet<RecvOp>();
-        for (ushort number = 0; number < 0xC4; number++) {
+        for (ushort number = 0; number < 0xC0; number++) {
             RecvOp op = WireNumbers.FromGms2(number);
-            Assert.That((ushort) op == WireNumbers.NONE, Is.EqualTo(number is 0x38 or 0xAC), $"0x{number:X}");
-            Assert.That((ushort) op == WireNumbers.NONE || seen.Add(op), Is.True, $"0x{number:X}");
+            Assert.That(seen.Add(op), Is.True, $"0x{number:X}");
+            Assert.That((ushort) op > 0xFF, Is.EqualTo(number == 0x38), $"0x{number:X}");
         }
+        Assert.That(WireNumbers.FromGms2(0xAC), Is.EqualTo(RecvOp.MapleSurvival));
         Assert.That(WireNumbers.FromGms2(0x39), Is.EqualTo(RecvOp.Ugc));
         Assert.That(WireNumbers.FromGms2(0xAF), Is.EqualTo(RecvOp.Lapenshard));
     }
+
+    // A number the global client never sends is no packet of this server, and the log can tell which it was. Without this
+    // 0xC1 would ask for the deletion of an account.
+    [TestCase(0x38)]
+    [TestCase(0xC0)]
+    [TestCase(0xC1)]
+    [TestCase(0xC4)]
+    [TestCase(0x1234)]
+    public void AForeignNumber_IsNoPacket(int number) {
+        RecvOp op = WireNumbers.FromGms2((ushort) number);
+        Assert.That(Enum.IsDefined(op), Is.False, op.ToString());
+        Assert.That((ushort) op, Is.EqualTo(0x4000 | number));
+    }
+
+    [Test]
+    public void WhatTheClientLacks_HasAName() {
+        Assert.That(WireNumbers.HasGms2([0x2E, 0x00], out _), Is.True);
+        Assert.That(WireNumbers.HasGms2([0x00, 0x7E, 1], out _), Is.True);
+        Assert.That(WireNumbers.HasGms2([0x86, 0x00, 7], out string name), Is.False);
+        Assert.That(name, Is.EqualTo("DpsStat"));
+        Assert.That(WireNumbers.HasGms2(WireNumbers.Lacks(SendOp.ItemMerge, 4).ToArray(), out name), Is.False);
+        Assert.That(name, Is.EqualTo("ItemMerge mode 4"));
+        Assert.That(WireNumbers.HasGms2([0x86], out _), Is.False);
+        Assert.That(WireNumbers.HasGms2([0xFF, 0xFF], out _), Is.False);
+    }
+
+    [TestCase(ShopError.s_err_lack_shopitem, 2)]
+    [TestCase(ShopError.s_err_invalid_item, 4)]
+    [TestCase(ShopError.s_err_no_notice, 7)]
+    [TestCase(ShopError.s_err_lack_meso, 10)]
+    [TestCase(ShopError.s_err_lack_guild_require_date, 0x13)]
+    [TestCase(ShopError.s_guild_err_buy_no_master, 0x19)]
+    [TestCase(ShopError.s_shop_no_star_point_event, 0x1D)]
+    [TestCase(ShopError.s_err_cannot_sell_petitem_summon, 0x20)]
+    public void ShopErrors(ShopError error, int code) => Assert.That(ClientCodes.Gms2(error), Is.EqualTo(code));
+
+    [TestCase(BeautyError.lack_currency, 2)]
+    [TestCase(BeautyError.s_beauty_msg_error_color, 11)]
+    [TestCase(BeautyError.s_beauty_msg_error_style_save_cant_not_beauty_day, 24)]
+    [TestCase(BeautyError.s_beauty_msg_error_code, 255)]
+    public void BeautyErrors(BeautyError error, int code) => Assert.That(ClientCodes.Gms2(error), Is.EqualTo(code));
+
+    [TestCase(MeretMarketError.LackMerat, 0x88)]
+    [TestCase(MeretMarketError.AlreadySale, 0x8D)]
+    [TestCase(MeretMarketError.DisableUgcItem, 0x99)]
+    [TestCase(MeretMarketError.BanWord, 0xA9)]
+    [TestCase(MeretMarketError.CollectFailed, 0xB8)]
+    [TestCase(0x91, 0x90)] // a gift of one's own product
+    [TestCase(0xA1, 0x68)] // sold out, exchangeable: a text only the Korean client has
+    public void MeretMarketErrors(int error, int code) => Assert.That(ClientCodes.Gms2MeretMarket(error), Is.EqualTo(code));
 
     [Test]
     public void AnotherConnectionsCopyKeepsItsNumber() {

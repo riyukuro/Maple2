@@ -1,6 +1,7 @@
 ﻿using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Packets;
+using Maple2.Tools;
 
 namespace Maple2.Server.Game.Packets;
 
@@ -115,6 +116,8 @@ public static class EnterUgcMapPacket {
     }
 
     public static ByteWriter Private() {
+        // The global client has no text for a private home, only the common one.
+        if (ClientVersion.IsGms2) return VisitFailed();
         var pWriter = Packet.Of(SendOp.EnterUgcMap);
         pWriter.WriteByte((byte) Command.Private);
 

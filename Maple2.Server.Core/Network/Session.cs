@@ -101,6 +101,8 @@ public abstract partial class Session : IDisposable {
     internal Action<Session>? Ended { get; set; }
     internal ConnectionLimits? Limits { get; set; }
     private readonly ConcurrentDictionary<SendOp, byte[]> lastSentPackets = [];
+    // One line for each kind of packet the global client lacks, for the whole server.
+    private static readonly ConcurrentDictionary<string, bool> loggedLacks = [];
 
     protected abstract PatchType Type { get; }
     protected readonly ILogger Logger = Log.Logger.ForContext<Session>();
@@ -609,6 +611,13 @@ public abstract partial class Session : IDisposable {
 
     private void SendInternal(byte[] packet, int length) {
         if (disposed || disconnecting == 1 || served != null) return;
+        // Here and not where the number is changed: a packet that is counted for a resumed connection must arrive.
+        if (ClientVersion.IsGms2 && !WireNumbers.HasGms2(packet.AsSpan(0, length), out string lacked)) {
+            if (loggedLacks.TryAdd(lacked, true)) {
+                Logger.Information("Not sent, the global client has no {Packet} (said once)", lacked);
+            }
+            return;
+        }
         OnSending(packet, length);
 #if DEBUG
         LogSend(packet, length);
@@ -695,10 +704,9 @@ public abstract partial class Session : IDisposable {
                         AddBatch();
                         bytes = 0;
                     }
+                    // Never null: Send lets no packet through that the client lacks.
                     byte[] wire = ClientVersion.IsGms2 ? WireNumbers.ForGms2(next.packet)! : next.packet;
-                    if (ClientVersion.IsGms2 && wire == null) {
-                        // a packet the client does not know
-                    } else if (takes) {
+                    if (takes) {
                         batch.Add(wire);
                         bytes += next.length;
                     } else {

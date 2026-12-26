@@ -381,6 +381,9 @@ public enum SpecialAttribute : byte {
 }
 
 public static class SpecialAttributeIds {
+    // The global client's abilities end here; one behind is not sent to it.
+    public static bool IsInGms2(this SpecialAttribute attribute) => attribute <= SpecialAttribute.ReduceGameItemSocketUnlockFee;
+
     // Whether an item option of this ability is a value and not a rate. In the global data's option tables (random, static,
     // constant) each ability is always the one or always the other: these are values, the other 52 rates. The Korean client
     // gets one int for both, so only the global client's record needs it.

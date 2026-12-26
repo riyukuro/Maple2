@@ -3,9 +3,11 @@ using Maple2.Model.Common;
 using Maple2.Model.Game;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Core.Network;
 using Maple2.Server.Core.Packets;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Trigger.Helpers;
+using Maple2.Tools;
 using Maple2.Tools.Extensions;
 
 namespace Maple2.Server.Game.Packets;
@@ -64,6 +66,7 @@ public static class TriggerPacket {
 
     // The client reads a sub type after the command: 0 switches to the camera that looks at a centre point.
     public static ByteWriter LookCenterCamera(Vector3 center, int outerRadius, int innerRadius) {
+        if (ClientVersion.IsGms2) return WireNumbers.Lacks(SendOp.Trigger, (byte) Command.LookCenterCamera);
         var pWriter = Packet.Of(SendOp.Trigger);
         pWriter.WriteByte((byte) Command.LookCenterCamera);
         pWriter.WriteByte(0);
@@ -79,6 +82,7 @@ public static class TriggerPacket {
     // Sub type 1 (OnTargetLookCenterCamera, triggerservice.cpp:451): a bool that turns the inner ring check on or
     // off. The client drops it unless the look-centre camera is up.
     public static ByteWriter LookCenterCameraInnerCheck(bool enabled) {
+        if (ClientVersion.IsGms2) return WireNumbers.Lacks(SendOp.Trigger, (byte) Command.LookCenterCamera);
         var pWriter = Packet.Of(SendOp.Trigger);
         pWriter.WriteByte((byte) Command.LookCenterCamera);
         pWriter.WriteByte(1);
@@ -89,6 +93,7 @@ public static class TriggerPacket {
 
     // Sub type 2: a bool (keep the yaw fixed) and the yaw in radians. Dropped unless the camera is up.
     public static ByteWriter LookCenterCameraYaw(bool fixedYaw, float yaw) {
+        if (ClientVersion.IsGms2) return WireNumbers.Lacks(SendOp.Trigger, (byte) Command.LookCenterCamera);
         var pWriter = Packet.Of(SendOp.Trigger);
         pWriter.WriteByte((byte) Command.LookCenterCamera);
         pWriter.WriteByte(2);

@@ -203,8 +203,8 @@ public class ClientReaderTests {
                 Assert.That(known ? found : (Inbound?) null, Is.EqualTo(number == WireNumbers.NONE ? (Inbound?) null : op), op.ToString());
             }
             foreach (Outbound op in Enum.GetValues<Outbound>().Where(Client.Has)) {
-                // squad survival: a number of its own in each client
-                if (op == Outbound.MapleSurvival) continue;
+                // the original global client has no home blocks and cannot be told of them, so the request is not taken
+                if (op == Outbound.HomeBlock) continue;
                 Assert.That((ushort) WireNumbers.FromGms2(Client.Number(op)), Is.EqualTo(ProtocolProfile.Kms2525.Number(op)), op.ToString());
             }
         });

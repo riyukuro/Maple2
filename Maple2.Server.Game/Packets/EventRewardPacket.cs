@@ -1,7 +1,9 @@
 ﻿using Maple2.Model.Game;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Core.Network;
 using Maple2.Server.Core.Packets;
+using Maple2.Tools;
 
 namespace Maple2.Server.Game.Packets;
 
@@ -28,18 +30,21 @@ public static class EventRewardPacket {
     // The long-term attendance replies carry nothing: the dialog redraws from the user values sent before them
     // (25: the reward list, 26: the calendar and the list, 27: the point count).
     public static ByteWriter ClaimLongTermAttendReward() {
+        if (ClientVersion.IsGms2) return WireNumbers.Lacks(SendOp.EventReward, (byte) Command.ClaimLongTermAttendReward);
         var pWriter = Packet.Of(SendOp.EventReward);
         pWriter.Write<Command>(Command.ClaimLongTermAttendReward);
         return pWriter;
     }
 
     public static ByteWriter LongTermAttend() {
+        if (ClientVersion.IsGms2) return WireNumbers.Lacks(SendOp.EventReward, (byte) Command.LongTermAttend);
         var pWriter = Packet.Of(SendOp.EventReward);
         pWriter.Write<Command>(Command.LongTermAttend);
         return pWriter;
     }
 
     public static ByteWriter LongTermAttendPoint() {
+        if (ClientVersion.IsGms2) return WireNumbers.Lacks(SendOp.EventReward, (byte) Command.LongTermAttendPoint);
         var pWriter = Packet.Of(SendOp.EventReward);
         pWriter.Write<Command>(Command.LongTermAttendPoint);
         return pWriter;

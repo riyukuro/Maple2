@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 
 namespace Maple2.Server.Core.Network;
@@ -12,6 +13,10 @@ public static class WireNumbers {
     // The own packets of this server and our client.
     private const ushort OWN = 0x7E00;
     public const ushort NONE = 0xFFFF;
+    // The first number the global client never sends.
+    private const ushort RECV_END = 0xC0;
+    // Added to a number no packet of this server stands for, so the log names it and no handler takes it.
+    private const ushort FOREIGN = 0x4000;
 
     public static ushort ToGms2(SendOp op) {
         var number = (ushort) op;
@@ -22,9 +27,39 @@ public static class WireNumbers {
 
     public static RecvOp FromGms2(ushort number) {
         if (number >= OWN) return (RecvOp) number;
-        // 0x38 and 0xAC are the two numbers only the global client sends.
-        if (number is 0x38 or 0xAC) return (RecvOp) NONE;
+        // The Korean client has no Maple Survival; its packet got a number behind the others here.
+        if (number == 0xAC) return RecvOp.MapleSurvival;
+        // 0x38 is the other number only the global client sends. What follows its last number would come out as a
+        // packet only the Korean client has.
+        if (number is 0x38 or >= RECV_END) return (RecvOp) (number | FOREIGN);
         return (RecvOp) (number - (number > 0xAC ? 2 : number > 0x38 ? 1 : 0));
+    }
+
+    // In place of a packet, or a mode of one, that the global client lacks: it gets no further than Session.Send. A
+    // packet class returns it instead of its bytes, as only it knows which client a mode's number is from.
+    public static ByteWriter Lacks(SendOp op, byte mode) {
+        var packet = new ByteWriter(5);
+        packet.Write<ushort>(NONE);
+        packet.Write<SendOp>(op);
+        packet.WriteByte(mode);
+        return packet;
+    }
+
+    // False for a packet the global client lacks, with its name for the log.
+    public static bool HasGms2(ReadOnlySpan<byte> packet, out string name) {
+        name = string.Empty;
+        if (packet.Length < sizeof(ushort)) {
+            name = "a packet without a number";
+            return false;
+        }
+        ushort number = BinaryPrimitives.ReadUInt16LittleEndian(packet);
+        if (number == NONE) {
+            name = packet.Length < 5 ? "a packet without a number" : $"{(SendOp) BinaryPrimitives.ReadUInt16LittleEndian(packet[2..])} mode {packet[4]}";
+            return false;
+        }
+        if (ToGms2((SendOp) number) != NONE) return true;
+        name = ((SendOp) number).ToString();
+        return false;
     }
 
     // The packet with the global client's number, as a copy: the same bytes may wait for a resumed connection. Null for a
