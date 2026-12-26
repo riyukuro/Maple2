@@ -144,7 +144,9 @@ How it is built:
   the item record with its options, the item bag, and what a player needs to walk around: the login by the text of the client's launcher, the
   player, field player and character list records, equip slots (by name there, by number in the Korean client), job, skill book and skill points,
   the movement records of players, mounts and guides, map properties, dropped items, character info, emotes, mounts, home profile, interact
-  requests and the triggers of a map (a movie, a cutscene, a guide; every mode from 7 on is one lower there). The other packets still have the Korean layout.
+  requests and the triggers of a map (a movie, a cutscene, a guide; every mode from 7 on is one lower there), and the dungeon window: a room's record
+  has its expiry first, the room's stage has one int more, and the modes from 9 (asked) and 10 (sent) on are one higher. Quests, npc talk, results,
+  missions, room timers and revival have the same form in both. The other packets still have the Korean layout.
 - **Packets the global client lacks** are never sent. `WireNumbers.Lacks(op, mode)` marks one in the packet's own class; a packet whose number has no
   global counterpart is found by itself. The connection drops it before it is counted for a resumed session, with one log line per kind.
 - **Error codes** of the shop, the beauty shop and the Meret Market are numbered differently (`ClientCodes`). The numbered texts (`StringCode`) are the
@@ -154,6 +156,14 @@ How it is built:
 - **Tests.** The whole suite runs in a third process with `CLIENT_VERSION=12`. A test that compares a packet with the Korean client's form has the mark
   `[KmsClientOnly]` and is left out there. Tests for the global form are in `Maple2.Server.Tests/Global`.
 - **Rules** that differ come from the global data (start map and items of each job, level cap, the rest exp bonus of 100 %) and need no switch.
+  Quests and dungeons have three that do:
+  - An event quest is open while a `QuestTag` event names its tag; the Korean version has the times in a table of its own.
+  - A dungeon veteran is made by the clears of the room and the level; the global client has no choice for it, so the request changes nothing.
+  - The room table of the global client names a room's play type (reward limited, entry limited or free) and its reset by day number; the ingest
+    writes both into the form the server counts with.
+- **Closed there**, since nothing shows what the server has to do: the paid extra reward of a dungeon (no room of the global data names an item for it),
+  the daily mission window (its feature is off for every region), and skipping the tutorial (its window opens for no job of the global data).
+  The third number of a finished quest is read and not used: no quest of the global data lets the player choose a reward.
 
 What works: login, a refused login with the client's own text, the character list, creation and deletion, the first map of each job with its
 cutscenes and npcs, walking, jumping, climbing, mounts, chat, map change, channel change, and going back to the character select. What does not:
