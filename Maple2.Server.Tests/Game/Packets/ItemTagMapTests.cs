@@ -6,13 +6,15 @@ using Maple2.Model.Metadata;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Packets;
+using Maple2.Tools;
 
 namespace Maple2.Server.Tests.Game.Packets;
 
 // The KMS 2525 client's tag table (CItemDataTable::InitItemTags, commonfiles/itemdatatable.cpp) has no
 // DungeonRewardTypeA-D, so from 10 on its numbers are 4 lower than the server enum. Both locales run this client,
-// so the numbers are the same under LOCALE=KR and LOCALE=NA.
+// so the numbers are the same under LOCALE=KR and LOCALE=NA. The global client's own table: Global/ItemRuleTests.
 public class ItemTagMapTests {
+    [KmsClientOnly]
     [TestCase(ItemTag.None, 0)]
     [TestCase(ItemTag.FreeChannelChatCoupon, 1)]
     [TestCase(ItemTag.DungeonRewardTicketC, 9)]
@@ -38,6 +40,7 @@ public class ItemTagMapTests {
         Assert.That(ItemTagMap.ToClient(tag), Is.EqualTo(expected));
     }
 
+    [KmsClientOnly]
     [Test]
     public void EveryClientNumberIsUsedOnce() {
         int[] numbers = System.Enum.GetValues<ItemTag>().Select(ItemTagMap.ToClient).Where(number => number != 0).ToArray();
@@ -73,7 +76,7 @@ public class ItemTagMapTests {
     public void LimitBreakCatalystTagsHaveClientNumbers() {
         ItemTag[] tags = [.. Maple2.Server.Core.Formulas.LimitBreak.GetCatalysts(0).Select(ingredient => ingredient.Tag), ItemTag.CrystalPiece];
 
-        Assert.That(tags.Select(ItemTagMap.ToClient), Is.EqualTo(new[] { 98, 97, 210, 211, 96 }));
+        Assert.That(tags.Select(ItemTagMap.ToClient), Is.EqualTo(ClientVersion.IsGms2 ? [102, 101, 214, 215, 100] : new[] { 98, 97, 210, 211, 96 }));
     }
 
     [Test]
@@ -87,7 +90,7 @@ public class ItemTagMapTests {
         Assert.That(reader.ReadLong(), Is.EqualTo(6));
         Assert.That(reader.ReadByte(), Is.EqualTo(1));
         Assert.That(reader.ReadInt(), Is.EqualTo(0));
-        Assert.That(reader.ReadInt(), Is.EqualTo(98));
+        Assert.That(reader.ReadInt(), Is.EqualTo(ClientVersion.IsGms2 ? 102 : 98));
         Assert.That(reader.ReadInt(), Is.EqualTo(3));
     }
 }

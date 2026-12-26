@@ -9,6 +9,7 @@ using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Packets;
 using Maple2.Tools.Extensions;
+using Maple2.Tools;
 
 namespace Maple2.Server.Tests.Game.Packets;
 
@@ -263,7 +264,7 @@ public class NoRowOpcodeLayoutTests {
         Assert.That(reader.ReadInt(), Is.EqualTo((int) ItemTag.None));
         Assert.That(reader.ReadInt(), Is.EqualTo(5));
         Assert.That(reader.ReadInt(), Is.EqualTo(0));
-        Assert.That(reader.ReadInt(), Is.EqualTo(88));
+        Assert.That(reader.ReadInt(), Is.EqualTo(ClientVersion.IsGms2 ? 92 : 88));
         Assert.That(reader.ReadInt(), Is.EqualTo(2));
         Assert.That(reader.Available, Is.EqualTo(0));
     }

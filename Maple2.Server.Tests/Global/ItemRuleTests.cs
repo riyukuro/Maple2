@@ -48,6 +48,27 @@ public class ItemRuleTests {
 
     private static string Hex(ByteWriter packet) => Convert.ToHexString(packet.ToArray());
 
+    // CItemDataTable::InitItemTags of the global client: the tags of KMS2 from air_taxi on are four higher, as the server
+    // counts them, and the five newest ones are unknown.
+    [TestCase(ItemTag.None, 0)]
+    [TestCase(ItemTag.DungeonRewardTicketC, 9)]
+    [TestCase(ItemTag.DungeonRewardTypeA, 10)]
+    [TestCase(ItemTag.DungeonRewardTypeD, 13)]
+    [TestCase(ItemTag.air_taxi, 14)]
+    [TestCase(ItemTag.MetaCell, 96)]
+    [TestCase(ItemTag.CrystalPiece, 100)]
+    [TestCase(ItemTag.Onix, 101)]
+    [TestCase(ItemTag.ChaosOnix, 102)]
+    [TestCase(ItemTag.LockItemOptionPet, 108)]
+    [TestCase(ItemTag.WeddingHallCoupon_Grade3, 218)]
+    [TestCase(ItemTag.PetEXP, 0)]
+    [TestCase(ItemTag.GuildStorageItemOnlyToMe, 0)]
+    [TestCase(ItemTag.Eragonix, 0)]
+    [TestCase((ItemTag) (-1), 0)]
+    public void TagNumber(ItemTag tag, int expected) {
+        Assert.That(ItemTagMap.ToClient(tag), Is.EqualTo(expected));
+    }
+
     #region Fragments
     // Lacking crystal fragments have no price in mesos: the windows of the global client count the fragments held.
     [Test]
