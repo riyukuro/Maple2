@@ -1,3 +1,4 @@
+using System;
 using System.Linq;
 using Maple2.Database.Context;
 using Maple2.Database.Storage;
@@ -41,6 +42,41 @@ public class TransferEnchantTests {
             Assert.That(session.Item.Inventory.Find(GearId), Is.Empty);
             Assert.That(session.Currency.Meso, Is.EqualTo(900));
             Assert.That(session.Item.Inventory.Find(OutputId).Sum(item => item.Amount) + test.Mailed(OutputId), Is.EqualTo(3));
+        });
+    }
+
+    // An item locked, waiting out its unlock time or expired since the dialog opened is not transformed; an item that
+    // left the bag is not found.
+    [TestCase("locked")]
+    [TestCase("unlocking")]
+    [TestCase("expired")]
+    [TestCase("gone")]
+    public void AnItemThatMayNotBeSpent_TransformsNothing(string state) {
+        GameSession session = StartTransform(out Item gear);
+        long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        switch (state) {
+            case "locked":
+                gear.IsLocked = true;
+                break;
+            case "unlocking":
+                gear.UnlockTime = now + 600;
+                break;
+            case "expired":
+                gear.ExpiryTime = now - 60;
+                break;
+            case "gone":
+                Assert.That(session.Item.Inventory.Remove(gear.Uid, out Item? _), Is.True);
+                test.TakeSent();
+                break;
+        }
+
+        Transform(session, gear.Uid);
+
+        Assert.Multiple(() => {
+            Assert.That(session.Currency.Meso, Is.EqualTo(1000));
+            Assert.That(session.Item.Inventory.Get(gear.Uid) != null, Is.EqualTo(state != "gone"));
+            Assert.That(session.Item.Inventory.Find(OutputId), Is.Empty);
+            Assert.That(test.TakeSent(), Is.Empty);
         });
     }
 

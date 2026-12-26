@@ -1,4 +1,5 @@
 ﻿using Maple2.Database.Storage;
+using Maple2.Model;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
@@ -47,6 +48,10 @@ public class TransferEnchantHandler : FieldPacketHandler {
 
             // CItemEnchantTransformTable::CanTransform: a row for the item, not locked or waiting out its unlock time.
             if (EnchantTransform.Locked(item.IsLocked, item.UnlockTime, DateTimeOffset.UtcNow.ToUnixTimeSeconds())) {
+                return;
+            }
+            // An expired item would come out as scrolls without an end; the client does not look at the date.
+            if (item.IsExpired()) {
                 return;
             }
 

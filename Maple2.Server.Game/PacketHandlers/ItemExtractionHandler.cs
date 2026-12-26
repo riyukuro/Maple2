@@ -1,4 +1,5 @@
 ﻿using Maple2.Database.Storage;
+using Maple2.Model;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
@@ -44,7 +45,9 @@ public class ItemExtractionHandler : FieldPacketHandler {
                 session.Send(ItemExtractionPacket.InsufficientAnvils());
                 return;
             }
-            if (sourceItem is not { GlamorForges: > 0 }
+            // An expired source is refused too: its look would come out as an item without an end. The client's dialog
+            // does not look at the date.
+            if (sourceItem is not { GlamorForges: > 0 } || sourceItem.IsExpired()
                 || !TableMetadata.ItemExtractionTable.Entries.TryGetValue(sourceItem.Id, out ItemExtractionTable.Entry? entry)) {
                 session.Send(ItemExtractionPacket.Refused());
                 return;

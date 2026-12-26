@@ -188,6 +188,22 @@ public class EnchantScrollHandlerTests {
         Assert.That(Sent(), Is.EqualTo(new[] { Convert.ToHexString(EnchantScrollPacket.Enchant(Held()).ToArray()) }));
     }
 
+    // The request sent twice takes one scroll: the item has the scroll's grade by then.
+    [Test]
+    public void Enchant_SentTwice_TakesOneScroll() {
+        Start(Row());
+        Send(2, scroll.Uid, gear.Uid);
+        test.TakeSent();
+
+        Send(2, scroll.Uid, gear.Uid);
+
+        Assert.Multiple(() => {
+            Assert.That(Sent(), Is.EqualTo(new[] { Error(EnchantScrollError.s_enchantscroll_invalid_grade) }));
+            Assert.That(Held().Enchant!.Enchants, Is.EqualTo(3));
+            Assert.That(session.Item.Inventory.Get(scroll.Uid)!.Amount, Is.EqualTo(2));
+        });
+    }
+
     // A scroll whose dialog says the item can no longer be dismantled (KR 31001498 to 31001500) marks it: the answer's
     // item carries the mark and it is stored. Every other scroll leaves the item as it is.
     [TestCase(true)]
