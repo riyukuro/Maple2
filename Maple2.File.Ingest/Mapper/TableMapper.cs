@@ -2996,7 +2996,9 @@ public class TableMapper : TypeMapper<TableMetadata> {
                 Level: dungeon.dungeonLevel,
                 PlayType: (DungeonPlayType) dungeon.playType,
                 GroupType: (DungeonGroupType) dungeon.groupType,
-                CooldownType: DungeonRoomRules.CooldownType(rules.CooldownValue), // the client ignores cooldownType
+                // The Korean client ignores cooldownType; the global one reads it, so a weekly room without a day has no
+                // period of its own there (the raids, which count on their union room).
+                CooldownType: rules.CooldownType ?? DungeonRoomRules.CooldownType(rules.CooldownValue),
                 CooldownValue: rules.CooldownValue, // a day number, Sunday 1
                 DurationTick: rules.DurationTick,
                 LobbyFieldId: dungeon.lobbyFieldID,

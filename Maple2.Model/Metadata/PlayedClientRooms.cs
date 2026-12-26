@@ -8,6 +8,8 @@ namespace Maple2.Model.Metadata;
 // bool and GetLimitType gives 2 for it; the room window then shows the cooldown icon while the record has no
 // count left (UIDungeonRoomInfo::IsCooldown, uidungeonroomdialog.cpp:1798). The table keeps the available
 // rows only (FUN_14028faa0 with IsElementAvailable, commonutil.cpp:1748).
+// The global client's table has older attributes: playType="limitEnter" for limitEnter="1", durationTick in ms for
+// durationSeconds, and a cooldownType of its own. The Korean table sets none of the three.
 public static class PlayedClientRooms {
     // The files' names; a client has them in table/ or in its region's folder there (the NA client: table/na/).
     public const string RoomTable = "dungeonroom.xml";
@@ -24,7 +26,7 @@ public static class PlayedClientRooms {
                 continue;
             }
             string value = row.GetAttribute("limitEnter");
-            if (value == "1" || value.Equals("true", StringComparison.OrdinalIgnoreCase)) {
+            if (IsOn(value) || row.GetAttribute("playType") == nameof(DungeonPlayType.limitEnter)) {
                 ids.Add(id);
             }
         }
@@ -164,9 +166,12 @@ public static class PlayedClientRooms {
                 DisableMesoRevival: IsOn(row.GetAttribute("limitMesoRevival")),
                 DisableMeretRevival: IsOn(row.GetAttribute("limitMeratRevival")),
                 MaxRevivalCount: Number(row, "defaultRevivalLimitCount"),
-                DurationTick: (int) Math.Min(Math.Max(Number(row, "durationSeconds"), 0) * 1000L, int.MaxValue),
+                DurationTick: row.HasAttribute("durationTick")
+                    ? Math.Max(Number(row, "durationTick"), 0)
+                    : (int) Math.Min(Math.Max(Number(row, "durationSeconds"), 0) * 1000L, int.MaxValue),
                 LimitedDropBoxIds2: BoxIds(row.GetAttribute("rewardLimitedDropBoxIds2")),
                 UseRandomMatch: IsOn(row.GetAttribute("isUseRandomMatch")),
+                CooldownType: System.Enum.TryParse(row.GetAttribute("cooldownType"), out DungeonCooldownType type) ? type : null,
                 Reward: new PlayedRoomReward(
                     SubRewardCount: Number(row, "subRewardCount"),
                     AccountWide: IsOn(row.GetAttribute("isAccountReward")),
@@ -204,7 +209,9 @@ public record PlayedRoomRules(
     int[]? LimitedDropBoxIds2 = null,
     PlayedRoomReward? Reward = null,
     // isUseRandomMatch (dungeonroom.cpp:434): the room dialog's Party 33 party-search button.
-    bool UseRandomMatch = false);
+    bool UseRandomMatch = false,
+    // The row's own cooldownType (the global client's rows); null when it is told from CooldownValue.
+    DungeonCooldownType? CooldownType = null);
 
 /// <summary>
 /// The reward values of a dungeon room as the played client's own row gives them (DungeonRoom::Load,
