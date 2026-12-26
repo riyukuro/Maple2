@@ -212,15 +212,16 @@ public class CharacterCreateOutfitTests {
     }
 
     // A running CharacterFirstConnect row mails the new character its system mail.
+    // The mail is one the global client has a text for too: that mode sends no other (EventMailRules).
     [Test]
     public void FirstConnectEvent_MailsTheNewCharacter() {
-        test.AddEvent(9001, GameEventType.CharacterFirstConnect, new Maple2.Model.Metadata.CharacterFirstConnectMail(110000));
+        test.AddEvent(9001, GameEventType.CharacterFirstConnect, new Maple2.Model.Metadata.CharacterFirstConnectMail(190207001));
 
         Create(JobCode.Knight, "Fresh", Gender.Male, (Top, EquipSlot.CL));
 
         using var context = new Ms2Context(test.Rows.Options);
         long id = context.Character.Single(character => character.Name == "Fresh").Id;
-        Assert.That(context.Mail.Where(mail => mail.ReceiverId == id).AsEnumerable().Select(mail => mail.Content), Is.EqualTo(new[] { "110000" }));
+        Assert.That(context.Mail.Where(mail => mail.ReceiverId == id).AsEnumerable().Select(mail => mail.Content), Is.EqualTo(new[] { "190207001" }));
     }
 
     // A weapon slot (and the off hand of a default table) is never an outfit item of the create screen; another job's
