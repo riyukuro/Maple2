@@ -59,10 +59,12 @@ public class ClientVersionTests {
     [TestCase(0xC1)]
     [TestCase(0xC4)]
     [TestCase(0x1234)]
+    [TestCase(0x3E00)] // must not come out as the own packet 0x7E00
+    [TestCase(0x7DFF)]
     public void AForeignNumber_IsNoPacket(int number) {
         RecvOp op = WireNumbers.FromGms2((ushort) number);
         Assert.That(Enum.IsDefined(op), Is.False, op.ToString());
-        Assert.That((ushort) op, Is.EqualTo(0x4000 | number));
+        Assert.That((ushort) op, Is.EqualTo(0x8000 | number));
     }
 
     [Test]

@@ -139,7 +139,7 @@ The four server-to-client warnings are kept on purpose; in each the client reads
 How it is built:
 
 - **Numbers.** The server's code keeps the Korean packet numbers (`SendOp`, `RecvOp`). They are changed at the edge of the connection
-  (`WireNumbers`). A number the global client does not know, or that only the global client has, reaches no handler and is logged under its own number.
+  (`WireNumbers`). A number the global client does not know, or that only the global client has, reaches no handler; the log shows it with 0x8000 added.
 - **Layouts.** Where a record differs, the code that writes it asks `ClientVersion.IsGms2` at that place. Done: the client's hello, the server list,
   the item record with its options, and the item bag. All other packets still have the Korean layout.
 - **Packets the global client lacks** are never sent. `WireNumbers.Lacks(op, mode)` marks one in the packet's own class; a packet whose number has no

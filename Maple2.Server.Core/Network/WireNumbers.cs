@@ -15,8 +15,9 @@ public static class WireNumbers {
     public const ushort NONE = 0xFFFF;
     // The first number the global client never sends.
     private const ushort RECV_END = 0xC0;
-    // Added to a number no packet of this server stands for, so the log names it and no handler takes it.
-    private const ushort FOREIGN = 0x4000;
+    // Added to a number no packet of this server stands for, so the log names it and no handler takes it: the result is
+    // behind every number of a packet, the own ones too.
+    private const ushort FOREIGN = 0x8000;
 
     public static ushort ToGms2(SendOp op) {
         var number = (ushort) op;
