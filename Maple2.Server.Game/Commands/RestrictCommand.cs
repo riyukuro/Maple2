@@ -66,7 +66,7 @@ public class RestrictCommand : GameCommand {
             this.session = session;
 
             var character = new Argument<string>("character", "Target character name.");
-            var kind = new Argument<int>("kind", $"Kind {Kinds}: 2 Penalty (chat, trade, UGC...), 3, 4 Citation (UGC), 5, 6 chat, 7 mail, 8{(AccountBlockRules.ValidKind(10) ? ", 10" : "")}.");
+            var kind = new Argument<int>("kind", "Kind 2..8 or 10: 2 Penalty (chat, trade, UGC...), 3, 4 Citation (UGC), 5, 6 chat, 7 mail, 8, 10 (Korean client only).");
             var duration = new Argument<string>("duration", "Duration, e.g. 30m, 12h, 7d.");
             var reason = new Argument<string[]>("reason", () => [], "Reason words.");
             AddArgument(character);

@@ -600,7 +600,7 @@ Usage: `/restrict add <character> <kind> <duration> [reason...]`
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
 | `character` | text | yes | Target character name. |
-| `kind` | int | yes | Kind 2..8 or 10: 2 Penalty (chat, trade, UGC...), 3, 4 Citation (UGC), 5, 6 chat, 7 mail, 8, 10. |
+| `kind` | int | yes | Kind 2..8 or 10: 2 Penalty (chat, trade, UGC...), 3, 4 Citation (UGC), 5, 6 chat, 7 mail, 8, 10 (Korean client only). |
 | `duration` | text | yes | Duration, e.g. 30m, 12h, 7d. |
 | `reason` | text list (one or more) | no | Reason words. |
 
