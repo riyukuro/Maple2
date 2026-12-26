@@ -5,6 +5,7 @@ using Maple2.Model.Game.Party;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Packets;
+using Maple2.Tools;
 
 namespace Maple2.Server.Tests.Game.Packets;
 
@@ -226,7 +227,7 @@ public class PartyLayoutTests {
             Assert.That(PartyPacket.Tombstone(1, true).Length, Is.EqualTo(3 + 8 + 1));
             Assert.That(PartyPacket.DungeonReset(true, 1).Length, Is.EqualTo(3 + 1 + 4));
             Assert.That(PartyPacket.PartySearch(1, true).Length, Is.EqualTo(3 + 1 + 1 + 1 + 1));
-            Assert.That(PartyPacket.PartySearchDungeon().Length, Is.EqualTo(3));
+            Assert.That(PartyPacket.PartySearchDungeon().Length, Is.EqualTo(3 + (ClientVersion.IsGms2 ? 8 : 0)));
             Assert.That(PartyPacket.DungeonRecord().Length, Is.EqualTo(3 + 8));
             Assert.That(PartyPacket.DungeonHelperCooldown(1).Length, Is.EqualTo(3 + 4));
             Assert.That(PartyPacket.JoinRequest("ab").Length, Is.EqualTo(3 + 2 + 4));

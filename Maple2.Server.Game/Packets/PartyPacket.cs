@@ -288,6 +288,10 @@ public static class PartyPacket {
         var pWriter = Packet.Of(SendOp.Party);
         pWriter.Write<Command>(Command.PartySearchDungeon);
         // OnPartyDungeonMatchConfirm (partymanager.cpp:471) reads nothing; it shows s_party_match_dungeon.
+        // The global client reads a long and keeps it with the box; its answer (RoomDungeon 3) carries none (140b8bb10).
+        if (ClientVersion.IsGms2) {
+            pWriter.WriteLong();
+        }
 
         return pWriter;
     }
