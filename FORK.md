@@ -166,8 +166,13 @@ How it is built:
   - No apartment is sold: the four maps with apartment plots have no door in the global data, so nobody could enter one. The server refuses the sale.
 
 What works: login, a refused login with the client's own text, the character list, creation and deletion, the first map of each job with its
-cutscenes and npcs, walking, jumping, climbing, mounts, chat, map change, channel change, and going back to the character select. What does not:
-fights (the packets of skills, damage and effects), quest and shop windows, party, guild, club and group chat, homes, enchanting and the
+cutscenes and npcs, walking, jumping, climbing, mounts, chat, map change, channel change, and going back to the character select. Tried by hand with
+the client: buying a plot, placing, turning, replacing and taking back furniture on it and in the home, a home from a template, its size, saving, clearing
+and loading a layout; harvesting an own crop, fishing, crafting, playing a score, an attendance gift by mail, the OX quiz; a second character visits that home, sees the owner
+build, harvests the crop (counted apart from the own one, with its own limit), nominates the owner once and is refused the furnishing mode. All of it was
+still there after a new login. The rest of homes, life skills and events is covered by the packet tests only. The global version has no guest book (its data switches the
+feature off). What does not:
+fights (the packets of skills, damage and effects), quest and shop windows, party, guild, club and group chat, enchanting and the
 other item windows, dungeons, player-made designs and the Meret Market. A window of these may stay empty, or the client may lose the connection.
 
 ## Fixes so far, by system
