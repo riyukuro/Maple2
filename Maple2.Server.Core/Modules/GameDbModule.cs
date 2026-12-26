@@ -1,7 +1,9 @@
-﻿using System.Reflection;
+﻿using System.Data.Common;
+using System.Reflection;
 using Autofac;
 using Maple2.Database.Context;
 using Maple2.Database.Storage;
+using Maple2.Tools;
 using Microsoft.EntityFrameworkCore;
 using Module = Autofac.Module;
 
@@ -24,6 +26,17 @@ public class GameDbModule : Module {
             .UseMySql(connection, ServerVersion.AutoDetect(connection))
             .AddInterceptors(LocalTimeZoneInterceptor.Instance)
             .Options;
+    }
+
+    // For a server beside the World, before it registers with it: the line to stop with when the game database is the
+    // other client's. A database that does not answer or has no tables yet is not this check's to report.
+    public static string? OtherClient() {
+        try {
+            using var context = new Ms2Context(Options(DatabaseSettings.Connection(DatabaseSettings.GameVariable)));
+            return StoredClientVersion.Problem(context, ClientVersion.Number);
+        } catch (DbException) {
+            return null;
+        }
     }
 
     protected override void Load(ContainerBuilder builder) {
