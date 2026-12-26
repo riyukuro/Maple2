@@ -1,5 +1,6 @@
 ﻿using System.Runtime.InteropServices;
 using Maple2.Model.Enum;
+using Maple2.PacketLib.Tools;
 
 namespace Maple2.Model.Game;
 
@@ -17,6 +18,17 @@ public readonly record struct BasicOption(int Value) {
         return attribute is BasicAttribute.Defense or BasicAttribute.MinWeaponAtk or BasicAttribute.MaxWeaponAtk;
     }
 
+    // The basic options an item's option groups hold as a rate: the global data's option tables give these two no value.
+    public static bool IsGroupRate(BasicAttribute attribute) {
+        return attribute is BasicAttribute.Piercing or BasicAttribute.PerfectGuard;
+    }
+
+    // The global client keeps the value (int) and the rate (float) apart, and reads both.
+    public void WriteGms2(IByteWriter writer, bool isRate) {
+        writer.WriteInt(isRate ? 0 : Value);
+        writer.WriteFloat(isRate ? Value / 1000f : 0f);
+    }
+
     public static BasicOption operator +(BasicOption self, BasicOption other) {
         return new BasicOption(self.Value + other.Value);
     }
@@ -32,6 +44,13 @@ public readonly record struct BasicOption(int Value) {
 // the nearest; a value is stored as it is.
 public readonly record struct SpecialOption(int Value) {
     public SpecialOption(float rate) : this((int) MathF.Round(rate * 1000f)) { }
+
+    // The global client keeps the rate and the value apart, both as floats, the rate first.
+    public void WriteGms2(IByteWriter writer, SpecialAttribute attribute) {
+        bool isRate = !attribute.IsValue();
+        writer.WriteFloat(isRate ? Value / 1000f : 0f);
+        writer.WriteFloat(isRate ? 0f : Value);
+    }
 
     public static SpecialOption operator +(SpecialOption self, SpecialOption other) {
         return new SpecialOption(self.Value + other.Value);

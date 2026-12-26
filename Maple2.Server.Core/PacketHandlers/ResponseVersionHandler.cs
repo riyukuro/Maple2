@@ -1,6 +1,7 @@
 ﻿using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Network;
+using Maple2.Tools;
 
 namespace Maple2.Server.Core.PacketHandlers;
 
@@ -12,7 +13,8 @@ public abstract class ResponseVersionHandler<T> : PacketHandler<T> where T : Ses
     public override void Handle(T session, IByteReader packet) {
         uint version = packet.Read<uint>();
         packet.ReadShort(); // feature level
-        short region = packet.ReadShort();
+        // The global client: 47, and its region as one byte.
+        short region = ClientVersion.IsGms2 ? packet.ReadByte() : packet.ReadShort();
 
         if (version != Session.VERSION) {
             session.Cut();

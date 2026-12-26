@@ -379,3 +379,19 @@ public enum SpecialAttribute : byte {
     [Description("reduce_do_heal_hp")]
     HealDoneReduction = 206,
 }
+
+public static class SpecialAttributeIds {
+    // Whether an item option of this ability is a value and not a rate. In the global data's option tables (random, static,
+    // constant) each ability is always the one or always the other: these are values, the other 52 rates. The Korean client
+    // gets one int for both, so only the global client's record needs it.
+    public static bool IsValue(this SpecialAttribute attribute) => attribute is
+        SpecialAttribute.HpOnKill or
+        SpecialAttribute.ReduceKnockBack or
+        SpecialAttribute.PvpDamage or
+        SpecialAttribute.ReducePvpDamage or
+        (>= SpecialAttribute.MassiveOxSpeed and <= SpecialAttribute.MassiveDanceDanceSpeed) or
+        SpecialAttribute.CompleteFieldMissionSpeed or
+        SpecialAttribute.AdditionalEffect95000012 or
+        SpecialAttribute.AdditionalEffect95000014 or
+        (>= SpecialAttribute.ChaosRaidAttackSpeed and <= SpecialAttribute.ChaosRaidHp);
+}

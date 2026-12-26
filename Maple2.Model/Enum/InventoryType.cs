@@ -1,4 +1,6 @@
-﻿namespace Maple2.Model.Enum;
+﻿using Maple2.Tools;
+
+namespace Maple2.Model.Enum;
 
 public enum InventoryType : byte {
     // Inventory
@@ -23,11 +25,11 @@ public enum InventoryType : byte {
 
 // The client numbers its inventory tabs 0-14 without gaps (Unk_Inventory's 15 categories, CItemData's tab
 // from the item type): mastery 8, pet 9, active skill 10, coin 11, badge 12, lapenshard 13, piece 14.
-// Every packet field that carries a tab uses the client's number.
+// Every packet field that carries a tab uses the client's number. The global client's numbers are the ones above.
 public static class InventoryTab {
     public const int Count = 15;
 
-    public static byte ToClient(this InventoryType type) => type switch {
+    public static byte ToClient(this InventoryType type) => ClientVersion.IsGms2 ? (byte) type : (byte) (type switch {
         InventoryType.LifeSkill => 8,
         InventoryType.Pets => 9,
         InventoryType.Consumable => 10,
@@ -36,10 +38,14 @@ public static class InventoryTab {
         InventoryType.Lapenshard => 13,
         InventoryType.Fragment => 14,
         _ => (byte) type,
-    };
+    });
 
     // False for a number the client never sends (outside its 15 tabs).
     public static bool TryFromClient(int tab, out InventoryType type) {
+        if (ClientVersion.IsGms2) {
+            type = (InventoryType) tab;
+            return tab is >= 0 and <= byte.MaxValue && System.Enum.IsDefined(type);
+        }
         type = tab switch {
             8 => InventoryType.LifeSkill,
             9 => InventoryType.Pets,

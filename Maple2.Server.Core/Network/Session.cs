@@ -11,6 +11,7 @@ using Maple2.PacketLib.Crypto;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Packets;
+using Maple2.Tools;
 using Maple2.Tools.Extensions;
 using Serilog;
 
@@ -23,8 +24,8 @@ public enum PatchType : byte {
 }
 
 public abstract partial class Session : IDisposable {
-    public const uint VERSION = 2525; // KMS2 2022-04-13
-    private const uint BLOCK_IV = 23; // TODO: should this be variable
+    public static readonly uint VERSION = ClientVersion.Number; // 2525: KMS2 2022-04-13
+    private static readonly uint BLOCK_IV = ClientVersion.IsGms2 ? 12u : 23u; // TODO: should this be variable
 
     private const int HANDSHAKE_SIZE = 19;
     private const int STOP_TIMEOUT = 2000;
@@ -557,6 +558,9 @@ public abstract partial class Session : IDisposable {
                     }
 
                     try {
+                        if (ClientVersion.IsGms2) {
+                            WireNumbers.ReadGms2(packet.Buffer, packet.Length);
+                        }
                         Receive(packet);
                     } finally {
                         packet.Dispose();
@@ -691,11 +695,14 @@ public abstract partial class Session : IDisposable {
                         AddBatch();
                         bytes = 0;
                     }
-                    if (takes) {
-                        batch.Add(next.packet);
+                    byte[]? wire = ClientVersion.IsGms2 ? WireNumbers.ForGms2(next.packet) : next.packet;
+                    if (wire == null) {
+                        // a packet the client does not know
+                    } else if (takes) {
+                        batch.Add(wire);
                         bytes += next.length;
                     } else {
-                        AddFrame(next.packet, next.length);
+                        AddFrame(wire, next.length);
                     }
                     if (written >= WRITE_BYTES || disposed || !sendQueue.TryTake(out next)) break;
 

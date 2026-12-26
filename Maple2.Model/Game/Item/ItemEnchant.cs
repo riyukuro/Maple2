@@ -82,7 +82,11 @@ public sealed class ItemEnchant : IByteSerializable, IByteDeserializable {
         writer.WriteByte((byte) BasicOptions.Count);
         foreach ((BasicAttribute type, BasicOption option) in BasicOptions) {
             writer.WriteInt(type.ClientStat());
-            writer.Write<BasicOption>(option);
+            if (ClientVersion.IsGms2) {
+                option.WriteGms2(writer, BasicOption.IsRatio(type));
+            } else {
+                writer.Write<BasicOption>(option);
+            }
         }
     }
 

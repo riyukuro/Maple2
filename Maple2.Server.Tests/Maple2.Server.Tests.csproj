@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
     <PropertyGroup>
         <TargetFramework>net8.0</TargetFramework>
@@ -25,6 +25,14 @@
       <ProjectReference Include="..\Maple2.Server.Web\Maple2.Server.Web.csproj" />
       <ProjectReference Include="..\Maple2.File.Ingest\Maple2.File.Ingest.csproj" />
       <ProjectReference Include="..\Maple2.Lab\Maple2.Lab.csproj" />
+    </ItemGroup>
+
+    <!-- The client's own packet readers (Global/ClientReaderTests.cs): only with -p:Ms2NetDll=<path of Ms2.Net.dll>. -->
+    <ItemGroup Condition="'$(Ms2NetDll)' == ''">
+      <Compile Remove="Global/ClientReaderTests.cs" />
+    </ItemGroup>
+    <ItemGroup Condition="'$(Ms2NetDll)' != ''">
+      <Reference Include="Ms2.Net" HintPath="$(Ms2NetDll)" />
     </ItemGroup>
 
 </Project>
