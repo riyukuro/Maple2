@@ -513,6 +513,10 @@ public class ItemRuleTests {
     [TestCase(90, 5, 19, 12, 35134, 29513)]
     [TestCase(75, 1, 31, 12, 750, 787)]
     [TestCase(85, 2, 41, 12, 855, 897)]
+    [TestCase(80, 4, 2, 10, 0, 0)] // no share for this kind: the script fails
+    [TestCase(20, 1, 35, 0, 0, 0)]
+    [TestCase(100, 4, 14, 10, 0, 0)] // past the end of the script's table
+    [TestCase(100, 3, 14, 0, 323, 0)]
     public void ItemLevel_IsTheGlobalScripts(int gearScore, int rarity, int kind, int enchants, int level, int enchantLevel) {
         Assert.That(GearScoreRules.GlobalItemLevel(gearScore, rarity, kind, enchants, limitBreakLevel: 0), Is.EqualTo((level + enchantLevel, enchantLevel)));
     }

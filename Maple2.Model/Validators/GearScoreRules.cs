@@ -189,10 +189,12 @@ public static class GearScoreRules {
 
     // CItem::UpdateItemLevel of the global client: its script's calcItemLevel of the item's own rarity (the data's rank is
     // not read) and calcUnlimitedEnchantItemLevel, which is the same in both clients. The script also takes the item's
-    // level limit, which changes nothing in this client's region.
+    // level limit, which changes nothing in this client's region. It fails for a kind without a share (hair, face) and
+    // above gear score 99 from rarity 4 on, where its table ends: the client keeps 0. No item of the global data is there.
     public static (int Level, int EnchantLevel) GlobalItemLevel(int gearScore, int rarity, int subType, int enchants, int limitBreakLevel) {
         double level = 0;
-        if (gearScore > 0) {
+        bool known = subType is >= 12 and <= 22 or >= 30 and <= 34 or 40 or 41 or >= 50 and <= 56;
+        if (gearScore > 0 && known && (rarity < 4 || gearScore <= 99)) {
             level = rarity >= 4 && gearScore >= 50
                 ? (2 + GlobalLevelScore(gearScore)) * 1030 * GlobalRankScore(rarity) * TypeFactor(subType)
                 : (gearScore * 10 + Math.Max(rarity - 1, 0) * 5) * TypeFactor(subType);
