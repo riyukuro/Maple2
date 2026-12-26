@@ -8,6 +8,7 @@ using Maple2.Model.Game;
 using Maple2.Model.Metadata;
 using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Session;
+using Maple2.Tools;
 using Microsoft.EntityFrameworkCore;
 
 namespace Maple2.Server.Tests.Game;
@@ -56,23 +57,24 @@ public class UgcMarketSaleTests {
     }
 
     // Two sales at 3,000 while the seller is online, then the seller's save: the total stays 6,000, so the third
-    // sale is on the second step (60%).
+    // sale is on the second step (60%). The global table has one step (75%) for every seller; the total counts the same.
     [Test]
-    [KmsClientOnly] // The global table has one step for every seller.
     public void SellerSave_KeepsTheSalesOfTheBuyers() {
+        long firstStep = ClientVersion.IsGms2 ? 2250 : 2100;
+        long secondStep = ClientVersion.IsGms2 ? 2250 : 1800;
         var test = new TestGameSession();
         long id = List(test, 3000).Id;
         GameSession seller = Login(test);
 
-        Assert.That(Sell(test, id).Profit, Is.EqualTo(2100));
-        Assert.That(Sell(test, id).Profit, Is.EqualTo(2100));
+        Assert.That(Sell(test, id).Profit, Is.EqualTo(firstStep));
+        Assert.That(Sell(test, id).Profit, Is.EqualTo(firstStep));
         using (GameStorage.Request db = test.Storage.Context()) {
             seller.UgcMarket.Save(db);
         }
 
         Assert.Multiple(() => {
             Assert.That(StoredTotal(test), Is.EqualTo(6000));
-            Assert.That(Sell(test, id).Profit, Is.EqualTo(1800));
+            Assert.That(Sell(test, id).Profit, Is.EqualTo(secondStep));
             Assert.That(StoredTotal(test), Is.EqualTo(9000));
         });
     }
