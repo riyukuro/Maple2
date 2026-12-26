@@ -81,7 +81,7 @@ public class PvpLayoutTests {
     // Unk_PvpEntryBlock::OnMessage: 0x6b nothing; 0x6c, 0x6e, 0x6f, 0x70 i32, i32; 0x6d i64 then
     // CPvPInfo::ReadRecordFromPacket's three ints (read only for a known player; they are the packet's end);
     // 0x71 wstr, u8.
-    [Test, KmsClientOnly]
+    [Test]
     public void Team() {
         Assert.That(Hex(PvpPacket.TeamReset()), Is.EqualTo("B600" + "6B"));
         Assert.That(Hex(PvpPacket.TeamScore(3, 4)), Is.EqualTo("B600" + "6C" + "03000000" + "04000000"));

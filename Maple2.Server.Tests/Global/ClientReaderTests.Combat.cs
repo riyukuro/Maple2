@@ -381,15 +381,14 @@ public partial class ClientReaderTests {
         AtEnd(reader);
     }
 
-    // The global client's row of a player ends at the deaths. Its team record (0x6d, by hand: the client library reads
-    // the Korean form of it) is one int shorter too.
+    // The global client's row of a player ends at the deaths. Its team record (0x6d) is the Korean client's.
     [Test]
     public void PvpScore() {
         PvpMessage read = PvpMessage.Read(Wire(PvpPacket.RankRow(CastUid, 10, 3, 2), Inbound.Pvp), Client);
         Assert.That(read, Is.EqualTo(new PvpRankRow(CastUid, 10, 3, 2, 0)));
 
         ByteReader reader = Wire(PvpPacket.TeamRecord(CastUid, 3, 2), Inbound.Pvp);
-        Assert.That((reader.ReadByte(), reader.ReadLong(), reader.ReadInt(), reader.ReadInt()), Is.EqualTo(((byte) 0x6d, CastUid, 3, 2)));
+        Assert.That(PvpMessage.Read(reader, Client), Is.EqualTo(new PvpTeamMemberRecord(CastUid, 3, 2, 0)));
         AtEnd(reader);
     }
 }

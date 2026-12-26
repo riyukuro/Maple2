@@ -296,16 +296,14 @@ public static class PvpPacket {
     }
 
     // 0x6d: a player's row in its team's table (the team is its point): CPvPInfo::ReadRecordFromPacket's three ints,
-    // the first two shown as kills and deaths by the team result dialog. The global client reads only those two.
+    // the first two shown as kills and deaths by the team result dialog. The global client reads all three as well.
     public static ByteWriter TeamRecord(long characterId, int kill, int death) {
         var pWriter = Packet.Of(SendOp.Pvp);
         pWriter.WriteByte((byte) Command.TeamRecord);
         pWriter.WriteLong(characterId);
         pWriter.WriteInt(kill);
         pWriter.WriteInt(death);
-        if (!ClientVersion.IsGms2) {
-            pWriter.WriteInt(0);
-        }
+        pWriter.WriteInt(0);
         return pWriter;
     }
 
