@@ -5,6 +5,7 @@ using Maple2.Model.Game.Dungeon;
 using Maple2.Model.Metadata;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.PacketHandlers;
+using Maple2.Server.Tests.Core;
 using Maple2.Server.World.Service;
 using Maple2.Model.Error;
 using Maple2.Model.Game;
@@ -229,7 +230,7 @@ public class DungeonRoomHandlerTests {
     }
 
     private static byte[] HallError(int code) {
-        var bytes = new List<byte> { 0x1A, 0x00, 18 };
+        var bytes = new List<byte> { 0x1A, 0x00, WireModes.RoomDungeon(18) };
         bytes.AddRange(System.BitConverter.GetBytes(code));
         bytes.AddRange(System.BitConverter.GetBytes(0));
         return bytes.ToArray();

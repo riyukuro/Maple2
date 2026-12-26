@@ -33,6 +33,7 @@ public class FittingDollItemsLayoutTests {
     }
 
     [Test]
+    [KmsClientOnly]
     public void PutOn_AndLoadWithItems() {
         var reader = new ByteReader(FittingDollPacket.PutOn(Doll(), Outfit()).ToArray(), 0);
         Assert.That(reader.ReadShort(), Is.EqualTo((short) SendOp.FittingDoll));

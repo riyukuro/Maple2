@@ -130,8 +130,7 @@ public class LongTermAttendRulesTests {
         Assert.That(reader.ReadInt(), Is.EqualTo(120));
         Assert.That(reader.ReadInt(), Is.EqualTo(30));
         Assert.That(reader.Position, Is.EqualTo(writer.Length));
-        // The global client has no class for it.
-        Assert.That(gameEvent.SentToClient, Is.EqualTo(!ClientVersion.IsGms2));
+        Assert.That(gameEvent.SentToClient, Is.EqualTo(!ClientVersion.IsGms2)); // the global client has no such event
     }
 
     private static void AssertItem(ByteReader reader, int itemId, short rarity, int amount) {

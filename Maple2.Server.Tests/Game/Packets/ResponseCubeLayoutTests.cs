@@ -9,6 +9,7 @@ using Maple2.Model.Metadata;
 using Maple2.Model.Validators;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Game.Packets;
+using Maple2.Tools;
 using NUnit.Framework;
 
 namespace Maple2.Server.Tests.Game.Packets;
@@ -237,11 +238,12 @@ public class ResponseCubeLayoutTests {
         profile.WriteInt(home.Indoor.MapId);
         profile.WriteInt(home.PlotMapId);
         profile.WriteInt(home.PlotNumber);
+        if (ClientVersion.IsGms2) profile.WriteInt(home.ApartmentNumber);
         profile.WriteUnicodeString(home.Name);
         profile.WriteLong(home.PlotExpiryTime);
         profile.WriteLong(home.LastModified);
         profile.WriteBool(true);
-        profile.WriteByte(HomeOpenRules.OpenType(home.Passcode));
+        if (!ClientVersion.IsGms2) profile.WriteByte(HomeOpenRules.OpenType(home.Passcode));
         Assert.That(Body(CubePacket.UpdateProfile(test.Session.Player, true)), Is.EqualTo(profile.ToArray()));
 
         var name = new ByteWriter();
