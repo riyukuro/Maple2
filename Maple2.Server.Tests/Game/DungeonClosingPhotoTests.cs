@@ -9,6 +9,7 @@ using Maple2.Model.Validators;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Manager.Field;
+using Maple2.Server.Tests.Core;
 
 namespace Maple2.Server.Tests.Game;
 
@@ -30,7 +31,7 @@ public class DungeonClosingPhotoTests {
     private readonly record struct Entry(long CharacterId, int Rank, int Type, int Value);
 
     private static (int Result, Entry[] Entries)? Photo(IEnumerable<byte[]> sent) {
-        byte[]? packet = sent.SingleOrDefault(packet => TestGameSession.Op(packet) == SendOp.RoomDungeon && packet[2] == 10);
+        byte[]? packet = sent.SingleOrDefault(packet => TestGameSession.Op(packet) == SendOp.RoomDungeon && packet[2] == WireModes.RoomDungeon(10));
         if (packet == null) {
             return null;
         }
