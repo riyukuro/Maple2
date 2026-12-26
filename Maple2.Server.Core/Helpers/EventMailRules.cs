@@ -10,11 +10,18 @@ namespace Maple2.Server.Core.Helpers;
 // notice (3) mail as that id and takes the sender, subject and text (with its $maview link) from the table
 // (CMailInfo::Read).
 public static class EventMailRules {
-    // The texts of the Korean events: they are only in systemmailcontentkr. The global client loads systemmailcontentna and
-    // shows the number itself for an id that is not there, so it is not sent such a mail.
-    private static readonly int[] KoreanTexts = [160331001, 160616101, 170531001, 170531002];
+    // The texts of running events the global client does not have. It loads systemmailcontentna and shows the number itself
+    // for an id that is not there. The last four are the Mapleopoly tickets' mails.
+    private static readonly int[] LackingTexts = [
+        160331001, 160616101, 170531001, 170531002,
+        200926008, 200926009, 200926010, 200926011,
+    ];
 
-    private static bool HasText(int contentId) => !ClientVersion.IsGms2 || !KoreanTexts.Contains(contentId);
+    private static bool HasText(int contentId) => !ClientVersion.IsGms2 || !LackingTexts.Contains(contentId);
+
+    // The content of an event mail that brings an item: the text's id, or no text when the client lacks it (the client
+    // looks up digits only). A mail that is nothing but such a text is not sent.
+    public static string ItemMailContent(int contentId) => HasText(contentId) ? contentId.ToString() : string.Empty;
 
     // The mails a new character gets from the running CharacterFirstConnect rows.
     public static IEnumerable<Mail> FirstConnect(IEnumerable<GameEventMetadata> running, long characterId) {
@@ -60,7 +67,7 @@ public static class EventMailRules {
             yield break;
         }
         foreach (GameEventMetadata meta in running) {
-            if (meta.Data is not ReturnUserYearRound row || now - lastOnline < row.MinDaysInactive * 86400L || !HasText(row.MailId)) {
+            if (meta.Data is not ReturnUserYearRound row || now - lastOnline < row.MinDaysInactive * 86400L) {
                 continue;
             }
             long? given = lastGiven(meta.Id);
@@ -70,7 +77,7 @@ public static class EventMailRules {
             yield return new YearRoundGift(meta.Id, new Mail {
                 Type = MailType.System,
                 ReceiverId = characterId,
-                Content = row.MailId.ToString(),
+                Content = ItemMailContent(row.MailId),
             }, row.Item, row.CooldownDays);
         }
     }

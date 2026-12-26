@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
+using Maple2.Database.Context;
+using Maple2.Database.Storage;
 using Maple2.Model.Enum;
 using Maple2.Model.Error;
 using Maple2.Model.Game;
@@ -116,11 +118,12 @@ public class GlobalModeTests {
     // The event mails are only the id of a text. The Korean events' ids are not in the global text table, whose client shows
     // the number instead: such a mail is not sent. An id of the host's own is.
     [Test]
-    public void EventMailsWithKoreanTexts_AreNotSent() {
+    public void EventMailsWithKoreanTexts_ComeOnlyForAnItem() {
         const long now = 1794484800;
         Assert.Multiple(() => {
-            Assert.That(Mails(160331001, 170531002, 170531001), Is.Empty);
-            Assert.That(Mails(160331001, 170531002, 160616101), Is.Empty);
+            // The returner gift has an item: its mail comes without the text.
+            Assert.That(Mails(160331001, 170531002, 170531001), Is.EqualTo(new[] { "" }));
+            Assert.That(Mails(160331001, 170531002, 160616101), Is.EqualTo(new[] { "" }));
             Assert.That(Mails(1, 2, 3), Is.EqualTo(new[] { "1", "2", "3" }));
         });
 
@@ -139,6 +142,30 @@ public class GlobalModeTests {
 
         static GameEventMetadata Row(int id, GameEventType type, GameEventData data) =>
             new(id, type, DateTime.MinValue, DateTime.MaxValue, TimeSpan.Zero, TimeSpan.Zero, [], data, "", "", "", "");
+    }
+
+    // The mails of the Mapleopoly tickets (the daily login's and the play time's) have no text in the global client either.
+    // They bring items, so they come, with no text instead of its number.
+    [TestCase(200926008, "")]
+    [TestCase(20021201, "20021201")]
+    public void AnItemMailWithoutAText_ComesWithoutTheNumber(int text, string content) {
+        const int ticket = 30001179;
+        var test = new TestGameSession();
+        test.Register(TestGameSession.Metadata(ticket));
+        test.AddEvent(120153, GameEventType.DailyLoginReward, new DailyLoginReward(text, [new RewardItem(ticket, 1, 2)]));
+        GameSession session = test.Start();
+
+        session.GameEvent.Update(1000);
+
+        using var context = new Ms2Context(test.Options);
+        long id = context.Mail.Single(mail => mail.ReceiverId == test.CharacterId).Id;
+        using var db = test.Storage.Context();
+        Mail stored = db.GetMail(id, test.CharacterId)!;
+        Assert.Multiple(() => {
+            Assert.That(stored.Content, Is.EqualTo(content));
+            Assert.That(stored.Items.Select(item => (item.Id, item.Amount)), Is.EqualTo(new[] { (ticket, 2) }));
+            Assert.That(test.Errors, Is.Empty);
+        });
     }
 
     // The servers' own bytes of an item (a guild storage gift on its way to the World) have one layout with either client:
