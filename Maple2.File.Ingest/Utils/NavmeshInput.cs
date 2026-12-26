@@ -32,7 +32,7 @@ public sealed class NavmeshInput {
 
     // SHA256 of the navmesh build sources (NavmeshInputFormatTests); when that test says they changed, bump Format if
     // the built navmesh can differ, then set this to the value the test prints.
-    public const string BuildSources = "2751e7ccb499990141b55a4e72785bc48ff13d1b251fb5b0c878de60c9436d81";
+    public const string BuildSources = "e5bdc5e6b64f5e275a9cdbde41a39812abff3bad3e58f874d95b4632f419713c";
 
     private readonly M2dReader reader;
     private readonly Dictionary<string, PackFileEntry> xBlockEntries;
