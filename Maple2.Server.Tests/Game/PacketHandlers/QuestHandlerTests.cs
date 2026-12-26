@@ -36,6 +36,8 @@ public class QuestHandlerTests {
     private QuestHandler handler = null!;
 
     // A quest of the popup talk: accepted and completed without an npc on the field.
+    // A weekly quest (repeat 3) starts over on Friday, as nearly all of the game's do: without a day (0) the client's rule
+    // starts it over at once on a Saturday.
     private static QuestMetadata Data(bool acceptItem = false, bool remote = true, int remoteMap = 0, int repeat = 0,
         QuestType type = QuestType.EpicQuest, bool dungeonClear = false) {
         QuestMetadata data = TestGameSession.QuestData(QuestId, type);
