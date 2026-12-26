@@ -12,6 +12,7 @@ using Maple2.Model.Metadata;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Microsoft.EntityFrameworkCore;
+using Maple2.Tools;
 
 namespace Maple2.Server.Tests.Game.Manager;
 
@@ -27,12 +28,12 @@ public class PlotChargeTests {
     private static long Money(GameSession session, int currency) => currency == Mesos ? session.Currency.Meso : session.Currency.Meret;
 
     private (GameSession Session, Plot Plot) Start(int currency, bool row = true, long rowOwner = 0, DateTimeOffset expiry = default,
-        int contract = 1000, int extension = 400) {
+        int contract = 1000, int extension = 400, int type = 0) {
         test = new TestGameSession();
         GameSession session = test.Start();
         session.Housing.InitNewHome("home", null);
         var cost = new UgcMapGroup.Cost(contract, currency, 30);
-        var metadata = new UgcMapGroup(PlotNumber, 0, 0, cost, new UgcMapGroup.Cost(extension, currency, 30), new UgcMapGroup.Limits(0, 0, 0, 0, 0, 0));
+        var metadata = new UgcMapGroup(PlotNumber, 0, type, cost, new UgcMapGroup.Cost(extension, currency, 30), new UgcMapGroup.Limits(0, 0, 0, 0, 0, 0));
         // The storage turns a saved row into a plot through the map's UGC metadata.
         var ugcMaps = (LRUCache<int, UgcMapMetadata>) typeof(MapMetadataStorage)
             .GetField("UgcCache", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(test.MapMetadata)!;
@@ -177,6 +178,26 @@ public class PlotChargeTests {
 
         Assert.That(session.Housing.BuyPlot(PlotNumber), Is.True);
         Assert.That((Money(session, currency), StoredMoney(currency)), Is.EqualTo((1400L, 1400L)));
+    }
+
+    // Two sales at once: KMS2 shows the price of the higher one, the global client that of the one that started last.
+    [Test]
+    public void BuyPlot_InTwoSales_CostsWhatTheClientShows() {
+        (GameSession session, _) = Start(Mesos, expiry: DateTimeOffset.UtcNow.AddDays(-1));
+        test.AddEvent(1, GameEventType.UGCMapContractSale, new UGCMapContractSale(5000), start: DateTime.Now.AddDays(-9));
+        test.AddEvent(2, GameEventType.UGCMapContractSale, new UGCMapContractSale(1000), start: DateTime.Now.AddDays(-2));
+
+        Assert.That(session.Housing.BuyPlot(PlotNumber), Is.True);
+        Assert.That(Money(session, Mesos), Is.EqualTo(ClientVersion.IsGms2 ? 4100 : 4500));
+    }
+
+    // The global client has no door to an apartment on any of its maps: a house of them is not sold as one plot.
+    [Test]
+    public void BuyPlot_OfAHouseOfApartments_IsRefusedInGlobalMode() {
+        (GameSession session, _) = Start(Mesos, expiry: DateTimeOffset.UtcNow.AddDays(-1), type: 3);
+
+        Assert.That(session.Housing.BuyPlot(PlotNumber), Is.EqualTo(!ClientVersion.IsGms2));
+        Assert.That(Money(session, Mesos), Is.EqualTo(ClientVersion.IsGms2 ? 5000 : 4000));
     }
 
     [TestCase(Mesos)]

@@ -8,6 +8,7 @@ using Maple2.Model.Validators;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Session;
+using Maple2.Tools;
 
 namespace Maple2.Server.Tests.Game;
 
@@ -79,7 +80,9 @@ public class PetTamingMasteryTests {
         GameSession session = Start((731001, new PetMastery(2500, 0), false), (731002, new PetMastery(5000, 1000), false),
             (731003, new PetMastery(0, 3000), false));
 
-        Assert.That(EventSaleRules.PetMasteryRates(session.FindEvent(GameEventType.PetMastery)), Is.EqualTo((5000, 3000)));
+        // The global client keeps the values of the last event only.
+        Assert.That(EventSaleRules.PetMasteryRates(session.FindEvent(GameEventType.PetMastery)),
+            Is.EqualTo(ClientVersion.IsGms2 ? (0, 3000) : (5000, 3000)));
     }
 
     // A snare craft gives its 30 with the other rate (a capture rate adds nothing to it), named as a craft (3107).

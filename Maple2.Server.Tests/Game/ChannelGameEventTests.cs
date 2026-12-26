@@ -10,6 +10,7 @@ using Maple2.Server.Game;
 using Maple2.Server.Game.Service;
 using Maple2.Server.Game.Session;
 using GameEventRequest = Maple2.Server.Channel.Service.GameEventRequest;
+using Maple2.Tools;
 
 namespace Maple2.Server.Tests.Game;
 
@@ -68,6 +69,32 @@ public class ChannelGameEventTests {
 
         Assert.That(server.FindEvent(EventId), Is.Null);
         Assert.That(Sent(), Is.EqualTo(new[] { Convert.ToHexString(GameEventPacket.Remove(EventId).ToArray()) }));
+    }
+
+    // Two events of a type the global client keeps one value for: after a change it is told the one that counts again,
+    // as the end of the other one set its value to 0. KMS2 keeps both values.
+    [Test]
+    public void TwoOfOneValue_TheGlobalClientIsToldTheOneThatCounts() {
+        GameEventMetadata Sale(int id, int days, int rate) => new(id, GameEventType.SaleEnchant, DateTime.Now.AddDays(-days),
+            DateTime.Now.AddDays(30), TimeSpan.Zero, TimeSpan.Zero, [], new EventRate(rate), "", "", "", "");
+        test.SetServerTable(new GameEventTable(new Dictionary<int, GameEventMetadata> { [1] = Sale(1, 9, 3000), [2] = Sale(2, 2, 1000) }));
+        string Added(int id) => Convert.ToHexString(GameEventPacket.Add(server.FindEvent(id)!).ToArray());
+        string Removed(int id) => Convert.ToHexString(GameEventPacket.Remove(id).ToArray());
+
+        Notify(request => request.Add = new GameEventRequest.Types.Add { EventId = 2 });
+        Assert.That(Sent(), Is.EqualTo(new[] { Added(2) }));
+
+        // The one that started before it comes after it.
+        Notify(request => request.Add = new GameEventRequest.Types.Add { EventId = 1 });
+        Assert.That(Sent(), Is.EqualTo(ClientVersion.IsGms2 ? new[] { Added(1), Removed(2), Added(2) } : new[] { Added(1) }));
+        Assert.That(server.FindEvent(GameEventType.SaleEnchant).Select(gameEvent => gameEvent.Id),
+            Is.EquivalentTo(ClientVersion.IsGms2 ? new[] { 2 } : new[] { 1, 2 }));
+
+        Notify(request => request.Remove = new GameEventRequest.Types.Remove { EventId = 2 });
+        Assert.That(Sent(), Is.EqualTo(ClientVersion.IsGms2 ? new[] { Removed(2), Removed(1), Added(1) } : new[] { Removed(2) }));
+
+        Notify(request => request.Remove = new GameEventRequest.Types.Remove { EventId = 1 });
+        Assert.That(Sent(), Is.EqualTo(new[] { Removed(1) }));
     }
 
     // An id the table does not list, an update (the channel keeps the table's row) and an empty request change nothing.

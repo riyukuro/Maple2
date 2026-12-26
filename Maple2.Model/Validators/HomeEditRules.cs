@@ -11,6 +11,9 @@ public static class HomeEditRules {
     public const int MaxPortalTargetLength = 64;
     public const int MaxNoticeLength = 1024;
 
+    // builingType of table/ugcmap: a plot of land (0, 1) or a house of apartments (3), sold by the room.
+    public const int ApartmentHouse = 3;
+
     public const byte MaxPortalMethod = 1; // 0 interact, 1 touch
     public const byte MaxPortalDestination = 2; // 0 portal in the home, 1 selected map, 2 friend's home
 

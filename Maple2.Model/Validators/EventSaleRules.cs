@@ -23,6 +23,18 @@ public static class EventSaleRules {
         return rate;
     }
 
+    // The event types the global client keeps one plain value for (its CGameRule, constructor 0x1402f9470), where KMS2
+    // keeps a value per event id: the event that starts last sets it, and the end of any of them sets 0.
+    public static bool OneValueInGlobal(GameEventType type) => type is GameEventType.AdventureLevelBonusExpRate
+        or GameEventType.SaleUgcDesign or GameEventType.PetMastery or GameEventType.PetBattleExp or GameEventType.PetComposeSale
+        or GameEventType.SaleChat or GameEventType.SaleEnchant
+        or GameEventType.UGCMapContractSale or GameEventType.UGCMapExtensionSale;
+
+    // The event whose value the global client goes by when several of one such type run: the last of the list it gets
+    // at entry (by start, then id; GameServer.LoadEvents). GameServer.TellOneValue keeps the online clients at it.
+    public static GameEvent? LastStarted(IEnumerable<GameEvent> events) =>
+        events.OrderBy(gameEvent => gameEvent.StartTime).ThenBy(gameEvent => gameEvent.Id).LastOrDefault();
+
     // Whether a running ShutdownSkillItem event lists the item (MyPC::FUN_141525580, client/ms2/mypc.cpp:2507). The
     // client counts the events per id (CShutdownEventKeyCountMap::SetShutdown and ResetShutdown,
     // placeholder/cshutdownevent.h:30), so an item stays stopped while any running event lists it.

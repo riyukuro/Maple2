@@ -23,6 +23,7 @@ using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
 using Maple2.Server.Game.Util.Sync;
 using Serilog;
+using Maple2.Tools;
 
 namespace Maple2.Server.Game.Manager;
 
@@ -207,6 +208,13 @@ public class HousingManager {
         }
 
         if (session.Field == null || !session.Field.Plots.TryGetValue(plotNumber, out Plot? plot)) {
+            session.Send(CubePacket.Error(UgcMapError.s_ugcmap_not_a_buyable));
+            return false;
+        }
+
+        // A house of apartments is sold by the room in the global client, with an address number per room. No map of
+        // version 12 has such a house standing in it, so no client asks for one: refused, not sold as one plot.
+        if (ClientVersion.IsGms2 && plot.Metadata.Type == HomeEditRules.ApartmentHouse) {
             session.Send(CubePacket.Error(UgcMapError.s_ugcmap_not_a_buyable));
             return false;
         }

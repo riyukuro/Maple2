@@ -22,6 +22,7 @@ using Maple2.Server.Core.Helpers;
 using Maple2.Server.Game.Util;
 using Maple2.Server.Game.DebugGraphics;
 using Serilog;
+using Maple2.Tools;
 
 namespace Maple2.Server.Game;
 
@@ -253,7 +254,12 @@ public class GameServer : Server<GameSession> {
     }
 
     public IList<GameEvent> FindEvent(GameEventType type) {
-        return GameEvents.Active(DateTime.Now).Where(gameEvent => gameEvent.Metadata.Type == type).ToList();
+        List<GameEvent> events = GameEvents.Active(DateTime.Now).Where(gameEvent => gameEvent.Metadata.Type == type).ToList();
+        // The global client shows the price or the gain of the last one only (EventSaleRules.OneValueInGlobal).
+        if (ClientVersion.IsGms2 && events.Count > 1 && EventSaleRules.OneValueInGlobal(type)) {
+            return [EventSaleRules.LastStarted(events)!];
+        }
+        return events;
     }
 
     // The events of a type that were on at a moment of the last minutes (ChannelGameEvents.ActiveAt).
@@ -277,6 +283,24 @@ public class GameServer : Server<GameSession> {
             }
             session.Send(GameEventPacket.Add(gameEvent));
         }
+        TellOneValue(gameEvent, receivers);
+    }
+
+    // The global client's one value of a type (EventSaleRules.OneValueInGlobal) after an event of it started or ended:
+    // when another event of the type is the one that counts, it is ended and started again in the clients, so that
+    // they show the value the server goes by (an end alone would leave them at 0).
+    private void TellOneValue(GameEvent changed, IReadOnlyCollection<GameSession> receivers) {
+        if (!ClientVersion.IsGms2 || receivers.Count == 0 || !EventSaleRules.OneValueInGlobal(changed.Metadata.Type)) {
+            return;
+        }
+        GameEvent? counts = FindEvent(changed.Metadata.Type).FirstOrDefault();
+        if (counts == null || counts.Id == changed.Id) {
+            return;
+        }
+        foreach (GameSession session in receivers) {
+            session.Send(GameEventPacket.Remove(counts.Id));
+            session.Send(GameEventPacket.Add(counts));
+        }
     }
 
     public void RemoveEvent(int eventId) {
@@ -292,6 +316,7 @@ public class GameServer : Server<GameSession> {
         foreach (GameSession session in receivers) {
             session.Send(GameEventPacket.Remove(gameEvent.Id));
         }
+        TellOneValue(gameEvent, receivers);
     }
 
     // The session's events at its entry (GameEventPacket.Load), sent so that no edge comes between (see
@@ -342,6 +367,9 @@ public class GameServer : Server<GameSession> {
             if (started.Length > 0) {
                 session.Send(GameEventPacket.Add(started));
             }
+        }
+        foreach (GameEvent gameEvent in edges.Started.Concat(edges.Stopped).DistinctBy(gameEvent => gameEvent.Metadata.Type)) {
+            TellOneValue(gameEvent, edges.Receivers);
         }
     }
 
