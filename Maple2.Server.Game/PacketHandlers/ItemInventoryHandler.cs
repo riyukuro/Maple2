@@ -31,7 +31,8 @@ public class ItemInventoryHandler : FieldPacketHandler {
     public override void Handle(GameSession session, IByteReader packet) {
         var command = packet.Read<Command>();
         if (ClientVersion.IsGms2 && command > Command.DropAll) {
-            command -= 2; // the global client sends 10 and 11
+            // The global client sends 10 and 11, and nothing between: 6 and 7 are not a drop.
+            command = (byte) command is 10 or 11 ? command - 2 : 0;
         }
         switch (command) {
             case Command.Move:
