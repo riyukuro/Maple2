@@ -6,6 +6,7 @@ using Maple2.Model.Validators;
 using Maple2.Model.Metadata;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Model.Skill;
+using Maple2.Tools;
 
 namespace Maple2.Server.Game.Util;
 
@@ -64,10 +65,15 @@ public static class SkillCastRules {
     // glide goes out only with the glider item it found. The state comes from the main type; data ingested without
     // the played client has no main type, so the data pack's own state stands in (the two agree on every skill
     // the client has).
-    public static bool StateRefuses(ActorState sent, int mainType, ActorState dataState, long itemUid) {
+    // The global client asks for no glider item (StateSkill::UseStateSkill, 140c7f820): there a glide of the player's own
+    // comes without one, and only the skill of a glider item (type Consumable) needs its item.
+    public static bool StateRefuses(ActorState sent, int mainType, ActorState dataState, long itemUid, SkillType type = SkillType.Consumable) =>
+        StateRefuses(ClientVersion.IsGms2, sent, mainType, dataState, itemUid, type);
+
+    internal static bool StateRefuses(bool global, ActorState sent, int mainType, ActorState dataState, long itemUid, SkillType type) {
         ActorState expected = ExpectedState(mainType, dataState);
         if (expected is ActorState.None or ActorState.Summon || sent != expected) return true;
-        return expected == ActorState.Glide && itemUid == 0;
+        return expected == ActorState.Glide && itemUid == 0 && (!global || type == SkillType.Consumable);
     }
 
     public static ActorState ExpectedState(int mainType, ActorState dataState) => mainType != 0 ? StateOf(mainType) : dataState;

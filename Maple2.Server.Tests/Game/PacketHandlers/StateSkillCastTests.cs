@@ -222,6 +222,14 @@ public class StateSkillCastTests : TriggerTestBase {
         });
     }
 
+    // The global client glides without a glider item; the skill of a glider still needs its item.
+    [TestCase(false, SkillType.Active, true)]
+    [TestCase(false, SkillType.Consumable, true)]
+    [TestCase(true, SkillType.Active, false)]
+    [TestCase(true, SkillType.Consumable, true)]
+    public void AGlideWithoutAnItem(bool global, SkillType type, bool refused) =>
+        Assert.That(SkillCastRules.StateRefuses(global, ActorState.Glide, 7, ActorState.None, 0, type), Is.EqualTo(refused));
+
     // A held state skill pays its EP at entry (the handler's SkillCastConsume) and again every StateSkillTickMs while
     // it is held (FieldPlayer's state skill tick). The client's own check once a second takes nothing; it leaves the
     // state when the EP shown is under the level's ep (StateMoveSkill::FUN_1417df6a0, statemanager.cpp:782-793).
