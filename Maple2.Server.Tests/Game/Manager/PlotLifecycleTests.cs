@@ -7,6 +7,7 @@ using Grpc.Core;
 using Maple2.Database.Context;
 using Maple2.Database.Storage;
 using Maple2.Model.Common;
+using Maple2.Model.Enum;
 using Maple2.Model.Error;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
@@ -14,6 +15,7 @@ using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using StoredItem = Maple2.Model.Game.Item;
 
 namespace Maple2.Server.Tests.Game.Manager;
 
@@ -209,7 +211,101 @@ public class PlotLifecycleTests {
             Is.EqualTo((MapId, PlotNumber, session.AccountId, true)));
     }
 
-    // The forfeit deleted the rows of the plot's cubes: they leave the plot, or its next owner would have them.
+    private const int Table = 50420002, MaidItem = 50420003;
+
+    // A cube row on the plot, and the cube on the field's plot.
+    private PlotCube Place(int itemId, byte x) {
+        session.ItemMetadata.TryGet(itemId, out ItemMetadata? metadata);
+        Plot plot = session.Field!.Plots[PlotNumber];
+        using GameStorage.Request db = test.Storage.Context();
+        PlotCube cube = db.CreateCube(plot, new PlotCube(metadata!) { Position = new Vector3B(x, 1, 0), Type = PlotCube.CubeType.Construction })!;
+        plot.Cubes[cube.Position] = cube;
+        plot.MarkCubesChanged();
+        return cube;
+    }
+
+    private void StartWithFurnishings(int slotMax = 100) {
+        Start(owner: 1);
+        FieldManager field = session.Field!;
+        typeof(FieldManager).GetField(nameof(FieldManager.FieldActor), BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(field, new FieldActor(field, 99, field.Metadata, null!));
+        test.Register(TestGameSession.Metadata(Table, slotMax: slotMax));
+        test.Register(TestGameSession.Metadata(MaidItem, slotMax: 1) with { Housing = new ItemMetadataHousing(0, 0, 0, default, true, 3) });
+    }
+
+    private bool RowHasCubes() {
+        using GameStorage.Request db = test.Storage.Context();
+        return db.HasCubes(rowId);
+    }
+
+    private int StoredAmount(int itemId) {
+        using GameStorage.Request db = test.Storage.Context();
+        return db.GetItemGroups(session.AccountId, ItemGroup.Furnishing).TryGetValue(ItemGroup.Furnishing, out List<StoredItem>? rows)
+            ? rows.Where(row => row.Id == itemId).Sum(row => row.Amount) : 0;
+    }
+
+    // "The outdoor materials will be returned" (s_realestate_sell_desc of the client's contract window).
+    [Test]
+    public void Forfeit_GivesTheFurnishingsBack() {
+        StartWithFurnishings();
+        Assert.That(session.Item.Furnishing.AddCube(Table), Is.Not.Zero); // one in storage already
+        Place(Table, 1);
+        Place(Table, 2);
+        PlotCube maid = Place(MaidItem, 3);
+        using (GameStorage.Request db = test.Storage.Context()) {
+            db.CreateMaid(new Maid { Uid = maid.Id, OwnerId = session.AccountId, ItemId = MaidItem, MaidId = 3, CreationTime = 1700000000, ExpiryTime = 1702592000 });
+        }
+        test.TakeSent();
+
+        Assert.That(session.Housing.ForfeitPlot(), Is.Not.Null);
+
+        StoredItem? maidItem = session.Item.Furnishing.GetItem(MaidItem);
+        using GameStorage.Request check = test.Storage.Context();
+        Assert.Multiple(() => {
+            Assert.That((Row().OwnerId, RowHasCubes()), Is.EqualTo((0L, false)));
+            Assert.That((session.Item.Furnishing.GetItem(Table)?.Amount, StoredAmount(Table)), Is.EqualTo(((int?) 3, 3)));
+            Assert.That(maidItem?.Amount, Is.EqualTo(1));
+            Assert.That(maidItem == null ? null : check.GetMaid(maidItem.Uid)?.MaidId, Is.EqualTo(3));
+            Assert.That(check.GetAllMail(session.CharacterId), Is.Empty);
+            string[] sent = Sent();
+            Assert.That(sent, Does.Contain(Convert.ToHexString(CubePacket.BulkBuild(true).ToArray())));
+            Assert.That(sent, Does.Contain(Convert.ToHexString(CubePacket.BulkBuild(false).ToArray())));
+            Assert.That(test.Errors, Is.Empty);
+        });
+    }
+
+    [Test]
+    public void Forfeit_MailsTheFurnishingsStorageDoesNotTake() {
+        StartWithFurnishings(slotMax: 1);
+        session.Item.Furnishing.AddCube(Table);
+        Place(Table, 1);
+
+        Assert.That(session.Housing.ForfeitPlot(), Is.Not.Null);
+
+        using GameStorage.Request check = test.Storage.Context();
+        Assert.That(check.GetAllMail(session.CharacterId).SelectMany(mail => mail.Items).Select(item => (item.Id, item.Amount)), Is.EqualTo(new[] { (Table, 1) }));
+        Assert.That((session.Item.Furnishing.GetItem(Table)?.Amount, RowHasCubes()), Is.EqualTo(((int?) 1, false)));
+    }
+
+    [Test]
+    public void Forfeit_NotStored_KeepsThePlotAndItsFurnishings() {
+        StartWithFurnishings();
+        PlotCube cube = Place(Table, 1);
+        test.TakeSent();
+        test.FailSave = context => context.ChangeTracker.Entries<Maple2.Database.Model.UgcMapCube>()
+            .Any(entry => entry.State == Microsoft.EntityFrameworkCore.EntityState.Deleted);
+
+        Assert.That(session.Housing.ForfeitPlot(), Is.Null);
+        test.FailSave = null;
+
+        Assert.That((Row().OwnerId, RowHasCubes(), StoredAmount(Table)), Is.EqualTo((session.AccountId, true, 0)));
+        Assert.That(session.Item.Furnishing.GetItem(Table)?.Amount ?? 0, Is.EqualTo(0));
+        Assert.That(session.Player.Value.Home.Outdoor, Is.Not.Null);
+        Assert.That(session.Field!.Plots[PlotNumber].Cubes, Does.ContainKey(cube.Position));
+        Assert.That(Sent(), Does.Contain(Error(UgcMapError.s_ugcmap_db)));
+    }
+
+    // The plot's cubes went back to their owner: they leave the plot, or its next owner would have them.
     [Test]
     public void Forfeit_TakesTheCubesOffThePlot() {
         Start(owner: 1);

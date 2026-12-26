@@ -184,11 +184,14 @@ public partial class GameStorage {
             }
         }
 
-        // Gives up a plot of ownerId that has not expired, with its cubes and their maids, in one transaction on a
-        // relational DB (a conditional update on the owner and expiry read). Null on any failure; nothing is written then.
+        // Gives up a plot of ownerId that has not expired, in one transaction on a relational DB (a conditional update on
+        // the owner and expiry read). The cubes still on it are deleted with their maids: the caller gives them back
+        // before (SaveCubes with returns). Null on any failure; nothing is written then. Inside a transaction the caller
+        // began the writes are that transaction's, and its commit stores them.
         public PlotInfo? ForfeitPlot(long ownerId, PlotInfo plot) {
             try {
-                using IDbContextTransaction? transaction = Context.Database.IsRelational()
+                bool relational = Context.Database.IsRelational();
+                using IDbContextTransaction? transaction = relational && Context.Database.CurrentTransaction == null
                     ? Context.Database.BeginTransaction(IsolationLevel.ReadCommitted)
                     : null;
                 UgcMap? model = Context.UgcMap.AsNoTracking().FirstOrDefault(map => map.Id == plot.Id);
@@ -213,7 +216,7 @@ public partial class GameStorage {
                 if (result == null) {
                     return null;
                 }
-                if (transaction != null) {
+                if (relational) {
                     int updated = Context.UgcMap
                         .Where(map => map.Id == id && map.OwnerId == ownerId && map.ExpiryTime == expiry)
                         .ExecuteUpdate(update => update
@@ -224,7 +227,7 @@ public partial class GameStorage {
                         return null;
                     }
                     DeletePlotCubes(id);
-                    if (!CommitPlotWrite(transaction, "forfeit", id, ownerId, expiry)) {
+                    if (transaction != null && !CommitPlotWrite(transaction, "forfeit", id, ownerId, expiry)) {
                         return null;
                     }
                 } else {
