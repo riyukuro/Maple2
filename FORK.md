@@ -185,7 +185,8 @@ How it is built:
   - Farming and ranching in the homes of others have a count of their own with the lower limits; all other gathering there counts as in the open.
   - The gathering chance falls faster above the high-rate count, everywhere (a factor of 0.3 in the client's script, 0.35 in the Korean one).
   - Ghost cats can be fed while a `QuestTag` event names them; the Korean version has a constant for it.
-  - No apartment is sold: the four maps with apartment plots have no door in the global data, so nobody could enter one. The server refuses the sale.
+  - No apartment is sold: the four maps with apartment plots have no door in the global data, so nobody could enter one. The server refuses the sale,
+    and the command `home plot` passes them over.
 
 What works: login, a refused login with the client's own text, the character list, creation and deletion, the first map of each job with its
 cutscenes and npcs, walking, jumping, climbing, mounts, chat, map change, channel change, and going back to the character select. Tried by hand with

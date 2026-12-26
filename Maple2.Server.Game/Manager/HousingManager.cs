@@ -212,9 +212,7 @@ public class HousingManager {
             return false;
         }
 
-        // A house of apartments is sold by the room in the global client, with an address number per room. No map of
-        // version 12 has such a house standing in it, so no client asks for one: refused, not sold as one plot.
-        if (ClientVersion.IsGms2 && plot.Metadata.Type == HomeEditRules.ApartmentHouse) {
+        if (!HomeEditRules.SoldAsOnePlot(plot.Metadata.Type)) {
             session.Send(CubePacket.Error(UgcMapError.s_ugcmap_not_a_buyable));
             return false;
         }
