@@ -159,7 +159,8 @@ public class Guild : IByteSerializable {
         writer.WriteInt((int) Focus);
         writer.WriteInt(Experience);
         writer.WriteInt(Funds);
-        writer.WriteInt(); // KMS 2525 CGuildInfo::Read (0x1404cdda0): event fund, read after the fund
+        // KMS 2525 CGuildInfo::Read (0x1404cdda0): event fund, read after the fund. The global client has one fund (1403118f0).
+        if (!ClientVersion.IsGms2) writer.WriteInt();
         writer.WriteBool(false);
         writer.WriteInt();
 
@@ -206,7 +207,15 @@ public class Guild : IByteSerializable {
         foreach (RewardItem item in storage) {
             WriteStorageItem(writer, item);
         }
-        // The client's guild reader ends with the storage list; nothing follows it.
+        // The Korean client's guild reader ends with the storage list. The global client reads the championship's season behind
+        // it (id, name, begin, end, seven numbers): its championship is closed, so there is none.
+        if (ClientVersion.IsGms2) {
+            writer.WriteInt();
+            writer.WriteUnicodeString();
+            writer.WriteLong();
+            writer.WriteLong();
+            for (int i = 0; i < 7; i++) writer.WriteInt();
+        }
     }
 
     // The client's item entry (Guild 0 storage list, Guild 110, Guild 112): id, rarity, amount, 4 flags.

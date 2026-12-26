@@ -73,8 +73,9 @@ public class MailTwoSessionTests {
 
         SendMail(recipient.PlayerName);
 
-        Assert.That(Hex(Mail(senderTest)), Is.EqualTo(new[] { Hex(MailPacket.Send()) }));
+        byte[][] sent = Mail(senderTest);
         long mailId = Deliver();
+        Assert.That(Hex(sent), Is.EqualTo(new[] { Hex(MailPacket.Send(mailId)) }));
         Assert.That(Hex(Mail(recipientTest)), Is.EqualTo(new[] { Hex(MailPacket.Notify(1, true, 0)) }));
 
         // The list is a start mark, the mails and an end mark.

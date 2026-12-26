@@ -8,6 +8,7 @@ using Maple2.Model.Validators;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Packets;
+using Maple2.Tools;
 
 namespace Maple2.Server.Tests.Game.Packets;
 
@@ -79,7 +80,9 @@ public class GuildAndNpcJumpPacketTests {
         Assert.That(reader.ReadByte(), Is.EqualTo(0));
         Assert.That(reader.ReadInt(), Is.EqualTo(1000));
 
-        byte[] tail = writer.ToArray()[^7..];
+        // The championship's season stands behind the storage list only for the global client.
+        int season = ClientVersion.IsGms2 ? 4 + 2 + 8 + 8 + 7 * 4 : 0;
+        byte[] tail = writer.ToArray()[^(7 + season)..^season];
         Assert.That(tail, Is.EqualTo(new byte[] { 1, 0, 0, 0, 0, 0, 0 }));
     }
 

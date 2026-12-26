@@ -113,9 +113,16 @@ public class Mail : IByteSerializable {
         writer.Write<MailType>(Type);
         writer.WriteLong(Id);
         writer.WriteLong(SenderId);
-        writer.WriteUnicodeString(SenderName);
-        writer.WriteUnicodeString(Title);
-        writer.WriteUnicodeString(Content);
+        if (ClientVersion.IsGms2) { // the global client lacks the text of some system mails
+            (string sender, string title, string content) = GlobalMailText.Of(this);
+            writer.WriteUnicodeString(sender);
+            writer.WriteUnicodeString(title);
+            writer.WriteUnicodeString(content);
+        } else {
+            writer.WriteUnicodeString(SenderName);
+            writer.WriteUnicodeString(Title);
+            writer.WriteUnicodeString(Content);
+        }
         writer.WriteUnicodeString(FormatArgs(TitleArgs));
         writer.WriteUnicodeString(FormatArgs(ContentArgs));
 

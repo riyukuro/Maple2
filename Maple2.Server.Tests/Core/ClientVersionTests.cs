@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using Maple2.Model.Error;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Network;
@@ -50,6 +51,72 @@ public class ClientVersionTests {
         Assert.That(WireNumbers.FromGms2(0xAC), Is.EqualTo(RecvOp.MapleSurvival));
         Assert.That(WireNumbers.FromGms2(0x39), Is.EqualTo(RecvOp.Ugc));
         Assert.That(WireNumbers.FromGms2(0xAF), Is.EqualTo(RecvOp.Lapenshard));
+    }
+
+    // Guild and Party answers and guild requests are numbered on without the modes only the Korean client has.
+    [TestCase(SendOp.Guild, 48, 48)]
+    [TestCase(SendOp.Guild, 50, 49)]
+    [TestCase(SendOp.Guild, 53, 51)]
+    [TestCase(SendOp.Guild, 97, 95)]
+    [TestCase(SendOp.Guild, 99, 96)]
+    [TestCase(SendOp.Guild, 120, 117)]
+    [TestCase(SendOp.Party, 53, 53)]
+    [TestCase(SendOp.Party, 55, 54)]
+    [TestCase(SendOp.Club, 99, 99)]
+    public void SentModes(SendOp op, byte mode, byte sent) {
+        byte[] packet = [(byte) op, (byte) ((ushort) op >> 8), mode, 99];
+        byte[] kept = [.. packet];
+
+        Assert.That(WireNumbers.ForGms2(packet)![2..], Is.EqualTo(new byte[] { sent, 99 }));
+        Assert.That(packet, Is.EqualTo(kept), "the bytes may wait for a resumed connection");
+    }
+
+    [TestCase(48, 48)]
+    [TestCase(49, 50)]
+    [TestCase(51, 53)]
+    [TestCase(95, 97)]
+    [TestCase(96, 99)]
+    [TestCase(117, 120)]
+    [TestCase(255, 255)]
+    public void ReceivedGuildModes(byte sent, byte mode) {
+        ushort number = 0;
+        while (WireNumbers.FromGms2(number) != RecvOp.Guild) number++;
+        byte[] packet = [(byte) number, 0, sent, 99];
+
+        WireNumbers.ReadGms2(packet, packet.Length);
+        Assert.That(packet, Is.EqualTo(new byte[] { (byte) RecvOp.Guild, 0, mode, 99 }));
+        byte[] empty = [(byte) number, 0, sent];
+        WireNumbers.ReadGms2(empty, 2);
+        Assert.That(empty[2], Is.EqualTo(sent), "a packet without a mode ends before it");
+    }
+
+    // Every mode: one the global client lacks is not sent, and the others keep their order without a gap or a number twice.
+    // A guild request comes back to the mode its answer has.
+    [TestCase(SendOp.Guild, new[] { 49, 52, 98 })]
+    [TestCase(SendOp.Party, new[] { 54 })]
+    [TestCase(SendOp.Club, new int[0])]
+    public void EveryMode(SendOp op, int[] lacking) {
+        ushort request = 0;
+        while (WireNumbers.FromGms2(request) != RecvOp.Guild) request++;
+        int next = 0;
+        Assert.Multiple(() => {
+            for (int mode = 0; mode <= byte.MaxValue; mode++) {
+                byte[] packet = [(byte) op, (byte) ((ushort) op >> 8), (byte) mode, 99];
+                bool has = WireNumbers.HasGms2(packet, out string name);
+                Assert.That(has, Is.EqualTo(!lacking.Contains(mode)), $"{op} {mode}");
+                if (!has) {
+                    Assert.That(name, Is.EqualTo($"{op} mode {mode}"));
+                    continue;
+                }
+                Assert.That(WireNumbers.ForGms2(packet)![2], Is.EqualTo(next), $"{op} {mode}");
+                if (op is SendOp.Guild) {
+                    byte[] sent = [(byte) request, (byte) (request >> 8), (byte) next, 99];
+                    WireNumbers.ReadGms2(sent, sent.Length);
+                    Assert.That(sent[2], Is.EqualTo(mode), $"request {next}");
+                }
+                next++;
+            }
+        });
     }
 
     // A number the global client never sends is no packet of this server, and the log can tell which it was. Without this

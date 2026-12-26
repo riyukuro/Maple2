@@ -56,9 +56,6 @@ public class RestrictCommand : GameCommand {
         }
     }
 
-    // The kinds this command gives (AccountBlockRules.GmKind).
-    private static string Kinds => AccountBlockRules.ValidKind(10) ? "2..8 or 10" : "2..8";
-
     private class AddSubcommand : Command {
         private readonly GameSession session;
 
@@ -66,7 +63,7 @@ public class RestrictCommand : GameCommand {
             this.session = session;
 
             var character = new Argument<string>("character", "Target character name.");
-            var kind = new Argument<int>("kind", "Kind 2..8 or 10: 2 Penalty (chat, trade, UGC...), 3, 4 Citation (UGC), 5, 6 chat, 7 mail, 8, 10 (Korean client only).");
+            var kind = new Argument<int>("kind", $"Kind {AccountBlockRules.GmKindsText}: 2 Penalty (chat, trade, UGC...), 3, 4 Citation (UGC), 5, 6 chat, 7 mail.");
             var duration = new Argument<string>("duration", "Duration, e.g. 30m, 12h, 7d.");
             var reason = new Argument<string[]>("reason", () => [], "Reason words.");
             AddArgument(character);
@@ -78,7 +75,7 @@ public class RestrictCommand : GameCommand {
 
         private void Handle(InvocationContext ctx, string characterName, int kind, string durationToken, string[] reasonWords) {
             if (!AccountBlockRules.GmKind(kind)) {
-                ctx.Console.Out.WriteLine($"Invalid kind {kind}: use {Kinds} (kinds 1 and 9 block the login: use ban).");
+                ctx.Console.Out.WriteLine($"Invalid kind {kind}: use {AccountBlockRules.GmKindsText} (kinds 1 and 9 block the login: use ban).");
                 return;
             }
             if (!DurationParser.TryParse(durationToken, out TimeSpan duration)) {

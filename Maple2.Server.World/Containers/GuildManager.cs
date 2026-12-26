@@ -1069,6 +1069,9 @@ public class GuildManager : IDisposable {
             long dayStart = GuildRules.DayStart();
             int today = GuildRules.DonationsToday(member.DailyDonationCount, member.DonationTime, dayStart);
             using (guildSteps.Enter()) {
+                if (!Guild.Members.ContainsKey(requestorId)) { // left or expelled while the donation waited
+                    return GuildError.s_guild_err_null_member;
+                }
                 if (!GuildRules.CanDonate(count, member.JoinTime, dayStart, today, property.DonateMax, Guild.Funds, fund,
                         Math.Min(property.FundMax, int.MaxValue))) {
                     return GuildError.s_guild_err_unknown;
@@ -1274,20 +1277,20 @@ public class GuildManager : IDisposable {
     }
 
     public GuildError UpdateNotice(long requestorId, string message) {
-        if (!Guild.Members.TryGetValue(requestorId, out GuildMember? requestor)) {
-            return GuildError.s_guild_err_null_member;
-        }
-        GuildRank? rank = Guild.Ranks.ElementAtOrDefault(requestor.Rank);
-        if (rank == null || !rank.Permission.HasFlag(GuildPermission.EditNotice)) {
-            return GuildError.s_guild_err_no_authority;
-        }
-        if (message.Length > GuildRules.MaxNoticeLength) {
-            return GuildError.s_guild_err_unknown;
-        }
-
         // Stored at once under the guild lock, as a rank or the focus: before, the notice was kept only in memory
         // until another change saved the row, so a crash of the World server lost it. A failed save keeps the old one.
         using (guildSteps.Enter()) {
+            if (!Guild.Members.TryGetValue(requestorId, out GuildMember? requestor)) {
+                return GuildError.s_guild_err_null_member;
+            }
+            GuildRank? rank = Guild.Ranks.ElementAtOrDefault(requestor.Rank);
+            if (rank == null || !rank.Permission.HasFlag(GuildPermission.EditNotice)) {
+                return GuildError.s_guild_err_no_authority;
+            }
+            if (message.Length > GuildRules.MaxNoticeLength) {
+                return GuildError.s_guild_err_unknown;
+            }
+
             string old = Guild.Notice;
             Guild.Notice = message;
             if (!TrySave(row => row.Notice == message)) {
@@ -1308,24 +1311,24 @@ public class GuildManager : IDisposable {
     // CGuildManager::SendGuildMode67: only the master edits a rank, and only one that exists (the guild
     // dialog edits the ranks it lists). The rank's name and permissions change; its members keep it.
     public GuildError UpdateRank(long requestorId, int rankId, string name, GuildPermission permission) {
-        if (!Guild.Members.TryGetValue(requestorId, out GuildMember? requestor)) {
-            return GuildError.s_guild_err_null_member;
-        }
-        if (Guild.LeaderCharacterId != requestorId) {
-            return GuildError.s_guild_err_no_authority;
-        }
-        // Ranks are matched by their id, the index the client sends, not by list position.
-        GuildRank? rank = Guild.Ranks.FirstOrDefault(r => r.Id == rankId);
-        if (rank == null) {
-            return GuildError.s_guild_err_invalid_grade_index;
-        }
-        if ((int) permission is < 0 or > 4095) {
-            return GuildError.s_guild_err_invalid_grade_data;
-        }
-
         // Under the guild lock, as every save of the guild: a save may not run while a donation or an
         // upgrade is between its change and its own save. A failed save keeps the old rank, as the notice.
         using (guildSteps.Enter()) {
+            if (!Guild.Members.TryGetValue(requestorId, out GuildMember? requestor)) {
+                return GuildError.s_guild_err_null_member;
+            }
+            if (Guild.LeaderCharacterId != requestorId) {
+                return GuildError.s_guild_err_no_authority;
+            }
+            // Ranks are matched by their id, the index the client sends, not by list position.
+            GuildRank? rank = Guild.Ranks.FirstOrDefault(r => r.Id == rankId);
+            if (rank == null) {
+                return GuildError.s_guild_err_invalid_grade_index;
+            }
+            if ((int) permission is < 0 or > 4095) {
+                return GuildError.s_guild_err_invalid_grade_data;
+            }
+
             string oldName = rank.Name;
             GuildPermission oldPermission = rank.Permission;
             rank.Name = name;
@@ -1352,19 +1355,19 @@ public class GuildManager : IDisposable {
     // CGuildManager::SendGuildMode68: sent by a member with the invite right (2). The search reads the
     // database, so the change is written at once.
     public GuildError UpdateFocus(long requestorId, bool listed, int focus) {
-        if (!Guild.Members.TryGetValue(requestorId, out GuildMember? requestor)) {
-            return GuildError.s_guild_err_null_member;
-        }
-        GuildRank? rank = Guild.Ranks.ElementAtOrDefault(requestor.Rank);
-        if (rank == null || !rank.Permission.HasFlag(GuildPermission.InviteMembers)) {
-            return GuildError.s_guild_err_no_authority;
-        }
-        if ((focus & ~GuildRules.FocusMask) != 0) {
-            return GuildError.s_guild_err_unknown;
-        }
-
         // A failed save keeps the old focus, as the notice.
         using (guildSteps.Enter()) {
+            if (!Guild.Members.TryGetValue(requestorId, out GuildMember? requestor)) {
+                return GuildError.s_guild_err_null_member;
+            }
+            GuildRank? rank = Guild.Ranks.ElementAtOrDefault(requestor.Rank);
+            if (rank == null || !rank.Permission.HasFlag(GuildPermission.InviteMembers)) {
+                return GuildError.s_guild_err_no_authority;
+            }
+            if ((focus & ~GuildRules.FocusMask) != 0) {
+                return GuildError.s_guild_err_unknown;
+            }
+
             bool oldListed = Guild.Listed;
             GuildFocus oldFocus = Guild.Focus;
             Guild.Listed = listed;
@@ -1388,16 +1391,16 @@ public class GuildManager : IDisposable {
     }
 
     public GuildError UpdateEmblem(long requestorId, string emblem) {
-        if (!Guild.Members.TryGetValue(requestorId, out GuildMember? requestor)) {
-            return GuildError.s_guild_err_null_member;
-        }
-        GuildRank? rank = Guild.Ranks.ElementAtOrDefault(requestor.Rank);
-        if (rank == null || !rank.Permission.HasFlag(GuildPermission.EditEmblem)) {
-            return GuildError.s_guild_err_no_authority;
-        }
-
         // A failed save keeps the old emblem, as the notice.
         using (guildSteps.Enter()) {
+            if (!Guild.Members.TryGetValue(requestorId, out GuildMember? requestor)) {
+                return GuildError.s_guild_err_null_member;
+            }
+            GuildRank? rank = Guild.Ranks.ElementAtOrDefault(requestor.Rank);
+            if (rank == null || !rank.Permission.HasFlag(GuildPermission.EditEmblem)) {
+                return GuildError.s_guild_err_no_authority;
+            }
+
             string old = Guild.Emblem;
             Guild.Emblem = emblem;
             if (!TrySave(row => row.Emblem == emblem)) {
@@ -1421,14 +1424,14 @@ public class GuildManager : IDisposable {
     // paid: the row of the taken ticket (PendingItemKind.GuildRename) is used up in the save of the name; without it the
     // ticket was given back already, and the rename is refused.
     public GuildError Rename(long requestorId, string name, bool paid = false) {
-        if (!Guild.Members.ContainsKey(requestorId)) {
-            return GuildError.s_guild_err_null_member;
-        }
-        if (Guild.LeaderCharacterId != requestorId) {
-            return GuildError.s_guild_err_no_master;
-        }
-
         using (guildSteps.Enter()) {
+            if (!Guild.Members.ContainsKey(requestorId)) {
+                return GuildError.s_guild_err_null_member;
+            }
+            if (Guild.LeaderCharacterId != requestorId) {
+                return GuildError.s_guild_err_no_master;
+            }
+
             lock (GuildLookup.NameLock) {
                 using (GameStorage.Request db = GameStorage.Context()) {
                     if (db.GuildExists(guildName: name)) {
@@ -1456,14 +1459,14 @@ public class GuildManager : IDisposable {
     }
 
     public GuildError AddOrUpdatePoster(int id, string picture, long ownerId, string ownerName, long resourceId) {
-        // Any member: the client asks for no rank right before a poster upload, unlike the emblem (64).
-        if (!Guild.Members.ContainsKey(ownerId)) {
-            return GuildError.s_guild_err_null_member;
-        }
-
         // Stored before the answer, under the guild lock as every save (the poster list is in the guild row): a poster
         // kept only in memory was lost on a World restart before the next guild save. A failed save undoes it.
         using (guildSteps.Enter()) {
+            // Any member: the client asks for no rank right before a poster upload, unlike the emblem (64).
+            if (!Guild.Members.ContainsKey(ownerId)) {
+                return GuildError.s_guild_err_null_member;
+            }
+
             int index = -1;
             for (int i = 0; i < Guild.Posters.Count; i++) {
                 if (Guild.Posters[i].Id == id) {
