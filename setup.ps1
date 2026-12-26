@@ -558,7 +558,7 @@ function Step-Ingest {
     Write-Step '7 of 7: fill the databases (ingest)'
     Write-Host 'The tables take about 10 minutes the first time, and a later run only does what changed.'
     if (-not $NoNavmesh) {
-        Write-Host 'After them come the navigation meshes of about 1,900 maps, one by one: some hours the first time, with up to 12 GB of memory.'
+        Write-Host 'After them come the navigation meshes of about 1,900 maps, several at a time where the memory allows it: up to some hours the first time.'
         Write-Host 'You can stop there (Ctrl+C) and run setup again later; the finished maps stay.'
     }
     $arguments = @('--run-navmesh')

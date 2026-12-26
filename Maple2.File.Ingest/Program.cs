@@ -24,12 +24,16 @@ Console.OutputEncoding = System.Text.Encoding.UTF8;
 ConsoleColors.Enable();
 
 bool runNavmesh = false;
+bool missingNavmesh = false;
 bool dropData = false;
 
 foreach (string arg in args) {
     switch (arg) {
         case "--run-navmesh":
             runNavmesh = true;
+            break;
+        case "--missing-navmesh":
+            missingNavmesh = true;
             break;
         case "--drop-data":
             dropData = true;
@@ -352,10 +356,10 @@ UpdateDatabase(metadataContext, mapDataMapper);
 
 mapDataMapper.ReportStats();
 
-if (runNavmesh) {
+if (runNavmesh || missingNavmesh) {
     // Only the PhysX props of the nifs are read from here on.
     NifParserHelper.KeepPhysXPropsOnly();
-    _ = new NavMeshMapper(metadataContext, exportedReader, xBlockParser);
+    _ = new NavMeshMapper(metadataContext, exportedReader, xBlockParser, missingOnly: !runNavmesh);
 }
 
 Console.WriteLine("Done!".ColorGreen());

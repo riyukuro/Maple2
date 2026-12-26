@@ -93,7 +93,7 @@ The windows of the servers and of the setup say why. Look for these words:
 | Ingest: `... is not the global client's Xml.m2d` | `CLIENT_VERSION=12` is set and the folder of `MS2_DATA_FOLDER` is a Korean client's. See [Trying the global client](#trying-the-global-client). |
 | Game: `The metadata database has no maps` (or `no map entities`) | The ingest did not run or did not finish. Run it to its end (`setup.bat`, or `Maple2.File.Ingest`); its last lines say why it stops. The ingest and the servers must use the same `.env`. |
 | Game: `There are no navigation meshes in ...`; setup: `there are no navigation meshes in ...` | The folder `Maple2.Server.Game/Navmeshes` is empty, as a ZIP download and a plain `git clone` leave it. With a clone: `git submodule update --init`. With a ZIP: run `setup.bat` without `-NoNavmesh`, or `Maple2.File.Ingest --run-navmesh` (some hours). Then build again (`start.bat` builds; with docker: `docker compose build`). |
-| Game: `... maps have no navigation mesh in ...` | The server runs, but the named maps cannot be entered. `Maple2.File.Ingest --run-navmesh` builds the missing ones; then build again. |
+| Game: `... maps have no navigation mesh in ...` | The server runs, but the named maps cannot be entered. `Maple2.File.Ingest --missing-navmesh` builds them and leaves the others as they are; then build again. |
 | Game: `Entry of character ... refused: no field for Map:...` | The map the character stands on cannot be opened, nor a town: see the three lines above. The player reads "This server cannot open the map of your character". |
 | Game: `Entry of account ... refused: ... token` | `expired token`: the client took more than two minutes to reach the Game server. `used token` or `ended token`: an older try of the client, or the account logged in again. `unknown token`: World was started again in between. `token of another account` or `of another machine`: not the client the entry was given to. The player reads in all of these that the entry time has passed, and logs in again. |
 | The client finds no server, or loses it after the character select | The servers listen on 127.0.0.1 only; see the next paragraph for other machines. |
@@ -106,19 +106,22 @@ reach each other), and `MS2_BIND_IP` in `.env` is the host address their ports a
 
 ### Trying the global client
 
-One server speaks one version, so this is a server of its own, with its own two databases. What works and what does not is in
-[The global client's mode](FORK.md#the-global-clients-mode). It was tried with our own full build of the global exe, not with the original binary.
+One server speaks one version, so this is a server of its own: a source folder of its own (the settings and the navigation meshes lie in
+it) and two databases of its own. `setup.bat` does not make one; follow [By hand](#by-hand-linux-or-without-the-script) with the changes below, on
+Windows too. What works and what does not is in [The global client's mode](FORK.md#the-global-clients-mode). It was tried with our own full
+build of the global exe, not with the original binary.
 
 1. **Data.** Copy the `Data` folder of the last global client and add only `Server.m2d` and `Server.m2h` of the data pack. Unlike
    above, the client keeps its own `Xml.m2d` and `Xml.m2h` there: they hold the global client's items, maps and quests.
-2. **Settings.** In `.env`: `CLIENT_VERSION=12`, `LOCALE=NA`, `MS2_DATA_FOLDER` (that copy), `MS2_PLAYED_CLIENT_XML` (the `Xml.m2d` in
-   that copy), and names for `DATA_DB_NAME` and `GAME_DB_NAME` that no other server uses. A database made by a server of the
-   other version is refused.
-3. **Ingest and start** as above. The ingest needs up to 16 GB of memory and took about 11 minutes here. The submodule has no navigation mesh for 374 of
-   the global maps. The Game server says so at its start, and these maps cannot be entered until `Maple2.File.Ingest --run-navmesh`
-   has been run once and the servers are built again. That first run builds the mesh of every map anew, not only the missing ones,
-   so it takes some hours. The meshes lie in the source folder under the maps' names, and both versions have maps of the same name:
-   give a global server a source folder of its own when you also run a Korean one.
+2. **Settings.** In `.env`: `CLIENT_VERSION=12`, `LOCALE=NA`, `MS2_DATA_FOLDER` (that copy, on Windows with `/` as in
+   `C:/Maple2-global/`), and names for `DATA_DB_NAME` and `GAME_DB_NAME` that no other server uses. Leave `MS2_PLAYED_CLIENT_XML` out. The
+   ingest and the servers stop with one line when the region, the data folder or a database is another client's.
+3. **Ingest.** Run `Maple2.File.Ingest --missing-navmesh`. It needs up to 16 GB of memory and took about 20 minutes here. The submodule has no
+   navigation mesh for 374 of the global maps, and a map without one cannot be entered; with `--missing-navmesh` the ingest builds these too, which took
+   6 minutes of that time, six maps at a time. (`--run-navmesh` builds the mesh of every map anew.) Build and start the servers after it, as above.
+   With docker, comment out `MS2_DATA_FOLDER` and `DB_IP`, set `MS2_DOCKER_DATA_FOLDER` to the copy, run
+   `docker compose --profile ingest run --rm file-ingest --missing-navmesh`, then `docker compose build` and `docker compose up -d`.
+   The compose file names its containers and ports, so it runs one server on a computer, Korean or global.
 4. **Client.** The global client has no login dialog: its launcher hands it a text, and the client sends that text. Start it with
    `MapleStory2.exe <login port> --stage=<server address> --nxapp=nxl`, never without `--stage`, and with a launcher library that
    hands over one of these:

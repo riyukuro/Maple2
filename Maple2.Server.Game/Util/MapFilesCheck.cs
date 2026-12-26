@@ -58,7 +58,7 @@ public static class MapFilesCheck {
             .ToList();
         if (missing.Count > 0) {
             logger.Warning("{Count} maps have no navigation mesh in {Folder} and cannot be entered: {Maps}{More}. " +
-                           "Maple2.File.Ingest --run-navmesh builds the ones it lacks; then build Maple2.Server.Game again",
+                           "Maple2.File.Ingest --missing-navmesh builds them (minutes); then build Maple2.Server.Game again",
                 missing.Count, meshFolder, string.Join(", ", missing.Take(NAMED_MAPS)), missing.Count > NAMED_MAPS ? ", ..." : "");
         }
         return true;

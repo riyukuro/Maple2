@@ -6,7 +6,7 @@
 # networking sets those to 127.0.0.1, and the gRPC ports then stay on the host's loopback (or where GRPC_BIND_IP says).
 services:
   # One-shot DB migration + metadata ingestion. Runs manually, not with the stack.
-  #   docker compose --profile ingest run --rm file-ingest
+  #   docker compose --profile ingest run --rm file-ingest [--missing-navmesh | --run-navmesh | --drop-data]
   file-ingest:
     profiles: ["ingest"]
     image: mcr.microsoft.com/dotnet/sdk:8.0
@@ -19,7 +19,8 @@ services:
         export PATH="$PATH:/root/.dotnet/tools"
         dotnet tool update --global dotnet-ef --version 7.0.20 2>/dev/null || dotnet tool install --global dotnet-ef --version 7.0.20
         dotnet restore /app/Maple2.Server.World/Maple2.Server.World.csproj
-        dotnet run
+        exec dotnet run -- "$$@"
+      - file-ingest # $0 of the script; what follows the service's name on the command line are the ingest's arguments
     depends_on:
       mysql:
         condition: service_healthy

@@ -1,4 +1,5 @@
-﻿using System.Diagnostics;
+﻿using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Numerics;
 using DotRecast.Core;
 using DotRecast.Core.Numerics;
@@ -35,6 +36,7 @@ public class NavMeshMapper {
     private readonly HashSet<int> upsidedownFaces = []; // make top faces of block that have another block on top of them non-walkable
 
     private const long BigMapCells = 20_000_000; // cells of the heightfield from which the build collects the solid heightfield at once
+    private static readonly SemaphoreSlim BigMapTurn = new(1);
     // Debug .obj dump (CreateObjFile). The strings cost about a gigabyte on the largest maps, so they are only collected on request.
     private static readonly bool DumpObj = false;
     private readonly List<string> fileLines = []; // used for debugging
@@ -104,18 +106,26 @@ public class NavMeshMapper {
     ];
 
     // xBlockParser: the parser the ingest's map passes already use (building another type index took 10-30 s).
-    public NavMeshMapper(MetadataContext db, M2dReader exportedReader, XBlockParser xBlockParser)
-        : this(db.MapMetadata.Select(metadata => metadata.XBlock).ToHashSet(), exportedReader, xBlockParser) { }
+    // missingOnly: build only the maps that have no navmesh file at all; the others stay as they are, whatever they were
+    // built from. The navmeshes of the submodule have no stored input, so without it the first run builds each of them again.
+    public NavMeshMapper(MetadataContext db, M2dReader exportedReader, XBlockParser xBlockParser, bool missingOnly = false)
+        : this(db.MapMetadata.Select(metadata => metadata.XBlock).ToHashSet(), exportedReader, xBlockParser, missingOnly) { }
 
     // xBlocks: the maps to build (the ones with a MapMetadata row).
-    internal NavMeshMapper(HashSet<string> xBlocks, M2dReader exportedReader, XBlockParser xBlockParser) {
+    internal NavMeshMapper(HashSet<string> xBlocks, M2dReader exportedReader, XBlockParser xBlockParser, bool missingOnly = false) {
         this.xBlocks = xBlocks;
 
         Directory.CreateDirectory(Paths.NAVMESH_DIR);
         Directory.CreateDirectory(Paths.NAVMESH_HASH_DIR);
 
         input = new NavmeshInput(exportedReader);
-        Map(exportedReader, xBlockParser);
+        Map(exportedReader, xBlockParser, missingOnly);
+    }
+
+    // One map's build: everything it collects is its own, so several run at a time.
+    private NavMeshMapper(NavmeshInput input) {
+        xBlocks = [];
+        this.input = input;
     }
 
     private NavMeshMapper(M2dReader exportedReader) {
@@ -132,39 +142,72 @@ public class NavMeshMapper {
         return mapper.baked;
     }
 
-    private void Map(M2dReader exportedReader, XBlockParser xBlockParser) {
+    private void Map(M2dReader exportedReader, XBlockParser xBlockParser, bool missingOnly) {
         // Check the stored navmeshes before parsing: on a repeat ingest nearly every map already has its
         // navmesh, and parsing every xblock only to skip them took ~25-50 s. A navmesh is kept when its file
         // matches its hash and it was built from the map's current input (NavmeshInput); the checks run in
-        // parallel, the messages stay in map order. Only the other maps are parsed, one by one.
+        // parallel, the messages stay in map order. Only the other maps are parsed.
         List<string> pending = [];
-        foreach ((string xblock, bool current) in XBlockNames(exportedReader)
-                     .Where(xBlocks.Contains)
-                     .AsParallel().AsOrdered()
-                     .Select(xblock => (xblock, NavmeshHash.HasValidHash(xblock) && input.IsCurrent(xblock)))) {
-            if (current) {
-                Console.WriteLine($"Navmesh already exists for {xblock}");
-                continue;
-            }
+        IEnumerable<string> wanted = XBlockNames(exportedReader).Where(xBlocks.Contains);
+        if (missingOnly) {
+            pending = Missing(wanted, Paths.NAVMESH_DIR);
+        } else {
+            foreach ((string xblock, bool current) in wanted
+                         .AsParallel().AsOrdered()
+                         .Select(xblock => (xblock, NavmeshHash.HasValidHash(xblock) && input.IsCurrent(xblock)))) {
+                if (current) {
+                    Console.WriteLine($"Navmesh already exists for {xblock}");
+                    continue;
+                }
 
-            pending.Add(xblock);
+                pending.Add(xblock);
+            }
         }
 
         if (pending.Count == 0) {
             return;
         }
 
-        List<string> notBuilt = [];
-        foreach (string xblock in pending) {
-            built = false;
-            xBlockParser.ParseMap(xblock, entities => GenerateNavMesh(xblock, entities));
-            if (!built) {
-                notBuilt.Add(xblock);
+        int workers = Workers(Environment.ProcessorCount, GC.GetGCMemoryInfo().TotalAvailableMemoryBytes);
+        Console.WriteLine($"Building the navmesh of {pending.Count} maps, {workers} at a time...");
+        Stopwatch stopwatch = Stopwatch.StartNew();
+        var failed = new ConcurrentBag<string>();
+        // One map per step: a large one must not keep the small ones behind it waiting.
+        Parallel.ForEach(Partitioner.Create(pending, EnumerablePartitionerOptions.NoBuffering), new ParallelOptions { MaxDegreeOfParallelism = workers }, xblock => {
+            var mapper = new NavMeshMapper(input);
+            xBlockParser.ParseMap(xblock, entities => mapper.GenerateNavMesh(xblock, entities));
+            if (!mapper.built) {
+                failed.Add(xblock);
             }
-        }
+        });
+        List<string> notBuilt = failed.Order(StringComparer.Ordinal).ToList();
+        Console.WriteLine($"Built the navmesh of {pending.Count - notBuilt.Count} maps in {stopwatch.Elapsed.TotalSeconds:0} s");
         if (notBuilt.Count > 0) {
             Console.WriteLine($"Navmesh not built for {notBuilt.Count} of {pending.Count} maps (an existing navmesh of these is from older input): {string.Join(' ', notBuilt)}");
         }
+    }
+
+    // The maps without a navmesh file in the folder, in the order given.
+    internal static List<string> Missing(IEnumerable<string> xBlocks, string folder) {
+        return xBlocks.Where(xblock => !System.IO.File.Exists(Path.Combine(folder, $"{xblock}.navmesh"))).ToList();
+    }
+
+    // The file has its name only once it is whole: a run that is stopped while it writes leaves no part of a navmesh
+    // that the next one takes for a finished map (Missing).
+    internal static void WriteWhole(string path, Action<Stream> write) {
+        string part = path + ".part";
+        using (var stream = new FileStream(part, FileMode.Create, FileAccess.Write)) {
+            write(stream);
+        }
+        System.IO.File.Move(part, path, overwrite: true);
+    }
+
+    // How many maps are built at a time. The ingest holds about 8 GB when it gets here, the system and the database want
+    // some too, and a map takes up to 2 GB (six at a time stayed within 16 GB in all). The largest maps take more and are
+    // built one after the other (BigMapTurn).
+    internal static int Workers(int processors, long memory) {
+        const long gigabyte = 1L << 30;
+        return (int) Math.Clamp((memory - 12 * gigabyte) / (2 * gigabyte), 1, Math.Max(1, processors));
     }
 
     // The xblock names the full parse visits: every "xblock/<name>.xblock" entry of the exported archive.
@@ -269,6 +312,12 @@ public class NavMeshMapper {
 
         RcBuilderConfig bcfg = new RcBuilderConfig(config, geomProvider.GetMeshBoundsMin(), geomProvider.GetMeshBoundsMax());
 
+        // Several gigabytes each, so never two of them at once; the smaller ones go on beside it.
+        bool big = (long) bcfg.width * bcfg.height >= BigMapCells;
+        if (big) {
+            BigMapTurn.Wait();
+        }
+
         string step = "heightfield";
         try {
             RcContext ctx = new RcContext();
@@ -330,13 +379,10 @@ public class NavMeshMapper {
             step = "write";
             string navmeshFilePath = Path.Combine(Paths.NAVMESH_DIR, $"{xblock}.navmesh");
 
-            using FileStream fs = new FileStream(navmeshFilePath, FileMode.Create, FileAccess.Write);
-            using BinaryWriter bw = new BinaryWriter(fs);
-
-            DtMeshSetWriter writer = new();
-            writer.Write(bw, navMesh, RcByteOrder.LITTLE_ENDIAN, true);
-            bw.Close();
-            fs.Close();
+            WriteWhole(navmeshFilePath, stream => {
+                using BinaryWriter bw = new BinaryWriter(stream);
+                new DtMeshSetWriter().Write(bw, navMesh, RcByteOrder.LITTLE_ENDIAN, true);
+            });
 
             NavmeshHash.WriteHash(xblock);
             input.Write(xblock, mapLlids);
@@ -351,6 +397,10 @@ public class NavMeshMapper {
             string frames = string.Join(" <- ", (ex.StackTrace ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Take(8));
             Console.WriteLine($"Failed to generate navmesh for {xblock} in step '{step}' ({vertCount} verts, {triCount} tris) due to {ex.GetType().Name}: {ex.Message} [{frames}]");
             return;
+        } finally {
+            if (big) {
+                BigMapTurn.Release();
+            }
         }
     }
 
