@@ -6,6 +6,7 @@ using Maple2.Model.Metadata;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Packets;
+using Maple2.Tools;
 using Maple2.Tools.Extensions;
 
 namespace Maple2.Server.Tests.Game.Packets;
@@ -122,7 +123,7 @@ public class MailModeLayoutTests {
         Assert.That(gift.ReadUnicodeString(), Is.EqualTo("Ti"));
         Assert.That(gift.Available, Is.Zero);
 
-        Assert.That(Open(MailPacket.Send(), 1).Available, Is.Zero);
+        Assert.That(Open(MailPacket.Send(61), 1).Available, Is.EqualTo(ClientVersion.IsGms2 ? sizeof(long) : 0));
         Assert.That(Open(MailPacket.NotifyTemporary(), 15).Available, Is.Zero);
         Assert.That(Open(MailPacket.StartList(), 16).Available, Is.Zero);
         Assert.That(Open(MailPacket.EndList(), 17).Available, Is.Zero);

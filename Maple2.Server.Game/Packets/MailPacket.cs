@@ -3,6 +3,7 @@ using Maple2.Model.Game;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Packets;
+using Maple2.Tools;
 using Maple2.Tools.Extensions;
 
 namespace Maple2.Server.Game.Packets;
@@ -38,9 +39,13 @@ public static class MailPacket {
     }
 
     // OnMail mode 1 (scenestategame.cpp:11521) reads nothing more: it shows the sent message and closes the send dialog.
-    public static ByteWriter Send() {
+    // The global server sent the new mail's id behind it, which that client leaves unread.
+    public static ByteWriter Send(long mailId) {
         var pWriter = Packet.Of(SendOp.Mail);
         pWriter.Write<Command>(Command.Send);
+        if (ClientVersion.IsGms2) {
+            pWriter.WriteLong(mailId);
+        }
 
         return pWriter;
     }
