@@ -155,6 +155,9 @@ How it is built:
   equipment of level 57 and up sells for the fixed price of its rank as soon as it has no custom price
   (the Korean client also wants the ordinary price to be 0); putting a design on sale costs 190, 290 or 390 merets by the designs already on sale;
   a music score's lowest price comes from the constants; the black market keeps 10 % under `LOCALE=NA`.
+- **Product numbers of a shop.** The global client buys by the product number alone, where the Korean one names the shop as well. The numbers in the
+  shop data start again in every shop, so a buy that reached the server after another shop had opened could take that shop's product of the same
+  number. In this mode the number sent holds the shop too (`ShopItem.WireId`), and a number of another shop buys nothing.
 - **Two sale events of one kind at a time.** The Korean client shows the highest rate, the global client one value that the event started last has
   set (`EventSaleRules`): enchanting, design price, housing plots, chat, pet experience and mastery, pet merging, prestige experience. The global
   client forgets the value when any of the two ends; the server keeps the one that still runs, so a price shown without it is refused until the next login.

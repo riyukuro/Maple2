@@ -11,6 +11,7 @@ using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
+using Maple2.Tools;
 using Maple2.Tools.Extensions;
 using Serilog;
 
@@ -555,11 +556,14 @@ public sealed class ShopManager {
             return;
         }
 
-        if (!activeShop.Items.TryGetValue(shopItemId, out ShopItem? shopItem)) {
+        // The number the client got with the shop's list (ShopItem.WireId).
+        ShopItem? shopItem = ClientVersion.IsGms2
+            ? activeShop.Items.Values.FirstOrDefault(item => item.WireId == shopItemId)
+            : activeShop.Items.GetValueOrDefault(shopItemId);
+        if (shopItem == null) {
             session.Send(ShopPacket.Error(ShopError.s_err_invalid_item, BuyCommand));
             return;
         }
-
 
         if (shopItem.Metadata.RestrictedBuyData?.CanBuy(DateTime.Now) == false) {
             session.Send(ShopPacket.Error(ShopError.s_err_invalid_item_cannot_buy_by_period, BuyCommand));
@@ -651,7 +655,7 @@ public sealed class ShopManager {
         // KMS2 order: the payment, the item, the bought count, then the result.
         gift.Hand();
         if (shopItem.StockCount > 0) {
-            session.Send(ShopPacket.Update(shopItem.Id, shopItem.StockPurchased * shopItem.SellUnit));
+            session.Send(ShopPacket.Update(shopItem.WireId, shopItem.StockPurchased * shopItem.SellUnit));
         }
         session.Send(ShopPacket.Buy(shopItem, shopItem.SellUnit * quantity, price, false));
         ReportPaid(held, shopItem, price);
@@ -679,7 +683,7 @@ public sealed class ShopManager {
             }
         }
         if (shopItem.StockCount > 0) {
-            session.Send(ShopPacket.Update(shopItem.Id, shopItem.StockPurchased * shopItem.SellUnit));
+            session.Send(ShopPacket.Update(shopItem.WireId, shopItem.StockPurchased * shopItem.SellUnit));
         }
         // The result's last flag shows the client's storage notice (UIShopDialog::ReadPurchaseResult, uishopdialog.cpp:1841).
         session.Send(ShopPacket.Buy(shopItem, shopItem.SellUnit * quantity, price, true));
