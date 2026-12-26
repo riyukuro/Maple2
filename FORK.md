@@ -144,7 +144,9 @@ How it is built:
   the item record with its options, the item bag, and what a player needs to walk around: the login by the text of the client's launcher, the
   player, field player and character list records, equip slots (by name there, by number in the Korean client), job, skill book and skill points,
   the movement records of players, mounts and guides, map properties, dropped items, character info, emotes, mounts, home profile, interact
-  requests and the triggers of a map (a movie, a cutscene, a guide; every mode from 7 on is one lower there). The other packets still have the Korean layout.
+  requests and the triggers of a map (a movie, a cutscene, a guide; every mode from 7 on is one lower there). Also done: npc shops, the Meret Market
+  with its designs, the premium club, the black market, beauty shops, currency windows, trades, capsules and exchanges with an npc.
+  The other packets still have the Korean layout.
 - **Packets the global client lacks** are never sent. `WireNumbers.Lacks(op, mode)` marks one in the packet's own class; a packet whose number has no
   global counterpart is found by itself. The connection drops it before it is counted for a resumed session, with one log line per kind.
 - **Error codes** of the shop, the beauty shop and the Meret Market are numbered differently (`ClientCodes`). The numbered texts (`StringCode`) are the
@@ -156,17 +158,22 @@ How it is built:
 - **Two sale events of one kind at a time.** The Korean client shows the highest rate, the global client one value that the event started last has
   set (`EventSaleRules`): enchanting, design price, housing plots, chat, pet experience and mastery, pet merging, prestige experience. The global
   client forgets the value when any of the two ends; the server keeps the one that still runs, so a price shown without it is refused until the next login.
-- **Highest price per item on the black market.** The global client has a table for it, but it is empty and its feature is off, so there is no such limit.
+- **Highest price per item on the black market.** The global client has a table for it, but it is empty, so there is no such limit.
 - **Database.** The World stores the version at the first start. A server of the other version does not start on that database and says so; a used
   database without a stored version is a Korean server's. If it cannot be written, a Korean server warns and starts, a global one stops. Values that differ (stats, bag tabs, texts) are kept in the global numbering in either case.
 - **Tests.** The whole suite runs in a third process with `CLIENT_VERSION=12`. A test that compares a packet with the Korean client's form has the mark
   `[KmsClientOnly]` and is left out there. Tests for the global form are in `Maple2.Server.Tests/Global`.
 - **Rules** that differ come from the global data (start map and items of each job, level cap, the rest exp bonus of 100 %) and need no switch.
+- **An item without a rank** in the global client's data has none there (the Korean client counts it as rank 1), and is imported so. A shop price
+  or a coin purchase compares that rank, so a database made before this needs a new ingest.
 
 What works: login, a refused login with the client's own text, the character list, creation and deletion, the first map of each job with its
-cutscenes and npcs, walking, jumping, climbing, mounts, chat, map change, channel change, and going back to the character select. What does not:
-fights (the packets of skills, damage and effects), quest and shop windows, party, guild, club and group chat, homes, enchanting and the
-other item windows, dungeons, player-made designs and the Meret Market. A window of these may stay empty, or the client may lose the connection.
+cutscenes and npcs, walking, jumping, climbing, mounts, chat, map change, channel change, and going back to the character select. Tried by hand
+with the client, with the price, the limit and the stock checked each time: npc shops (buying, selling, buying back, sold out, limits),
+the Meret Market (buying, cart, search), making a design, listing it and buying it as another player, the black market (list, buy, cancel, collect),
+hair, face, make-up, skin colour, dye and hat position with money and with vouchers, the premium club, capsules and their coin shop, fusing fragments,
+and a trade between two players. Tested without the client only: the shops opened from a menu (arena, fishing, mentor and others) and the restock of a shop. What does not work: fights (the packets of skills, damage and effects), quest windows, party, guild, club and group chat,
+homes, enchanting and the other item windows, and dungeons. A window of these may stay empty, or the client may lose the connection.
 
 ## Fixes so far, by system
 
