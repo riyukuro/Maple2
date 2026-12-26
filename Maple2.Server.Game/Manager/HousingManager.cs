@@ -2336,7 +2336,12 @@ public class HousingManager {
     // (0x38: 0x35 would put the owner's client in helper mode); helpers already there are told. In a home it
     // may build in, a helper gets 0x35.
     public void EnterBuildField() {
-        if (session.Field is HomeFieldManager homeField && homeField.OwnerId == session.AccountId) {
+        bool ownHome = session.Field is HomeFieldManager homeField && homeField.OwnerId == session.AccountId;
+        if (!(ownHome && inOwnHome)) {
+            ReturnBudget();
+        }
+        inOwnHome = ownHome;
+        if (ownHome) {
             RevokeBuild();
             lock (Home.Builders) {
                 session.Send(CubePacket.LoadBuildPermission(Home.Builders));
@@ -2352,6 +2357,24 @@ public class HousingManager {
             return;
         }
         RevokeBuild();
+    }
+
+    // Whether the field the session entered last is its own home, or a planner of it.
+    private bool inOwnHome;
+
+    // "The budget will be reset to 0 if the owner leaves the home" (s_err_ugcmap_meso_merat_balance_description, the text
+    // of the client's budget window): the owner's next field entry gives what is left of it back to the wallet, also
+    // the first one after a login or a channel change. What a full wallet does not take stays in the budget. Nothing is
+    // sent about the budget: in another field the client shows none, and at home its owner gets it with the entry.
+    private void ReturnBudget() {
+        if (Home is { BuildMeso: <= 0, BuildMerat: <= 0 }) {
+            return;
+        }
+        long meso = session.Currency.CanAddMeso(Math.Max(0, Home.BuildMeso));
+        long merat = session.Currency.CanAddMeret(Math.Max(0, Home.BuildMerat));
+        if (meso > 0 || merat > 0) {
+            SetBuildBudget(Home.BuildMeso - meso, Home.BuildMerat - merat, tell: false);
+        }
     }
 
     // The helpers in the owner's home get the owner and the budget (0x35), or lose them while the home is in
@@ -2379,7 +2402,10 @@ public class HousingManager {
     }
 
     // RequestCube 56.
-    public void SetBuildBudget(long meso, long merat) {
+    public void SetBuildBudget(long meso, long merat) => SetBuildBudget(meso, merat, tell: true);
+
+    // tell: whether the client hears of the budget, or of the refusal; the wallet's packets go out either way.
+    private void SetBuildBudget(long meso, long merat, bool tell) {
         if (!Home.IsHomeSetup) {
             session.Send(CubePacket.UpdateBuildBudget((byte) UgcMapError.s_ugcmap_no_home));
             return;
@@ -2414,7 +2440,9 @@ public class HousingManager {
                     error = HomeBuildRules.Refused;
                 }
                 if (error != UgcMapError.s_ugcmap_ok) {
-                    session.Send(CubePacket.UpdateBuildBudget((byte) error));
+                    if (tell) {
+                        session.Send(CubePacket.UpdateBuildBudget((byte) error));
+                    }
                     return;
                 }
 
@@ -2453,7 +2481,9 @@ public class HousingManager {
             if (!spent) {
                 logger.Error("Failed to save the build budget of home {AccountId}.", session.AccountId);
             }
-            session.Send(CubePacket.UpdateBuildBudget((byte) HomeBuildRules.Refused));
+            if (tell) {
+                session.Send(CubePacket.UpdateBuildBudget((byte) HomeBuildRules.Refused));
+            }
             return;
         }
 
@@ -2464,7 +2494,9 @@ public class HousingManager {
         if (meratCost > 0) {
             session.Currency.NotifyMeretTaken(meratCost);
         }
-        SendBuildBudget();
+        if (tell) {
+            SendBuildBudget();
+        }
     }
 
     private long FindAccountId(string name) {
