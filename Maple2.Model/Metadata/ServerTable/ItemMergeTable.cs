@@ -35,6 +35,9 @@ public record ItemMergeTable(
             return Values[index].Max != 0 ? Values[index] : Rates[index];
         }
 
+        // The option's steps are in Rates.
+        public bool IsRate => Array.TrueForAll(Values, value => value.Max == 0) && Array.Exists(Rates, rate => rate.Max != 0);
+
         // First step's minimum to last step's maximum: the range the client shows for the option.
         public Range<int> Bounds() {
             return Values.Length == 0 ? new Range<int>(0, 0) : new Range<int>(Step(0).Min, Step(Values.Length - 1).Max);

@@ -234,7 +234,7 @@ public class TradeManager : IDisposable {
                     return;
                 }
                 // Nor one holding a gem that may not go with it (CItemSocket FUN_140622790).
-                if (!TradeRules.AreGemsTradeable(offered.Socket, id => caller.ItemMetadata.TryGet(id, out ItemMetadata? gem) ? gem.Limit.TransferType : null,
+                if (!TradeRules.AreGemsTradeable(offered.Socket, id => caller.ItemMetadata.TryGet(id, out ItemMetadata? gem) ? TradeRules.HasGemTrade(gem) : null,
                         DateTimeOffset.UtcNow.ToUnixTimeSeconds())) {
                     Refused(caller, offered, "a gem may not go with it");
                     return;

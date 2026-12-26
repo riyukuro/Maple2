@@ -1,4 +1,5 @@
 using Maple2.Model.Metadata;
+using Maple2.Tools;
 
 namespace Maple2.Model.Validators;
 
@@ -32,7 +33,11 @@ public static class ItemEnchantRules {
     public const long CrystalFragmentFee = 1000;
 
     // The client's fee for the Crystal Fragment line: (need - have) x 1000 when short, else nothing.
+    // The global client has no such fee: its window asks for all the fragments.
     public static long CrystalFragmentShortfallFee(int need, int have) {
+        if (ClientVersion.IsGms2) {
+            return 0;
+        }
         return need > have ? (long) (need - have) * CrystalFragmentFee : 0;
     }
 

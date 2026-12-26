@@ -5,6 +5,7 @@ using Maple2.Model.Metadata;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Packets;
+using Maple2.Tools;
 using Maple2.Tools.Extensions;
 
 namespace Maple2.Server.Game.Packets;
@@ -53,23 +54,11 @@ public static class EnchantScrollPacket {
 
         switch (scrollType) {
             case EnchantScrollType.Enchant or EnchantScrollType.Restore:
-                pWriter.WriteInt(minOptions.Count);
-                foreach ((BasicAttribute attribute, BasicOption delta) in minOptions) {
-                    pWriter.WriteShort(attribute.ClientStat());
-                    pWriter.WriteInt(delta.Value);
-                }
+                pWriter.WriteDeltas(minOptions);
                 break;
             case EnchantScrollType.Random:
-                pWriter.WriteInt(minOptions.Count);
-                foreach ((BasicAttribute attribute, BasicOption delta) in minOptions) {
-                    pWriter.WriteShort(attribute.ClientStat());
-                    pWriter.WriteInt(delta.Value);
-                }
-                pWriter.WriteInt(maxOptions.Count);
-                foreach ((BasicAttribute attribute, BasicOption delta) in maxOptions) {
-                    pWriter.WriteShort(attribute.ClientStat());
-                    pWriter.WriteInt(delta.Value);
-                }
+                pWriter.WriteDeltas(minOptions);
+                pWriter.WriteDeltas(maxOptions);
                 break;
             case EnchantScrollType.Stabilize:
                 break;
@@ -108,5 +97,20 @@ public static class EnchantScrollPacket {
         }
 
         return pWriter;
+    }
+
+    private static void WriteDeltas(this IByteWriter writer, IDictionary<BasicAttribute, BasicOption> options) {
+        writer.WriteInt(options.Count);
+        foreach ((BasicAttribute attribute, BasicOption delta) in options) {
+            writer.WriteShort(attribute.ClientStat());
+            if (ClientVersion.IsGms2) {
+                // UIEnchantScrollDialog FUN_140f3d5b0: rate, then value, the other way round than in an item's options.
+                bool isRate = BasicOption.IsRatio(attribute);
+                writer.WriteFloat(isRate ? delta.Value / 1000f : 0f);
+                writer.WriteInt(isRate ? 0 : delta.Value);
+                continue;
+            }
+            writer.WriteInt(delta.Value);
+        }
     }
 }

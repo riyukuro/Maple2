@@ -33,17 +33,6 @@ namespace Maple2.Server.Tests.Global;
 
 // Shops, the Meret market, the black market, the beauty shops and the trade window.
 public partial class ClientReaderTests {
-    private static ByteReader Request(IOutPacket packet, RecvOp op) {
-        var writer = new ByteWriter();
-        writer.Write<ushort>(Client.Number(packet.Op));
-        if (packet is IProfileOutPacket differing) {
-            differing.Write(writer, Client);
-        } else {
-            packet.Write(writer);
-        }
-        return Received(writer.ToArray(), op);
-    }
-
     // A request as bytes, the global number first.
     private static ByteReader Received(byte[] bytes, RecvOp op) {
         WireNumbers.ReadGms2(bytes, bytes.Length);

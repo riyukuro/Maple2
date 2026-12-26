@@ -141,7 +141,7 @@ public partial class ClientReaderTests {
     [TestCaseSource(nameof(ShopWindowRequests))]
     public void ShopWindowRequest(RecvOp op, IOutPacket packet) {
         TestGameSession test = ShopSession();
-        ReadsAll(test, op, Request(packet, op), packet.ToString()!);
+        ReadsAll(test, op, packet is IProfileOutPacket differing ? Request(differing, op) : Request(packet, op), packet.ToString()!);
     }
 
     // The same from the global client itself, the ids made up.

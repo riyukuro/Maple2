@@ -2,6 +2,8 @@ using System.Numerics;
 using Maple2.Model.Enum;
 using Maple2.Model.Error;
 using Maple2.Model.Game;
+using Maple2.Model.Metadata;
+using Maple2.Tools;
 
 namespace Maple2.Model.Validators;
 
@@ -74,15 +76,21 @@ public static class TradeRules {
     }
 
     // A gem in one of the item's sockets the trade and the black market let go with it (CItemSocket::IsGemTradeable,
-    // FUN_140622790 / FUN_1406227f0): not bound, not locked, and of the one transfer type the client's own rule
-    // (CItemTransfer::ComputeRule) gives the trade bit, Tradable.
-    public static bool IsGemTradeable(bool bound, bool usable, TransferType type) {
-        return !bound && usable && type == TransferType.Tradable;
+    // FUN_140622790 / FUN_1406227f0): not bound, not locked, and its data lets it be traded (HasGemTrade).
+    public static bool IsGemTradeable(bool bound, bool usable, bool trade) {
+        return !bound && usable && trade;
     }
 
+    // Whether a gem's data lets it be traded. KMS2's rule goes by the transfer type; the global client asks its own rule
+    // for the trade bit at the gem's rank (CItemSocket::IsGemTradeable, 0x140398fd0).
+    public static bool HasGemTrade(ItemMetadata gem) => ClientVersion.IsGms2
+        ? Item.TransferFlagOf(gem, Item.DefaultRarity(gem)).HasFlag(TransferFlag.Trade)
+        : gem.Limit.TransferType == TransferType.Tradable;
+
     // Every gem in the sockets passes IsGemTradeable; empty slots and gems with no data are skipped (the client's
-    // loop does the same). gemType gives a gem item's transfer type, null when it has no data.
-    public static bool AreGemsTradeable(ItemSocket? socket, Func<int, TransferType?> gemType, long now) {
+    // loop does the same). gemTrade tells whether a gem item's data lets it be traded (HasGemTrade), null when it has
+    // no data.
+    public static bool AreGemsTradeable(ItemSocket? socket, Func<int, bool?> gemTrade, long now) {
         if (socket == null) {
             return true;
         }
@@ -90,12 +98,12 @@ public static class TradeRules {
             if (gem == null || gem.ItemId == 0) {
                 continue;
             }
-            TransferType? type = gemType(gem.ItemId);
-            if (type == null) {
+            bool? trade = gemTrade(gem.ItemId);
+            if (trade == null) {
                 continue;
             }
             bool bound = gem.Binding != null && gem.Binding.CharacterId != 0;
-            if (!IsGemTradeable(bound, ItemLockRules.IsUsable(gem.IsLocked, gem.UnlockTime, now), type.Value)) {
+            if (!IsGemTradeable(bound, ItemLockRules.IsUsable(gem.IsLocked, gem.UnlockTime, now), trade.Value)) {
                 return false;
             }
         }

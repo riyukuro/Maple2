@@ -1,4 +1,5 @@
-﻿using System.Diagnostics;
+﻿using Maple2.Tools;
+using System.Diagnostics;
 using Maple2.Database.Storage;
 using Maple2.Model.Enum;
 using Maple2.Model;
@@ -783,7 +784,8 @@ public class ItemSocketHandler : FieldPacketHandler {
                 if (remaining == 0) {
                     continue;
                 }
-                if (cost.Tag != ItemTag.CrystalPiece) {
+                // The global client asks for all the fragments, mesos do not stand in for them.
+                if (cost.Tag != ItemTag.CrystalPiece || ClientVersion.IsGms2) {
                     return null;
                 }
                 mesos += remaining * MesosPerChip;

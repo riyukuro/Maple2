@@ -21,7 +21,7 @@ public class ChangeAttributesErrorTests {
         var reader = new ByteReader(writer.Buffer, 0);
 
         Assert.That(reader.Read<SendOp>(), Is.EqualTo(SendOp.ChangeAttributes));
-        Assert.That(reader.ReadByte(), Is.EqualTo(5));
+        Assert.That(reader.ReadByte(), Is.EqualTo(ItemWindowCommands.ChangeAttributesError));
         Assert.That(reader.ReadByte(), Is.EqualTo(0)); // 0: the dialog leaves its waiting state
         Assert.That(reader.ReadInt(), Is.EqualTo(code));
         Assert.That(writer.Length, Is.EqualTo(2 + 1 + 1 + 4));

@@ -42,6 +42,12 @@ public static class ScrollRules {
         return transferType is 3 or 5;
     }
 
+    // The global client asks for the item's tradableCount at that place instead, whatever its transfer type
+    // (itemrepackingscrolldata.cpp @0x14061d670): bound-on-pickup and account items with a trade count pass too.
+    public static bool RepackTradeCountAllowed(int tradableCount) {
+        return tradableCount != 0;
+    }
+
     // The test before all the others in CItemRePackingScrollTable::Check
     // (commonfiles/itemrepackingscrolldata.cpp:151, CItem::FUN_140528980 at commonfiles/item.cpp:1717): an
     // item past its expiry that is not a pet answers 2. The client lets an expired item with a maid id

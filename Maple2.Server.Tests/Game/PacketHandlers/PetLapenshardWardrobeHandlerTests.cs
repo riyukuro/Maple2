@@ -201,6 +201,8 @@ public class PetLapenshardWardrobeHandlerTests {
 
     // A running SaleLapenshardUpgradeRGB event lowers the crystal counts by the highest rate (the counts the
     // dialog checks and shows); another ingredient and the meso keep theirs, and an ended event is left out.
+    // The global client has no sale of this upgrade: Global/ItemRuleTests.
+    [KmsClientOnly]
     [TestCase(0, false, 30, 40)]
     [TestCase(3000, false, 36, 40)]
     [TestCase(9999, false, 49, 40)]

@@ -1,3 +1,4 @@
+using Maple2.Tools;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -62,7 +63,7 @@ public class ItemMergeHandlerTests {
 
     private void Send(GameSession session, byte command, params long[] uids) {
         handler.Handle(session, TestGameSession.Packet(writer => {
-            writer.WriteByte(command);
+            writer.WriteByte(ItemWindowCommands.Merge(command));
             foreach (long uid in uids) {
                 writer.WriteLong(uid);
             }
@@ -127,7 +128,7 @@ public class ItemMergeHandlerTests {
 
         List<byte[]> sent = test.TakeSent();
         Assert.That(sent.Select(TestGameSession.Op), Is.EqualTo(new[] { SendOp.ItemInventory, SendOp.ItemInventory, SendOp.Meso, SendOp.ItemMerge, SendOp.NpcTalk }));
-        Assert.That(sent[3][2], Is.EqualTo(5));
+        Assert.That(sent[3][2], Is.EqualTo(ClientVersion.IsGms2 ? 3 : 5));
         Assert.That(Convert.ToHexString(sent[4]), Is.EqualTo(Hex(NpcTalkPacket.Update(Done))));
         Assert.That(session.Currency.Meso, Is.EqualTo(900));
         Assert.That(session.Item.Inventory.Get(gear.Uid)!.Stats!.HasMergeOption, Is.True);
@@ -233,11 +234,13 @@ public class ItemMergeHandlerTests {
 
     private static int Materials(GameSession session) => session.Item.Inventory.Find(ItemTag.Onix).Sum(item => item.Amount);
 
-    // A refusal while nothing waits for a choice: the error, then the answer that ends the dialog's wait.
-    private static string[] Refused(ItemMergeError error) => [Hex(ItemMergePacket.Error(error)), Hex(ItemMergePacket.NoPendingChoice())];
+    // A refusal while nothing waits for a choice: the error, then the answer that ends the dialog's wait. The global
+    // client's dialog has no such wait, it gets the error alone.
+    private static string[] Refused(ItemMergeError error) => ClientVersion.IsGms2
+        ? [Hex(ItemMergePacket.Error(error))]
+        : [Hex(ItemMergePacket.Error(error)), Hex(ItemMergePacket.NoPendingChoice())];
 
     // Each refusal of the merge: its error, and nothing paid or used up.
-    [KmsClientOnly]
     [TestCase(99, 10, ItemMergeError.s_item_merge_option_error_lack_meso)]
     [TestCase(1000, 2, ItemMergeError.s_item_merge_option_error_lack_material)]
     public void Empower_RefusedTakesNothing(long meso, int materials, ItemMergeError error) {
@@ -260,7 +263,6 @@ public class ItemMergeHandlerTests {
 
     // Two material rows naming one tag: 4 held covers each row of 3 but not both; refused before the meso, the
     // crystal or a material is taken.
-    [KmsClientOnly]
     [Test]
     public void Empower_RowsSharingATagAddUp() {
         GameSession session = Login(materials: 4, rows: [new ItemComponent(0, 0, 3, ItemTag.Onix), new ItemComponent(0, 0, 3, ItemTag.Onix)]);
@@ -293,7 +295,6 @@ public class ItemMergeHandlerTests {
     }
 
     // Two requests with one crystal: the first uses it, the second is refused before its materials are taken.
-    [KmsClientOnly]
     [Test]
     public void Empower_TwiceWithOneCrystalPaysOnce() {
         GameSession session = Login(crystals: 1);
@@ -305,7 +306,9 @@ public class ItemMergeHandlerTests {
         Send(session, 3, gear.Uid, crystal.Uid);
 
         Assert.Multiple(() => {
-            Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(Refused(ItemMergeError.s_item_merge_option_error_invalid_material)));
+            Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(Refused(ClientVersion.IsGms2
+                ? ItemMergeError.s_item_merge_option_error_invalid_mergeitem // its window picks the item again first
+                : ItemMergeError.s_item_merge_option_error_invalid_material)));
             Assert.That(session.Currency.Meso, Is.EqualTo(900));
             Assert.That(Materials(session), Is.EqualTo(7));
             Assert.That(session.Item.Inventory.Get(crystal.Uid), Is.Null);
@@ -338,7 +341,6 @@ public class ItemMergeHandlerTests {
     }
 
     // A crystal locked (or still unlocking) after it was picked is not taken, and nothing else is.
-    [KmsClientOnly]
     [TestCase(false)]
     [TestCase(true)]
     public void Empower_ALockedCrystalTakesNothing(bool unlocking) {
@@ -366,7 +368,6 @@ public class ItemMergeHandlerTests {
 
     // A crystal with the materials' tag does not pay for a material too: one crystal and two materials are short
     // of the three materials, and the refusal takes nothing (the materials were taken, then the crystal refused).
-    [KmsClientOnly]
     [Test]
     public void Empower_TheCrystalDoesNotCountAsAMaterial() {
         GameSession session = Login(crystals: 1, materials: 2, crystalTag: ItemTag.Onix);
@@ -480,6 +481,7 @@ public class ItemMergeHandlerTests {
     [TestCase(true)]
     [TestCase(false)]
     public void Revert_RefusedTakesNothing(bool pendingChoice) {
+        if (pendingChoice && ClientVersion.IsGms2) Assert.Ignore("the global client has no choice between two options");
         GameSession session = Login();
         if (pendingChoice) {
             EmpowerTwice(session);
