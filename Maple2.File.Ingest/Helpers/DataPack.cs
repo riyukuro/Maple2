@@ -1,4 +1,5 @@
 using Maple2.File.IO;
+using Maple2.Tools;
 
 namespace Maple2.File.Ingest.Helpers;
 
@@ -41,6 +42,18 @@ public static class DataPack {
         }
         using var reader = new M2dReader(path);
         return XmlProblem(reader.Files.Select(file => file.Name), path);
+    }
+
+    // Why the played client's Xml.m2d is not a global client's, which CLIENT_VERSION=12 needs; null when it is one. Only a
+    // Korean client's has tables of the region KR.
+    public static string? KoreanClientProblem(IEnumerable<string> entries, string path) =>
+        PackTables.RegionFolders(entries).Contains("KR")
+            ? $"CLIENT_VERSION is {ClientVersion.GMS2} (the global client), but {path} is a Korean client's Xml.m2d. Name the global client's in MS2_PLAYED_CLIENT_XML, or leave that setting out: unset, the one in the folder of {Folder} is read."
+            : null;
+
+    public static string? KoreanClientProblem(string path) {
+        using var reader = new M2dReader(path);
+        return KoreanClientProblem(reader.Files.Select(file => file.Name), path);
     }
 
     // The packs read from the client's own Data folder, each with its .m2h: the xblocks, and the models by name prefix.

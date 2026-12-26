@@ -1,6 +1,7 @@
 ﻿using Autofac;
 using Maple2.Database.Context;
 using Maple2.Database.Storage;
+using Maple2.Tools;
 using Microsoft.EntityFrameworkCore;
 using Module = Autofac.Module;
 
@@ -16,6 +17,18 @@ public class DataDbModule : Module {
         options = new DbContextOptionsBuilder()
             .UseMySql(dataDbConnection, ServerVersion.AutoDetect(dataDbConnection))
             .Options;
+    }
+
+    // The line to stop with when the metadata database was filled for the other client. A database that does not answer or
+    // has no tables yet is not this check's to report.
+    public static string? OtherClient() {
+        try {
+            string connection = DatabaseSettings.Connection(DatabaseSettings.DataVariable);
+            using var context = new MetadataContext(new DbContextOptionsBuilder().UseMySql(connection, ServerVersion.AutoDetect(connection)).Options);
+            return MetadataClientVersion.ServerProblem(context, ClientVersion.Number);
+        } catch (Exception ex) when (GameDbModule.IsDatabase(ex)) {
+            return null;
+        }
     }
 
     // The one context of this module, checked at its first use. A server that looks at the data before it builds its

@@ -74,6 +74,12 @@ if (!Locale.TryRead(out string locale, out string localeError)) {
     Environment.Exit(1);
 }
 
+// The client the data is for: some files are read in another way for the global one.
+if (ClientVersion.Problem() is { } versionError) {
+    Console.Error.WriteLine(versionError);
+    Environment.Exit(1);
+}
+
 // The feature_setting.xml row (server type) the features are read at: MS2_FEATURE_ENV, unset = Live.
 if (!FeatureLevels.TryReadEnv(Environment.GetEnvironmentVariable(FeatureLevels.EnvOption), out string env)) {
     Console.Error.WriteLine($"{FeatureLevels.EnvOption} is not one of {string.Join(", ", FeatureLevels.Envs)} (unset or empty = {FeatureLevels.DefaultEnv})");
@@ -81,8 +87,8 @@ if (!FeatureLevels.TryReadEnv(Environment.GetEnvironmentVariable(FeatureLevels.E
 }
 
 // Before any pack is read: the ingest drops DATA_DB_NAME when its layout changed, so it may never be the game database,
-// by its name or by what is in it.
-if (!SetupCheck.MayIngest(Console.Error)) {
+// by its name or by what is in it. Nor may it hold the data of the other client, unless it is to be dropped.
+if (!SetupCheck.MayIngest(Console.Error, dropData)) {
     Environment.Exit(1);
 }
 
@@ -107,9 +113,15 @@ if (DataPack.XmlProblem(xmlPath) is { } xmlProblem) {
 // Optional: the Xml.m2d of the client that is played, when it is another version than the data folder's.
 // Read from it: the client rows of the constants table (prices, the client's cooltimes and caps), and the
 // field table, whose empty rows mark the maps that client cannot load.
-string? playedXmlPath = Maple2.Model.Metadata.ClientPriceConstants.PackOption(Environment.GetEnvironmentVariable("MS2_PLAYED_CLIENT_XML"));
+// Unset with CLIENT_VERSION=12: the data folder's own, which is that client's.
+string? playedXmlPath = Maple2.Model.Metadata.ClientPriceConstants.PackOption(Environment.GetEnvironmentVariable("MS2_PLAYED_CLIENT_XML"))
+    ?? (ClientVersion.IsGms2 ? xmlPath : null);
 if (playedXmlPath != null && !File.Exists(playedXmlPath)) {
     throw new FileNotFoundException($"MS2_PLAYED_CLIENT_XML is set, but there is no file at path: {playedXmlPath}");
+}
+if (ClientVersion.IsGms2 && DataPack.KoreanClientProblem(playedXmlPath!) is { } koreanClient) {
+    Console.Error.WriteLine(koreanClient);
+    Environment.Exit(1);
 }
 // Optional: loose files read over the played client's pack (PlayedClientOverlay).
 IReadOnlyList<string> playedOverlayDirs = PlayedClientOverlay.Dirs(Environment.GetEnvironmentVariable(PlayedClientOverlay.Option));
@@ -231,6 +243,7 @@ using (var packetConnection = new MySqlConnection(dataDbConnection)) {
 
 // Store schema version after creation
 SchemaVersionManager.StoreSchemaVersion(metadataContext);
+MetadataClientVersion.Store(metadataContext, ClientVersion.Number);
 
 Console.WriteLine("Starting data ingestion...");
 

@@ -2,6 +2,7 @@ using Maple2.Database.Context;
 using Maple2.File.Ingest.Utils;
 using Maple2.File.IO;
 using Maple2.Tools;
+using Microsoft.EntityFrameworkCore;
 using MySqlConnector;
 
 namespace Maple2.File.Ingest.Helpers;
@@ -61,18 +62,33 @@ public static class SetupCheck {
     });
 
     // The ingest's own check, before it reads a pack or changes a database; true when it may go on.
-    public static bool MayIngest(TextWriter log) {
+    public static bool MayIngest(TextWriter log, bool dropData = false) {
         if (DatabaseSettings.Problem() is { } problem) {
             log.WriteLine(problem);
             return false;
         }
         return Good == WithServer(log, connection => {
-            if (GameDatabaseGuard.Problem(connection, DatabaseSettings.Name(DatabaseSettings.DataVariable)!) is not { } players) {
-                return Good;
+            if (GameDatabaseGuard.Problem(connection, DatabaseSettings.Name(DatabaseSettings.DataVariable)!) is { } players) {
+                log.WriteLine(players);
+                return Names;
             }
-            log.WriteLine(players);
-            return Names;
+            if (!dropData && OtherClient() is { } otherClient) {
+                log.WriteLine(otherClient);
+                return Names;
+            }
+            return Good;
         });
+    }
+
+    // The line when the metadata database holds the data of the other client; null also when it is not there yet.
+    private static string? OtherClient() {
+        string connection = DatabaseSettings.Connection(DatabaseSettings.DataVariable);
+        try {
+            using var context = new MetadataContext(new DbContextOptionsBuilder().UseMySql(connection, ServerVersion.AutoDetect(connection)).Options);
+            return MetadataClientVersion.IngestProblem(context, ClientVersion.Number);
+        } catch (MySqlException ex) when (ex.ErrorCode is MySqlErrorCode.UnknownDatabase or MySqlErrorCode.NoSuchTable) {
+            return null;
+        }
     }
 
     private static int WithServer(TextWriter log, Func<MySqlConnection, int> check) {
@@ -110,6 +126,10 @@ public static class SetupCheck {
             log.WriteLine(localeError);
             return Wrong;
         }
+        if (ClientVersion.Problem() is { } versionError) {
+            log.WriteLine(versionError);
+            return Wrong;
+        }
         string? root = Environment.GetEnvironmentVariable("MS2_DATA_FOLDER");
         if (string.IsNullOrWhiteSpace(root)) {
             log.WriteLine("MS2_DATA_FOLDER has no value in .env");
@@ -128,6 +148,10 @@ public static class SetupCheck {
         if (played != null) {
             if (!System.IO.File.Exists(played)) {
                 log.WriteLine($"MS2_PLAYED_CLIENT_XML is set, but there is no file at path: {played}");
+                return Wrong;
+            }
+            if (ClientVersion.IsGms2 && DataPack.KoreanClientProblem(played) is { } korean) {
+                log.WriteLine(korean);
                 return Wrong;
             }
             using var reader = new M2dReader(played);

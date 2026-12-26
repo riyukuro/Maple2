@@ -46,8 +46,8 @@ if (!Locale.TryRead(out _, out string localeError)) {
     Console.Error.WriteLine(localeError);
     Environment.Exit(1);
 }
-// The same for a CLIENT_VERSION that is neither client's.
-if (!ClientVersion.TryRead(Environment.GetEnvironmentVariable("CLIENT_VERSION"), out _, out string versionError)) {
+// The same for a CLIENT_VERSION that is neither client's or does not go with LOCALE.
+if (ClientVersion.Problem() is { } versionError) {
     Console.Error.WriteLine(versionError);
     Environment.Exit(1);
 }
@@ -56,8 +56,8 @@ if (DatabaseSettings.Problem() is { } databaseProblem) {
     Console.Error.WriteLine(databaseProblem);
     Environment.Exit(1);
 }
-// The same for a game database of the other client.
-if (GameDbModule.OtherClient() is { } otherClient) {
+// The same for a database of the other client.
+if ((GameDbModule.OtherClient() ?? DataDbModule.OtherClient()) is { } otherClient) {
     Console.Error.WriteLine(otherClient);
     Environment.Exit(1);
 }

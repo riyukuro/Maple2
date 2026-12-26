@@ -24,6 +24,20 @@ public static class ClientVersion {
         return false;
     }
 
+    // The region the global client was started with: its layouts and the server's formulas for it are those of NA.
+    public const string GMS2_LOCALE = "NA";
+
+    // What stops every server and the ingest before they start: a value that is neither client's, or the global client with
+    // another LOCALE than its own. One line for the console, null when nothing is wrong.
+    public static string? Problem(string? value, string locale) {
+        if (!TryRead(value, out uint version, out string error)) return error;
+        if (version != GMS2 || locale == GMS2_LOCALE) return null;
+        return $"CLIENT_VERSION is {GMS2} (the global client) and LOCALE is {locale}: that client's region is {GMS2_LOCALE}. Set LOCALE={GMS2_LOCALE} in .env (unset or empty = {Locale.Default}).";
+    }
+
+    public static string? Problem() =>
+        Problem(Environment.GetEnvironmentVariable("CLIENT_VERSION"), Locale.TryRead(out string locale, out _) ? locale : Locale.Default);
+
     private static uint Read() {
         if (!TryRead(Environment.GetEnvironmentVariable("CLIENT_VERSION"), out uint version, out string error)) {
             throw new ArgumentException(error);
