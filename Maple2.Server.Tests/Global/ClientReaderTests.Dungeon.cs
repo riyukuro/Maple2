@@ -209,6 +209,50 @@ public partial class ClientReaderTests {
         Assert.That(Convert.ToHexString(body), Is.EqualTo(Convert.ToHexString(expected.ToArray())));
     }
 
+    // A counted mission again, the room's end and the give-up: the numbers of the modes and what each has after it.
+    [Test]
+    public void DungeonMissionModes() {
+        var deaths = new DungeonMission(new DungeonMissionMetadata(3, DungeonMissionType.DeathCount, [], 600, 300, 3, true));
+        deaths.AddDeath();
+        const string counted = "01000000" + "03000000" + "C800" + "0100";
+        Assert.Multiple(() => {
+            Assert.That(Convert.ToHexString(Body(DungeonMissionPacket.Update(deaths), 0x102)), Is.EqualTo("01" + counted));
+            Assert.That(Convert.ToHexString(Body(DungeonMissionPacket.Sync(new Dictionary<int, DungeonMission> { [3] = deaths }), 0x102)),
+                Is.EqualTo("02" + counted));
+            Assert.That(Convert.ToHexString(Body(DungeonMissionPacket.Stage(1), 0x102)), Is.EqualTo("0301"));
+            Assert.That(Convert.ToHexString(Body(DungeonMissionPacket.SetAbandon(true), 0x102)), Is.EqualTo("0401"));
+            Assert.That(Convert.ToHexString(Body(DungeonMissionPacket.GiveUp(), 0x102)), Is.EqualTo("05"));
+        });
+    }
+
+    [Test]
+    public void MiniGameResultWindow() {
+        var record = new MiniGameUserRecord(1) { MinRound = 1, TotalRounds = 5, ShowResult = true, ClearedRounds = 3 };
+        record.Rewards[DungeonRewardType.Meso] = 5000;
+        record.Rewards[DungeonRewardType.Exp] = 6000;
+        record.RewardItems.Add(new RewardItem(GearId, 4, 2));
+
+        ByteReader reader = Wire(RewardPacket.MiniGame(record), Inbound.DungeonReward);
+        ReadReward read = ReadReward.Read(reader);
+        AtEnd(reader);
+        Assert.Multiple(() => {
+            Assert.That((read.Mode, read.Round, read.Stage), Is.EqualTo(((byte) 1, 3, 5)));
+            Assert.That((read.Main.GetMeso(), read.Main.GetExp()), Is.EqualTo((5000L, 6000L)));
+            Assert.That(read.Main.Items.Select(item => (item.ItemId, item.Count, item.Rank)), Is.EqualTo(new[] { (GearId, 2, 4) }));
+        });
+    }
+
+    // The closed result asks to leave the room. Outside a dungeon it moves nobody.
+    [Test]
+    public void DungeonResultClosed() {
+        (TestGameSession test, _) = DungeonWindow();
+        ByteReader reader = Request(new DungeonRewardCloseRequest(), RecvOp.DungeonReward);
+        new DungeonRewardHandler().Handle(test.Session, reader);
+        AtEnd(reader);
+        Assert.That(test.TakeSent(), Is.Empty);
+        Assert.That(test.Session.State, Is.EqualTo(SessionState.Connected));
+    }
+
     private static (TestGameSession Test, DungeonRoomHandler Handler) DungeonWindow(DungeonExtraRewardTicket? ticket = null) {
         var test = new TestGameSession();
         test.SetTable(new DungeonRoomTable(new Dictionary<int, DungeonRoomMetadata> {
