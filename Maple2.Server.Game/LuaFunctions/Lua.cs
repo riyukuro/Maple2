@@ -1044,7 +1044,8 @@ public static class Lua {
             factor = 0.2;
         }
 
-        double total = Math.Floor(factor * rarityExp) + Math.Floor(0.8 * (levelExp * Math.Max(0, fodderLevel - 1) + fodderExp));
+        // The 1e-5 is there for a product that is whole but for its last bits (0.22 * 48000): both clients' scripts give it whole.
+        double total = Math.Floor(factor * rarityExp + 1e-5) + Math.Floor(0.8 * (levelExp * Math.Max(0, fodderLevel - 1) + fodderExp) + 1e-5);
         return ((long) total, (long) bonus);
     }
 

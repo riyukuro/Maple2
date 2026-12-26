@@ -123,6 +123,40 @@ public class ChangeAttributesScrollFlowTests {
         });
     }
 
+    // The preview is kept once; the choice sent again changes nothing.
+    [Test]
+    public void KeepingThePreviewTwice_IsRefused() {
+        Start(rollAttribute: false);
+        Change(scroll.Uid);
+        Select();
+        test.TakeSent();
+        int amount = scroll.Amount;
+
+        Select();
+
+        Assert.Multiple(() => {
+            Assert.That(scroll.Amount, Is.EqualTo(amount));
+            Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(new[] {
+                Hex(ChangeAttributesScrollPacket.Error(Maple2.Model.Error.ChangeAttributesScrollError.s_itemremake_scroll_error_server_fail_apply_before_option)),
+            }));
+        });
+    }
+
+    // The item left the bag between the change and the choice.
+    [Test]
+    public void KeepingThePreviewOfAnItemThatIsGone_IsRefused() {
+        Start(rollAttribute: false);
+        Change(scroll.Uid);
+        Assert.That(session.Item.Inventory.Remove(item.Uid, out Item? _), Is.True);
+        test.TakeSent();
+
+        Select();
+
+        Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(new[] {
+            Hex(ChangeAttributesScrollPacket.Error(Maple2.Model.Error.ChangeAttributesScrollError.s_itemremake_scroll_error_invalid_target_data)),
+        }));
+    }
+
     // A scroll the bag does not hold is refused with 10 and nothing is held.
     [Test]
     public void AScrollNotHeld_IsRefused() {

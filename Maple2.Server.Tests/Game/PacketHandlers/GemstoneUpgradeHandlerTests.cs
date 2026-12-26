@@ -190,6 +190,24 @@ public class GemstoneUpgradeHandlerTests {
         Assert.That(session.Item.Inventory.Filter(item => item.Id == 40220131).Sum(item => item.Amount), Is.EqualTo(0));
     }
 
+    // Neither is a locked or expired one: the upgrade is refused and nothing is taken.
+    [TestCase(true)]
+    [TestCase(false)]
+    public void LockedOrExpiredDust_IsNotCounted(bool locked) {
+        GameSession session = Start(SureRates);
+        Item held = session.Item.Inventory.Get(dust.Uid)!;
+        if (locked) {
+            held.IsLocked = true;
+        } else {
+            held.ExpiryTime = System.DateTimeOffset.UtcNow.ToUnixTimeSeconds() - 60;
+        }
+
+        Send(session, 4);
+
+        Assert.That(gear.Socket!.Sockets[0]!.ItemId, Is.EqualTo(40200001));
+        Assert.That(session.Item.Inventory.Get(dust.Uid)!.Amount, Is.EqualTo(100));
+    }
+
     // A copy the character cannot use (PC::CanUseItem, pc.cpp:4683: bound to another character) is not counted,
     // as the client's counts skip it (inventory.cpp:798, 845): the upgrade is refused and nothing is taken.
     [Test]

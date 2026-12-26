@@ -35,7 +35,7 @@ public sealed class ItemLimitBreak : IByteSerializable, IByteDeserializable {
         foreach ((BasicAttribute type, BasicOption option) in BasicOptions) {
             writer.WriteShort(type.ClientStat());
             if (ClientVersion.IsGms2) {
-                option.WriteGms2(writer, BasicOption.IsRatio(type));
+                option.WriteGms2(writer, BasicOption.IsLimitBreakRate(type));
             } else {
                 writer.Write<BasicOption>(option);
             }

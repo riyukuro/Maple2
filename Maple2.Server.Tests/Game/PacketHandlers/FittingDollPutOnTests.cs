@@ -156,6 +156,27 @@ public class FittingDollPutOnTests {
         });
     }
 
+    // An item that expired since the list was shown stays in the bag, and the put-on sent twice moves the item once.
+    [TestCase(true)]
+    [TestCase(false)]
+    public void ExpiredItemOrSecondRequest_IsRefused(bool expired) {
+        Start(Gear(DollTop, EquipSlot.CL), Gear(HeldTop, EquipSlot.CL));
+        Item held = Held();
+        if (expired) {
+            held.ExpiryTime = DateTimeOffset.UtcNow.ToUnixTimeSeconds() - 60;
+        } else {
+            PutOn(held, EquipSlot.CL);
+        }
+        Dictionary<int, (long Owner, ItemGroup Group)> rows = Rows();
+
+        Assert.That(PutOn(held, EquipSlot.CL).Select(Convert.ToHexString), Is.EqualTo(new[] { Error(0xc) }));
+
+        Assert.Multiple(() => {
+            Assert.That(Rows(), Is.EqualTo(rows));
+            Assert.That(OnDoll(EquipSlot.CL), Is.EqualTo(expired ? DollTop : HeldTop));
+        });
+    }
+
     // The save refused: s_fittingdoll_InvalidItem, and the doll, the inventory and the rows are as they were.
     [Test]
     public void FailedSaveChangesNothing() {

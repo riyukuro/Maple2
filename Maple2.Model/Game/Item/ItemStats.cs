@@ -100,7 +100,7 @@ public sealed class ItemStats : IByteSerializable, IByteDeserializable {
 
     public void WriteTo(IByteWriter writer) {
         if (ClientVersion.IsGms2) {
-            WriteGms2(writer);
+            WriteGms2(writer, gem: false);
             return;
         }
         WriteKms(writer);
@@ -126,8 +126,9 @@ public sealed class ItemStats : IByteSerializable, IByteDeserializable {
     }
 
     // The global client's record: a byte that switches the title group on, then nine groups (five merge steps instead of
-    // one), each with its own merge id. The server knows one merge step, so the last four groups are empty.
-    private void WriteGms2(IByteWriter writer) {
+    // one), each with its own merge id. The server knows one merge step, so the last four groups are empty. A gem's weapon
+    // attack is a rate (BasicOption.IsGemRate).
+    public void WriteGms2(IByteWriter writer, bool gem) {
         writer.WriteBool(options[(int) Type.Title].Count != 0);
         for (int i = 0; i < GMS2_TYPE_COUNT; i++) {
             if (i >= TYPE_COUNT) {
@@ -140,7 +141,7 @@ public sealed class ItemStats : IByteSerializable, IByteDeserializable {
             writer.WriteShort((short) option.Basic.Count);
             foreach ((BasicAttribute type, BasicOption basicOption) in option.Basic) {
                 writer.WriteShort(type.ClientStat());
-                basicOption.WriteGms2(writer, BasicOption.IsGroupRate(type));
+                basicOption.WriteGms2(writer, BasicOption.IsGroupRate(type) || gem && BasicOption.IsGemRate(type));
             }
             writer.WriteShort((short) option.Special.Keys.Count(SpecialAttributeIds.IsInGms2));
             foreach ((SpecialAttribute type, SpecialOption specialOption) in option.Special) {

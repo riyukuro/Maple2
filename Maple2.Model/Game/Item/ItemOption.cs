@@ -23,6 +23,14 @@ public readonly record struct BasicOption(int Value) {
         return attribute is BasicAttribute.Piercing or BasicAttribute.PerfectGuard;
     }
 
+    // The basic options a limit break holds as a rate: the ratio stats, and piercing, which the global client's
+    // UnlimitedEnchantOption.xml gives a rate and no value (UnlimitedEnchantTable::Load keeps the two apart).
+    public static bool IsLimitBreakRate(BasicAttribute attribute) => IsRatio(attribute) || IsGroupRate(attribute);
+
+    // The global data's gems give weapon attack only as a rate (58 of its 582 gems, none with a value); on every other
+    // item it is a value.
+    public static bool IsGemRate(BasicAttribute attribute) => attribute is BasicAttribute.MinWeaponAtk or BasicAttribute.MaxWeaponAtk;
+
     // The global client keeps the value (int) and the rate (float) apart, and reads both.
     public void WriteGms2(IByteWriter writer, bool isRate) {
         writer.WriteInt(isRate ? 0 : Value);

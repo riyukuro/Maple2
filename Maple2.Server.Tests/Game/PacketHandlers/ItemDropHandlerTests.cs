@@ -187,6 +187,19 @@ public class ItemDropHandlerTests {
         Assert.That(Ground(session).Count(), Is.EqualTo(1));
     }
 
+    // The whole stack dropped twice lands once.
+    [Test]
+    public void DropSentTwice_LandsOnce() {
+        GameSession session = Start();
+        session.Item.Inventory.Get(stack.Uid)!.Transfer = new ItemTransfer(TransferFlag.Trade | TransferFlag.Split);
+
+        Drop(session, 5);
+        Drop(session, 5);
+
+        Assert.That(session.Item.Inventory.Get(stack.Uid), Is.Null);
+        Assert.That(Ground(session).Count(), Is.EqualTo(1));
+    }
+
     // Mode 5 comes from the destroy box: the whole item goes and nothing lands, tradeable or not.
     [TestCase(TransferFlag.Trade)]
     [TestCase(TransferFlag.None)]

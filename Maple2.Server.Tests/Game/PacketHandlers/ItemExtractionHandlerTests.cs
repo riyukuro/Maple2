@@ -8,6 +8,7 @@ using Maple2.Model.Metadata;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Maple2.Tools;
 using Microsoft.EntityFrameworkCore;
 
 namespace Maple2.Server.Tests.Game.PacketHandlers;
@@ -26,7 +27,7 @@ public class ItemExtractionHandlerTests {
     private Item source = null!;
     private Item anvil = null!;
 
-    private void Start(bool row = true, ItemTag anvilTag = ItemTag.ItemExtraction) {
+    private void Start(bool row = true, ItemTag anvilTag = ItemTag.ItemExtraction, int anvils = 1) {
         test = new TestGameSession();
         ItemMetadata sourceData = TestGameSession.Metadata(SourceId, slot: EquipSlot.CL, type: 1, slotMax: 1);
         ItemMetadata resultData = TestGameSession.Metadata(ResultId, slot: EquipSlot.CL, type: 1, slotMax: 1);
@@ -39,7 +40,7 @@ public class ItemExtractionHandlerTests {
         }
         test.SetTable(new ItemExtractionTable(entries));
         Item storedSource = test.Store(sourceData);
-        Item storedAnvil = test.Store(anvilData);
+        Item storedAnvil = test.Store(anvilData, amount: anvils);
         test.Start();
         source = session.Item.Inventory.Get(storedSource.Uid)!;
         anvil = session.Item.Inventory.Get(storedAnvil.Uid)!;
@@ -102,6 +103,60 @@ public class ItemExtractionHandlerTests {
         Extract();
         Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(new[] { Hex(ItemExtractionPacket.Refused()) }));
     }
+
+    // A source that ran out while the dialog was open: global mode gives no item without an end and keeps the anvil. In
+    // KMS2 mode it is extracted, as the KMS2 client offers it (0x140e4a920 does not look at the date).
+    [Test]
+    public void ExpiredSource_IsRefusedInGlobalModeOnly() {
+        Start(anvils: 2);
+        source.ExpiryTime = DateTimeOffset.UtcNow.ToUnixTimeSeconds() - 60;
+        Extract();
+
+        int spent = ClientVersion.IsGms2 ? 0 : 1;
+        Assert.Multiple(() => {
+            Assert.That(test.TakeSent().Select(Convert.ToHexString).Contains(Hex(ItemExtractionPacket.Refused())), Is.EqualTo(ClientVersion.IsGms2));
+            Assert.That(source.GlamorForges, Is.EqualTo(1 - spent));
+            Assert.That(session.Item.Inventory.Get(anvil.Uid)!.Amount, Is.EqualTo(2 - spent));
+            Assert.That(session.Item.Inventory.Find(ResultId).Count(), Is.EqualTo(spent));
+        });
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public void LockedOrExpiredAnvil_IsNotTaken(bool locked) {
+        Start();
+        if (locked) {
+            anvil.IsLocked = true;
+        } else {
+            anvil.ExpiryTime = DateTimeOffset.UtcNow.ToUnixTimeSeconds() - 60;
+        }
+        Extract();
+        AssertNothingSpent(ItemExtractionPacket.InsufficientAnvils(), forges: 1);
+    }
+
+    // The request sent twice: one result for one anvil, although a second anvil is there.
+    [Test]
+    public void SecondRequest_PaysNothing() {
+        Start(anvils: 2);
+        Extract();
+        Assert.That(session.Item.Inventory.Get(anvil.Uid)!.Amount, Is.EqualTo(1));
+        test.TakeSent();
+
+        Extract();
+
+        Assert.Multiple(() => {
+            Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(new[] { Hex(ItemExtractionPacket.Refused()) }));
+            Assert.That(session.Item.Inventory.Get(anvil.Uid)!.Amount, Is.EqualTo(1));
+            Assert.That(session.Item.Inventory.Find(ResultId).Count(), Is.EqualTo(1));
+        });
+    }
+
+    private void AssertNothingSpent(Maple2.PacketLib.Tools.ByteWriter answer, int forges) => Assert.Multiple(() => {
+        Assert.That(test.TakeSent().Select(Convert.ToHexString), Is.EqualTo(new[] { Hex(answer) }));
+        Assert.That(source.GlamorForges, Is.EqualTo(forges));
+        Assert.That(session.Item.Inventory.Get(anvil.Uid)!.Amount, Is.EqualTo(1));
+        Assert.That(session.Item.Inventory.Find(ResultId), Is.Empty);
+    });
 
     [Test]
     public void NotAnAnvil_IsAnsweredAsLackingAnvils() {

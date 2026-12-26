@@ -1,4 +1,5 @@
 ﻿using Maple2.Database.Storage;
+using Maple2.Model;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
@@ -8,6 +9,7 @@ using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
+using Maple2.Tools;
 
 namespace Maple2.Server.Game.PacketHandlers;
 
@@ -44,7 +46,9 @@ public class ItemExtractionHandler : FieldPacketHandler {
                 session.Send(ItemExtractionPacket.InsufficientAnvils());
                 return;
             }
-            if (sourceItem is not { GlamorForges: > 0 }
+            // Global mode refuses an expired source too: its look would come out as an item without an end. This is the
+            // server's own rule; neither client's dialog looks at the date (KMS2 0x140e4a920), so KMS2 mode has none.
+            if (sourceItem is not { GlamorForges: > 0 } || (ClientVersion.IsGms2 && sourceItem.IsExpired())
                 || !TableMetadata.ItemExtractionTable.Entries.TryGetValue(sourceItem.Id, out ItemExtractionTable.Entry? entry)) {
                 session.Send(ItemExtractionPacket.Refused());
                 return;

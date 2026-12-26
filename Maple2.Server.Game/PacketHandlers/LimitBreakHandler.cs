@@ -22,7 +22,7 @@ public class LimitBreakHandler : FieldPacketHandler {
 
     public override void Handle(GameSession session, IByteReader packet) {
         var command = packet.Read<Command>();
-        // The global client opens this window only with the feature on, and its table has it off.
+        // The global client opens this window only with the feature on. Its table has it on; a host may switch it off.
         if (ClientVersion.IsGms2 && !session.ServerTableMetadata.FeatureTable.IsOn(Feature)) {
             session.Send(LimitBreakPacket.Error(LimitBreakError.s_unlimited_enchant_err_invalid_item));
             return;

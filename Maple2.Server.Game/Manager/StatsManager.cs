@@ -355,7 +355,7 @@ public class StatsManager {
             ItemGemstone? gem = item.Socket.Sockets[index];
             if (gem != null && gem.Stats != null) {
                 AddItemStats(gem.Stats, player.Session.ItemMetadata.TryGet(gem.ItemId, out ItemMetadata? gemMetadata)
-                    && ClientItemStats.Applies(clientTable, gemMetadata));
+                    && ClientItemStats.Applies(clientTable, gemMetadata), gem: true);
             }
         }
     }
@@ -414,26 +414,10 @@ public class StatsManager {
 
             AddGems(player, item, clientTable);
 
-            // The gear score, as the client computes it (GearScoreRules).
-            int dataRank = item.Metadata.Property.Rank ?? 0;
-            // The client's item data subtype (GearScoreRules.SubType), not the server data's.
-            int subType = GearScoreRules.SubType(item.Id);
-            (int level, int enchantLevel) = item.Metadata.Property.Type == 1
-                ? GearScoreRules.ItemLevel(item.Metadata.Property.GearScore, dataRank, item.Rarity, subType, item.Enchant?.Enchants ?? 0, item.LimitBreak?.Level ?? 0)
-                : (0, 0);
-            EquipSlot slot = item.EquipSlot();
-            worn.Add(new GearScoreRules.Worn(slot == EquipSlot.RH ? 1 : slot == EquipSlot.LH ? 2 : 0, GearScoreRules.IsPaired(subType), level, enchantLevel));
+            worn.Add(ClientVersion.IsGms2 ? GlobalGearScore(item) : GearScore(item));
         }
 
-        float penaltyDiv = player.Session.ServerTableMetadata.ConstantsTable.BothHandGearScorePenaltyDiv;
-        if (penaltyDiv <= 0) {
-            // No row in the constants: the client's own default.
-            if (Interlocked.Exchange(ref penaltyDivWarned, 1) == 0) {
-                Log.Logger.Warning("The constants have no BothHandGearScorePenaltyDiv; the gear score uses the client's default {Default}", GearScoreRules.DEFAULT_PENALTY_DIV);
-            }
-            penaltyDiv = GearScoreRules.DEFAULT_PENALTY_DIV;
-        }
-        Values.GearScore = GearScoreRules.Total(worn, penaltyDiv);
+        Values.GearScore = ClientVersion.IsGms2 ? GearScoreRules.GlobalTotal(worn) : GearScoreRules.Total(worn, GearScorePenaltyDiv(player));
         // The client's own gear score (dungeon rooms, party minimum) comes from the player proxy, which carries it at
         // field entry; a changed value goes in the next update. An unchanged recompute sends nothing.
         if (Values.GearScore != previousGearScore) {
@@ -443,6 +427,43 @@ public class StatsManager {
         player.Session.ConditionUpdate(ConditionType.item_gear_score, counter: Values.GearScore);
         SendGearScore(player.Session, Values.GearScore);
         player.Session.Dungeon.UpdateDungeonEnterLimit();
+    }
+
+    // A worn item for the gear score, as the client computes it (GearScoreRules).
+    private static GearScoreRules.Worn GearScore(Item item) {
+        int dataRank = item.Metadata.Property.Rank ?? 0;
+        // The client's item data subtype (GearScoreRules.SubType), not the server data's.
+        int subType = GearScoreRules.SubType(item.Id);
+        (int level, int enchantLevel) = item.Metadata.Property.Type == 1
+            ? GearScoreRules.ItemLevel(item.Metadata.Property.GearScore, dataRank, item.Rarity, subType, item.Enchant?.Enchants ?? 0, item.LimitBreak?.Level ?? 0)
+            : (0, 0);
+        return new GearScoreRules.Worn(Hand(item), GearScoreRules.IsPaired(subType), level, enchantLevel);
+    }
+
+    // The same for the global client, which reads the item's own rarity, and a one-hand weapon by its first slot.
+    public static GearScoreRules.Worn GlobalGearScore(Item item) {
+        (int level, int enchantLevel) = item.Metadata.Property.Type == 1
+            ? GearScoreRules.GlobalItemLevel(item.Metadata.Property.GearScore, item.Rarity, GearScoreRules.SubType(item.Id), item.Enchant?.Enchants ?? 0, item.LimitBreak?.Level ?? 0)
+            : (0, 0);
+        return new GearScoreRules.Worn(Hand(item), GearScoreRules.IsGlobalPaired(item.Metadata.SlotNames), level, enchantLevel);
+    }
+
+    private static int Hand(Item item) => item.EquipSlot() switch {
+        EquipSlot.RH => 1,
+        EquipSlot.LH => 2,
+        _ => 0,
+    };
+
+    private static float GearScorePenaltyDiv(FieldPlayer player) {
+        float penaltyDiv = player.Session.ServerTableMetadata.ConstantsTable.BothHandGearScorePenaltyDiv;
+        if (penaltyDiv > 0) {
+            return penaltyDiv;
+        }
+        // No row in the constants: the client's own default.
+        if (Interlocked.Exchange(ref penaltyDivWarned, 1) == 0) {
+            Log.Logger.Warning("The constants have no BothHandGearScorePenaltyDiv; the gear score uses the client's default {Default}", GearScoreRules.DEFAULT_PENALTY_DIV);
+        }
+        return GearScoreRules.DEFAULT_PENALTY_DIV;
     }
 
     // The set-bonus parts that hold for the worn gear and the worn outfit (SetItemRules), and their effects:
@@ -818,11 +839,16 @@ public class StatsManager {
     }
 
     // clientIds: the item's options come from the client's option tables (ClientItemStats.Applies), so its special
-    // options carry the client's special ability ids, which the wire keeps.
-    private void AddItemStats(ItemStats stats, bool clientIds) {
+    // options carry the client's special ability ids, which the wire keeps. gem: a gem in a socket, whose weapon attack
+    // is a rate in the global data (BasicOption.IsGemRate), as the KR client's wapRate is.
+    private void AddItemStats(ItemStats stats, bool clientIds, bool gem = false) {
         for (int type = 0; type < ItemStats.TYPE_COUNT; type++) {
             foreach ((BasicAttribute attribute, BasicOption option) in stats[(ItemStats.Type) type].Basic) {
-                Values[attribute].AddTotal(option);
+                if (gem && ClientVersion.IsGms2 && BasicOption.IsGemRate(attribute)) {
+                    Values[attribute].AddRate(option.Value / 1000f);
+                } else {
+                    Values[attribute].AddTotal(option);
+                }
             }
             foreach ((SpecialAttribute attribute, SpecialOption option) in stats[(ItemStats.Type) type].Special) {
                 AddSpecial(attribute, option.Value, clientIds);

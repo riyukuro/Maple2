@@ -133,6 +133,36 @@ public class ChangeAttributesFlowTests {
         });
     }
 
+    // The keep sent twice, or of an earring that left the bag in between, changes nothing.
+    [TestCase(false)]
+    [TestCase(true)]
+    public void KeepingTwiceOrWithTheEarringGone_IsRefused(bool gone) {
+        Change();
+        void Keep() => Handle(writer => {
+            writer.WriteByte(2);
+            writer.WriteLong(item.Uid);
+        });
+        ChangeAttributesError expected;
+        if (gone) {
+            Assert.That(session.Item.Inventory.Remove(item.Uid, out _), Is.True);
+            expected = ChangeAttributesError.s_itemremake_error_server_not_in_inven;
+        } else {
+            Keep();
+            expected = ChangeAttributesError.s_itemremake_error_server_fail_apply_option;
+        }
+        int strength = item.Stats![ItemStats.Type.Random].Basic[BasicAttribute.Strength].Value;
+        test.TakeSent();
+
+        Keep();
+
+        Assert.Multiple(() => {
+            Assert.That(Sent(), Is.EqualTo(new[] { Hex(ChangeAttributesPacket.Error(expected)) }));
+            Assert.That(item.Stats![ItemStats.Type.Random].Basic[BasicAttribute.Strength].Value, Is.EqualTo(strength));
+            Assert.That(strength, Is.EqualTo(gone ? 1 : 5));
+            Assert.That(item.TimeChangedOption, Is.EqualTo(1));
+        });
+    }
+
     [Test]
     public void KeepingAnotherItem_IsRefusedAndTheChangeStaysPending() {
         Change();

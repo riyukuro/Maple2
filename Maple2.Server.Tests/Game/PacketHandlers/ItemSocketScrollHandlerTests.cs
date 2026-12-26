@@ -188,6 +188,25 @@ public class ItemSocketScrollHandlerTests {
         });
     }
 
+    // The request sent twice with a stack of scrolls: one socket for one scroll, the item has no closed one left for it.
+    [Test]
+    public void SecondRequest_TakesNoScroll() {
+        GameSession session = Start();
+        gear.Socket = new ItemSocket(1, 0);
+        scroll.Amount = 2;
+        Use(session);
+        Assert.That(gear.Socket!.UnlockSlots, Is.EqualTo(1));
+        test.TakeSent();
+
+        Use(session);
+
+        Assert.Multiple(() => {
+            Assert.That(SentError(), Is.Not.Null);
+            Assert.That(gear.Socket!.UnlockSlots, Is.EqualTo(1));
+            Assert.That(session.Item.Inventory.Get(scroll.Uid)?.Amount, Is.EqualTo(1));
+        });
+    }
+
     // A scroll that ran out while the dialog was open opens nothing and is not taken (the bag refuses its use already).
     [Test]
     public void ExpiredScroll_IsRefused() {

@@ -1,3 +1,5 @@
+using Maple2.Model.Enum;
+
 namespace Maple2.Model.Validators;
 
 // The gear score as the client computes it for its own character window. The item level is CItem::UpdateItemLevel
@@ -184,4 +186,98 @@ public static class GearScoreRules {
         }
         return (int) total;
     }
+
+    // CItem::UpdateItemLevel of the global client: its script's calcItemLevel of the item's own rarity (the data's rank is
+    // not read) and calcUnlimitedEnchantItemLevel, which is the same in both clients. The script also takes the item's
+    // level limit, which changes nothing in this client's region. It fails for a kind without a share (hair, face) and
+    // above gear score 99 from rarity 4 on, where its table ends: the client keeps 0. No item of the global data is there.
+    public static (int Level, int EnchantLevel) GlobalItemLevel(int gearScore, int rarity, int subType, int enchants, int limitBreakLevel) {
+        double level = 0;
+        bool known = subType is >= 12 and <= 22 or >= 30 and <= 34 or 40 or 41 or >= 50 and <= 56;
+        if (gearScore > 0 && known && (rarity < 4 || gearScore <= 99)) {
+            level = rarity >= 4 && gearScore >= 50
+                ? (2 + GlobalLevelScore(gearScore)) * 1030 * GlobalRankScore(rarity) * TypeFactor(subType)
+                : (gearScore * 10 + Math.Max(rarity - 1, 0) * 5) * TypeFactor(subType);
+        }
+        enchants = Math.Clamp(enchants, 0, 15);
+        int enchantLevel = (int) (level * (rarity >= 4 ? HighEnchantRate(enchants) : GlobalLowEnchantRate(enchants)));
+        enchantLevel += LimitBreakLevel(limitBreakLevel);
+        return ((int) level + enchantLevel, enchantLevel);
+    }
+
+    // The script's levelScoreFactorNA and rankScoreFactor.
+    private static double GlobalLevelScore(int gearScore) {
+        return gearScore switch {
+            57 => 2.899,
+            60 => 3.4442,
+            67 => 12.538,
+            70 => 14.15,
+            80 => 45.91,
+            90 => 140.13,
+            _ => 0.0,
+        };
+    }
+
+    private static double GlobalRankScore(int rarity) {
+        return rarity switch {
+            4 => 0.558,
+            5 => 1.2,
+            6 => 1.9,
+            _ => 1.0,
+        };
+    }
+
+    // The script's enchant rates below rarity 4; from 4 on they are HighEnchantRate's.
+    private static double GlobalLowEnchantRate(int enchants) {
+        return enchants switch {
+            1 => 0.02, 2 => 0.04, 3 => 0.06, 4 => 0.08, 5 => 0.1,
+            6 => 0.14, 7 => 0.18, 8 => 0.23, 9 => 0.29, 10 => 0.44,
+            11 => 0.74, 12 => 1.05, 13 => 1.36, 14 => 1.68, 15 => 2.0,
+            _ => 0.0,
+        };
+    }
+
+    // The global client's script (calcOHItemAdditionalLevel): a lower level within 10% of the higher leaves the higher
+    // in full, a lower one takes off (high - low) * (high - low) / high, and never more than half of the higher. A single
+    // one-hand weapon is a pair with level 0, so it counts half.
+    public static int GlobalPairLevel(int first, int second) {
+        int low = Math.Min(first, second);
+        int high = Math.Max(first, second);
+        if (low >= high) {
+            return high;
+        }
+        double rate = (double) (high - low) / high;
+        double less = rate > 0.1 ? (high - low) * rate : 0;
+        return (int) (high - Math.Min(less, high / 2.0));
+    }
+
+    // The global client's sum (pc.cpp and uipcinfodialog.cpp, with its feature OHItemAdditionalLevel01, which is on).
+    // Paired is here an item whose first slot is OH (IsGlobalPaired). With one in the right hand, or one in the left hand
+    // and nothing that counts in the right, the hands count as GlobalPairLevel, in which a left hand item of another kind
+    // counts 0; else the right hand counts in full and the left hand not at all. There is no divisor.
+    public static int GlobalTotal(IEnumerable<Worn> worn) {
+        int total = 0;
+        Worn right = default;
+        Worn left = default;
+        foreach (Worn item in worn) {
+            switch (item.Hand) {
+                case 1:
+                    right = item;
+                    break;
+                case 2:
+                    left = item;
+                    break;
+                default:
+                    total += item.Level;
+                    break;
+            }
+        }
+
+        bool pair = right.Paired || left.Paired && right.Level == 0;
+        return total + (pair ? GlobalPairLevel(left.Paired ? left.Level : 0, right.Level) : right.Level);
+    }
+
+    // ItemModelData::GetFirstGroupType of the global client: a one-hand weapon by the first slot its data names, which a
+    // few daggers and throwing stars have as RH or LH.
+    public static bool IsGlobalPaired(IReadOnlyList<EquipSlot> slotNames) => slotNames.Count > 0 && slotNames[0] == EquipSlot.OH;
 }

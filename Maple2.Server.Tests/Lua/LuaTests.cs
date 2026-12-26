@@ -461,6 +461,13 @@ public class LuaTests {
         });
     }
 
+    // The outputs of both clients' own script (calc_petEnchantExp), at counts where the share of the rarity exp is whole.
+    [TestCase(5, 2, 1234L, 58, 20, 50, 83547)]
+    [TestCase(1, 0, 1234L, 10, 0, 60, 2907)]
+    public void CalcPetEnchantExp_WholeProductIsNotCutByOne(int fodderRarity, int fodderLevel, long fodderExp, int count, int limit, int levelLimit, int expected) {
+        Assert.That(Server.Game.LuaFunctions.Lua.CalcPetEnchantExp(5, fodderRarity, fodderLevel, fodderExp, count, limit, levelLimit).Base, Is.EqualTo(expected));
+    }
+
     [TestCase(1, 1, 1, 0L)]
     [TestCase(2, 3, 10, 5000L)]
     [TestCase(3, 1, 25, 0L)]
