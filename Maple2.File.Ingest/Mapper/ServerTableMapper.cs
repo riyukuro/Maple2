@@ -2384,6 +2384,7 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
                     Discount: fishingDiscount,
                     ContentType: value2);
             case GameEventType.PetComposeSale:
+            case GameEventType.SalePetCrystal:
             case GameEventType.SaleGemStoneUpgrade:
             case GameEventType.SaleLapenshardUpgradeRGB:
             case GameEventType.GuildSkillSale:

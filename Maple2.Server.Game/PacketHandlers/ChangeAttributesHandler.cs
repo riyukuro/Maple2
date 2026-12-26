@@ -271,7 +271,15 @@ public class ChangeAttributesHandler : FieldPacketHandler {
     // The ingredient counts a running SaleRemake event or the character's fee attribute leaves, the higher of the
     // two (EventSaleRules.RemakeDiscount). The staged item's reply carries the full counts: the client lowers
     // them itself (EventSaleRules.RemakeIngredientCount).
+    // A pet's crystal fragments are first lowered by a running SalePetCrystal event, as the pet page does.
     internal static List<IngredientInfo> SaleIngredients(GameSession session, Item item, List<IngredientInfo> ingredients) {
+        int crystalRate = item.Type.IsPet ? EventSaleRules.RunningRate(session.FindEvent(GameEventType.SalePetCrystal)) : 0;
+        if (crystalRate > 0) {
+            ingredients = ingredients
+                .Select(info => info.Tag == ItemTag.CrystalPiece ? new IngredientInfo(info.Tag, EventSaleRules.PetCrystalCount(info.Amount, crystalRate)) : info)
+                .Where(info => info.Amount > 0)
+                .ToList();
+        }
         int saleRate = EventSaleRules.RemakeSaleRate(session.FindEvent(GameEventType.SaleRemake)
                 .Select(gameEvent => gameEvent.Metadata.Data).OfType<SaleRemake>(),
             EventSaleRules.RemakeSaleType(item.Type.Group, item.Type.Type, item.Type.IsPet));

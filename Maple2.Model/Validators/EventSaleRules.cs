@@ -22,7 +22,7 @@ public static class EventSaleRules {
     private static bool KeepsLast(GameEventType type, bool global) => type switch {
         GameEventType.GuildSkillSale or GameEventType.GuildPersonalSkillSale or GameEventType.MasteryReduce => true,
         GameEventType.SaleEnchant or GameEventType.PetBattleExp or GameEventType.PetComposeSale
-            or GameEventType.AdventureLevelBonusExpRate => global,
+            or GameEventType.SalePetCrystal or GameEventType.AdventureLevelBonusExpRate => global,
         _ => false,
     };
 
@@ -378,6 +378,16 @@ public static class EventSaleRules {
         discount = Math.Min(discount, Math.Max(limit, 0));
         int result = (int) (count * (1.0 - discount / 10000.0) + 1e-06);
         return result < 1 ? 1 : result;
+    }
+
+    // The crystal fragments of a pet's change of attributes under a running SalePetCrystal event, before the discount above
+    // (CGameRule::ApplyPetCrystalSale @0x14047f720 in CalcPetRemakeCost; the global client's 0x1403047f0 in
+    // CLua::CalcPetRemakeIngredient). The limit of that discount is not used here: a rate of 10000 leaves none.
+    public static int PetCrystalCount(int count, int rate) {
+        if (rate <= 0 || count <= 0) {
+            return count;
+        }
+        return (int) (count * (1.0 - Math.Min(rate, FullRate) / 10000.0) + 1e-06);
     }
 
     // What the running SAHotTime events add to each special attribute's total: the sum over the events

@@ -10,6 +10,7 @@ using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
+using Maple2.Tools;
 using Microsoft.EntityFrameworkCore;
 
 namespace Maple2.Server.Tests.Game.PacketHandlers;
@@ -33,6 +34,7 @@ public class PetPaymentHandlerTests {
 
     // The events the next Login gives the server: the session takes them as it starts.
     private readonly List<(int Id, SaleRemake Sale, bool Over)> sales = [];
+    private readonly List<(int Rate, int StartedDaysAgo, bool Over)> crystalSales = [];
 
     private GameSession Login(long meso, int fragments = 0, int stones = 5, int cells = 100, int pets = 1, (int Rate, bool Over)[]? events = null,
                               int itemId = PetId, int petId = PetId) {
@@ -46,6 +48,10 @@ public class PetPaymentHandlerTests {
             test.AddEvent(id, GameEventType.SaleRemake, sale, over ? DateTime.Now.AddDays(-9) : null, over ? DateTime.Now.AddDays(-2) : null);
         }
         sales.Clear();
+        foreach ((int rate, int days, bool over) in crystalSales) {
+            test.AddEvent(eventId++, GameEventType.SalePetCrystal, new EventRate(rate), DateTime.Now.AddDays(-days), over ? DateTime.Now.AddDays(-1) : null);
+        }
+        crystalSales.Clear();
         test.RegisterPet(petId);
         test.SetServerTable(test.ServerTableMetadata.ConstantsTable with { PetMaxLevel = 50 });
         test.SetTable(new PetEvolutionTable(new Dictionary<int, PetEvolutionTable.Entry> { [0] = new(0, [10, 10, 10, 10]) }));
@@ -125,6 +131,52 @@ public class PetPaymentHandlerTests {
         Assert.That(Owned(session, ItemTag.RedCrystal), Is.EqualTo(stonesLeft));
         Assert.That(Owned(session, ItemTag.CrystalPiece), Is.EqualTo(fragmentsLeft));
         Assert.That(Owned(session, ItemTag.MetaCell), Is.EqualTo(cellsLeft));
+    }
+
+    // A running SalePetCrystal event lowers the fragments alone, before the other discount and without its limit.
+    [TestCase(3000, 0, 0, 80, 0)] // 100 * 0.7
+    [TestCase(9000, 0, 0, 140, 0)] // no limit of a half
+    [TestCase(10000, 0, 0, 150, 0)] // none taken
+    [TestCase(20000, 0, 0, 150, 0)]
+    [TestCase(3000, 5000, 3, 115, 50)] // 70, then half of it
+    public void PetChange_UnderACrystalSale_TakesFewerFragments(int rate, int remakeRate, int stonesLeft, int fragmentsLeft, int cellsLeft) {
+        crystalSales.Add((rate, 3, false));
+        if (remakeRate > 0) {
+            sales.Add((7001, new SaleRemake(remakeRate, 0), false));
+        }
+        GameSession session = Login(meso: 50000, fragments: 150);
+
+        Assert.That(PayOnSale(session), Is.True);
+
+        Assert.That(test.Errors, Is.Empty);
+        Assert.That(session.Currency.Meso, Is.EqualTo(50000));
+        Assert.That(Owned(session, ItemTag.RedCrystal), Is.EqualTo(stonesLeft));
+        Assert.That(Owned(session, ItemTag.CrystalPiece), Is.EqualTo(fragmentsLeft));
+        Assert.That(Owned(session, ItemTag.MetaCell), Is.EqualTo(cellsLeft));
+    }
+
+    // Of two running events the Korean client takes the highest rate, the global client the one that started last; one
+    // that is over counts in neither.
+    [Test]
+    public void PetChange_UnderTwoCrystalSales_TakesTheClientsRate() {
+        crystalSales.AddRange([(3000, 5, false), (1000, 3, false), (9000, 9, true)]);
+        GameSession session = Login(meso: 50000, fragments: 150);
+
+        Assert.That(PayOnSale(session), Is.True);
+
+        Assert.That(Owned(session, ItemTag.CrystalPiece), Is.EqualTo(ClientVersion.IsGms2 ? 60 : 80));
+    }
+
+    // The event is a pet's: the price of gear stays.
+    [Test]
+    public void GearChange_IsNotLoweredByACrystalSale() {
+        crystalSales.Add((5000, 3, false));
+        GameSession session = Login(meso: 50000);
+        Item gear = AddGear(session);
+        List<IngredientInfo> full = ChangeAttributesHandler.GetIngredients(gear);
+
+        Assert.That(ChangeAttributesHandler.SaleIngredients(session, gear, full).Select(info => (info.Tag, info.Amount)),
+            Is.EqualTo(full.Select(info => (info.Tag, info.Amount))));
     }
 
     [Test]

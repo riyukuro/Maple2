@@ -322,6 +322,7 @@ public class EventSaleTypesTests {
 
     // PetComposeSale, SaleGemStoneUpgrade and SaleEnchant: the name, the id and the rate (GameEventSale::vfunc_4).
     [TestCase(GameEventType.PetComposeSale, "PetComposeSale")]
+    [TestCase(GameEventType.SalePetCrystal, "SalePetCrystal")] // GameEventSalePetCrystal::vfunc_4 @0x1403d5280: one int
     [TestCase(GameEventType.SaleGemStoneUpgrade, "SaleGemStoneUpgrade")]
     [TestCase(GameEventType.SaleEnchant, "SaleEnchant")] // GameEventSaleEnchant reads one int (gameevent.cpp:1152)
     public void EventRate_WritesTheRate(GameEventType type, string name) {
@@ -396,6 +397,7 @@ public class EventSaleTypesTests {
     [TestCase(GameEventType.SaleEnchant, 3000, 1000)]
     [TestCase(GameEventType.PetBattleExp, 3000, 1000)]
     [TestCase(GameEventType.PetComposeSale, 3000, 1000)]
+    [TestCase(GameEventType.SalePetCrystal, 3000, 1000)]
     [TestCase(GameEventType.AdventureLevelBonusExpRate, 3000, 1000)]
     [TestCase(GameEventType.SaleGemStoneUpgrade, 3000, 3000)]
     [TestCase(GameEventType.SaleLapenshardUpgradeRGB, 3000, 3000)]

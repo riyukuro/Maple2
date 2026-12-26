@@ -123,4 +123,5 @@ public enum GameEventType {
     ShutdownMapleSurvivalPass,
     ShutdownSurvivalObserver,
     MapleSurvivalPassBundle,
+    SalePetCrystal,
 }
