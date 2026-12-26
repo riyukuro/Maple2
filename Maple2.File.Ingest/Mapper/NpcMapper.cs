@@ -13,6 +13,7 @@ using Maple2.File.Parser.Xml.Npc;
 using Maple2.Model.Enum;
 using Maple2.Model.Metadata;
 using Maple2.Model.Validators;
+using Maple2.Tools;
 
 namespace Maple2.File.Ingest.Mapper;
 
@@ -185,7 +186,7 @@ public class NpcMapper : TypeMapper<NpcMetadata> {
             if (known.Count == 0) {
                 known = null;
             }
-            playedStats = PlayedNpcStats.Read(npcFiles, EnvironmentAvailable, feature => FeatureLocaleFilter.Features.GetValueOrDefault(feature), FeatureLocaleFilter.Locale);
+            playedStats = PlayedStats(npcFiles, ClientVersion.IsGms2);
             if (shopIds != null) {
                 playedShops = PlayedNpcShops.Read(npcFiles, EnvironmentAvailable, feature => FeatureLocaleFilter.Features.GetValueOrDefault(feature), FeatureLocaleFilter.Locale);
             }
@@ -424,6 +425,11 @@ public class NpcMapper : TypeMapper<NpcMetadata> {
 
     private static bool EnvironmentAvailable(XmlElement node) =>
         FeatureLocaleFilter.FeatureEnabled(node.GetAttribute("feature")) && FeatureLocaleFilter.HasLocale(node.GetAttribute("locale"));
+
+    // The stat blocks taken from the played client as they are. The global client (0x1403fd8a0) adds the hidden stats of
+    // its features to its own rows, so there no block is whole and every NPC gets the adds of MapStats.
+    public static Dictionary<int, Stat> PlayedStats(IReadOnlyList<XmlDocument> npcFiles, bool global) => global ? new Dictionary<int, Stat>()
+        : PlayedNpcStats.Read(npcFiles, EnvironmentAvailable, feature => FeatureLocaleFilter.Features.GetValueOrDefault(feature), FeatureLocaleFilter.Locale);
 
     // The NPC's stats. With the played client's stat block (played) they are that block as it is: the client adds no
     // hidden stat to it, and its data has the adds of its own region baked in (KR npcdata holds base + the

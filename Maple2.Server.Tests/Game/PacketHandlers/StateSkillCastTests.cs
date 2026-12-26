@@ -117,7 +117,9 @@ public class StateSkillCastTests : TriggerTestBase {
     private const int Glider = 50000911;
 
     private long BeginGlide(bool fly, AdminPermissions admin = AdminPermissions.None) {
-        Begin(climb: true, fly, StateSkill(ActorState.Glide));
+        // A glider item's skill is of the type that needs no learning in the global data.
+        SkillMetadata glide = StateSkill(ActorState.Glide);
+        Begin(climb: true, fly, glide with { Property = glide.Property with { Type = SkillType.Consumable } });
         test.Session.Player.Value.Account.AdminPermissions = admin;
         ItemMetadata glider = TestGameSession.Metadata(Glider, type: StateSkillHandler.GliderType);
         test.Register(glider);
@@ -142,6 +144,19 @@ public class StateSkillCastTests : TriggerTestBase {
     public void AGmGlide_IsTakenOnAFieldWithoutCheckFly() {
         long glider = BeginGlide(fly: false, AdminPermissions.GameMaster);
         Assert.That(Send(ActorState.Glide, itemUid: glider), Is.True);
+    }
+
+    // The global client glides without a glider item by a glide that has to be learned (a skill book teaches it); it
+    // refuses the cast of one that is not (JobSystemCli::vfunc_2). The Korean client never sends a glide without its item.
+    [TestCase((short) 0, false)]
+    [TestCase((short) 1, true)]
+    public void AnActiveGlideOfTheGlobalClient_IsTakenOnlyWhenLearned(short learned, bool taken) {
+        if (!Maple2.Tools.ClientVersion.IsGms2) Assert.Ignore("CLIENT_VERSION=12 needed");
+        Begin(climb: true, fly: true, StateSkill(ActorState.Glide));
+        if (learned > 0) {
+            test.Session.Config.Skill.SkillInfo.AddExtraSkill(SkillId, learned, notify: false);
+        }
+        Assert.That(Send(ActorState.Glide), Is.EqualTo(taken));
     }
 
     [Test]
@@ -221,6 +236,14 @@ public class StateSkillCastTests : TriggerTestBase {
             Assert.That(SkillCastRules.StateRefuses(ActorState.Glide, 0, ActorState.Glide, 0), Is.True);
         });
     }
+
+    // The global client glides without a glider item; the skill of a glider still needs its item.
+    [TestCase(false, SkillType.Active, true)]
+    [TestCase(false, SkillType.Consumable, true)]
+    [TestCase(true, SkillType.Active, false)]
+    [TestCase(true, SkillType.Consumable, true)]
+    public void AGlideWithoutAnItem(bool global, SkillType type, bool refused) =>
+        Assert.That(SkillCastRules.StateRefuses(global, ActorState.Glide, 7, ActorState.None, 0, type), Is.EqualTo(refused));
 
     // A held state skill pays its EP at entry (the handler's SkillCastConsume) and again every StateSkillTickMs while
     // it is held (FieldPlayer's state skill tick). The client's own check once a second takes nothing; it leaves the

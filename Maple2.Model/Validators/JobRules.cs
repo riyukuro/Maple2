@@ -1,14 +1,24 @@
 using Maple2.Model.Enum;
 using Maple2.PacketLib.Tools;
+using Maple2.Tools;
 
 namespace Maple2.Model.Validators;
 
 // Job 0x0025 mode 10 (skill reset): i32 rank.
 // The client's reset box sends 0 for every rank, 1 for the base job's skills and 2 for the
 // awakening skills (its job rank numbers), not the server's SkillRank values. The skill tab save
-// (SkillBookTree 1) sends the same numbers.
+// (SkillBookTree 1) sends the same numbers. The global client has other ones: 0 for the base job's skills, 1 for the
+// awakening skills and 2 for every rank (UISkillBookTreeDialog::OnResetConfirm).
 public static class JobRules {
     public static SkillRank? ResetRank(int clientRank) {
+        if (ClientVersion.IsGms2) {
+            return clientRank switch {
+                0 => SkillRank.Basic,
+                1 => SkillRank.Awakening,
+                2 => SkillRank.Both,
+                _ => null,
+            };
+        }
         return clientRank switch {
             0 => SkillRank.Both,
             1 => SkillRank.Basic,

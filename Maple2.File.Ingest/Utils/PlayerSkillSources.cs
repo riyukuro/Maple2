@@ -1,4 +1,5 @@
 ﻿using System.Xml;
+using Maple2.File.Ingest.Mapper;
 
 namespace Maple2.File.Ingest.Utils;
 
@@ -43,6 +44,10 @@ public static class PlayerSkillSources {
             }
         }
     }
+
+    /// <summary>The normal attack of every weapon action of a weaponaction.xml (&lt;weapon normalAttack=".."/&gt;).</summary>
+    public static IEnumerable<int> NormalAttacks(XmlDocument weaponAction) =>
+        TableMapper.ReadWeaponAction(weaponAction).Actions.Select(action => action.NormalAttack).Where(id => id != 0);
 
     /// <summary>The skills of every skill set of a skillset.xml (&lt;skillSet skillIDs="a, b"/&gt;).</summary>
     public static IEnumerable<int> SkillSetSkills(XmlDocument skillSet) {
@@ -105,12 +110,15 @@ public static class PlayerSkillSources {
     /// one a ride set's cast turns into is listed with that set.
     /// </summary>
     public static Dictionary<int, int[]> RideOnlySkills(IReadOnlyDictionary<int, int> mainTypes, IReadOnlyDictionary<int, HashSet<int>> edges,
+            IEnumerable<int> baseGranted, IReadOnlyDictionary<int, int[]> rideSets) => RideOnlySkills(NoLearnSkills(mainTypes), edges, baseGranted, rideSets);
+
+    public static Dictionary<int, int[]> RideOnlySkills(IReadOnlySet<int> free, IReadOnlyDictionary<int, HashSet<int>> edges,
             IEnumerable<int> baseGranted, IReadOnlyDictionary<int, int[]> rideSets) {
         HashSet<int> granted = baseGranted.ToHashSet();
-        HashSet<int> castable = Castable(mainTypes, edges, granted);
+        HashSet<int> castable = Castable(free, edges, granted);
         var sets = new Dictionary<int, SortedSet<int>>();
         foreach ((int setId, int[] skills) in rideSets) {
-            foreach (int id in Castable(mainTypes, edges, granted.Concat(skills))) {
+            foreach (int id in Castable(free, edges, granted.Concat(skills))) {
                 if (castable.Contains(id)) {
                     continue;
                 }
@@ -155,10 +163,18 @@ public static class PlayerSkillSources {
     /// The skills a player can cast: those of a main type that needs no learning, the granted ones, and every skill
     /// one of them turns into.
     /// </summary>
-    public static HashSet<int> Castable(IReadOnlyDictionary<int, int> mainTypes, IReadOnlyDictionary<int, HashSet<int>> edges, IEnumerable<int> granted) {
+    public static HashSet<int> Castable(IReadOnlyDictionary<int, int> mainTypes, IReadOnlyDictionary<int, HashSet<int>> edges, IEnumerable<int> granted) =>
+        Castable(NoLearnSkills(mainTypes), edges, granted);
+
+    /// <summary>The skills of a main type that needs no learning.</summary>
+    public static HashSet<int> NoLearnSkills(IReadOnlyDictionary<int, int> mainTypes) =>
+        mainTypes.Where(entry => NoLearnMainTypes.Contains(entry.Value)).Select(entry => entry.Key).ToHashSet();
+
+    /// <summary>The same with the skills that need no learning given (the global data tells them by other fields, GlobalSkillKinds).</summary>
+    public static HashSet<int> Castable(IReadOnlySet<int> free, IReadOnlyDictionary<int, HashSet<int>> edges, IEnumerable<int> granted) {
         var castable = new HashSet<int>();
         var todo = new Stack<int>();
-        foreach (int id in mainTypes.Where(entry => NoLearnMainTypes.Contains(entry.Value)).Select(entry => entry.Key).Concat(granted)) {
+        foreach (int id in free.Concat(granted)) {
             if (castable.Add(id)) {
                 todo.Push(id);
             }

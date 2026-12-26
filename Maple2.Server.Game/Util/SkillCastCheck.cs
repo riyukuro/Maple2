@@ -18,6 +18,7 @@ using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
+using Maple2.Tools;
 using Maple2.Tools.Collision;
 using Maple2.Tools.Extensions;
 
@@ -44,6 +45,31 @@ public static class SkillCastCheck {
         return HomeRowCheck.Blocks(session, row) ? row : null;
     }
 
+    // The same for a global client, which may ask two rows of one cast (GlobalCastRules.HomeRows).
+    private static HomePermission? GlobalHomeRowStops(GameSession session, SkillMetadataProperty property, bool laterMotion) {
+        if (laterMotion) {
+            return null;
+        }
+        foreach (HomePermission row in GlobalCastRules.HomeRows(property)) {
+            if (HomePermissionRules.SkillRowApplies(row, AdminLevel.Of(session.Player.Value.Account.AdminPermissions)) && HomeRowCheck.Blocks(session, row)) {
+                return row;
+            }
+        }
+        return null;
+    }
+
+    // What the global client's begin condition asks of the character (GlobalCastRules.NeedsRefusal).
+    private static int? GlobalNeedsRefusal(GameSession session, SkillRecord record, bool laterMotion) {
+        Character character = session.Player.Value.Character;
+        Stats stats = session.Player.Stats.Values;
+        return GlobalCastRules.NeedsRefusal(record.SkillId, laterMotion, record.Metadata.Data.Condition, character.Level, character.Gender, character.Job.Code(),
+            session.Currency.Meso, session.Field.Metadata.Property.Type is MapType.SurvivalSolo or MapType.SurvivalTeam,
+            trophy => session.AchievementMetadata.TryGet(trophy.Id, out AchievementMetadata? metadata) && metadata.Grades.Count > 0
+                && session.Achievement.HasAchievement(trophy.Id, trophy.Grade > 0 ? trophy.Grade : metadata.Grades.Keys.Max()),
+            item => session.Item.Inventory.Find(item.Id, item.Rarity > 0 ? item.Rarity : -1).Sum(held => (long) held.Amount) >= item.Amount,
+            attribute => stats[attribute].Current);
+    }
+
     // Checked before any cost is paid. A dead player casts only a skill that allows it, and no one casts a skill
     // that a buff held disables or that names other fields, or a skill that takes the caster off the ride while on it;
     // no first motion comes without the buffs the condition requires or with a buff of a group it refuses. A skill of a job's tree
@@ -60,14 +86,16 @@ public static class SkillCastCheck {
         }
         SkillRecord? held = session.Player.ActiveSkills.Get(record.CastUid);
         bool laterMotion = SkillCastRules.LaterMotion(record.MotionPoint, record.SkillId, held?.SkillId, held?.MotionPoint ?? 0);
+        int disabledType = ClientVersion.IsGms2 ? GlobalCastRules.DisabledType(record.Metadata.Property) : record.Metadata.Property.MainType;
         if (SkillCastRules.TypeDisabled(session.Player.Buffs.SkillUseDisableMask(), SkillCastRules.FieldTypeMask(session.Field.Metadata.Limit.DisableSkills),
-                record.Metadata.Property.MainType, laterMotion)) {
-            Logger.Debug("Cast refused, skill {SkillId} of main type {MainType} is disabled by a buff held or the field", record.SkillId, record.Metadata.Property.MainType);
+                disabledType, laterMotion)) {
+            Logger.Debug("Cast refused, skill {SkillId} of type {Type} is disabled by a buff held or the field", record.SkillId, disabledType);
             return false;
         }
         // A home's row for the skill's main type (potion, glide, climb or a learned skill) stops it there for the
         // player it covers (HomeRowCheck): checked on the first motion only, as the client checks it before the cast.
-        if (HomeRowStops(session, record.Metadata.Property.MainType, laterMotion) is { } row) {
+        if ((ClientVersion.IsGms2 ? GlobalHomeRowStops(session, record.Metadata.Property, laterMotion)
+                : HomeRowStops(session, record.Metadata.Property.MainType, laterMotion)) is { } row) {
             Logger.Debug("Cast refused, skill {SkillId}: the home's {Row} row stops it", record.SkillId, row);
             return false;
         }
@@ -96,6 +124,10 @@ public static class SkillCastCheck {
         if (SkillCastRules.EffectRefusal(record.SkillId, laterMotion, condition.RequireEffects, id => player.Buffs.HeldOrJustLost(id, tick),
                 condition.NotEffectGroups, group => player.Buffs.GroupHeldSettled(group, tick)) is { } effectAnswer) {
             Logger.Debug("Cast refused, skill {SkillId}: the client's begin condition answers {Answer:X} for the buffs held", record.SkillId, effectAnswer);
+            return false;
+        }
+        if (ClientVersion.IsGms2 && GlobalNeedsRefusal(session, record, laterMotion) is { } needsAnswer) {
+            Logger.Debug("Cast refused, skill {SkillId}: the global client's begin condition answers {Answer:X}", record.SkillId, needsAnswer);
             return false;
         }
         if (SkillCastRules.LapenshardFieldRefuses(record.SkillId, laterMotion, session.Field.Metadata.Property.Type == MapType.Pvp,
@@ -142,12 +174,19 @@ public static class SkillCastCheck {
             Logger.Debug("Cast refused, no client path gives skill {SkillId} to a player", record.SkillId);
             return false;
         }
+        if (ClientVersion.IsGms2 && record.Metadata.Property.State == ActorState.Glide
+            && GlobalCastRules.GlideRefuses(laterMotion, inAnyTree, record.Metadata.Property, skillInfo.ExtraSkillLevel(record.SkillId),
+                heldSet != 0 ? session.TableMetadata.SkillSetTable.Level(heldSet, record.SkillId) : (short) 0, record.Level)) {
+            Logger.Debug("Cast refused, glide {SkillId} level {Level} is not learned", record.SkillId, record.Level);
+            return false;
+        }
         if (SkillCastRules.RideSetRefuses(laterMotion, inAnyTree, record.Metadata.Property.RideSkillSets, session.Ride.Ride?.Metadata.Basic.SkillSetId)) {
             Logger.Debug("Cast refused, skill {SkillId} is a mount's skill and the caster is not on such a mount", record.SkillId);
             return false;
         }
         if (!laterMotion && !inAnyTree && SkillCastRules.ShardSourceRefuses(record.SkillId, record.Level, laterMotion, inAnyTree,
-                ShardSkills(session.TableMetadata.LapenshardUpgradeTable, session.ItemMetadata).Contains(record.SkillId) && !SkillCastRules.NoLearnMainTypes.Contains(record.Metadata.Property.MainType),
+                ShardSkills(session.TableMetadata.LapenshardUpgradeTable, session.ItemMetadata).Contains(record.SkillId)
+                    && !(ClientVersion.IsGms2 ? GlobalSkillKinds.NeedsNoLearning(record.Metadata.Property) : SkillCastRules.NoLearnMainTypes.Contains(record.Metadata.Property.MainType)),
                 record.ItemUid > 0 && record.Level <= 1 && session.Item.Inventory.Get(record.ItemUid) is { } bagItem
                     && !bagItem.Type.IsLapenshard && bagItem.Metadata.Skill?.Id == record.SkillId,
                 session.ServerTableMetadata.FeatureTable.IsOn(SkillCastRules.LapenshardFeature),
@@ -193,9 +232,9 @@ public static class SkillCastCheck {
             Logger.Debug("Cast refused, item skill {SkillId}: item {ItemId} is not usable by this player", record.SkillId, castItem.Id);
             return false;
         }
-        // The pack's beginCondition is not tested here: the client's cast check reads none of what only it holds
-        // (allowMapleSurvival, level, gender, job, stats and the rest; SkillCondition::Load, skilloverlapcompare.cpp:522),
-        // and what it does read is checked above (HandsAndSpiritAllow included). KR: 83 of the 94 item skills lack allowMapleSurvival, so every potion
+        // The rest of the pack's beginCondition is tested for the global client alone (GlobalNeedsRefusal): the KMS client's
+        // cast check reads none of what only it holds (allowMapleSurvival, level, gender, job, stats and the rest;
+        // SkillCondition::Load, skilloverlapcompare.cpp:522), and what it does read is checked above (HandsAndSpiritAllow included). KR: 83 of the 94 item skills lack allowMapleSurvival, so every potion
         // was refused in the Maple Survival fields (82000000-82000003, map type 15).
         // A skill whose cooldown is not shown in the UI (useCoolDownShowUI 0) is refused on cooldown as a shown one is: no
         // client path sends an item cast on its cooldown. A running skill state picks the quickslot key's record under

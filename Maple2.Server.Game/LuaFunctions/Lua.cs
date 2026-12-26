@@ -43,13 +43,17 @@ public static class Lua {
     private const float CorrectCritical = 0.015f;
 
 
+    // The global client's calc_pc_cap and calc_cad also get the field's type: on a field of type 14 a player's critical
+    // rate goes up to 0.9 and the critical damage up to 4. Everywhere else, and in the Korean client, 0.4 and 2.5.
+    public static bool RaisesCritLimits(bool global, MapType? field) => global && field == MapType.Event2;
+
     // The client's own critical damage (luautil.cpp CLua::FUN_140674a70(value, rate, bonus)) scales the critical damage
     // by max(1 - rate, 0) before the clamp; the client always passes rate 0 (its character info), so the rate being the
     // target's critical damage resistance is the server's reading. In doubles, clamped to 1-2.5; the special 203 (bonus)
-    // is added past the clamp, scaled by the same rate.
-    public static float CalcCritDamage(long critDamage, float resistance = 0, long bonus = 0) {
+    // is added past the clamp, scaled by the same rate. raised: the limit is 4 (RaisesCritLimits).
+    public static float CalcCritDamage(long critDamage, float resistance = 0, long bonus = 0, bool raised = false) {
         double rate = Math.Max(1.0 - resistance, 0);
-        double result = Math.Clamp(1.0 + (double) critDamage / 1000.0 * rate, 1.0, 2.5);
+        double result = Math.Clamp(1.0 + (double) critDamage / 1000.0 * rate, 1.0, raised ? 4.0 : 2.5);
         if (bonus != 0) {
             result += (double) bonus / 1000.0 * rate;
         }
@@ -59,15 +63,15 @@ public static class Lua {
 
     // The client's crit rate (luautil.cpp CLua::FUN_1406747a0(job, luk, critRate, res, bonus, rate)), in doubles: a
     // resistance of 0 or less counts as 1, the rate is clamped to 0.4, and then the special 202 (bonus, flat, scaled as
-    // the crit rate is) and the special 205 (rate, thousandths) are added past the clamp.
-    public static float CalcPlayerCritRate(int jobCode, long luk, long critRate, long critResistance, long bonus, long rate) {
+    // the crit rate is) and the special 205 (rate, thousandths) are added past the clamp. raised: the limit is 0.9.
+    public static float CalcPlayerCritRate(int jobCode, long luk, long critRate, long critResistance, long bonus, long rate, bool raised = false) {
         double factor = GetCriticalMajorValue(jobCode);
         if (critResistance <= 0) {
             critResistance = 1;
         }
 
         double result = ((double) luk * factor + (double) critRate * 5.3) * 0.015 / (double) (critResistance << 1);
-        result = Math.Clamp(result, 0, 0.4);
+        result = Math.Clamp(result, 0, raised ? 0.9 : 0.4);
         if (bonus != 0) {
             result += (double) bonus * 5.3 * 0.015 / (double) (critResistance << 1);
         }

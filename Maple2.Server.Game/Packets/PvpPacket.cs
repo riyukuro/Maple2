@@ -2,6 +2,7 @@
 using Maple2.Server.Core.Constants;
 using Maple2.Model.Game.Pvp;
 using Maple2.Server.Core.Packets;
+using Maple2.Tools;
 
 namespace Maple2.Server.Game.Packets;
 
@@ -224,7 +225,7 @@ public static class PvpPacket {
     }
 
     // 0x67: one ranking row (Unk_PvpTimer::OnMessage): character, score, kills, deaths and an int the free-for-all
-    // order does not read (sent as 0). Opens the ranking dialog (0x4e9a).
+    // order does not read (sent as 0; the global client has no such int). Opens the ranking dialog (0x4e9a).
     public static ByteWriter RankRow(long characterId, int score, int kill, int death) {
         var pWriter = Packet.Of(SendOp.Pvp);
         pWriter.WriteByte((byte) Command.RankRow);
@@ -232,7 +233,9 @@ public static class PvpPacket {
         pWriter.WriteInt(score);
         pWriter.WriteInt(kill);
         pWriter.WriteInt(death);
-        pWriter.WriteInt(0);
+        if (!ClientVersion.IsGms2) {
+            pWriter.WriteInt(0);
+        }
         return pWriter;
     }
 
@@ -293,14 +296,16 @@ public static class PvpPacket {
     }
 
     // 0x6d: a player's row in its team's table (the team is its point): CPvPInfo::ReadRecordFromPacket's three ints,
-    // the first two shown as kills and deaths by the team result dialog.
+    // the first two shown as kills and deaths by the team result dialog. The global client reads only those two.
     public static ByteWriter TeamRecord(long characterId, int kill, int death) {
         var pWriter = Packet.Of(SendOp.Pvp);
         pWriter.WriteByte((byte) Command.TeamRecord);
         pWriter.WriteLong(characterId);
         pWriter.WriteInt(kill);
         pWriter.WriteInt(death);
-        pWriter.WriteInt(0);
+        if (!ClientVersion.IsGms2) {
+            pWriter.WriteInt(0);
+        }
         return pWriter;
     }
 

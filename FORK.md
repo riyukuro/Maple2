@@ -146,7 +146,9 @@ How it is built:
   player, field player and character list records, equip slots (by name there, by number in the Korean client), job, skill book and skill points,
   the movement records of players, mounts and guides (the byte after the speed ends at 0x12 there, not 0x13), map properties, dropped items,
   character info, emotes, mounts, home profile, interact requests and the triggers of a map (a movie, a cutscene, a guide; every mode from 7 on
-  is one lower there). Also done: npc shops, the Meret Market with its designs, the premium club, the black market, beauty shops, currency windows,
+  is one lower there). For fights: skill use, damage (its totals are an int there), region skills, buffs, the skill book and its presets, macros,
+  attribute points, monsters, tombstones and revival, ride requests, the PvP score, and the question for the key layout, which only the global
+  client has. Also done: npc shops, the Meret Market with its designs, the premium club, the black market, beauty shops, currency windows,
   trades, capsules and exchanges with an npc. The other packets still have the Korean layout.
 - **Packets the global client lacks** are never sent. `WireNumbers.Lacks(op, mode)` marks one in the packet's own class; a packet whose number has no
   global counterpart is found by itself. The connection drops it before it is counted for a resumed session, with one log line per kind.
@@ -175,19 +177,28 @@ How it is built:
 - **Event mails** are only the number of a text. The mails of the Korean events (first connect, return) have texts in the Korean table alone, and the
   global client would show the number: they are not sent in this mode. A mail that brings an item (the return gift, the Mapleopoly tickets of the daily
   login and of the play time, whose texts the global client lacks as well) comes with no text instead. A row with a text the global client has is unchanged.
-- **Rules** that differ come from the global data (start map and items of each job, level cap, the rest exp bonus of 100 %) and need no switch.
+- **Rules** that differ come from the global data where they can (start map and items of each job, level cap, the rest exp bonus of 100 %, monster stats
+  by the global scale) and need no switch. Where the client's code differs, the server follows it: `GlobalCastRules` has the tests of a cast (the sub
+  type a buff forbids, the targets an effect takes off, the next lower level of a region skill that has no data for the one asked for), `JobSkillRules` the
+  skills a sub job may learn. On a field of type 14 (seven event maps) that client's
+  formulas have higher limits, so the server does too: attack speed without the limit of 150, critical rate up to 90 %, critical damage up to 4 times. A player glides without a glider item, by a glide that is free
+  or that a skill book taught them. The ingest reads a mount's seats and a dungeon's time where the
+  global files keep them, and takes only the attacks weaponaction.xml names as castable without learning (needs a re-ingest: `skill`).
+- **Holes in the data.** The global files name 334 buff levels and 22 region skill levels they do not have. Such a buff is not put on, and the log says so
+  once for each level. A level that is missing is looked for in the database once and then remembered, in every mode, until the metadata is reloaded.
 - **An item without a rank** in the global client's data has none there (the Korean client counts it as rank 1), and is imported so. A shop price
   or a coin purchase compares that rank, so a database made before this needs a new ingest.
 
-What works: login, a refused login with the client's own text, the character list, creation and deletion, the first map of each job with its
-cutscenes and npcs, walking, jumping, climbing, mounts, chat, map change, channel change, and going back to the character select. Tried by hand
-with the client, with the price, the limit and the stock checked each time: npc shops (buying, selling, buying back, sold out, limits, restock),
+What works, tried with our own full build of that client's program, made from the decompiled source, not with its original file: login, a refused
+login with the client's own text, the character list, creation and deletion, the first map of each job with its cutscenes and npcs, walking, jumping,
+climbing, mounts, chat, map change, channel change, going back to the character select, and fights: the skill window and its points, attribute
+points, skills, damage, effects, monsters, drops, experience and levels, death and both revivals. Tried by hand
+with the same client, with the price, the limit and the stock checked each time: npc shops (buying, selling, buying back, sold out, limits, restock),
 the arena shop opened from the game menu, the Meret Market (buying, cart, search), making a design, listing it and buying it as another player,
 the black market (list, buy, cancel, collect), hair, face, make-up, skin colour, dye and hat position with money and with vouchers, the premium club, capsules and their coin shop, fusing fragments,
-and a trade between two players. The client used for all of this is our own full build of the global exe, not the original binary.
+and a trade between two players.
 Tested without the client only: the other shops opened from a menu (fishing, mentor and others).
-What does not work: fights (the packets of skills, damage and effects), quest windows, party, guild, club and group chat, homes, enchanting
-and the other item windows, and dungeons. A window of these may stay empty, or the client may lose the connection.
+What does not work: quest windows, party, guild, club and group chat, homes, enchanting and the other item windows, and dungeons. A window of these may stay empty, or the client may lose the connection.
 
 ## Fixes so far, by system
 
@@ -2141,6 +2152,7 @@ and the other item windows, and dungeons. A window of these may stay empty, or t
 - **Stamina rules (pinned by tests):** a cast with an EP cost takes it once, when every cost of the cast can be paid (a refused cast pays nothing); the first refill after a use comes RecoveryEPWaitTick plus one StaminaRegenInterval later and the refill goes on every interval; EP at its total stays there (a refill sends nothing); a refill stops at the total.
 - **Who gets a player's stat updates:** a health loss sent the player its health twice (and a fall three times), and a spirit or stamina use, a spirit loss from a hit, and a heal's spirit and stamina went to every player on the field. The original server sends one health update per loss, a fall's before the fall damage packet, and other players see a player's health only, never its spirit or stamina (of the stat updates other players got for a player, every one was health; a fall is one health update and then the fall damage). The server now sends one health update to the field (the player too), and spirit and stamina to the player alone; a heal or dot on a player sends the player every changed stat and the others its health. Tested: StatSendTests, BuffAttributeTests.Recovery_SendsOtherPlayersTheHealthAlone.
 - **Fall damage broadcast to the field:** the original server sends StateFallDamage (0x0065) to every player in the field right after the faller's Health Stat update, carrying the faller's object id and damage amount (`CSceneStateGame::OnStateFallDamage`, scenestategame.cpp:5815, reads both and looks up the PC by object id). Before, `FieldPlayer.FallDamage` sent it to the faller alone; it now broadcasts it to the field. Tested: StatSendTests.AFall_SendsHealthThenFallDamageToOtherPlayersInTheField.
+- **Refused cast and the battle stance:** the client takes its battle stance by itself when a battle skill's cast starts (stateskill.cpp:432) and only the server's UserBattle ends it (scenestategame.cpp:3269), in the Korean and the global client. A refused cast was answered with SkillUseFailed alone, and a cast of a level or a motion the server has no data for not at all, so a player out of a fight stayed in the stance (no house, no closet, no skill tree) until a later fight ended or a new login. Every refusal is now SkillUseFailed and right after it UserBattle with the server's own state, as in 54 of the 55 refusals in recorded global sessions.
 - **Held state skill and EP:** a state skill (a move state held on its key) pays its EP at entry (StateSkillHandler) and again every 1000 ms while it is held (FieldPlayer's state skill tick); a tick that finds less than the cost ends the state and takes nothing. The client's own check (StateMoveSkill, statemanager.cpp:786-792) takes nothing: once a second from entry it leaves the state when the EP it shows is under the level's ep. That check only has a use if the EP drops while the state is held, which is why the per-second charge is kept; the entry charge matches the cast check every skill passes. So the first second of a 20 EP state costs 40 here. Regen stays on while the state is held, but each 1000 ms charge restarts the 1500 ms refill wait (RecoveryEPWaitTick plus StaminaRegenInterval), so no refill lands while it is held and a 20 EP state drains 20 EP a second net; a player entering with 39 EP pays 20 (19) and leaves at the first tick (the client's check of the same 19 ends it too). Open question: whether the KMS2 server takes the entry charge, the per-second charge or both; the original server's EP stat updates of one held 20 EP state settle it (one drop = entry only, three drops in 3 s = per second only, four = both). No rule changed.
 - **Level up: EP:** a level up fills health and spirit to the new total and leaves EP at its share of the total (`Stats.EndReset`). Open question: whether KMS2 fills EP on a level up; the client takes EP only from the server's stat packets and does no fill of its own on a level up, so the retail stat 10 current and total after one level up below the maximum EP settle it. Not changed without that.
 - **Mount dash EP:** a mount's dash takes its runXConsumeEp only on a field whose useEPSkill is on (map metadata Limit.Dash, the flag the EP skill cast check reads; the client starts a dash's stamina branch only there, `Ridee::UpdateRunEffects`); on a field without it the dash takes no EP.

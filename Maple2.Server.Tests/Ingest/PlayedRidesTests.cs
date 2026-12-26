@@ -167,4 +167,16 @@ public class PlayedRidesTests {
                 + counts.FallDamageDown + counts.DisablePickUp, Is.EqualTo(0));
         });
     }
+
+    // The global client's seats are in riding/passenger/<id>.xml, not in the ride's own file: they stay as the pack has them.
+    [Test]
+    public void SeatsInTheirOwnFiles_StayThePacks() {
+        RideMetadata pack = Read("<riding><basic kfm=\"k\" /><passengers><passenger passengerid=\"0\" /></passengers></riding>").Metadata;
+        PlayedRides.Ride played = Read("<riding><basic kfm=\"k\" runSpeed=\"5\" /></riding>");
+        Assert.Multiple(() => {
+            Assert.That(PlayedRides.Merge(pack, played, new PlayedRides.Counts(), passengerFiles: true).Basic.Passengers, Is.EqualTo(1));
+            Assert.That(PlayedRides.Merge(pack, played, new PlayedRides.Counts(), passengerFiles: true).Speed.RunSpeed, Is.EqualTo(5f));
+            Assert.That(PlayedRides.Merge(pack, played, new PlayedRides.Counts()).Basic.Passengers, Is.EqualTo(0));
+        });
+    }
 }

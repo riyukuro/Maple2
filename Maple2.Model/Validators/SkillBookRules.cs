@@ -1,5 +1,6 @@
 using Maple2.Model.Enum;
 using Maple2.PacketLib.Tools;
+using Maple2.Tools;
 
 namespace Maple2.Model.Validators;
 
@@ -29,8 +30,9 @@ public static class SkillBookRules {
         return NameAllowed(name) && isBanned(name);
     }
 
-    // Mode 4 names the skill window by its UI id (uiskillbookautodistributedialog.cpp:1112-1114).
-    public const int DialogId = 0x4F2D;
+    // Mode 4 names the skill window by its UI id (uiskillbookautodistributedialog.cpp:1112-1114), another number in the
+    // global client.
+    public static readonly int DialogId = ClientVersion.IsGms2 ? 0x4F30 : 0x4F2D;
 
     // Mode 4: i32 UI id, bool "pay with a coupon" check box of the price box.
     public static (int DialogId, bool UseCoupon) ReadExpand(IByteReader packet) {

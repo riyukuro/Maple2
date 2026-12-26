@@ -13,6 +13,7 @@ using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Model.Skill;
 using Maple2.Server.Game.PacketHandlers;
+using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Util;
 
 namespace Maple2.Server.Tests.Game.PacketHandlers;
@@ -29,9 +30,10 @@ public class SkillCastTimingWiringTests : TriggerTestBase {
     [TearDown]
     public void ResetMode() => CastCheckSetting.Mode = CastCheckSetting.Default;
 
-    private void SetUpSkill(System.Func<SkillMetadata, SkillMetadata> change) {
+    private void SetUpSkill(System.Func<SkillMetadata, SkillMetadata> change, MapType? field = null) {
         Start();
-        test.EnterMap(TestGameSession.Map(2000001) with { Limit = new MapMetadataLimit(0, 0, 0, 0, [], true, true, true, true, true, true, true) });
+        MapMetadata map = TestGameSession.Map(2000001) with { Limit = new MapMetadataLimit(0, 0, 0, 0, [], true, true, true, true, true, true, true) };
+        test.EnterMap(field is { } type ? map with { Property = map.Property with { Type = type } } : map);
         SkillMetadata cast = QuestConditionWiringTests.CastSkill(SkillId);
         var arrow = (SkillMetadataArrow) RuntimeHelpers.GetUninitializedObject(typeof(SkillMetadataArrow));
         var attack = (SkillMetadataAttack) RuntimeHelpers.GetUninitializedObject(typeof(SkillMetadataAttack)) with {
@@ -55,13 +57,13 @@ public class SkillCastTimingWiringTests : TriggerTestBase {
         new SkillHandler { SkillMetadata = Field.SkillMetadata, TableMetadata = null! }.Handle(test.Session, TestGameSession.Packet(write));
     }
 
-    private SkillRecord? Cast(long uid, int castTickOffset, byte motionPoint = 0, long itemUid = 0) {
+    private SkillRecord? Cast(long uid, int castTickOffset, byte motionPoint = 0, long itemUid = 0, short level = 1) {
         Handle(writer => {
             writer.WriteByte(0);
             writer.WriteLong(uid);
             writer.WriteInt((int) Field.FieldTick + castTickOffset);
             writer.WriteInt(SkillId);
-            writer.WriteShort(1);
+            writer.WriteShort(level);
             writer.WriteByte(motionPoint);
             writer.Write(test.Session.Player.Position);
             writer.Write(Vector3.UnitY);
@@ -112,6 +114,36 @@ public class SkillCastTimingWiringTests : TriggerTestBase {
         Assert.That(Cast(7, 100), motion ? Is.Null : Is.Not.Null, "in the last motion");
     }
 
+    // The client puts itself in the battle stance when a battle skill's cast starts and only UserBattle ends it, so a
+    // refusal is followed by the server's own state, as the original server sent it. Before, nothing ended the stance; a
+    // cast of a level or a motion the server does not have got no answer at all.
+    [TestCase(1, 0)]
+    [TestCase(9, 0)]
+    [TestCase(1, 7)]
+    public void CastNotTaken_EndsTheClientsBattleStance(short level, byte motion) {
+        SetUpSkill(skill => skill with { State = skill.State with { InBattle = true } });
+        typeof(FieldPlayer).GetField("isDead", Any)!.SetValue(test.Session.Player, true); // refused
+        Assert.That(Cast(5, 0, motion, level: level), Is.Null);
+        AssertRefused(inBattle: false);
+    }
+
+    // In a fight the client keeps its stance; InBattle ends it when its time is over.
+    [Test]
+    public void CastNotTakenInAFight_KeepsTheStance() {
+        SetUpSkill(skill => Cooldown(skill, 30) with { State = skill.State with { InBattle = true } });
+        Assert.That(Cast(5, 0), Is.Not.Null);
+        test.TakeSent();
+        Assert.That(Cast(6, 100), Is.Null);
+        AssertRefused(inBattle: true);
+    }
+
+    private void AssertRefused(bool inBattle) {
+        List<byte[]> sent = test.TakeSent();
+        Assert.That(sent.Select(TestGameSession.Op), Is.EqualTo(new[] { SendOp.SkillUseFailed, SendOp.UserBattle }));
+        Assert.That(sent[1].Take(7), Is.EqualTo(SkillPacket.InBattle(test.Session.Player).Buffer.Take(7)));
+        Assert.That(sent[1][6], Is.EqualTo(inBattle ? 1 : 0));
+    }
+
     // A cooldown not shown in the UI runs at the cast motion's speed in the client (MyPC::FUN_141525ff0): at attack speed
     // 150 a 10 s one is over after 6.7 s. Before, it was held to 9.5 s.
     [TestCase(false, true)]
@@ -126,6 +158,22 @@ public class SkillCastTimingWiringTests : TriggerTestBase {
         Assert.That(Cast(5, 0), Is.Not.Null);
         typeof(FieldManager).GetField("<FieldTick>k__BackingField", Any)!.SetValue(Field, Field.FieldTick + 6700);
         Assert.That(Cast(6, 0), taken ? Is.Not.Null : Is.Null);
+    }
+
+    // At attack speed 200 the client counts 150, so the 30 s are over after 20 s; the global client counts all 200 on a
+    // field of type 14 (its calc_pc_asiR), where they are over after 15 s. Before, that cast was refused there too.
+    [TestCase(MapType.None)]
+    [TestCase(MapType.Event2)]
+    public void AttackSpeedOver150_CountsOnTheGlobalClientsEventFields(MapType field) {
+        SetUpSkill(skill => {
+            SkillMetadata cast = Cooldown(skill, 30);
+            return cast with { Data = cast.Data with { Condition = cast.Data.Condition with { CooldownShownInUi = false } } };
+        }, field);
+        Stat speed = test.Session.Player.Stats.Values[BasicAttribute.AttackSpeed];
+        speed.AddTotal(200 - speed.Total);
+        Assert.That(Cast(5, 0), Is.Not.Null);
+        typeof(FieldManager).GetField("<FieldTick>k__BackingField", Any)!.SetValue(Field, Field.FieldTick + 15000);
+        Assert.That(Cast(6, 0), Maple2.Tools.ClientVersion.IsGms2 && field == MapType.Event2 ? Is.Not.Null : Is.Null);
     }
 
     // A later motion of the cast starts and asks no cooldown.

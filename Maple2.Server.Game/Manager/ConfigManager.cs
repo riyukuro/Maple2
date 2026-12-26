@@ -15,6 +15,7 @@ using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Server.World.Service;
 using Maple2.Server.Game.Util;
+using Maple2.Tools;
 using Maple2.Tools.Extensions;
 
 namespace Maple2.Server.Game.Manager;
@@ -568,9 +569,11 @@ public class ConfigManager {
     // before it, was still the client's.
     private long SentTick(int castTick, long tick) => tick - CastClock.HeldUp(castTick, tick, SkillCastRules.HeldUpMs);
 
-    private long AttackSpeedAt(long tick) => session.Player.Stats.RecentAttackSpeed(tick);
+    // The attack speed the client plays a motion at: every time of a cast is counted with it.
+    private long AttackSpeedAt(long tick) =>
+        SkillCastRules.MotionAttackSpeed(ClientVersion.IsGms2, session.Player.Stats.RecentAttackSpeed(tick), session.Field?.Metadata.Property.Type);
 
-    private long AttackSpeed => session.Player.Stats.RecentAttackSpeed(session.Field?.FieldTick ?? Environment.TickCount64);
+    private long AttackSpeed => AttackSpeedAt(session.Field?.FieldTick ?? Environment.TickCount64);
 
     // Keeps an accepted cast's motion for the next cast. A cast whose motion has no sequence on the player's rig
     // leaves the last kept motion as it is.

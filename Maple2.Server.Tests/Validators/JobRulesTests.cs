@@ -5,6 +5,7 @@ using Maple2.PacketLib.Tools;
 namespace Maple2.Server.Tests.Validators;
 
 public class JobRulesTests {
+    [KmsClientOnly]
     [TestCase(0, SkillRank.Both)]
     [TestCase(1, SkillRank.Basic)]
     [TestCase(2, SkillRank.Awakening)]

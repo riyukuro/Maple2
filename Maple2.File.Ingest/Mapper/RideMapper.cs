@@ -4,6 +4,7 @@ using Maple2.File.Parser;
 using Maple2.File.Parser.Xml.Riding;
 using Maple2.Model.Enum;
 using Maple2.Model.Metadata;
+using Maple2.Tools;
 
 namespace Maple2.File.Ingest.Mapper;
 
@@ -29,7 +30,7 @@ public class RideMapper : TypeMapper<RideMetadata> {
         var packIds = new HashSet<int>();
         IEnumerable<RideMetadata> rides = QuestMapper.PlayedOverPack(Pack(packIds), playedReader == null ? null : () => played.OrderBy(entry => entry.Key).Select(entry => entry.Value.Metadata),
             ride => ride.Id, playedReader == null ? null : played.Keys.ToHashSet(),
-            (pack, ride) => PlayedRides.Merge(pack, played[ride.Id], counts), () => playedOnly++);
+            (pack, ride) => PlayedRides.Merge(pack, played[ride.Id], counts, ClientVersion.IsGms2), () => playedOnly++);
         foreach (RideMetadata ride in rides) {
             yield return ride;
         }

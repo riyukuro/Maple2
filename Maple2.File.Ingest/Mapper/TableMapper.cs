@@ -17,6 +17,7 @@ using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
 using Maple2.Model.Validators;
+using Maple2.Tools;
 using Maple2.Tools.Extensions;
 using DayOfWeek = System.DayOfWeek;
 using AllianceType = Maple2.Model.Enum.AllianceType;
@@ -2957,7 +2958,7 @@ public class TableMapper : TypeMapper<TableMetadata> {
             playedLimitEnter = PlayedClientRooms.LimitEnter(roomTable, available);
             playedHelperBoxes = PlayedClientRooms.HelperRewardDropBoxes(roomTable, available);
             playedRules = PlayedClientRooms.Rules(roomTable, available, (a, b) => Utils.PlayedNpcStats.SelectFeatureElement(a, b,
-                feature => FeatureLocaleFilter.Features.GetValueOrDefault(feature), FeatureLocaleFilter.Locale));
+                feature => FeatureLocaleFilter.Features.GetValueOrDefault(feature), FeatureLocaleFilter.Locale), ClientVersion.IsGms2);
             System.Xml.XmlDocument? couponTable = ClientListedRows.PlayedTable(playedReader, FeatureLocaleFilter.Locale, PlayedClientRooms.CouponTable);
             if (couponTable != null) {
                 playedTickets = PlayedClientRooms.ExtraRewardTickets(roomTable, PlayedClientRooms.Coupons(couponTable, available), available);

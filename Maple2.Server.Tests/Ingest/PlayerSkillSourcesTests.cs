@@ -35,6 +35,17 @@ public class PlayerSkillSourcesTests {
         return PlayerSkillSources.Castable(mainTypes, edges, granted);
     }
 
+    // The attacks the client casts by id from the weapon held. A mount's attack (99910301, set 99910300) has the same sub
+    // type and is in no row: it stays the mount's.
+    [Test]
+    public void NormalAttacksAreTheWeaponActions() {
+        XmlDocument actions = Document("""<ms2><allowWeapon rh="30" lh="0" /><weapon normalAttack="1" /><weapon rh="30" lh="31" normalAttack="100001" /><weapon rh="80" /></ms2>""");
+        HashSet<int> attacks = PlayerSkillSources.NormalAttacks(actions).ToHashSet();
+        Assert.That(attacks.Order(), Is.EqualTo(new[] { 1, 100001 }));
+        Dictionary<int, int[]> rideOnly = PlayerSkillSources.RideOnlySkills(attacks, new Dictionary<int, HashSet<int>>(), [], new Dictionary<int, int[]> { [99910300] = [99910301, 1] });
+        Assert.That(rideOnly.Keys, Is.EqualTo(new[] { 99910301 }));
+    }
+
     [Test]
     public void EveryGrantPathStaysCastable() {
         HashSet<int> castable = CastableOf(out _);

@@ -18,6 +18,7 @@ using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
+using Maple2.Tools;
 using Maple2.Tools.Collision;
 using Maple2.Tools.Extensions;
 
@@ -101,6 +102,9 @@ public class SkillHandler : FieldPacketHandler {
 
         SkillRecord? record = session.Player.CastSkill(skillId, level, skillUid, serverTick, position, direction, rotation, rotate2Z, motionPoint);
         if (record == null) {
+            // A level the server has no data for, or a motion the skill does not have. The client is in the cast already.
+            session.Field.SkillMetadata.TryGet(skillId, level, out SkillMetadata? known);
+            SendRefused(session, skillUid, skillId, known?.Data.Condition.CooldownTime ?? 0f, session.Config.GetSkillCooldown(skillId), session.Field.FieldTick);
             return;
         }
 
@@ -137,8 +141,8 @@ public class SkillHandler : FieldPacketHandler {
             || !SkillCastCheck.Allowed(session, record, startTick, serverTick, out blocking) || !session.Player.SkillCastConsume(record)) {
             // Nothing was paid. The client ends the cast and takes the cooldown from this answer
             // (CSceneStateGame::OnSkillUseFailed, mode 5).
-            session.Send(SkillUseFailedPacket.Fail(record.CastUid, record.SkillId, record.Metadata.Data.Condition.CooldownTime,
-                blocking ?? session.Config.GetSkillCooldown(record.SkillId), startTick));
+            SendRefused(session, record.CastUid, record.SkillId, record.Metadata.Data.Condition.CooldownTime,
+                blocking ?? session.Config.GetSkillCooldown(record.SkillId), startTick);
             return;
         }
         // A cast the client's own check would have refused is taken; with SKILL_GATE_LOG on it is logged.
@@ -179,6 +183,19 @@ public class SkillHandler : FieldPacketHandler {
             session.Config.ResendCooldownAfterReset(record.SkillId, serverTick, startTick);
         }
         session.Config.SaveCastMotion(record.Motion.MotionProperty, record.SkillId, serverTick, startTick);
+    }
+
+    // The answer to a cast that is not taken: SkillUseFailed ends the cast (mode 5), and UserBattle right behind it gives
+    // the client the server's own battle state, as the original server sent the two (54 of 55 recorded refusals). The
+    // client puts itself in the battle stance when a battle skill's cast starts (stateskill.cpp:432) and only UserBattle
+    // ends it (CSceneStateGame::OnUserBattle). Before, it was not sent here, and a refused cast never turned InBattle on,
+    // so the player stayed in the stance (no house, no closet, no skill tree) until a later fight ended or a new login.
+    private static void SendRefused(GameSession session, long castUid, int skillId, float cooldownSeconds, SkillCooldown? cooldown, long tick) {
+        session.Send(SkillUseFailedPacket.Fail(castUid, skillId, cooldownSeconds, cooldown, tick));
+        session.Send(SkillPacket.InBattle(session.Player));
+        if (session.Player.InBattle) {
+            session.Player.BattleCastShowsStance();
+        }
     }
 
     // A cast tells the buffs held before it (ownerEvent 7) and then puts on its own: a buff the cast gives does not see
@@ -490,6 +507,10 @@ public class SkillHandler : FieldPacketHandler {
         IActor?[] found = new IActor?[count];
         session.Field.FindTargets(record, ids, found);
         SkillHitShape shape = SkillHitRules.Shape(record.Attack, paths);
+        if (ClientVersion.IsGms2 && !shape.Arrow) {
+            (int less, float lessRate) = session.Player.Buffs.GetInvokeValues(InvokeEffectType.ReduceTargetCount, record.SkillId, record.Metadata.Property.SkillGroup);
+            shape = shape with { Max = GlobalCastRules.TargetCount(shape.Max, less, lessRate) };
+        }
 
         // Where the client's writer searched: a region (FUN_141464d00) at the owner's position turned to its facing,
         // which the server checks against its own player position and the cast's or synced facing; an arrow
@@ -713,8 +734,8 @@ public class SkillHandler : FieldPacketHandler {
 
         if (record.Metadata.Data.Motions.Length <= motionPoint) {
             Logger.Warning("Invalid motion point {MotionPoint} for {SkillRecord}", motionPoint, record);
-            session.Send(SkillUseFailedPacket.Fail(record.CastUid, record.SkillId, record.Metadata.Data.Condition.CooldownTime,
-                session.Config.GetSkillCooldown(record.SkillId), session.Field?.FieldTick ?? 0));
+            SendRefused(session, record.CastUid, record.SkillId, record.Metadata.Data.Condition.CooldownTime,
+                session.Config.GetSkillCooldown(record.SkillId), session.Field?.FieldTick ?? 0);
             return;
         }
 
@@ -820,8 +841,8 @@ public class SkillHandler : FieldPacketHandler {
 
         // Only a skill that continues while held pays again at a sync, and only its spirit and stamina.
         if (SkillCastRules.SyncPays(record.Metadata.Property.ContinueSkill) && !session.Player.SkillSyncConsume(record)) {
-            session.Send(SkillUseFailedPacket.Fail(record.CastUid, record.SkillId, record.Metadata.Data.Condition.CooldownTime,
-                session.Config.GetSkillCooldown(record.SkillId), session.Field?.FieldTick ?? 0));
+            SendRefused(session, record.CastUid, record.SkillId, record.Metadata.Data.Condition.CooldownTime,
+                session.Config.GetSkillCooldown(record.SkillId), session.Field?.FieldTick ?? 0);
             return;
         }
 

@@ -9,11 +9,13 @@ namespace Maple2.Server.Game.Packets;
 // Client: CKeyTable::OnKeyTable (keytable.cpp:285) reads byte mode; 0: bool default, and when not default int count x
 // (int key, int type, long code, int slot, byte priority) (:313-318), then the hot bars; 7: the hot bars alone
 // (:340). Hot bars: short active page, short page count, page count x (int count, count x (int slot, int skill,
-// int item, long item uid)) (:326-336). No other mode is read.
+// int item, long item uid)) (:326-336). No other mode is read. The global client (0x140ad2530) reads 9 too: the mode
+// alone, it opens the choice of the key layout.
 public static class KeyTablePacket {
     private enum Command : byte {
         Load = 0,
         LoadHotBar = 7,
+        AskLayout = 9, // GMS2 only
     }
 
     public static ByteWriter LoadDefault() {
@@ -47,6 +49,13 @@ public static class KeyTablePacket {
         var pWriter = Packet.Of(SendOp.KeyTable);
         pWriter.WriteByte((byte) Command.LoadHotBar);
         pWriter.WriteHotBars(activeHotBar, hotBars);
+
+        return pWriter;
+    }
+
+    public static ByteWriter AskLayout() {
+        var pWriter = Packet.Of(SendOp.KeyTable);
+        pWriter.WriteByte((byte) Command.AskLayout);
 
         return pWriter;
     }

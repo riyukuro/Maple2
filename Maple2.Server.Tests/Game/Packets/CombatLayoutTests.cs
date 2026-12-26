@@ -43,7 +43,7 @@ public class CombatLayoutTests {
 
     // Mode 0 (OnSkillDamage :5513): long cast uid, int caster, int skill, short level, byte motion, byte attack,
     // short point, float direction, bool, byte n; per target long, long, int, byte, byte.
-    [Test]
+    [Test, KmsClientOnly]
     public void DamageTarget() {
         FieldPlayer caster = Player();
         var target = new TargetRecord { PrevUid = 11, Uid = 22, TargetId = 33, Unknown = 4, Index = 5 };
@@ -117,7 +117,7 @@ public class CombatLayoutTests {
     }
 
     // Mode 3 (OnDotDamage :5663): int caster, int target, int buff object id, byte type, long amount.
-    [Test]
+    [Test, KmsClientOnly]
     public void DotDamage() {
         FieldPlayer caster = Player();
         FieldPlayer target = Player();

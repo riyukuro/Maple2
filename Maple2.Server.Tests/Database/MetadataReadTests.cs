@@ -161,4 +161,29 @@ public class MetadataReadTests {
         Assert.That(skills.TryGet(Other, 2, out _), Is.False);
         Assert.That(skills.TryGet(Other, 1, out _), Is.True);
     }
+
+    // Skills and effects of the data name levels it lacks, so a hit asks for the same one again and again: each time was
+    // a read of the row, and each hit logged the missing effect.
+    [Test]
+    public void AMissingLevelIsReadOnce() {
+        int reads = 0;
+        MetadataRows.OnRead((_, row) => { if (row is StoredSkillMetadata) { Interlocked.Increment(ref reads); } });
+        for (int i = 0; i < 3; i++) {
+            Assert.That(skills.TryGet(Other, 2, out _), Is.False);
+        }
+        Assert.That(reads, Is.EqualTo(1));
+        skills.InvalidateCache();
+        Assert.That(skills.TryGet(Other, 2, out _), Is.False);
+        Assert.That(reads, Is.EqualTo(2));
+    }
+
+    [Test]
+    public void AMissingEffectIsNotedOnce() {
+        Assert.That(skills.TryGetEffect(Missing, 1, out _), Is.False);
+        Assert.That(skills.NoteMissingEffect(Missing, 1), Is.True);
+        Assert.That(skills.TryGetEffect(Missing, 1, out _), Is.False);
+        Assert.That(skills.NoteMissingEffect(Missing, 1), Is.False);
+        Assert.That(skills.TryGetEffect(Missing, 2, out _), Is.False);
+        Assert.That(skills.NoteMissingEffect(Missing, 2), Is.True);
+    }
 }

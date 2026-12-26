@@ -6,6 +6,7 @@ using Maple2.Model.Game;
 using Maple2.Model.Metadata;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Util;
+using Maple2.Tools;
 
 namespace Maple2.Server.Tests.Game;
 
@@ -53,7 +54,9 @@ public class LapenshardSkillSourceTests : TriggerTestBase {
             writer.WriteInt(0);
             writer.WriteBool(false);
             writer.WriteLong(itemUid);
-            writer.WriteLong(0);
+            if (!ClientVersion.IsGms2) {
+                writer.WriteLong(0);
+            }
         }));
     }
 
@@ -111,6 +114,8 @@ public class LapenshardSkillSourceTests : TriggerTestBase {
     }
 
     // A skill of a main type that needs no learning (here 1) passes the client's vfunc_2 at once: not checked.
+    // The global client goes by type and emotion instead (GlobalCastRulesTests).
+    [KmsClientOnly]
     [Test]
     public void NoLearnMainType_Runs() {
         Enter(mainType: 1);

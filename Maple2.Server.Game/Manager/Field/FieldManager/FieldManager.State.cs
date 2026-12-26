@@ -1475,7 +1475,7 @@ public partial class FieldManager {
 
         foreach (SkillEffectMetadata.Skill skill in effect.Skills) {
             short level = SkillCastRules.LinkedLevel(caster, skill);
-            if (!SkillMetadata.TryGet(skill.Id, level, out SkillMetadata? metadata)) {
+            if (!GlobalCastRules.TryGetSkill(SkillMetadata, skill.Id, level, out SkillMetadata? metadata)) {
                 continue;
             }
 

@@ -7,6 +7,7 @@ namespace Maple2.Server.Tests.Game.Util;
 
 // The bytes are the client's sender: the skill use payload writer
 // (unnamed/unit_1401f9eb0_packetpayloadserializers.cpp:1057), from the field after the cooldown float on.
+[KmsClientOnly] // the global client sends no cooldown key: Global/CombatReaderTests
 public class SkillUseTailTests {
     private static byte[] ClientBytes(int clientTick, bool flag, long itemUid, long cooldownKey, bool attached, int attachId, string node) {
         var writer = new ByteWriter();
