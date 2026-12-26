@@ -388,6 +388,52 @@ public partial class ClientReaderTests {
         });
     }
 
+    // Every trigger packet behind the camera modes: the client's reader takes the mode for the Korean one and reads to the end.
+    [Test]
+    public void TriggerPackets() {
+        var fighter = new TriggerPacket.PvpFighter(1, 2, 3, 4, 5);
+        (byte Mode, ByteWriter Packet, Action<ByteReader> Read)[] rows = [
+            (TriggerObjects.Ui, TriggerPacket.UiGuide(7), r => Assert.That(TriggerObjects.ReadUi(r).Id, Is.EqualTo(7))),
+            (TriggerObjects.Ui, TriggerPacket.UiShowSummary(7, 8, 9), r => Assert.That(TriggerObjects.ReadUi(r).Duration, Is.EqualTo(9))),
+            (TriggerObjects.Ui, TriggerPacket.UiHideSummary(7), r => Assert.That(TriggerObjects.ReadUi(r).Id, Is.EqualTo(7))),
+            (TriggerObjects.Ui, TriggerPacket.UiStartMovie("a.usm", 2), r => {
+                TriggerUiCommand read = TriggerObjects.ReadUi(r);
+                Assert.That((read.Sub, read.Path, read.Id), Is.EqualTo((TriggerObjects.UiStartMovie, "a.usm", 2)));
+            }),
+            (TriggerObjects.Ui, TriggerPacket.UiSkipMovie(2), r => Assert.That(TriggerObjects.ReadUi(r).Sub, Is.EqualTo(TriggerObjects.UiStopMovie))),
+            (TriggerObjects.Ui, TriggerPacket.UiEmotionSequence(["a", "b"]), r => Assert.That(TriggerObjects.ReadUi(r).Emotions, Is.EqualTo(new[] { "a", "b" }))),
+            (TriggerObjects.Ui, TriggerPacket.UiEmotionLoop("a", 5, true), r => Assert.That(TriggerObjects.ReadUi(r).Value, Is.EqualTo(5))),
+            (TriggerObjects.Ui, TriggerPacket.UiFaceEmotion(5, "a"), r => Assert.That(TriggerObjects.ReadUi(r).Text, Is.EqualTo("a"))),
+            (TriggerObjects.Ui, TriggerPacket.UiPlayerRotation(new Maple2.Model.Common.Vector3S(0, 0, 90)), r => Assert.That(TriggerObjects.ReadUi(r).Point.Z, Is.EqualTo(90))),
+            (TriggerObjects.Ui, TriggerPacket.UiLookAt(new Vector3(1, 2, 3)), r => Assert.That(TriggerObjects.ReadUi(r).Point, Is.EqualTo(new Vector3(1, 2, 3)))),
+            (TriggerObjects.Ui, TriggerPacket.UiTypingGame(4, 5), r => Assert.That(TriggerObjects.ReadUi(r).Value, Is.EqualTo(5))),
+            (TriggerObjects.Dialog, TriggerPacket.TimerDialog(new TickTimer(1000)), r => Assert.That(TriggerObjects.ReadDialog(r, Client).Duration, Is.EqualTo(1000))),
+            (TriggerObjects.Dialog, TriggerPacket.PvpObserverDialog(9, fighter, fighter), r => Assert.That(TriggerObjects.ReadDialog(r, Client).Match.Second.Wins, Is.EqualTo(4))),
+            (TriggerObjects.Dialog, TriggerPacket.PvpPlayerDialog(9, fighter, fighter, 3), r => Assert.That(TriggerObjects.ReadDialog(r, Client).Match.Second.Rating, Is.EqualTo(5))),
+            (TriggerObjects.Dialog, TriggerPacket.PvpRankingDialog(9), r => Assert.That(TriggerObjects.ReadDialog(r, Client).Duration, Is.EqualTo(9))),
+            (TriggerObjects.Dialog, TriggerPacket.PvpTeamScoreDialog(9), r => Assert.That(TriggerObjects.ReadDialog(r, Client).Duration, Is.EqualTo(9))),
+            (TriggerObjects.TextPopup, TriggerPacket.EditScript("ab"), r => Assert.That(TriggerObjects.ReadTextPopup(r), Is.EqualTo("ab"))),
+            (TriggerObjects.BoxResult, TriggerPacket.ResetScript(), r => Assert.That(TriggerObjects.ReadBoxResult(r), Is.Zero)),
+            (TriggerObjects.LoadEffects, TriggerPacket.LoadEffects([(3, "a", true, 1, 90)]), r => Assert.That(TriggerObjects.ReadLoadEffects(r).Count, Is.EqualTo(1))),
+            (TriggerObjects.AddEffect, TriggerPacket.AddEffect(3, "a"), r => Assert.That(TriggerEffectNif.Read(r).NifPath, Is.EqualTo("a"))),
+            (TriggerObjects.RemoveEffect, TriggerPacket.RemoveEffect(3), r => Assert.That(r.ReadInt(), Is.EqualTo(3))),
+            (TriggerObjects.RandomTargetSequence, TriggerPacket.Effect1([3, 4], "a"), r =>
+                Assert.That(TriggerObjects.ReadRandomTargetEffect(TriggerObjects.RandomTargetSequence, r).ObjectIds, Is.EqualTo(new[] { 3, 4 }))),
+            (TriggerObjects.RandomTargetFlicker, TriggerPacket.Effect2([3, 4], "a"), r =>
+                Assert.That(TriggerObjects.ReadRandomTargetEffect(TriggerObjects.RandomTargetFlicker, r).EffectName, Is.EqualTo("a"))),
+            (TriggerObjects.RandomTarget3, TriggerPacket.EffectStop(), _ => { }),
+            (TriggerObjects.SidePopup, TriggerPacket.SidePopupTalk(script: "a"), r => Assert.That(TriggerObjects.ReadSidePopup(r).NpcOrDuration, Is.Zero)),
+            (TriggerObjects.SetVisibleUi, TriggerPacket.SetVisibleUi(true, "a"), r => Assert.That(TriggerObjects.ReadSetVisibleUi(r).Names, Is.EqualTo("a"))),
+            (TriggerObjects.DuelHpBar, TriggerPacket.DuelHpBar(true, 3, 4, 5), r => Assert.That(TriggerObjects.ReadDuelHpBar(r).BarCount, Is.EqualTo(5))),
+        ];
+        for (int i = 0; i < rows.Length; i++) {
+            ByteReader reader = Wire(rows[i].Packet, Inbound.Trigger);
+            Assert.That(TriggerObjects.ClientType(reader.ReadByte(), Client), Is.EqualTo(rows[i].Mode), $"row {i}");
+            rows[i].Read(reader);
+            Assert.That(reader.Available, Is.Zero, $"row {i}: the client reads to the end");
+        }
+    }
+
     // The later modes are one lower in the global client: the movie's answer is 8, not 9.
     [Test]
     public void TriggerRequests() {

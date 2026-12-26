@@ -49,6 +49,7 @@ public class TriggerLayoutTests {
     }
 
     // 16: int n, n x (int key, int object id, narrow nif, bool, float, float); 17: the block alone; 18: int.
+    [KmsClientOnly]
     [Test]
     public void Effects() {
         var load = new ByteWriter();
@@ -89,6 +90,7 @@ public class TriggerLayoutTests {
 
     // 19: byte type, int duration, narrow usm, illustration, voice, sound, unicode script (the order the client's
     // xml loader gives these fields, uisidepopuptalk_3.cpp:247).
+    [KmsClientOnly]
     [Test]
     public void SidePopup() {
         var expected = new ByteWriter();
@@ -105,6 +107,7 @@ public class TriggerLayoutTests {
     }
 
     // 9 / 8: bool loop, int duration, unicode; 9 / 9: int, narrow; 9 / 10 and 9 / 11: Vector3Short, bool.
+    [KmsClientOnly]
     [Test]
     public void Ui() {
         var loop = new ByteWriter();
@@ -143,6 +146,7 @@ public class TriggerLayoutTests {
 
     // 15 / 2 (pvpinfo.cpp:193): int tick, int duration, bool, 2 x (long, int, int, byte). 15 / 5 (:222): the same
     // with an int rating per fighter, then an int camera step. The tick is the server's clock and is skipped.
+    [KmsClientOnly]
     [Test]
     public void PvpDialogs() {
         var first = new TriggerPacket.PvpFighter(0x0102030405060708, 0x71, 0x72, 1, 0x73);

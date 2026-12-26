@@ -17,6 +17,7 @@ public class ObserverTests {
     // After the opcode, the dialog command (15) and the kind, the tick (4 bytes, skipped here), the duration and the
     // auto-remove flag; then per fighter the character, health, total and wins (and, for a duel, the rating), then a
     // duel's center camera.
+    [KmsClientOnly]
     [Test]
     public void DialogLayouts() {
         string normal = Hex(TriggerPacket.PvpObserverDialog(30000, new TriggerPacket.PvpFighter(11, 900, 1000, 2), new TriggerPacket.PvpFighter(22, 50, 800, 0)));

@@ -18,6 +18,7 @@ public class TriggerPartyNoticeLayoutTests {
     private static string Hex(ByteWriter packet) => Convert.ToHexString(packet.ToArray());
     private static string Int(int value) => Convert.ToHexString(BitConverter.GetBytes(value));
 
+    [KmsClientOnly]
     [Test]
     public void EditScriptAndResetScript_FollowTheClientsReaders() {
         Assert.Multiple(() => {
@@ -27,6 +28,7 @@ public class TriggerPartyNoticeLayoutTests {
         });
     }
 
+    [KmsClientOnly]
     [TestCase(3)]
     [TestCase(4)]
     public void PvpDialogs_AreATickADurationAndARemoveFlag(int kind) {

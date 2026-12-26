@@ -119,6 +119,9 @@ One server speaks one version, so this is a server of its own, with its own two 
      other people on it;
    - an account name, only with `TEST_ACCOUNTS=true`: no password is asked, so only for a server nobody else can reach.
 
+   MS2Godot with the global client's `Data` folder works too. It has its own login dialog and needs no launcher:
+   `--ip=<server address> --port=<login port>`. Players on both clients see each other.
+
 ## Operator settings
 
 These are the environment variables this fork adds. Upstream's (database, addresses, `LANGUAGE`, `WEB_PORT`,

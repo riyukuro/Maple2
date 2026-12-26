@@ -167,6 +167,7 @@ public class TeamZoneFieldTests {
         return packet == null ? -1 : BitConverter.ToInt32(packet, 8);
     }
 
+    [KmsClientOnly]
     [Test]
     public void Activate_OpensTheScoreDialogForTheMatchTime() {
         Zone zone = Start(matchSeconds: 600);
@@ -176,6 +177,7 @@ public class TeamZoneFieldTests {
         Assert.That(ScoreDialogMs(zone.Tests[0].TakeSent()), Is.EqualTo(600_000 - 1));
     }
 
+    [KmsClientOnly]
     [Test]
     public void Enter_AComebackGetsTheScoreDialogForTheTimeLeft() {
         Zone zone = Start(matchSeconds: 600);

@@ -8,6 +8,7 @@ public class TriggerLoadEffectsTests {
     // Client: WorldService::FUN_141bd42f0 (client/ms2/worldservice_1.cpp:7302), map reader worldservice_2.cpp:225,
     // GameObjectEffectNifCtx::Read (gameobjecteffectnifctx.cpp:68): int count, per entry int key, then int object
     // id, text nif path, bool, float, float.
+    [KmsClientOnly]
     [Test]
     public void LoadEffectsWritesKeyThenEffectBlock() {
         ByteWriter writer = TriggerPacket.LoadEffects([(301, "a.nif", true, 1.5f, 90f), (302, "bc.nif", false, 1f, 0f)]);
