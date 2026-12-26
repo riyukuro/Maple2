@@ -14,6 +14,7 @@ using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Tools.Extensions;
+using Maple2.Tools;
 
 namespace Maple2.Server.Tests.Game.PacketHandlers;
 
@@ -71,7 +72,7 @@ public class BeautyOfferedLookTests {
         writer.WriteByte();
         writer.WriteBool(false);
         writer.WriteInt(Hair);
-        writer.WriteLong();
+        if (!ClientVersion.IsGms2) writer.WriteLong();
         writer.WriteClass<ItemAppearance>(look);
     });
 

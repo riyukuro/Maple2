@@ -4,6 +4,7 @@ using Maple2.Model.Metadata;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Packets;
+using Maple2.Tools;
 
 namespace Maple2.Server.Tests.Game.Packets;
 
@@ -39,7 +40,7 @@ public class BeautyShopHeaderTests {
         }
         Assert.That(reader.ReadByte(), Is.EqualTo(slots));
         Assert.That(reader.ReadByte(), Is.EqualTo(saved));
-        Assert.That(reader.ReadLong(), Is.EqualTo(0));
+        if (!ClientVersion.IsGms2) Assert.That(reader.ReadLong(), Is.EqualTo(0)); // the sale value the global client does not read
         Assert.That(reader.ReadShort(), Is.EqualTo(0));
         Assert.That(reader.Available, Is.EqualTo(0));
     }
@@ -47,7 +48,7 @@ public class BeautyShopHeaderTests {
     [Test]
     public void SlotCountsAreClampedToAByte() {
         byte[] packet = BeautyPacket.BeautyShop(Shop(false), 300, -1).ToArray();
-        Assert.That(packet[^12], Is.EqualTo(255));
-        Assert.That(packet[^11], Is.EqualTo(0));
+        Assert.That(packet[^(ClientVersion.IsGms2 ? 4 : 12)], Is.EqualTo(255));
+        Assert.That(packet[^(ClientVersion.IsGms2 ? 3 : 11)], Is.EqualTo(0));
     }
 }

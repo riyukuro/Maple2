@@ -13,6 +13,7 @@ using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Maple2.Tools;
 using Maple2.Tools.Extensions;
 
 namespace Maple2.Server.Tests.Game.PacketHandlers;
@@ -68,7 +69,7 @@ public class BeautyRefusalAnswerTests {
         writer.WriteByte();
         writer.WriteBool(voucher);
         writer.WriteInt(item);
-        writer.WriteLong();
+        if (!ClientVersion.IsGms2) writer.WriteLong();
         writer.WriteClass<ItemAppearance>(new HairAppearance(EquipColor.None, 1f, frontLength: 1f));
     });
 
@@ -94,7 +95,7 @@ public class BeautyRefusalAnswerTests {
         writer.WriteByte(7);
         writer.WriteInt(504);
         writer.WriteBool(false);
-        writer.WriteLong();
+        if (!ClientVersion.IsGms2) writer.WriteLong();
     });
 
     // Beauty 22: the entries, each the item with its new look.
