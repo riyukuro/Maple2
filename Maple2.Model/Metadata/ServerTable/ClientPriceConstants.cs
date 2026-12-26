@@ -60,6 +60,9 @@ public static partial class ClientPriceConstants {
         "bagSlotTabSkinCount",
         "RestExpAcquireRate",
         "DungeonSeasonRankMinLevel",
+        // The server pack has no rows of these two for the global locales at all.
+        "FindDungeonHelpEasyDungeonLevel",
+        "DungeonMatchRecommendPickCount",
     };
 
     public static bool IsClientLimit(string key) {
