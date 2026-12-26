@@ -180,11 +180,12 @@ How it is built:
 
 What works: login, a refused login with the client's own text, the character list, creation and deletion, the first map of each job with its
 cutscenes and npcs, walking, jumping, climbing, mounts, chat, map change, channel change, and going back to the character select. Tried by hand
-with the client, with the price, the limit and the stock checked each time: npc shops (buying, selling, buying back, sold out, limits),
-the Meret Market (buying, cart, search), making a design, listing it and buying it as another player, the black market (list, buy, cancel, collect),
-hair, face, make-up, skin colour, dye and hat position with money and with vouchers, the premium club, capsules and their coin shop, fusing fragments,
-and a trade between two players. Tested without the client only: the shops opened from a menu (arena, fishing, mentor and others) and the restock of
-a shop. What does not work: fights (the packets of skills, damage and effects), quest windows, party, guild, club and group chat, homes, enchanting
+with the client, with the price, the limit and the stock checked each time: npc shops (buying, selling, buying back, sold out, limits, restock),
+the arena shop opened from the game menu, the Meret Market (buying, cart, search), making a design, listing it and buying it as another player,
+the black market (list, buy, cancel, collect), hair, face, make-up, skin colour, dye and hat position with money and with vouchers, the premium club, capsules and their coin shop, fusing fragments,
+and a trade between two players. The client used for all of this is our own full build of the global exe, not the original binary.
+Tested without the client only: the other shops opened from a menu (fishing, mentor and others).
+What does not work: fights (the packets of skills, damage and effects), quest windows, party, guild, club and group chat, homes, enchanting
 and the other item windows, and dungeons. A window of these may stay empty, or the client may lose the connection.
 
 ## Fixes so far, by system
