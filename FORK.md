@@ -141,9 +141,9 @@ How it is built:
 - **Numbers.** The server's code keeps the Korean packet numbers (`SendOp`, `RecvOp`). They are changed at the edge of the connection
   (`WireNumbers`). A number the global client does not know, or that only the global client has, reaches no handler; the log shows it with 0x8000 added.
 - **Layouts.** Where a record differs, the code that writes it asks `ClientVersion.IsGms2` at that place. Done: the client's hello, the server list,
-  the item record with its options, the item bag, and what a player needs to walk around: the login by the text of the client's launcher, the
+  the item record with its options (behind the amount it has one number more, the titles collected of a title item: always 0), the item bag, and what a player needs to walk around: the login by the text of the client's launcher, the
   player, field player and character list records, equip slots (by name there, by number in the Korean client), job, skill book and skill points,
-  the movement records of players, mounts and guides, map properties, dropped items, character info, emotes, mounts, home profile, interact
+  the movement records of players, mounts and guides (the byte after the speed ends at 0x12 there, not 0x13), map properties, dropped items, character info, emotes, mounts, home profile, interact
   requests and the triggers of a map (a movie, a cutscene, a guide; every mode from 7 on is one lower there), and the dungeon window: a room's record
   has its expiry first, the room's stage has one int more, and the modes from 9 (asked) and 10 (sent) on are one higher. Quests, npc talk, results,
   missions, room timers and revival have the same form in both. The other packets still have the Korean layout.
@@ -155,6 +155,8 @@ How it is built:
   database without a stored version is a Korean server's. If it cannot be written, a Korean server warns and starts, a global one stops. Values that differ (stats, bag tabs, texts) are kept in the global numbering in either case.
 - **Tests.** The whole suite runs in a third process with `CLIENT_VERSION=12`. A test that compares a packet with the Korean client's form has the mark
   `[KmsClientOnly]` and is left out there. Tests for the global form are in `Maple2.Server.Tests/Global`.
+- **Event mails** are only the number of a text. The mails of the Korean events (first connect, return) have texts in the Korean table alone, and the
+  global client would show the number: they are not sent in this mode, nor is the return gift that comes with one. A row with a text the global client has is.
 - **Rules** that differ come from the global data (start map and items of each job, level cap, the rest exp bonus of 100 %) and need no switch.
   Quests and dungeons have four that do:
   - An event quest is open while a `QuestTag` event names its tag; the Korean version has the times in a table of its own.
