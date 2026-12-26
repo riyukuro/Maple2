@@ -8,8 +8,10 @@ using Maple2.Model.Game;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Network;
+using Maple2.Server.Login.Session;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Tests.Game;
+using Maple2.Server.Tests.Login;
 using Maple2.Tools;
 using Maple2.Tools.Extensions;
 
@@ -109,5 +111,30 @@ public class GlobalModeTests {
         var bare = new Item(TestGameSession.Metadata(itemId), 4, 1);
         Assert.That(ItemRolls.Apply(bare, ItemRolls.Write(rolled)), Is.True);
         Assert.That(bare.Stats![ItemStats.Type.Random].ToString(), Is.EqualTo(rolled.Stats[ItemStats.Type.Random].ToString()));
+    }
+
+    // The hello's answer: the global client writes its region as a short (8 bytes); a client that follows the open servers
+    // writes one byte. The offer of extensions behind it is read after either.
+    [TestCase(true, false)]
+    [TestCase(true, true)]
+    [TestCase(false, false)]
+    [TestCase(false, true)]
+    public void TheRegionOfTheHello_IsOneByteOrTwo(bool asShort, bool asks) {
+        var test = new TestLoginSession();
+        LoginSession session = test.Start();
+        session.WriteHello();
+        IByteReader answer = TestGameSession.Packet(writer => {
+            writer.WriteInt((int) Session.VERSION);
+            writer.WriteShort(47);
+            writer.WriteByte(2);
+            if (asShort) writer.WriteByte(0);
+            if (asks) ExtensionBlock.Write(writer, ExtensionSet.Of(ServerExtension.ChannelLoad));
+        });
+
+        new Maple2.Server.Login.PacketHandlers.ResponseVersionHandler().Handle(session, answer);
+
+        Assert.That(answer.Available, Is.Zero);
+        Assert.That(session.Extensions.Has(ServerExtension.ChannelLoad), Is.EqualTo(asks));
+        session.Dispose();
     }
 }

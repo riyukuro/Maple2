@@ -13,8 +13,12 @@ public abstract class ResponseVersionHandler<T> : PacketHandler<T> where T : Ses
     public override void Handle(T session, IByteReader packet) {
         uint version = packet.Read<uint>();
         packet.ReadShort(); // feature level
-        // The global client: 47, and its region as one byte.
+        // Both clients write the region as a short. A client made after the open servers' reading of the global one sends
+        // a single byte, with or without its extensions behind it: the second byte is taken only when it is there.
         short region = ClientVersion.IsGms2 ? packet.ReadByte() : packet.ReadShort();
+        if (ClientVersion.IsGms2 && packet.Available > 0 && packet.Peek<byte>() == 0) {
+            packet.ReadByte();
+        }
 
         if (version != Session.VERSION) {
             session.Cut();
