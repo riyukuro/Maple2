@@ -17,6 +17,7 @@ using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
+using Maple2.Tools;
 using Maple2.Tools.Extensions;
 using Serilog;
 
@@ -1042,7 +1043,16 @@ public sealed class QuestManager {
     }
 
     // The term tag of this name on this channel (the TermTag table's row, or the GM's start or end of it).
-    private TermTagTable.Entry? Term(string tag) => session.TermTags.Find(session.ServerTableMetadata.TermTagTable, tag);
+    // The global client has no term tags: its term is the running QuestTag game event of the tag, whose end it tests and
+    // whose start it does not (questdata.cpp:316, 529), so a held quest is never from another term there.
+    private TermTagTable.Entry? Term(string tag) {
+        if (!ClientVersion.IsGms2) {
+            return session.TermTags.Find(session.ServerTableMetadata.TermTagTable, tag);
+        }
+        GameEvent? gameEvent = session.FindEvent(GameEventType.QuestTag)
+            .FirstOrDefault(entry => entry.Metadata.Data is QuestTag questTag && questTag.Tag == tag);
+        return gameEvent == null ? null : new TermTagTable.Entry(gameEvent.Id, tag, 0, gameEvent.EndTime);
+    }
 
     // Whether the Maple guide window can offer the move of this learning row (Quest 16, QuestRules.GuideOffered).
     // The chapter's quests are those the played client has, in id order as its chapter list (QuestDataTable
