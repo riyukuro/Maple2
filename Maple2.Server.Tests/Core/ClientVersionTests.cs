@@ -59,10 +59,12 @@ public class ClientVersionTests {
     [TestCase(0xC1)]
     [TestCase(0xC4)]
     [TestCase(0x1234)]
+    [TestCase(0x3E00)] // must not come out as the own packet 0x7E00
+    [TestCase(0x7DFF)]
     public void AForeignNumber_IsNoPacket(int number) {
         RecvOp op = WireNumbers.FromGms2((ushort) number);
         Assert.That(Enum.IsDefined(op), Is.False, op.ToString());
-        Assert.That((ushort) op, Is.EqualTo(0x4000 | number));
+        Assert.That((ushort) op, Is.EqualTo(0x8000 | number));
     }
 
     [Test]
@@ -73,6 +75,9 @@ public class ClientVersionTests {
         Assert.That(name, Is.EqualTo("DpsStat"));
         Assert.That(WireNumbers.HasGms2(WireNumbers.Lacks(SendOp.ItemMerge, 4).ToArray(), out name), Is.False);
         Assert.That(name, Is.EqualTo("ItemMerge mode 4"));
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 100; i++) WireNumbers.HasGms2([0x86, 0x00, 7], out _);
+        Assert.That(GC.GetAllocatedBytesForCurrentThread() - before, Is.Zero, "one goes out with every hit: its name is made once");
         Assert.That(WireNumbers.HasGms2([0x86], out _), Is.False);
         Assert.That(WireNumbers.HasGms2([0xFF, 0xFF], out _), Is.False);
     }

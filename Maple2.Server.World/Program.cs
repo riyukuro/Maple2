@@ -178,10 +178,11 @@ try {
     if (worldLock.Take() is { } taken) {
         Refuse(taken);
     }
-    if (StoredClientVersion.Problem(context, ClientVersion.Number, store: true) is { } otherClient) {
+    if (StoredClientVersion.Problem(context, ClientVersion.Number, store: true, notStored: ex => Log.Warning(ex,
+            "The client version could not be written into the game database; the next start tries it again")) is { } otherClient) {
         Refuse(otherClient);
     }
-} catch (MySqlException ex) {
+} catch (Exception ex) when (GameDbModule.IsDatabase(ex)) {
     Refuse(noDatabase, ex);
 }
 worldLock.Watch(() => {

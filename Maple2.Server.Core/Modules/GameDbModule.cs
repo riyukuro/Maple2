@@ -34,9 +34,18 @@ public class GameDbModule : Module {
         try {
             using var context = new Ms2Context(Options(DatabaseSettings.Connection(DatabaseSettings.GameVariable)));
             return StoredClientVersion.Problem(context, ClientVersion.Number);
-        } catch (DbException) {
+        } catch (Exception ex) when (IsDatabase(ex)) {
             return null;
         }
+    }
+
+    // Whether the database is what failed. EF puts an error it takes for a passing one (a timeout, a lost connection) into
+    // an InvalidOperationException.
+    public static bool IsDatabase(Exception? ex) {
+        for (; ex != null; ex = ex.InnerException) {
+            if (ex is DbException) return true;
+        }
+        return false;
     }
 
     protected override void Load(ContainerBuilder builder) {
