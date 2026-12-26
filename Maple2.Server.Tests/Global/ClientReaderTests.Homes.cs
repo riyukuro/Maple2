@@ -311,4 +311,18 @@ public partial class ClientReaderTests {
     public void GatherChanceOfTheClientScript(int count, int high, int normal, int home, float expected) {
         Assert.That(Server.Game.LuaFunctions.Lua.CalcGatheringObjectSuccessRate(count, high, normal, home), Is.EqualTo(expected).Within(0.005f));
     }
+
+    // The gathers of a recipe a day in recorded play on the global servers: each count stops where the chance ends, for
+    // the own crops and all gathering in the open, and for the crops and animals of others. Seven of the fifteen grades.
+    [TestCase(8, 10, 13, 2)]
+    [TestCase(12, 14, 19, 4)]
+    [TestCase(28, 35, 45, 9)]
+    [TestCase(41, 53, 67, 13)]
+    [TestCase(49, 60, 79, 16)]
+    [TestCase(66, 81, 106, 21)]
+    [TestCase(88, 100, 138, 27)]
+    public void GathersADayAsRecorded(int high, int normal, int own, int others) {
+        int Gathers(int home) => Enumerable.Range(0, 1000).First(count => Server.Game.LuaFunctions.Lua.CalcGatheringObjectSuccessRate(count, high, normal, home) <= 0);
+        Assert.That((Gathers(1), Gathers(0)), Is.EqualTo((own, others)));
+    }
 }
