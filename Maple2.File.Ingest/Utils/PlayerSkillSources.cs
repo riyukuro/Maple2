@@ -1,4 +1,5 @@
 ﻿using System.Xml;
+using Maple2.File.Ingest.Mapper;
 
 namespace Maple2.File.Ingest.Utils;
 
@@ -43,6 +44,10 @@ public static class PlayerSkillSources {
             }
         }
     }
+
+    /// <summary>The normal attack of every weapon action of a weaponaction.xml (&lt;weapon normalAttack=".."/&gt;).</summary>
+    public static IEnumerable<int> NormalAttacks(XmlDocument weaponAction) =>
+        TableMapper.ReadWeaponAction(weaponAction).Actions.Select(action => action.NormalAttack).Where(id => id != 0);
 
     /// <summary>The skills of every skill set of a skillset.xml (&lt;skillSet skillIDs="a, b"/&gt;).</summary>
     public static IEnumerable<int> SkillSetSkills(XmlDocument skillSet) {

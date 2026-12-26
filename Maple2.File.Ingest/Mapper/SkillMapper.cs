@@ -183,6 +183,7 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
             AddCastEdges(id, PlayerSkillSources.Edges(skill));
         }
         var granted = new HashSet<int>();
+        var normalAttacks = new HashSet<int>();
         // The skill sets (both readers' rows of a set together), the sets a mount gives and the sets an effect gives.
         var skillSets = new Dictionary<int, HashSet<int>>();
         var rideSetIds = new HashSet<int>();
@@ -200,6 +201,9 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
                             }
                             held.UnionWith(setSkills);
                         }
+                        break;
+                    case "weaponaction.xml":
+                        normalAttacks.UnionWith(PlayerSkillSources.NormalAttacks(reader.GetXmlDocument(file)));
                         break;
                     case "constants.xml":
                         granted.UnionWith(PlayerSkillSources.ConstantSkills(reader.GetXmlDocument(file)));
@@ -228,9 +232,10 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
                 granted.Add(itemSkill.WeaponId);
             }
         }
-        // The skills that need no learning. A global normal attack (sub type 1) is cast by id from the weapon held.
+        // The skills that need no learning. A global normal attack is cast by id from the weapon held (weaponaction.xml);
+        // a skill set's attack has sub type 1 too, so the sub type does not tell one.
         HashSet<int> free = ClientVersion.IsGms2
-            ? skills.Where(skill => GlobalSkillKinds.NeedsNoLearning(skill.Property) || skill.Property is { Type: SkillType.Active, SubType: SkillSubType.Type1 })
+            ? skills.Where(skill => GlobalSkillKinds.NeedsNoLearning(skill.Property) || normalAttacks.Contains(skill.Id))
                 .Select(skill => skill.Id).ToHashSet()
             : PlayerSkillSources.NoLearnSkills(played.ToDictionary(entry => entry.Key, entry => entry.Value.MainType));
         HashSet<int> castable = PlayerSkillSources.Castable(free, castEdges, granted.Concat(rideSets.Values.SelectMany(setSkills => setSkills)));
