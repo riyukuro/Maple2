@@ -439,12 +439,19 @@ public static class SkillCastRules {
     public const long PlayedOutSlackMs = 100;
     public static bool PlayedOut(long tick, long motionEndTick) => motionEndTick != long.MaxValue && tick >= motionEndTick - PlayedOutSlackMs;
 
-    // The speed of a motion (calc_pc_asiR): the attack speed scales it between 0.1 and 1.5 times.
+    // The highest attack speed a motion is played at (calc_pc_asiR): 150. The global client's formula also gets the
+    // field's type and has no such limit on a field of type 14.
+    public const long MaxMotionAttackSpeed = 150;
+
+    public static long MotionAttackSpeed(bool global, long attackSpeed, MapType? field) =>
+        global && field == MapType.Event2 ? attackSpeed : Math.Min(attackSpeed, MaxMotionAttackSpeed);
+
+    // The speed of a motion (calc_pc_asiR): the attack speed (MotionAttackSpeed) scales it, 0.1 times at least.
     public const int UnscaledMoveType = 3;
 
     public static float MotionSpeed(float sequenceSpeed, long attackSpeed, int moveType = 0) {
         float speed = sequenceSpeed > 0 ? sequenceSpeed : 1f;
-        return moveType == UnscaledMoveType ? speed : speed * Math.Clamp(attackSpeed / 100f, 0.1f, 1.5f);
+        return moveType == UnscaledMoveType ? speed : speed * Math.Max(attackSpeed / 100f, 0.1f);
     }
 
     public static long MotionRequiredGap(float keySeconds, float speed) {

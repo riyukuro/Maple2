@@ -29,9 +29,10 @@ public class SkillCastTimingWiringTests : TriggerTestBase {
     [TearDown]
     public void ResetMode() => CastCheckSetting.Mode = CastCheckSetting.Default;
 
-    private void SetUpSkill(System.Func<SkillMetadata, SkillMetadata> change) {
+    private void SetUpSkill(System.Func<SkillMetadata, SkillMetadata> change, MapType? field = null) {
         Start();
-        test.EnterMap(TestGameSession.Map(2000001) with { Limit = new MapMetadataLimit(0, 0, 0, 0, [], true, true, true, true, true, true, true) });
+        MapMetadata map = TestGameSession.Map(2000001) with { Limit = new MapMetadataLimit(0, 0, 0, 0, [], true, true, true, true, true, true, true) };
+        test.EnterMap(field is { } type ? map with { Property = map.Property with { Type = type } } : map);
         SkillMetadata cast = QuestConditionWiringTests.CastSkill(SkillId);
         var arrow = (SkillMetadataArrow) RuntimeHelpers.GetUninitializedObject(typeof(SkillMetadataArrow));
         var attack = (SkillMetadataAttack) RuntimeHelpers.GetUninitializedObject(typeof(SkillMetadataAttack)) with {
@@ -126,6 +127,22 @@ public class SkillCastTimingWiringTests : TriggerTestBase {
         Assert.That(Cast(5, 0), Is.Not.Null);
         typeof(FieldManager).GetField("<FieldTick>k__BackingField", Any)!.SetValue(Field, Field.FieldTick + 6700);
         Assert.That(Cast(6, 0), taken ? Is.Not.Null : Is.Null);
+    }
+
+    // At attack speed 200 the client counts 150, so the 30 s are over after 20 s; the global client counts all 200 on a
+    // field of type 14 (its calc_pc_asiR), where they are over after 15 s. Before, that cast was refused there too.
+    [TestCase(MapType.None)]
+    [TestCase(MapType.Event2)]
+    public void AttackSpeedOver150_CountsOnTheGlobalClientsEventFields(MapType field) {
+        SetUpSkill(skill => {
+            SkillMetadata cast = Cooldown(skill, 30);
+            return cast with { Data = cast.Data with { Condition = cast.Data.Condition with { CooldownShownInUi = false } } };
+        }, field);
+        Stat speed = test.Session.Player.Stats.Values[BasicAttribute.AttackSpeed];
+        speed.AddTotal(200 - speed.Total);
+        Assert.That(Cast(5, 0), Is.Not.Null);
+        typeof(FieldManager).GetField("<FieldTick>k__BackingField", Any)!.SetValue(Field, Field.FieldTick + 15000);
+        Assert.That(Cast(6, 0), Maple2.Tools.ClientVersion.IsGms2 && field == MapType.Event2 ? Is.Not.Null : Is.Null);
     }
 
     // A later motion of the cast starts and asks no cooldown.

@@ -12,6 +12,7 @@ using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
+using Maple2.Tools;
 using Serilog;
 
 namespace Maple2.Server.Game.Manager;
@@ -130,6 +131,8 @@ public class StatsManager {
         }
     }
 
+    private bool RaisesCritLimits => ClientVersion.IsGms2 && Lua.RaisesCritLimits(true, Actor.Field?.Metadata.Property.Type);
+
     /// <summary>
     /// Get actor's critical damage result. Takes into consideration the target's critical damage resistance.
     /// </summary>
@@ -137,7 +140,8 @@ public class StatsManager {
     /// <returns>Critical damage</returns>
     public float GetCriticalDamage(float targetCriticalDamageResistance) {
         float criticalDamage = Actor switch {
-            FieldPlayer or FieldNpc => Lua.CalcCritDamage(Values[BasicAttribute.CriticalDamage].Total, targetCriticalDamageResistance, Values[SpecialAttribute.CriticalDamageIgnoreLimit].Total),
+            FieldPlayer or FieldNpc => Lua.CalcCritDamage(Values[BasicAttribute.CriticalDamage].Total, targetCriticalDamageResistance, Values[SpecialAttribute.CriticalDamageIgnoreLimit].Total,
+                Actor is FieldPlayer && RaisesCritLimits),
             _ => 0,
         };
         return criticalDamage;
@@ -160,7 +164,7 @@ public class StatsManager {
         switch (Actor) {
             case FieldPlayer player:
                 criticalChance = Lua.CalcPlayerCritRate((int) player.Value.Character.Job.Code(), player.Stats.Values[BasicAttribute.Luck].Total, player.Stats.Values[BasicAttribute.CriticalRate].Total, targetCriticalEvasion,
-                    player.Stats.Values[SpecialAttribute.CriticalRateIgnoreLimit].Total, player.Stats.Values[SpecialAttribute.CriticalRateIgnoreLimitExtra].Total);
+                    player.Stats.Values[SpecialAttribute.CriticalRateIgnoreLimit].Total, player.Stats.Values[SpecialAttribute.CriticalRateIgnoreLimitExtra].Total, RaisesCritLimits);
                 casterCriticalOverride = player.Buffs.TotalCompulsionRate(BuffCompulsionEventType.CritChanceOverride, skillId);
                 break;
             case FieldNpc npc:

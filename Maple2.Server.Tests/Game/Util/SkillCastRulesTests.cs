@@ -159,7 +159,7 @@ public class SkillCastRulesTests {
         Assert.That(SkillCastRules.RequiredGap(450), Is.EqualTo(337));
         Assert.That(SkillCastRules.RequiredGap(450, 140), Is.EqualTo(241));
         Assert.That(SkillCastRules.RequiredGap(450, 50), Is.EqualTo(675), "50 plays the motion at half speed");
-        Assert.That(SkillCastRules.RequiredGap(450, 200), Is.EqualTo(225), "200 is capped at 1.5");
+        Assert.That(SkillCastRules.RequiredGap(450, SkillCastRules.MotionAttackSpeed(false, 200, null)), Is.EqualTo(225), "200 is capped at 1.5");
         Assert.That(SkillCastRules.RequiredGap(8000, 140), Is.EqualTo(7500), "1 s or more is not cut");
         Assert.That(SkillCastRules.RequiredGap(10_000, 150, shown: false), Is.EqualTo(6166), "one not shown runs at the motion's speed");
         Assert.That(SkillCastRules.RequiredGap(10_000, 100, shown: false), Is.EqualTo(9500));
@@ -666,7 +666,7 @@ public class SkillCastRulesTests {
         Assert.That(SkillCastRules.MotionSpeed(1.5f, 120), Is.EqualTo(1.8f).Within(0.0001f));
         Assert.That(SkillCastRules.MotionSpeed(0f, 100), Is.EqualTo(1f), "no speed in the data");
         // calc_pc_asiR clips the attack speed scale to 0.1-1.5.
-        Assert.That(SkillCastRules.MotionSpeed(1f, 200), Is.EqualTo(1.5f), "200 is capped at 1.5");
+        Assert.That(SkillCastRules.MotionSpeed(1f, SkillCastRules.MotionAttackSpeed(false, 200, MapType.None)), Is.EqualTo(1.5f), "200 is capped at 1.5");
         Assert.That(SkillCastRules.MotionSpeed(1f, 50), Is.EqualTo(0.5f), "50 slows to half");
         Assert.That(SkillCastRules.MotionSpeed(1f, 80), Is.EqualTo(0.8f).Within(0.0001f));
         Assert.That(SkillCastRules.MotionSpeed(1f, 5), Is.EqualTo(0.1f).Within(0.0001f), "floor 0.1");
@@ -674,6 +674,21 @@ public class SkillCastRulesTests {
         Assert.That(SkillCastRules.MotionSpeed(1.5f, 120, 2), Is.EqualTo(1.8f).Within(0.0001f));
         Assert.That(SkillCastRules.MotionRequiredGap(0.6f, 1.2f), Is.EqualTo(400));
         Assert.That(SkillCastRules.MotionRequiredGap(0.7f, 1f), Is.EqualTo(600), "rounded, not cut");
+    }
+
+    // calc_pc_asiR of the global client gets the field's type and has no upper limit on type 14; the Korean one has it on
+    // every field. Before, a cast at attack speed 200 there was counted as too early.
+    [TestCase(false, MapType.None, 150)]
+    [TestCase(false, MapType.Event2, 150)]
+    [TestCase(true, MapType.None, 150)]
+    [TestCase(true, MapType.Pvp, 150)]
+    [TestCase(true, MapType.Event2, 200)]
+    [TestCase(true, null, 150)]
+    public void AttackSpeedOfAMotion(bool global, MapType? field, long expected) {
+        Assert.Multiple(() => {
+            Assert.That(SkillCastRules.MotionAttackSpeed(global, 200, field), Is.EqualTo(expected));
+            Assert.That(SkillCastRules.MotionAttackSpeed(global, 120, field), Is.EqualTo(120));
+        });
     }
 
     [Test]
