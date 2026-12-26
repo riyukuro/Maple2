@@ -78,7 +78,7 @@ public class StateSkillHandler : FieldPacketHandler {
         // taken. The client starts the skill's cooldown at the cast (MyPC::vfunc_102, mypc.cpp:1205, :1230-1231).
         session.Player.ActiveSkills.StateSkill = cast;
         session.Config.SaveSkillCooldown(metadata, session.Field.FieldTick);
-        session.Field.Broadcast(SkillPacket.StateSkill(session.Player, skillId, skillCastUid));
+        session.Field.Broadcast(SkillPacket.StateSkill(session.Player, skillId, skillCastUid, (int) session.Field.FieldTick));
     }
 
     public const int GliderType = 5;

@@ -7,6 +7,7 @@ using Maple2.Server.Game.Model.Widget;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
+using Maple2.Tools;
 
 namespace Maple2.Server.Game.PacketHandlers;
 
@@ -22,8 +23,14 @@ public class TriggerHandler : FieldPacketHandler {
         DiscardScript = 22,
     }
 
+    // The global client has one mode less between NextTrigger and SkipCutscene, so it sends the later ones one lower.
+    private static Command ReadCommand(IByteReader packet) {
+        byte mode = packet.ReadByte();
+        return (Command) (ClientVersion.IsGms2 && mode > (byte) Command.NextTrigger ? mode + 1 : mode);
+    }
+
     public override void Handle(GameSession session, IByteReader packet) {
-        var command = packet.Read<Command>();
+        Command command = ReadCommand(packet);
         switch (command) {
             case Command.NextTrigger:
                 HandleNextTrigger(session);
