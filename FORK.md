@@ -139,15 +139,15 @@ The four server-to-client warnings are kept on purpose; in each the client reads
 How it is built:
 
 - **Numbers.** The server's code keeps the Korean packet numbers (`SendOp`, `RecvOp`). They are changed at the edge of the connection
-  (`WireNumbers`). A number the global client does not know, or that only the global client has, reaches no handler and is logged under its own number.
+  (`WireNumbers`). A number the global client does not know, or that only the global client has, reaches no handler; the log shows it with 0x8000 added.
 - **Layouts.** Where a record differs, the code that writes it asks `ClientVersion.IsGms2` at that place. Done: the client's hello, the server list,
   the item record with its options, and the item bag. All other packets still have the Korean layout.
 - **Packets the global client lacks** are never sent. `WireNumbers.Lacks(op, mode)` marks one in the packet's own class; a packet whose number has no
   global counterpart is found by itself. The connection drops it before it is counted for a resumed session, with one log line per kind.
 - **Error codes** of the shop, the beauty shop and the Meret Market are numbered differently (`ClientCodes`). The numbered texts (`StringCode`) are the
   global client's own, so it needs no map; special abilities above 179 do not exist there and are left out.
-- **Database.** The World stores the version at the first start. A server of the other version does not start on that database and says so; accounts
-  without a stored version are a Korean server's. Values that differ (stats, bag tabs, texts) are kept in the global numbering in either case.
+- **Database.** The World stores the version at the first start. A server of the other version does not start on that database and says so; a used
+  database without a stored version is a Korean server's. If it cannot be written, a Korean server warns and starts, a global one stops. Values that differ (stats, bag tabs, texts) are kept in the global numbering in either case.
 - **Tests.** The whole suite runs in a third process with `CLIENT_VERSION=12`. A test that compares a packet with the Korean client's form has the mark
   `[KmsClientOnly]` and is left out there. Tests for the global form are in `Maple2.Server.Tests/Global`.
 

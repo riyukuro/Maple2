@@ -1,9 +1,12 @@
 using System;
+using System.Data.Common;
 using System.Linq;
 using Maple2.Database.Context;
 using Maple2.Database.Model;
+using Maple2.Server.Core.Modules;
 using Maple2.Tools;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 
 namespace Maple2.Server.Tests.Database;
 
@@ -38,6 +41,43 @@ public class StoredClientVersionTests {
         Assert.That(StoredClientVersion.Problem(context, ClientVersion.GMS2, store: true), Does.Contain("client version 2525"));
         Assert.That(context.ServerInfo.Any(), Is.False);
         Assert.That(StoredClientVersion.Problem(context, ClientVersion.KMS2, store: true), Is.Null);
+    }
+
+    // The World's reset times are there from its first start, an account is not.
+    [Test]
+    public void ADatabaseAWorldRanOn_IsTheKoreanClients() {
+        context.ServerInfo.Add(new ServerInfo { Key = "DailyReset", LastModified = DateTime.Now });
+        context.SaveChanges();
+        Assert.That(StoredClientVersion.Problem(context, ClientVersion.GMS2, store: true), Does.Contain("client version 2525"));
+        Assert.That(StoredClientVersion.Problem(context, ClientVersion.KMS2, store: true), Is.Null);
+    }
+
+    // A database that takes no writes (read only, full): what started before the version was stored still starts.
+    [TestCase(false)]
+    [TestCase(true)]
+    public void AVersionThatIsNotStored_StopsTheGlobalServerOnly(bool passing) {
+        using var refusing = new Ms2Context(new DbContextOptionsBuilder().UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .AddInterceptors(new NoWrites(passing)).Options);
+        Assert.That(StoredClientVersion.Problem(refusing, ClientVersion.KMS2, store: true), Is.Null);
+        Assert.That(refusing.ServerInfo.Any(), Is.False);
+        Assert.That(StoredClientVersion.Problem(refusing, ClientVersion.GMS2, store: true), Does.Contain("could not be written").And.Contain("read only"));
+    }
+
+    // A database that answers too late: EF wraps that error, and Login, Game and Web stopped with an unhandled exception.
+    [Test]
+    public void ALateAnswer_IsTheDatabases() {
+        Assert.That(GameDbModule.IsDatabase(new InvalidOperationException("likely due to a transient failure", new LateAnswer())), Is.True);
+        Assert.That(GameDbModule.IsDatabase(new LateAnswer()), Is.True);
+        Assert.That(GameDbModule.IsDatabase(new InvalidOperationException("ours")), Is.False);
+    }
+
+    private sealed class LateAnswer : DbException;
+
+    private sealed class NoWrites(bool passing) : SaveChangesInterceptor {
+        public override InterceptionResult<int> SavingChanges(DbContextEventData eventData, InterceptionResult<int> result) {
+            var cause = new Exception("read only");
+            throw passing ? new InvalidOperationException("likely due to a transient failure", cause) : new DbUpdateException("no", cause);
+        }
     }
 
     [Test]
