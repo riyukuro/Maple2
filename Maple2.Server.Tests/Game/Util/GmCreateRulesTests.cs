@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Linq;
 using System.Collections.Generic;
 using Maple2.Model.Game;
 using Maple2.Model.Enum;
@@ -137,5 +138,23 @@ public class GmCreateRulesTests {
         Assert.That(block, Is.GreaterThan(0));
         Assert.That(BitConverter.ToInt32(two, 11), Is.EqualTo(2));
         Assert.That(two.AsSpan(15, block).ToArray(), Is.EqualTo(two.AsSpan(15 + block, block).ToArray()));
+    }
+
+    // The global client takes a gem's weapon attack as a rate (value 0, then the rate) and any other item's as a value;
+    // the Korean client's block has no such difference.
+    [Test]
+    public void OptionSimulator_AGemsWeaponAttackIsARateForTheGlobalClient() {
+        var stats = new ItemStats();
+        stats[ItemStats.Type.Constant].Basic[BasicAttribute.MaxWeaponAtk] = new BasicOption(32);
+        byte[] gear = ItemOptionSimulatorPacket.Options(40220122, 4, new[] { stats }).ToArray();
+        byte[] gem = ItemOptionSimulatorPacket.Options(40220122, 4, new[] { stats }, gem: true).ToArray();
+        if (!Maple2.Tools.ClientVersion.IsGms2) {
+            Assert.That(gem, Is.EqualTo(gear));
+            return;
+        }
+        // The title byte, the constant group's merge id aside, one basic row: short stat, int value, float rate.
+        int row = Enumerable.Range(15, gear.Length - 19).First(i => BitConverter.ToInt32(gear, i) == 32);
+        Assert.That((BitConverter.ToInt32(gem, row), BitConverter.ToSingle(gem, row + 4)), Is.EqualTo((0, 0.032f)));
+        Assert.That(BitConverter.ToSingle(gear, row + 4), Is.Zero);
     }
 }

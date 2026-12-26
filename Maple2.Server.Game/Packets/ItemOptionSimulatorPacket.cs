@@ -2,6 +2,7 @@
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Packets;
+using Maple2.Tools;
 using Maple2.Tools.Extensions;
 
 namespace Maple2.Server.Game.Packets;
@@ -23,14 +24,19 @@ public static class ItemOptionSimulatorPacket {
     }
 
     // int item id, int rank, int count, then count option blocks (CItemOption::Deserialize, the layout of ItemStats).
-    public static ByteWriter Options(int itemId, int rarity, ICollection<ItemStats> rolls) {
+    // gem: the item is a gem, whose weapon attack the global client takes as a rate (BasicOption.IsGemRate).
+    public static ByteWriter Options(int itemId, int rarity, ICollection<ItemStats> rolls, bool gem = false) {
         var pWriter = Packet.Of(SendOp.ItemOptionSimulator);
         pWriter.WriteByte((byte) Command.Options);
         pWriter.WriteInt(itemId);
         pWriter.WriteInt(rarity);
         pWriter.WriteInt(rolls.Count);
         foreach (ItemStats stats in rolls) {
-            pWriter.WriteClass<ItemStats>(stats);
+            if (ClientVersion.IsGms2) {
+                stats.WriteGms2(pWriter, gem);
+            } else {
+                pWriter.WriteClass<ItemStats>(stats);
+            }
         }
 
         return pWriter;

@@ -51,12 +51,12 @@ public class ItemRepeatHandler : FieldPacketHandler {
             ItemStats? stats = i == 0 ? item.Stats : session.Field.ItemStatsCalc.GetStats(item);
             batch.Add(stats ?? ItemStats.Default);
             if (batch.Count == GmCreateRules.RepeatBatch) {
-                session.Send(ItemOptionSimulatorPacket.Options(item.Id, item.Rarity, batch));
+                session.Send(ItemOptionSimulatorPacket.Options(item.Id, item.Rarity, batch, gem: item.Metadata.Property.Type is 13));
                 batch.Clear();
             }
         }
         if (batch.Count > 0) {
-            session.Send(ItemOptionSimulatorPacket.Options(item.Id, item.Rarity, batch));
+            session.Send(ItemOptionSimulatorPacket.Options(item.Id, item.Rarity, batch, gem: item.Metadata.Property.Type is 13));
         }
         session.Send(ItemOptionSimulatorPacket.End());
     }
