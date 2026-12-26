@@ -1,5 +1,6 @@
 ﻿using Maple2.Model.Enum;
 using Maple2.Model.Game;
+using Maple2.Tools;
 
 namespace Maple2.Model.Validators;
 
@@ -7,7 +8,9 @@ namespace Maple2.Model.Validators;
 // expiry is not before the server time, and each kind blocks a fixed set of actions (IsBlockedAction).
 public static class AccountBlockRules {
     public const int MinKind = 1;
-    public const int MaxKind = 10;
+    // The global client keeps nine kinds: kind 10 (s_admin_block_cash_out) is not in it, and its record table refuses
+    // one (CBlockChecker::Set). Its actions are bits; chat and login have the same kinds there (IsBlockedAction).
+    public static readonly int MaxKind = ClientVersion.IsGms2 ? 9 : 10;
     // CBlockChecker action ids.
     public const int ActionLogin = 1;
     public const int ActionChat = 2;
@@ -37,7 +40,9 @@ public static class AccountBlockRules {
 
     public static bool ExpiryFits(long expiry) => expiry is >= 0 and <= MaxExpiry;
 
-    public static bool ValidKind(int kind) => kind is >= MinKind and <= MaxKind;
+    public static string GmKindsText => MaxKind == 10 ? "2..8 or 10" : "2..8";
+
+    public static bool ValidKind(int kind) => kind >= MinKind && kind <= MaxKind;
 
     // Kinds 1 and 9 block the login, which the server's ban table already does (Chosen here: the restrict command
     // leaves them to ban).

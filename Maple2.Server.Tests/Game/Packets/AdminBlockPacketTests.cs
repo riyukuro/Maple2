@@ -65,13 +65,18 @@ public class AdminBlockPacketTests {
         Assert.That(AccountBlockRules.IsLive(Block(2, 5_000), now), Is.EqualTo(live));
     }
 
+    // Kind 10 (the cash block) is only in the Korean client.
+    [KmsClientOnly]
+    [Test]
+    public void Kind10_IsAGmKind() => Assert.That(AccountBlockRules.GmKind(10), Is.True);
+
     // IsBlockedAction: chat (action 2) is blocked by kinds 2 and 6 only; login (1) by kinds 1 and 9.
     [Test]
     public void ChatAndLoginKinds() {
         int[] kinds = Enumerable.Range(AccountBlockRules.MinKind, AccountBlockRules.MaxKind).ToArray();
         Assert.That(kinds.Where(kind => AccountBlockRules.BlocksAction(kind, AccountBlockRules.ActionChat)), Is.EqualTo(new[] { 2, 6 }));
         Assert.That(kinds.Where(kind => AccountBlockRules.BlocksAction(kind, AccountBlockRules.ActionLogin)), Is.EqualTo(new[] { 1, 9 }));
-        Assert.That(kinds.Where(AccountBlockRules.GmKind), Is.EqualTo(new[] { 2, 3, 4, 5, 6, 7, 8, 10 }));
+        Assert.That(kinds.Where(kind => kind < 10 && AccountBlockRules.GmKind(kind)), Is.EqualTo(new[] { 2, 3, 4, 5, 6, 7, 8 }));
         Assert.That(AccountBlockRules.BlocksAction(11, AccountBlockRules.ActionChat), Is.False);
     }
 
