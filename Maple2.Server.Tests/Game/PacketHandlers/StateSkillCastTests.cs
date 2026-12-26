@@ -143,7 +143,8 @@ public class StateSkillCastTests : TriggerTestBase {
     [Test]
     public void AGmGlide_IsTakenOnAFieldWithoutCheckFly() {
         long glider = BeginGlide(fly: false, AdminPermissions.GameMaster);
-        Assert.That(Send(ActorState.Glide, itemUid: glider), Is.True);
+        // Of the global client only by the GM glide skill, which this one is not.
+        Assert.That(Send(ActorState.Glide, itemUid: glider), Is.EqualTo(!Maple2.Tools.ClientVersion.IsGms2));
     }
 
     // The global client glides without a glider item by a glide that has to be learned (a skill book teaches it); it

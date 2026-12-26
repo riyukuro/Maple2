@@ -81,14 +81,15 @@ public static class SkillCastRules {
     // The client's field tests of a glide and a climb on their first motion (CSkillSystem::FUN_14176a8c0,
     // skillslot.cpp:3155-3198): a glide only on a field with checkFly (answer 0xf), a climb only on one with
     // checkClimb (0x10). The fields' defaults are the client's (checkFly 0, checkClimb 1; fielddata.cpp:554). A GM
-    // (account level 50 or more) glides anywhere, as HomePermissionRules.SkillRowApplies lets the glide through.
+    // (account level 50 or more) glides anywhere, as HomePermissionRules.SkillRowApplies lets the glide through; of the
+    // global client only by the GM glide skill (gmGlide: IsGmGlide).
     // The test that a glide with onGroundDisable starts off the ground (0xe) needs the client's physics and is left
     // out. null: none refuses.
-    public static int? StateFieldRefusal(ActorState state, bool laterMotion, bool fieldCanFly, bool fieldCanClimb, byte adminLevel) {
+    public static int? StateFieldRefusal(ActorState state, bool laterMotion, bool fieldCanFly, bool fieldCanClimb, byte adminLevel, bool gmGlide) {
         if (laterMotion) {
             return null;
         }
-        if (state == ActorState.Glide && !fieldCanFly && adminLevel < 50) {
+        if (state == ActorState.Glide && !fieldCanFly && (adminLevel < 50 || !gmGlide)) {
             return 0xf;
         }
         if (state == ActorState.Climb && !fieldCanClimb) {
@@ -96,6 +97,13 @@ public static class SkillCastRules {
         }
         return null;
     }
+
+    // The global client's constant GmGlideSkillID, which its data leaves at the client's own default.
+    public const int GmGlideSkill = 19900011;
+
+    // Whether a GM's cast of the glide skips the field's fly test. The Korean client asks for the glide of the GM's
+    // glider item, which the server does not know, so every glide of a GM does there.
+    public static bool IsGmGlide(int skillId, bool global) => !global || skillId == GmGlideSkill;
 
     public static bool OnCooldown(long tick, long endTick) => tick < endTick - CooldownSlackMs;
 

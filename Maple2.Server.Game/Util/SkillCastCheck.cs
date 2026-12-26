@@ -101,7 +101,7 @@ public static class SkillCastCheck {
         }
         if (SkillCastRules.StateFieldRefusal(SkillCastRules.ExpectedState(record.Metadata.Property.MainType, record.Metadata.Property.State), laterMotion,
                 session.Field.Metadata.Property.CanFly, session.Field.Metadata.Property.CanClimb,
-                AdminLevel.Of(session.Player.Value.Account.AdminPermissions)) is { } fieldAnswer) {
+                AdminLevel.Of(session.Player.Value.Account.AdminPermissions), SkillCastRules.IsGmGlide(record.SkillId, ClientVersion.IsGms2)) is { } fieldAnswer) {
             Logger.Debug("Cast refused, skill {SkillId}: field {MapId} answers {Answer:X} for its state", record.SkillId, session.Field.MapId, fieldAnswer);
             return false;
         }

@@ -469,13 +469,17 @@ public class SkillCastRulesTests {
     // FUN_14176a8c0's field answers for a glide (0xf, no checkFly; a GM glides anywhere) and a climb (0x10, no checkClimb).
     [Test]
     public void StateFieldRefusal_IsTheClientsAnswer() {
-        int? Refusal(ActorState state, bool later = false, bool canFly = false, bool canClimb = true, byte admin = 0) =>
-            SkillCastRules.StateFieldRefusal(state, later, canFly, canClimb, admin);
+        int? Refusal(ActorState state, bool later = false, bool canFly = false, bool canClimb = true, byte admin = 0, bool gmGlide = true) =>
+            SkillCastRules.StateFieldRefusal(state, later, canFly, canClimb, admin, gmGlide);
         Assert.Multiple(() => {
             Assert.That(Refusal(ActorState.Glide), Is.EqualTo(0xf));
             Assert.That(Refusal(ActorState.Glide, canFly: true), Is.Null);
             Assert.That(Refusal(ActorState.Glide, admin: 50), Is.Null);
             Assert.That(Refusal(ActorState.Glide, admin: 49), Is.EqualTo(0xf));
+            Assert.That(Refusal(ActorState.Glide, admin: 50, gmGlide: false), Is.EqualTo(0xf));
+            Assert.That(SkillCastRules.IsGmGlide(80010001, global: false), Is.True);
+            Assert.That(SkillCastRules.IsGmGlide(80010001, global: true), Is.False);
+            Assert.That(SkillCastRules.IsGmGlide(19900011, global: true), Is.True);
             Assert.That(Refusal(ActorState.Climb, canClimb: false), Is.EqualTo(0x10));
             Assert.That(Refusal(ActorState.Climb, canClimb: false, admin: 50), Is.EqualTo(0x10));
             Assert.That(Refusal(ActorState.Climb), Is.Null);

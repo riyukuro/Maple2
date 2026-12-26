@@ -188,7 +188,7 @@ How it is built:
   type a buff forbids, the targets an effect takes off, the next lower level of a region skill that has no data for the one asked for), `JobSkillRules` the
   skills a sub job may learn. On a field of type 14 (seven event maps) that client's
   formulas have higher limits, so the server does too: attack speed without the limit of 150, critical rate up to 90 %, critical damage up to 4 times. A player glides without a glider item, by a glide that is free
-  or that a skill book taught them. The ingest reads a mount's seats and a dungeon's time where the
+  or that a skill book taught them; a GM glides on a field that forbids it only by the GM glide 19900011. The ingest reads a mount's seats and a dungeon's time where the
   global files keep them, and takes only the attacks weaponaction.xml names as castable without learning (needs a re-ingest: `skill`).
 - **Quests and dungeons** have five rules of their own there:
   - An event quest is open while a `QuestTag` event names its tag; the Korean version has the times in a table of its own.
