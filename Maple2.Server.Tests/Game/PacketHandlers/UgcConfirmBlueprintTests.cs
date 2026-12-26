@@ -4,6 +4,7 @@ using Maple2.Database.Storage;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
+using Maple2.Model.Validators;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.PacketHandlers;
@@ -39,6 +40,12 @@ public class UgcConfirmBlueprintTests {
         test.TakeSent();
     }
 
+    // What the web server does with the uploaded picture before the client confirms.
+    private void Stored(long uid) {
+        using WebStorage.Request request = web.Context();
+        Assert.That(request.TakeUpload(uid, UgcRules.UploadFile, System.DateTime.UtcNow, $"blueprint/ms2/01/{uid}/{uid}.png"), Is.True);
+    }
+
     private void Confirm(long uid) {
         new UgcHandler { WebStorage = web, ItemMetadata = Session.ItemMetadata, TableMetadata = test.TableMetadata, World = null! }
             .Handle(Session, TestGameSession.Packet(writer => {
@@ -65,6 +72,7 @@ public class UgcConfirmBlueprintTests {
     [Test]
     public void TheStagedPreview_UpdatesTheBlueprint() {
         Start();
+        Stored(ugcUid);
 
         Confirm(ugcUid);
 
@@ -91,11 +99,45 @@ public class UgcConfirmBlueprintTests {
         using (WebStorage.Request request = web.Context()) {
             other = request.CreateUgc(UgcType.LayoutBlueprint, Session.CharacterId, Constant.BlueprintId, System.DateTime.UtcNow.AddMinutes(5))!.Id;
         }
+        Stored(other);
 
         Confirm(other);
 
         Assert.That(Ugc(16), Is.Empty);
         Assert.That(blueprint.Template!.Id, Is.EqualTo(0));
+    }
+
+    // Confirmed without the upload: a look with an id and no picture would keep the blueprint from ever taking one.
+    [Test]
+    public void AConfirmationWithoutAStoredPicture_IsRefused() {
+        Start();
+
+        Confirm(ugcUid);
+
+        Assert.That(Ugc(16), Is.Empty);
+        Assert.That(blueprint.Template!.Id, Is.EqualTo(0));
+        long again = Upload();
+        Stored(again);
+        Confirm(again);
+        Assert.That(blueprint.Template!.Id, Is.EqualTo(again));
+    }
+
+    // The database refused the write: the blueprint has no picture in the session either and can be registered again.
+    [Test]
+    public void APictureThatIsNotStored_IsNotKeptInTheSession() {
+        Start();
+        Stored(ugcUid);
+
+        test.FailSave = _ => true;
+        Confirm(ugcUid);
+        test.FailSave = null;
+
+        Assert.That(test.TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.Ugc).Select(packet => packet[2]), Is.EqualTo(new byte[] { 0 }));
+        Assert.That(blueprint.Template!.Id, Is.EqualTo(0));
+        long again = Upload();
+        Stored(again);
+        Confirm(again);
+        Assert.That(blueprint.Template!.Id, Is.EqualTo(again));
     }
 
     // Ugc 1 for the blueprint in the bag. The answer's uid, 0 when it is refused (Ugc 0).
@@ -143,6 +185,7 @@ public class UgcConfirmBlueprintTests {
         Assert.That(blueprint.Template!.Id, Is.EqualTo(0));
 
         long again = Upload();
+        Stored(again);
         Confirm(again);
 
         Assert.That((blueprint.Template!.Id, blueprint.Template.Name), Is.EqualTo((again, "again")));
@@ -165,6 +208,7 @@ public class UgcConfirmBlueprintTests {
     [Test]
     public void ABlueprintThatLeftTheBag_IsNotTouched() {
         Start();
+        Stored(ugcUid);
         Assert.That(Session.Item.Inventory.Remove(blueprint.Uid, out _), Is.True);
 
         Confirm(ugcUid);

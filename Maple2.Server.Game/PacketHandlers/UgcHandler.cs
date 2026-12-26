@@ -706,14 +706,22 @@ public class UgcHandler : FieldPacketHandler {
                 Logger.Warning("Blueprint confirmation for another upload {UgcUid} from {CharacterId}", ugcUid, session.CharacterId);
                 return;
             }
+            // With an id the blueprint takes no other picture: not before the web server has this one.
+            if (string.IsNullOrEmpty(resource.Path)) {
+                Logger.Warning("Blueprint confirmation without a stored picture {UgcUid} from {CharacterId}", ugcUid, session.CharacterId);
+                return;
+            }
 
+            UgcItemLook? before = item.Template;
             look.Url = resource.Path;
             item.Template = look;
 
             using GameStorage.Request gameRequest = session.GameStorage.Context();
             if (!gameRequest.UpdateItem(item)) {
-                Logger.Fatal("Failed to update UGC Item {ugcUid}", ugcUid);
-                throw new InvalidOperationException($"Fatal: UGC Item update: {ugcUid}");
+                // Not registered in the session either, so the player can register it again.
+                Logger.Error("Blueprint picture {UgcUid} of {CharacterId} not stored", ugcUid, session.CharacterId);
+                item.Template = before;
+                return;
             }
 
             session.Send(UgcPacket.UpdateLayoutBlueprint(session.Player.ObjectId, item));
