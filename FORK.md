@@ -193,6 +193,8 @@ How it is built:
     refused while it is off. With the feature on, a merge is one step; the client's steps 2 to 5 are not made.
   - A gem without a stated rarity is made at the gem grade 4, the only one whose options the data holds.
   - The piercing of a limit break is sent as a rate (3 or 6 %), as `UnlimitedEnchantOption.xml` holds it; it went out as a value of 30 or 60.
+  - The weapon attack of a gem is a rate in the global data (3.2 % for 40220122; 58 of the 582 gems have it, none as a value). It is sent and
+    counted as one; it was a value of 32 points. Weapon attack on any other item is a value, and so it is in the Korean mode.
   - The global client has no request that splits a stack inside the bag: a part of a stack is dropped, stored or traded by its count.
   - Item options come from the option tables of the global data (`itemoption`): its items name them in the older form, none has a `constantID` or
     `randomID`. The ingest's line "client item options: 0 items" is right there.

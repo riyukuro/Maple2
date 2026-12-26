@@ -15,6 +15,7 @@ using Maple2.Server.Core.Network;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Tests.Game;
+using Maple2.Tools.Extensions;
 using Ms2.Net;
 using Ms2.Net.Packets;
 using Ms2.Net.Wire;
@@ -46,6 +47,19 @@ public partial class ClientReaderTests {
     private static void EndsWithGear(ByteReader reader) {
         IsGear(ItemReader.ReadBodyCopy(reader, Held(), Client));
         AtEnd(reader);
+    }
+
+    // Weapon attack is a rate on a gem and a value on any other item.
+    [TestCase(13, 0, 0.032f)]
+    [TestCase(1, 32, 0f)]
+    public void WeaponAttackOfAGem_IsARate(int type, int value, float rate) {
+        var item = new Item(TestGameSession.Metadata(40220122, type: type), 4, 1) { Uid = 8001, Stats = new ItemStats() };
+        item.Stats[ItemStats.Type.Constant].Basic[BasicAttribute.MaxWeaponAtk] = new BasicOption(32);
+        var writer = new ByteWriter();
+        writer.WriteClass<Item>(item);
+        EquipItem read = ItemReader.ReadBodyCopy(new ByteReader(writer.ToArray(), 0), new EquipItem { Id = 40220122, Uid = 8001 }, Client);
+        const int max = (int) BasicAttribute.MaxWeaponAtk;
+        Assert.That((read.Options.Stat[0][max], read.Options.StatRate[0].GetValueOrDefault(max)), Is.EqualTo((value, rate)));
     }
 
     private static T To<T>(object? message) {

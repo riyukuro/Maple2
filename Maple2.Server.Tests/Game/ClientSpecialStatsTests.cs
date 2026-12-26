@@ -10,6 +10,7 @@ using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Session;
+using Maple2.Tools;
 using Microsoft.EntityFrameworkCore;
 
 namespace Maple2.Server.Tests.Game;
@@ -36,7 +37,7 @@ public class ClientSpecialStatsTests {
 
     // A session (as PcBangStatsTests) that wears a weapon with one socket holding a gem of wapRate 5; clientGem: the
     // gem's data names its client option row.
-    private void Start(bool clientGem) {
+    private void Start(bool clientGem, bool basicGem = false) {
         test = new TestGameSession();
         test.SetTable(new SetItemTable(new Dictionary<int, SetItemTable.Entry>()));
         test.SetTable(Table());
@@ -71,7 +72,12 @@ public class ClientSpecialStatsTests {
         item.Stats[ItemStats.Type.Constant].Basic[BasicAttribute.MinWeaponAtk] = new BasicOption(1000);
         item.Stats[ItemStats.Type.Constant].Basic[BasicAttribute.MaxWeaponAtk] = new BasicOption(1200);
         var gemStats = new ItemStats();
-        gemStats[ItemStats.Type.Constant].Special[WapRate] = new SpecialOption(5);
+        if (basicGem) {
+            gemStats[ItemStats.Type.Constant].Basic[BasicAttribute.MinWeaponAtk] = new BasicOption(0.032f);
+            gemStats[ItemStats.Type.Constant].Basic[BasicAttribute.MaxWeaponAtk] = new BasicOption(0.032f);
+        } else {
+            gemStats[ItemStats.Type.Constant].Special[WapRate] = new SpecialOption(5);
+        }
         item.Socket = new ItemSocket(1, [new ItemGemstone(Gem, stats: gemStats)]);
         Assert.That(session.Item.Equips.Equip(weaponUid, EquipSlot.RH, isSkin: false), Is.True);
     }
@@ -93,6 +99,20 @@ public class ClientSpecialStatsTests {
         Assert.Multiple(() => {
             Assert.That(Player.Stats.Values[BasicAttribute.MinWeaponAtk].Rate, Is.Zero);
             Assert.That(Player.Stats.Values[SpecialAttribute.GearDropRate].Total, Is.EqualTo(5));
+        });
+    }
+
+    // The global data's gems name the two weapon attack stats with a rate (0.032 for 40220122). In global mode it adds as
+    // a rate; in KMS mode a server pack's gem adds its thousandths as before.
+    [Test]
+    public void AGlobalWeaponAttackGem_AddsARateInGlobalMode() {
+        Start(clientGem: false, basicGem: true);
+        Stat min = Player.Stats.Values[BasicAttribute.MinWeaponAtk], max = Player.Stats.Values[BasicAttribute.MaxWeaponAtk];
+        bool global = ClientVersion.IsGms2;
+        Assert.Multiple(() => {
+            Assert.That(min.Rate, Is.EqualTo(global ? 0.032f : 0f).Within(1e-6f));
+            Assert.That(max.Rate, Is.EqualTo(global ? 0.032f : 0f).Within(1e-6f));
+            Assert.That((min.Total, max.Total), Is.EqualTo(global ? (1032L, 1238L) : (1032L, 1232L)));
         });
     }
 

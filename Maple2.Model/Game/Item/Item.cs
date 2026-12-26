@@ -484,7 +484,11 @@ public class Item : IByteSerializable, IByteDeserializable {
         // which gives the same class for every KR item the client has. The Default (color only) is for an item
         // without one; none is made: the ctor, Clone, Mutate and the DB row always carry an appearance.
         writer.WriteClass<ItemAppearance>(Appearance ?? ItemAppearance.Default);
-        writer.WriteClass<ItemStats>(Stats ?? ItemStats.Default);
+        if (ClientVersion.IsGms2) {
+            (Stats ?? ItemStats.Default).WriteGms2(writer, gem: Metadata.Property.Type is 13);
+        } else {
+            writer.WriteClass<ItemStats>(Stats ?? ItemStats.Default);
+        }
         writer.WriteClass<ItemEnchant>(Enchant ?? ItemEnchant.Default);
         writer.WriteClass<ItemLimitBreak>(LimitBreak ?? ItemLimitBreak.Default);
 

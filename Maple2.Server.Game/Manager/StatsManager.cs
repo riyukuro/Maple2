@@ -352,7 +352,7 @@ public class StatsManager {
             ItemGemstone? gem = item.Socket.Sockets[index];
             if (gem != null && gem.Stats != null) {
                 AddItemStats(gem.Stats, player.Session.ItemMetadata.TryGet(gem.ItemId, out ItemMetadata? gemMetadata)
-                    && ClientItemStats.Applies(clientTable, gemMetadata));
+                    && ClientItemStats.Applies(clientTable, gemMetadata), gem: true);
             }
         }
     }
@@ -836,11 +836,16 @@ public class StatsManager {
     }
 
     // clientIds: the item's options come from the client's option tables (ClientItemStats.Applies), so its special
-    // options carry the client's special ability ids, which the wire keeps.
-    private void AddItemStats(ItemStats stats, bool clientIds) {
+    // options carry the client's special ability ids, which the wire keeps. gem: a gem in a socket, whose weapon attack
+    // is a rate in the global data (BasicOption.IsGemRate), as the KR client's wapRate is.
+    private void AddItemStats(ItemStats stats, bool clientIds, bool gem = false) {
         for (int type = 0; type < ItemStats.TYPE_COUNT; type++) {
             foreach ((BasicAttribute attribute, BasicOption option) in stats[(ItemStats.Type) type].Basic) {
-                Values[attribute].AddTotal(option);
+                if (gem && ClientVersion.IsGms2 && BasicOption.IsGemRate(attribute)) {
+                    Values[attribute].AddRate(option.Value / 1000f);
+                } else {
+                    Values[attribute].AddTotal(option);
+                }
             }
             foreach ((SpecialAttribute attribute, SpecialOption option) in stats[(ItemStats.Type) type].Special) {
                 AddSpecial(attribute, option.Value, clientIds);
