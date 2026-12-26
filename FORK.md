@@ -141,6 +141,7 @@ How it is built:
 - **Numbers.** The server's code keeps the Korean packet numbers (`SendOp`, `RecvOp`). They are changed at the edge of the connection
   (`WireNumbers`). A number the global client does not know, or that only the global client has, reaches no handler; the log shows it with 0x8000 added.
   The mode numbers inside the guild and party packets differ too (28 guild modes moved) and are changed at the same place, so the handlers keep one set.
+  The modes that client lacks (guild 49, 52 and 98, party 54) are not sent: they would arrive as the message that has the number there.
 - **Layouts.** Where a record differs, the code that writes it asks `ClientVersion.IsGms2` at that place. Done: the client's hello, the server list,
   the item record with its options (behind the amount it has one number more, the titles collected of a title item: always 0), the item bag, and what a player needs to walk around: the login by the text of the client's launcher, the
   player, field player and character list records, equip slots (by name there, by number in the Korean client), job, skill book and skill points,
@@ -169,7 +170,7 @@ How it is built:
   `[KmsClientOnly]` and is left out there. Tests for the global form are in `Maple2.Server.Tests/Global`.
 - **Mail of the server.** The Korean client has the texts of system mail in its own files; the global client's files lack some of them, and it shows a bare number then.
   The server sends its own English words for those (`GlobalMailText`), also with a mail that brings an item (the return gift, the Mapleopoly tickets of
-  the daily login and of the play time). The mails of the Korean events that are nothing but a text (first connect, return) are not sent in this mode.
+  the daily login and of the play time) and for the new mentor's reward, whose three text keys that client lacks. They are English in its other languages too. The mails of the Korean events that are nothing but a text (first connect, return) are not sent in this mode.
 - **Rules** that differ come from the global data (start map and items of each job, level cap, the rest exp bonus of 100 %) and need no switch. A guild goes by the newer level system,
   as the global data says, so the older purchase of more member places stays closed; so do guild battles and the guild championship, which are off in that data.
 - **An item without a rank** in the global client's data has none there (the Korean client counts it as rank 1), and is imported so. A shop price
@@ -177,6 +178,8 @@ How it is built:
 
 What works: login, a refused login with the client's own text, the character list, creation and deletion, the first map of each job with its
 cutscenes and npcs, walking, jumping, climbing, mounts, chat, map change, channel change, and going back to the character select.
+
+The client of all these tries is a full build of the last global client from its decompiled source, not the original program, which was not tried.
 
 Tried by hand with two clients: friends and blocked players, whispers, group chat, parties (invitation, ready check, leader, party finder, party
 summons), clubs with name and buff, guilds (founding, applications, ranks and rights, notes, check-in, donation, buffs, services, the guild house
