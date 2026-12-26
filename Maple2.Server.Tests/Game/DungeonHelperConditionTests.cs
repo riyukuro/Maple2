@@ -38,14 +38,14 @@ public class DungeonHelperConditionTests {
         Quest otherBeginner = Watch(other, 91000001, ConditionType.dungeon_help_beginner);
         Quest otherHelper = Watch(other, 91000002, ConditionType.dungeon_help_beginner_helper);
         DungeonRoomRecord record = veteran.EnterDungeon(room);
-        veteran.Session.Dungeon.Records[Room] = new DungeonRecord(Room) { Flag = DungeonRecordFlag.Veteran, TotalClears = TestGameSession.HelperClears };
+        veteran.Session.Dungeon.Records[Room] = TestGameSession.VeteranRecord(Room);
         var field = (DungeonFieldManager) veteran.Session.Field!;
         other.Session.Field = field;
         field.Players[other.Session.Player.ObjectId + 1000] = other.Session.Player;
         other.Session.Dungeon.Metadata = room;
         other.Session.Dungeon.UserRecord = new DungeonUserRecord(room.Id, other.CharacterId);
         if (!otherIsRookie) {
-            other.Session.Dungeon.Records[Room] = new DungeonRecord(Room) { Flag = DungeonRecordFlag.Veteran, TotalClears = TestGameSession.HelperClears };
+            other.Session.Dungeon.Records[Room] = TestGameSession.VeteranRecord(Room);
         }
         record.UserResults[veteran.CharacterId] = veteran.Session.Dungeon.UserRecord!;
         record.UserResults[other.CharacterId] = other.Session.Dungeon.UserRecord;
