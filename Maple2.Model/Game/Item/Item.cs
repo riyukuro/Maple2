@@ -156,6 +156,9 @@ public class Item : IByteSerializable, IByteDeserializable {
     // The transfer rule an item of this data is made with at this rarity. KMS2 sends a gem at rank 4 with this rule's
     // flag at 4: bind-on-loot gems as 8 (bind, no trade bit) and untradeable ones as 0.
     public static TransferFlag TransferFlagOf(ItemMetadata metadata, int rarity) {
+        if (ClientVersion.IsGms2) {
+            return GlobalTransferFlagOf(metadata, rarity);
+        }
         bool zeroTrades = metadata.Property.TradableCount <= 0;
         bool belowRarity = rarity < metadata.Limit.TradeMaxRarity;
         switch (metadata.Limit.TransferType) {
@@ -200,11 +203,34 @@ public class Item : IByteSerializable, IByteDeserializable {
         }
     }
 
+    // The global client's CItemTransfer::ComputeRule (itemsocketsystemutil.cpp, 0x140635ae0) limits a trade by the item's
+    // rarity and its trade count, where KMS2's goes by the transfer type alone: free trade is for a rarity below the
+    // trade limit, a trade count gives that many trades, and Split goes with free trade below the limit. The global
+    // server sent the same rules (6, 16, 24 and 0 on recorded items).
+    private static TransferFlag GlobalTransferFlagOf(ItemMetadata metadata, int rarity) {
+        bool counted = metadata.Property.TradableCount > 0;
+        bool belowRarity = rarity < metadata.Limit.TradeMaxRarity;
+        const TransferFlag free = TransferFlag.Trade | TransferFlag.Split;
+        TransferFlag limited = counted ? TransferFlag.LimitTrade : TransferFlag.None;
+        return metadata.Limit.TransferType switch {
+            TransferType.Tradable => belowRarity ? free : limited,
+            TransferType.Untradeable => limited,
+            TransferType.BindOnLoot or TransferType.BindOnEquip or TransferType.BindOnUse or TransferType.BindOnTrade or TransferType.BindPet =>
+                TransferFlag.Bind | (belowRarity && !counted ? free : limited),
+            TransferType.BlackMarketOnly => belowRarity ? free : counted ? TransferFlag.LimitTrade : TransferFlag.Trade,
+            _ => TransferFlag.None,
+        };
+    }
+
     // The trades a new item of this data starts with. CItemTransfer::InitFromItem (itemsocketsystemutil.cpp:2641-2658)
     // gives types 3 and 5 one trade (FUN_14053d800, itemdata.cpp:1026) and the other types none; a pack row's own
     // tradableCount stands when it has one. KMS2 sends bind-on-equip and bind-on-trade items whose pack row has 0
     // trades with 1 (rarity 4-5, builds 2504-2532).
     public static int TradesOf(ItemMetadata metadata) {
+        if (ClientVersion.IsGms2) {
+            // The global client's InitFromItem takes the item's own count for every type.
+            return Math.Max(0, metadata.Property.TradableCount);
+        }
         if (metadata.Limit.TransferType == TransferType.Untradeable) {
             return 0;
         }
@@ -303,6 +329,10 @@ public class Item : IByteSerializable, IByteDeserializable {
     public static int DefaultRarity(ItemMetadata metadata) {
         if (metadata.Option?.ConstantId is > 0 and < 7) {
             return metadata.Option.ConstantId;
+        }
+        // The global client's item data names no rank, and its option table has rows of a gem for this grade only.
+        if (ClientVersion.IsGms2 && metadata.Property.Type is 13) {
+            return Constant.GemstoneGrade;
         }
         return metadata.Property.Rank is > 0 and < 7 ? metadata.Property.Rank.Value : 1;
     }

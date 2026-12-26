@@ -1,3 +1,4 @@
+using Maple2.Tools;
 using System;
 using System.Collections.Generic;
 using Maple2.Database.Context;
@@ -100,6 +101,8 @@ public class ItemMergePacketTests {
     }
 
     // The preview (mode 2) carries the range the client shows: not 0 to 0 for a rate option.
+    // The global client reads whole and rate ranges apart: Global/ItemRuleTests.
+    [KmsClientOnly]
     [Test]
     public void SelectWritesTheRangeOfARateOption() {
         var entry = new ItemMergeTable.Entry(1, 100, [],
@@ -460,7 +463,8 @@ public class ItemMergePacketTests {
         Assert.That(ItemMergeManager.CheckRevert(revert, Merged(12200001, 4, 1, 22)), Is.EqualTo(ItemMergeError.s_item_merge_option_error_invalid_revert_slot));
         Assert.That(ItemMergeManager.CheckRevert(ItemOf(37000024, 4, 9, "2"), Merged(11300001, 4)), Is.EqualTo(ItemMergeError.s_item_merge_option_error_invalid_revert_slot));
         Assert.That(ItemMergeManager.CheckRevert(ItemOf(37000024, 4, 9, "2"), Merged(15000001, 4, 1, 50)), Is.EqualTo(ItemMergeError.ok));
-        Assert.That(ItemMergePacket.Error(ItemMergeError.s_item_merge_option_error_invalid_revert_slot).ToArray()[2..], Is.EqualTo(new byte[] { 5, 8, 0 }));
+        Assert.That(ItemMergePacket.Error(ItemMergeError.s_item_merge_option_error_invalid_revert_slot).ToArray()[2..],
+            Is.EqualTo(ClientVersion.IsGms2 ? new byte[] { 3, 8, 0 } : new byte[] { 5, 8, 0 }));
     }
 
     // The kind and the price follow the item's property type and equip subtype (CItemData::GetEquipSubtype,

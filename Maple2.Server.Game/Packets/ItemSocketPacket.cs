@@ -4,6 +4,7 @@ using Maple2.Model.Metadata;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Packets;
+using Maple2.Tools;
 using Maple2.Tools.Extensions;
 using static Maple2.Model.Error.ItemSocketError;
 
@@ -121,10 +122,12 @@ public static class ItemSocketPacket {
     public static ByteWriter UnequipGemstone(long itemUid, byte slot, long gemUid) {
         var pWriter = Packet.Of(SendOp.ItemSocketSystem);
         pWriter.Write<Command>(Command.UnequipGemstone);
-        // Client 2525 FUN_140628be0 (itemsocketsystemutil.cpp:703): long, byte, long.
+        // Client 2525 FUN_140628be0 (itemsocketsystemutil.cpp:703): long, byte, long. The global client has no gem uid.
         pWriter.WriteLong(itemUid);
         pWriter.WriteByte(slot);
-        pWriter.WriteLong(gemUid);
+        if (!ClientVersion.IsGms2) {
+            pWriter.WriteLong(gemUid);
+        }
 
         return pWriter;
     }

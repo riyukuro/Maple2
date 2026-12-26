@@ -52,6 +52,7 @@ public class ItemValuesMigrationTests {
     // A bind-on-equip row with no trades, the same before and after the re-ingest (NA): the old rule made a rarity-3 copy
     // bind, trade and split (8|4|2) with 0 trades; the new one makes bind and limited trade (8|16) with 1 trade.
     [Test]
+    [KmsClientOnly] // the migration carries the change to the Korean transfer rule
     public void BindOnEquip_CopyAsMade_TakesTheNewRule() {
         ItemValueRow row = Row(TransferType.BindOnEquip);
         ItemValuesPlan.Result plan = Plan(row, row, Armor, [Copy(1, Armor, 3, Transfer(TransferFlag.Bind | TransferFlag.Trade | TransferFlag.Split, 0, repack: 2))]);
@@ -67,6 +68,7 @@ public class ItemValuesMigrationTests {
 
     // Bind-on-trade: limited trade only (16) with 1 trade.
     [Test]
+    [KmsClientOnly] // the migration carries the change to the Korean transfer rule
     public void BindOnTrade_CopyAsMade_TakesTheNewRule() {
         ItemValueRow row = Row(TransferType.BindOnTrade);
         ItemValuesPlan.Result plan = Plan(row, row, Armor, [Copy(1, Armor, 4, Transfer(TransferFlag.Bind, 0))]);
@@ -76,6 +78,7 @@ public class ItemValuesMigrationTests {
 
     // A copy bound to a character (its transfer block's binding, or the item's own) is left.
     [Test]
+    [KmsClientOnly] // the migration carries the change to the Korean transfer rule
     public void BoundCopy_IsLeft() {
         ItemValueRow row = Row(TransferType.BindOnEquip);
         string asMade = Transfer(TransferFlag.Bind | TransferFlag.Trade | TransferFlag.Split, 0);
@@ -107,6 +110,7 @@ public class ItemValuesMigrationTests {
     // The old rule is judged at the copy's rarity: a rarity-4 bind-on-equip copy with no trades was made 8 (no trade
     // bits at or past the trade rarity), so a copy holding the rarity-3 flag is left.
     [Test]
+    [KmsClientOnly] // the migration carries the change to the Korean transfer rule
     public void OldRule_IsJudgedAtTheCopysRarity() {
         ItemValueRow row = Row(TransferType.BindOnEquip);
         ItemValuesPlan.Result plan = Plan(row, row, Armor, [
@@ -226,6 +230,7 @@ public class ItemValuesMigrationTests {
 
     // A gem of a changed rule set in a socket keeps its own transfer block; it is logged.
     [Test]
+    [KmsClientOnly] // the migration carries the change to the Korean transfer rule
     public void SocketedGemOfAChangedRule_IsLogged() {
         ItemValueRow armor = Row(TransferType.BindOnLoot);
         ItemValueRow gem = Row(TransferType.BindOnEquip, itemType: 0);
@@ -242,6 +247,7 @@ public class ItemValuesMigrationTests {
     // tradable row at or past its trade rarity apart (4 now; 0 or 16 then) and an untradeable row with trades (0 now;
     // 16 then).
     [Test]
+    [KmsClientOnly] // the migration carries the change to the Korean transfer rule
     public void OldRule_DiffersOnlyForBindOnEquipAndBindOnTrade(
             [Values] TransferType type, [Values(0, 1)] int trades, [Values(1, 4, 6)] int rarity) {
         ItemValueRow row = Row(type, trades);
@@ -261,6 +267,7 @@ public class ItemValuesMigrationTests {
     [TestCase(TransferFlag.LimitTrade, 1, 1)]
     [TestCase(TransferFlag.LimitTrade, 0, 1)]
     [TestCase(TransferFlag.LimitTrade, 3, 3)]
+    [KmsClientOnly] // the migration carries the change to the Korean transfer rule
     public void Tradable_LimitedCopyAnyCount_BecomesTradeable(TransferFlag stored, int count, int dataTrades) {
         ItemValueRow row = Row(TransferType.Tradable, trades: dataTrades);
         ItemValuesPlan.Result plan = Plan(row, row, Armor, [Copy(1, Armor, 4, Transfer(stored, count))]);
@@ -271,6 +278,7 @@ public class ItemValuesMigrationTests {
     }
 
     [Test]
+    [KmsClientOnly] // the migration carries the change to the Korean transfer rule
     public void Tradable_NoTradesCopyAsMade_BecomesTradeable() {
         ItemValueRow row = Row(TransferType.Tradable);
         ItemValuesPlan.Result plan = Plan(row, row, Armor, [Copy(1, Armor, 4, Transfer(TransferFlag.None, 0))]);
@@ -283,6 +291,7 @@ public class ItemValuesMigrationTests {
     [TestCase(TransferFlag.None, 0)]
     [TestCase(TransferFlag.LimitTrade, 0)]
     [TestCase(TransferFlag.Split, 0)]
+    [KmsClientOnly] // the migration carries the change to the Korean transfer rule
     public void Tradable_SocketUnlockedCopyWithNoTrades_BecomesTradeable(TransferFlag stored, int dataTrades) {
         ItemValueRow row = Row(TransferType.Tradable, trades: dataTrades, socketId: 1003);
         string unlocked = JsonSerializer.Serialize(new DbSocket(3, new Maple2.Database.Model.ItemGemstone[2]), PropertyBuilderExtensions.Options);
@@ -304,6 +313,7 @@ public class ItemValuesMigrationTests {
     [TestCase(1, 1)]
     [TestCase(0, 1)]
     [TestCase(2, 2)]
+    [KmsClientOnly] // the migration carries the change to the Korean transfer rule
     public void Untradeable_LimitedCopy_BecomesUntradeable(int stored, int dataTrades) {
         ItemValueRow row = Row(TransferType.Untradeable, trades: dataTrades);
         ItemValuesPlan.Result plan = Plan(row, row, Armor, [Copy(1, Armor, 4, Transfer(TransferFlag.LimitTrade, stored))]);

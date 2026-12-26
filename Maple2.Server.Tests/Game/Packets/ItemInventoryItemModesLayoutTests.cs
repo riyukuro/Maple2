@@ -55,6 +55,8 @@ public class ItemInventoryItemModesLayoutTests {
         Assert.That(reader.ReadBytes(reader.Available), Is.EqualTo(Stream()));
     }
 
+    // The global client's record has no gem uid: Global/ClientReaderTests.
+    [KmsClientOnly]
     [Test]
     public void UnequipGemstone() {
         var reader = new ByteReader(ItemSocketPacket.UnequipGemstone(8001, 2, 9002).ToArray(), 0);

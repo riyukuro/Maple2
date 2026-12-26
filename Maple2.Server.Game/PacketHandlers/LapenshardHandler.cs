@@ -10,6 +10,7 @@ using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
+using Maple2.Tools;
 
 namespace Maple2.Server.Game.PacketHandlers;
 
@@ -232,7 +233,8 @@ public class LapenshardHandler : FieldPacketHandler {
     // The crystals are counted after the running SaleLapenshardUpgradeRGB events' highest rate
     // (CGameRule::GetLapenshardUpgradeSaleRate, the counts the dialog checks and shows).
     private static IngredientInfo[] CostIngredients(GameSession session, LapenshardUpgradeTable.Entry entry) {
-        int saleRate = EventSaleRules.HighestRate(session.FindEvent(GameEventType.SaleLapenshardUpgradeRGB));
+        // The global client has no such event: its dialog shows the full counts.
+        int saleRate = ClientVersion.IsGms2 ? 0 : EventSaleRules.HighestRate(session.FindEvent(GameEventType.SaleLapenshardUpgradeRGB));
         return entry.Ingredients
             .Select(ingredient => new IngredientInfo(ingredient.ItemTag,
                 LapenshardRules.SaleIngredientAmount(ingredient.ItemTag, ingredient.Amount, saleRate)))

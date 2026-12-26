@@ -29,6 +29,8 @@ public class ItemEnchantLayoutTests {
 
     private static Dictionary<BasicAttribute, BasicOption> Deltas() => new() { [BasicAttribute.Strength] = new BasicOption(7) };
 
+    // The global client reads a value and a rate of each option: Global/ItemRuleTests.
+    [KmsClientOnly]
     [Test]
     public void StageItem_Ophelia() {
         var catalysts = new List<IngredientInfo> { new(ItemTag.FameCompletionTicket, 3) };
@@ -94,6 +96,8 @@ public class ItemEnchantLayoutTests {
         Assert.That(reader.Available, Is.EqualTo(0));
     }
 
+    // The global client reads a value and a rate of each option: Global/ItemRuleTests.
+    [KmsClientOnly]
     [Test]
     public void ResultModes() {
         // 10: uid, item stream, options (int count x (u16 stat, int value)).

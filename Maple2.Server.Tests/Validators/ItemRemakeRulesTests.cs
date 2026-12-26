@@ -123,6 +123,8 @@ public class ItemRemakeRulesTests {
     }
 
     // Owned fragments first, 1000 meso for each one lacking (KMS2 charges whole thousands).
+    // The global client has no price in mesos for fragments: Global/ItemRuleTests.
+    [KmsClientOnly]
     [TestCase(396, 500, 396, 0)]
     [TestCase(396, 396, 396, 0)]
     [TestCase(396, 69, 69, 327000)]

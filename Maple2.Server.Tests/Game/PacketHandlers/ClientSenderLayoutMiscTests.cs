@@ -136,6 +136,8 @@ public class ClientSenderLayoutMiscTests {
 
     // uiitemmergeoptiondialog.cpp:974-1020 and uiitemmergerevertdialog.cpp:155: 0 (info), 1 uid, 2 and 3 and 7 two uids,
     // 4 the choice byte, 6 two uids (the revert item first).
+    // The global client's requests are in Global/ItemRuleTests.
+    [KmsClientOnly]
     [Test]
     public void ItemMerge_Modes0_to_7() {
         var handler = new ItemMergeHandler();
@@ -233,6 +235,8 @@ public class ClientSenderLayoutMiscTests {
     // per lock a flag byte and a short (tabcontentspetremakeoption.cpp:1113); 2 the item uid (493); 3 and 6 the kind
     // byte (500, 791); 4 the item uid (unit_14129cfa0_itemremakeoptiondialog.cpp:619). Mode 7 (the same body and a kind
     // and a value) and 8 (uid, count) are GM only: compared by reading, not run.
+    // The global client's requests are in Global/ItemRuleTests.
+    [KmsClientOnly]
     [Test]
     public void ChangeAttributes_Modes0_2_3_4_6() {
         var handler = new ChangeAttributesHandler { ItemStatsCalc = test.ItemStats };
