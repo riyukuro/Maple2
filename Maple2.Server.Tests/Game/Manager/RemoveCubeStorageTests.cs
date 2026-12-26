@@ -11,6 +11,7 @@ using Maple2.Model.Enum;
 using Maple2.Model.Error;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
+using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
@@ -185,10 +186,13 @@ public class RemoveCubeStorageTests {
         cube.Interact = new InteractCube("func_cube_doll", new FunctionCubeMetadata(1001, 0, default, default, InteractCubeControlType.None, [], 0, null) {
             FittingDoll = new FunctionCubeMetadata.FittingDollData(Gender.Male, 0),
         }, null, null);
+        field.Players[session.Player.ObjectId] = session.Player; // hears what the field sends
         field.AddFieldFunctionInteract(cube, plot, announce: false);
         // The delete of the cube's row is what fails, the last write of the return.
         test.FailSave = stored ? null : context => context.ChangeTracker.Entries<Maple2.Database.Model.UgcMapCube>()
             .Any(entry => entry.State == Microsoft.EntityFrameworkCore.EntityState.Deleted);
+
+        test.TakeSent();
 
         bool removed = session.Housing.TryRemoveCube(plot, position, out _);
         test.FailSave = null;
@@ -196,6 +200,17 @@ public class RemoveCubeStorageTests {
         Assert.That(removed, Is.EqualTo(stored));
         Assert.That(session.Item.Inventory.Get(worn) != null, Is.EqualTo(stored));
         Assert.That(field.GetFittingDoll(cube.Id) != null, Is.EqualTo(!stored));
+        if (!stored) { // the client gives a doll only to a cube it makes
+            FieldFittingDoll doll = field.GetFittingDoll(cube.Id)!;
+            Assert.That(SentOf(CubePacket.RemoveCube(session.Player.ObjectId, position), FittingDollPacket.Load(doll, doll.Items.Values),
+                CubePacket.PlaceCube(session.Player.ObjectId, plot, cube)), Is.EqualTo(new[] { 0, 1, 2 }));
+        }
+    }
+
+    // Which of the packets each sent one is, in the order they went out.
+    private int[] SentOf(params ByteWriter[] packets) {
+        List<string> wanted = packets.Select(packet => Convert.ToHexString(packet.ToArray())).ToList();
+        return test.TakeSent().Select(packet => wanted.IndexOf(Convert.ToHexString(packet))).Where(index => index >= 0).ToArray();
     }
 
     // What a cube has on the field (a portal, a function) goes with the cube: it stays while the cube stays.

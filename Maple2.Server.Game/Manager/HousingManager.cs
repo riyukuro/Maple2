@@ -942,14 +942,17 @@ public class HousingManager {
             field.Broadcast(CubePacket.UpdateHomeAreaAndHeight(Home.Area, Home.Height));
         }
         foreach (PlotCube cube in created) {
-            field.Broadcast(cube.Position.Z == 0
-                ? CubePacket.ReplaceCube(session.Player.ObjectId, cube)
-                : CubePacket.PlaceCube(session.Player.ObjectId, plot, cube));
-            if (cube.Interact is { Metadata.FittingDoll: null }) {
-                field.AnnounceFunctionCube(cube);
+            // A mannequin's cube waits for its doll, which goes before it (FieldManager.ShowPlacedCube).
+            if (cube.Interact is not { Metadata.FittingDoll: not null }) {
+                field.ShowPlacedCube(cube, PlacePacket(plot, cube));
             }
         }
     }
+
+    // The floor is always there, so a cube on it replaces one.
+    private ByteWriter PlacePacket(Plot plot, PlotCube cube) => cube.Position.Z == 0
+        ? CubePacket.ReplaceCube(session.Player.ObjectId, cube)
+        : CubePacket.PlaceCube(session.Player.ObjectId, plot, cube);
 
     // The mannequins and maids of a stored package: both read or write rows in a request of their own, so they come
     // once the store is done. A cube a build helper took off in between is left out.
@@ -962,7 +965,7 @@ public class HousingManager {
                 }
                 if (cube.Interact is { Metadata.FittingDoll: not null }) {
                     field.AddFieldFunctionInteract(cube, plot, announce: false);
-                    field.AnnounceFunctionCube(cube);
+                    field.ShowPlacedCube(cube, PlacePacket(plot, cube));
                 }
                 field.AddMaid(cube, plot, announce: MoveMaidToCube(sources[i], cube, plot));
             }
@@ -1634,7 +1637,7 @@ public class HousingManager {
     // What follows a placed cube's store, under the plot's edit lock: its function, its portal and its maid. False when
     // the cube went back to storage because its portal could not be made.
     private bool FinishPlace(Plot plot, PlotCube result, FunctionCubeMetadata? functionCubeMetadata, bool outdoor, long storedUid, Action<UgcMapError> refuse) {
-        // The cube's records follow the caller's place or replace (AnnounceFunctionCube): sent now, before it, the
+        // The cube's records follow the caller's place or replace (FieldManager.ShowPlacedCube): sent now, before it, the
         // client dropped them (it has no cube of that id yet).
         if (functionCubeMetadata is not null) {
             session.Field!.AddFieldFunctionInteract(result, plot, announce: false);
@@ -2161,7 +2164,10 @@ public class HousingManager {
             plot.Cubes[position] = cube;
             plot.MarkCubesChanged();
             if (mannequin) {
-                session.Field?.AddFieldFunctionInteract(cube, plot);
+                // Its doll left the clients above, and they give a doll only to a cube they make: the cube is shown anew.
+                session.Field?.AddFieldFunctionInteract(cube, plot, announce: false);
+                session.Field?.Broadcast(CubePacket.RemoveCube(session.Player.ObjectId, cube.Position));
+                session.Field?.ShowPlacedCube(cube, PlacePacket(plot, cube));
             }
             session.Field?.AddMaid(cube, plot, announce: true);
             notify.Send(CubePacket.EditError(CubePacket.Edit.Remove, UgcMapError.s_ugcmap_db, notify.Player.ObjectId));
@@ -2763,13 +2769,9 @@ public class HousingManager {
     }
 
     private void AnnounceLayoutCube(Plot plot, PlotCube placed) {
-        bool floor = placed.Position.Z == 0;
-        session.Field!.Broadcast(floor
-            ? CubePacket.ReplaceCube(session.Player.ObjectId, placed)
-            : CubePacket.PlaceCube(session.Player.ObjectId, plot, placed));
-        session.Field.AnnounceFunctionCube(placed);
+        session.Field!.ShowPlacedCube(placed, PlacePacket(plot, placed));
         // The client reads no notice in the replace (scenestategame.cpp:10105), so it gets it as after an edit.
-        if (floor && placed.Interact?.NoticeSettings is { Notice.Length: > 0 }) {
+        if (placed.Position.Z == 0 && placed.Interact?.NoticeSettings is { Notice.Length: > 0 }) {
             session.Field.Broadcast(HomeActionPacket.SendCubeNoticeSettings(placed));
         }
     }

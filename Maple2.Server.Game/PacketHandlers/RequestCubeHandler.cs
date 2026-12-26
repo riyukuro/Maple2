@@ -515,8 +515,7 @@ public class RequestCubeHandler : FieldPacketHandler {
         if (!plot.IsPlanner) {
             owner.ConditionUpdate(ConditionType.interior_point, counter: HousingManager.DecorationScore(plot));
         }
-        session.Field.Broadcast(CubePacket.ReplaceCube(session.Player.ObjectId, placedCube));
-        session.Field.AnnounceFunctionCube(placedCube);
+        session.Field.ShowPlacedCube(placedCube, CubePacket.ReplaceCube(session.Player.ObjectId, placedCube));
 
         if (plot.MapId is not Constant.DefaultHomeMapId) {
             session.World.TellPlotChange(new FieldPlotRequest {

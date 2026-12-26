@@ -173,13 +173,9 @@ public partial class ChannelService {
                     fieldManager.AddFieldFunctionInteract(plotCube, plot, announce: false);
                 }
                 fieldManager.AddMaid(plotCube, plot);
-                if (isReplace) {
-                    fieldManager.Broadcast(CubePacket.ReplaceCube(fieldManager.FieldActor.ObjectId, plotCube));
-                } else {
-                    fieldManager.Broadcast(CubePacket.PlaceCube(fieldManager.FieldActor.ObjectId, plot, plotCube));
-                }
-                // The cube's records after the cube: the client drops a state record for a cube it has none of.
-                fieldManager.AnnounceFunctionCube(plotCube);
+                fieldManager.ShowPlacedCube(plotCube, isReplace
+                    ? CubePacket.ReplaceCube(fieldManager.FieldActor.ObjectId, plotCube)
+                    : CubePacket.PlaceCube(fieldManager.FieldActor.ObjectId, plot, plotCube));
                 break;
             case FieldPlotRequest.Types.UpdateBlock.RequestOneofCase.Remove:
                 var positionToRemove = new Vector3B(request.X, request.Y, request.Z);
