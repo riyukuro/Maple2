@@ -400,4 +400,104 @@ public partial class ClientReaderTests {
         Assert.That(Read(FittingDollPacket.Transform(doll, (FittingDollRules.TransformResult) 0x17)), Is.EqualTo(new FittingDollMessage.Pose(dollUid, 0x17)));
         Assert.That(Read(FittingDollPacket.Error((FittingDollRules.Error) 5)), Is.EqualTo(new FittingDollMessage.Notice(5)));
     }
+
+    // Fishing, the exchange scroll, the opened boxes, an item's use, the skill window's tabs and the trade window.
+    [Test]
+    public void OtherItemWindows() {
+        T Read<T>(ByteWriter packet, Inbound op, Func<ByteReader, object?> read) {
+            ByteReader reader = Wire(packet, op);
+            var message = To<T>(read(reader));
+            AtEnd(reader);
+            return message;
+        }
+        T Fish<T>(ByteWriter packet) => Read<T>(packet, Inbound.Fishing, FishingMessage.Read);
+
+        var caught = new FishEntry(10000001) { TotalCaught = 7, TotalPrizeFish = 2, LargestSize = 345 };
+        var record = new FishingMessage.Record(10000001, 7, 2, 345);
+        Assert.That(Fish<FishingMessage.Prepare>(FishingPacket.Prepare(8001)).RodUid, Is.EqualTo(8001));
+        Fish<FishingMessage.Stop>(FishingPacket.Stop());
+        Assert.That(Fish<FishingMessage.Error>(FishingPacket.Error(FishingError.s_fishing_error_inventory_full)).Code, Is.EqualTo(7));
+        Assert.That(Fish<FishingMessage.Mastery>(FishingPacket.IncreaseMastery(10000001, 4, 60, CaughtFishType.Prize)),
+            Is.EqualTo(new FishingMessage.Mastery(10000001, 60, 3, 4)));
+        Assert.That(Fish<FishingMessage.CatchItems>(FishingPacket.CatchItem([Gear()])).Rewards.Single().ItemId, Is.EqualTo(GearId));
+        Assert.That(Fish<FishingMessage.PrizeFish>(FishingPacket.PrizeFish("angler", 10000001)), Is.EqualTo(new FishingMessage.PrizeFish("angler", 10000001, 0)));
+        Assert.That(Fish<FishingMessage.List>(FishingPacket.LoadAlbum([caught])).Fishes.Single(), Is.EqualTo(record));
+        Assert.That(Fish<FishingMessage.Result>(FishingPacket.CatchFish(10000001, 345, true, caught)), Is.EqualTo(new FishingMessage.Result(10000001, 345, true, true, record)));
+        Assert.That(Fish<FishingMessage.Result>(FishingPacket.CatchFish(10000001, 345)), Is.EqualTo(new FishingMessage.Result(10000001, 345, false, false, null)));
+        Assert.That(Fish<FishingMessage.Bite>(FishingPacket.Start(99000, true)), Is.EqualTo(new FishingMessage.Bite(true, 99000)));
+        Assert.That(Fish<FishingMessage.AutoFishing>(FishingPacket.Auto(true)).On, Is.True);
+        Assert.That(Fish<FishingMessage.Simulate>(FishingPacket.Simulate([caught])).Rows.Single().FishId, Is.EqualTo(10000001));
+
+        ItemExchangePacket Exchange(ByteWriter packet) => Read<ItemExchangePacket>(packet, Inbound.ItemExchange, ItemExchangePacket.Read);
+        ItemExchangePacket target = Exchange(ItemExchangeScrollPacket.SetTarget(8001, 8002, [new ItemComponent(GearId, 4, 3, ItemTag.None), new ItemComponent(0, 1, 5, ItemTag.CrystalPiece)]));
+        Assert.That((target.Kind, target.ScrollUid, target.TargetUid), Is.EqualTo(((byte) 0, 8001L, 8002L)));
+        Assert.That(target.Ingredients, Is.EqualTo(new[] { new ExchangeIngredient(GearId, 0, 3), new ExchangeIngredient(0, ItemTagMap.ToClient(ItemTag.CrystalPiece), 5) }));
+        ItemExchangePacket refused = Exchange(ItemExchangeScrollPacket.Error(ItemExchangeScrollError.s_itemslot_exchange_lockstate_item));
+        Assert.That((refused.Kind, refused.Result), Is.EqualTo(((byte) 2, 6)));
+        Assert.That(Exchange(ItemExchangeScrollPacket.RefreshIngredients()).Kind, Is.EqualTo(3));
+
+        Item opened = Gear();
+        var inBox = new ItemScriptBoxItem(GearId, opened.Amount, opened.Rarity, true);
+        foreach ((ByteWriter packet, int mode) in new[] { (ItemScriptPacket.LulluBox([opened]), 0), (ItemScriptPacket.PetBox([(opened, true)]), 1), (ItemScriptPacket.Gacha([opened]), 5) }) {
+            var box = Read<ItemScriptBoxResult>(packet, Inbound.ItemScript, ItemScriptBoxResult.TryRead);
+            Assert.That((box.Mode, box.Items.Single()), Is.EqualTo((mode, inBox)));
+        }
+        Assert.That(Read<ItemScriptTreasureMap.Cost>(ItemScriptPacket.TreasureMapCost(8001, 5000), Inbound.ItemScript, ItemScriptTreasureMap.TryRead),
+            Is.EqualTo(new ItemScriptTreasureMap.Cost(8001, 5000)));
+        Assert.That(Read<ItemScriptTreasureMap.Result>(ItemScriptPacket.TreasureMapResult(GearId, 4), Inbound.ItemScript, ItemScriptTreasureMap.TryRead),
+            Is.EqualTo(new ItemScriptTreasureMap.Result(true, GearId, 4)));
+        Assert.That(Read<ItemScriptTreasureMap.Result>(ItemScriptPacket.TreasureMapFailed(), Inbound.ItemScript, ItemScriptTreasureMap.TryRead).Ok, Is.False);
+        Assert.That(Read<object>(ItemScriptPacket.TreasureChest(GearId), Inbound.ItemScript, reader => ItemScriptCoupon.TryRead(reader, out int id) ? id : null), Is.EqualTo(GearId));
+
+        ItemUseNotice Use(ByteWriter packet) => Read<ItemUseNotice>(packet, Inbound.ItemUse, ItemUseNotice.Read);
+        Assert.That(new[] { ItemUsePacket.ExpandInventory(), ItemUsePacket.MaxInventory(), ItemUsePacket.CharacterSlotAdded(), ItemUsePacket.MaxCharacterSlots() }
+            .Select(packet => Use(packet).Mode), Is.EqualTo(new[] { 0, 1, 2, 3 }));
+        Assert.That(Use(ItemUsePacket.QuestScroll(GearId)).ItemId, Is.EqualTo(GearId));
+        Assert.That(Use(ItemUsePacket.ActiveCodiTab(77, 100, 200, 86400, true)).Codi, Is.EqualTo(new CodiTab(77, 100, 200, 86400, true)));
+        Assert.That(Use(ItemUsePacket.BeautyCoupon(77, 8001)).Beauty, Is.EqualTo(new BeautyReq(77, 8001)));
+
+        SkillBookTreePacket Skills(ByteWriter packet) => Read<SkillBookTreePacket>(packet, Inbound.SkillBookTree, reader => SkillBookTreePacket.Read(reader, Client));
+        var tab = new SkillTab("tab two") { Id = 502, Skills = { [10100001] = 3, [10100002] = 1 } };
+        var book = new Maple2.Model.Game.SkillBook { MaxSkillTabs = 3, ActiveSkillTabId = 501, SkillTabs = [new SkillTab("tab one") { Id = 501 }, tab] };
+        SkillBookTreePacket tabs = Skills(SkillBookPacket.Load(book));
+        Assert.That((tabs.MaxTabs, tabs.TabId, tabs.Tabs.Count, tabs.Tabs[1].Id, tabs.Tabs[1].Name), Is.EqualTo((3, 501L, 2, 502L, "tab two")));
+        Assert.That(tabs.Tabs[1].Slots, Is.EqualTo(new[] { (10100001, 3), (10100002, 1) }));
+        SkillBookTreePacket saved = Skills(SkillBookPacket.Save(book, 502, 0));
+        Assert.That((saved.Mode, saved.TabId, saved.SavedTabId), Is.EqualTo((1, 501L, 502L)));
+        SkillBookTreePacket renamed = Skills(SkillBookPacket.Rename(tab, true));
+        Assert.That((renamed.Mode, renamed.TabId, renamed.Name, renamed.Result), Is.EqualTo((2, 502L, "tab two", 1)));
+        Assert.That(Skills(SkillBookPacket.Expand(book)).MaxTabs, Is.EqualTo(3));
+
+        TradeMessage Trade(ByteWriter packet) => Read<TradeMessage>(packet, Inbound.Trade, reader => TradeMessage.Read(reader, Client));
+        TradeMessage error = Trade(TradePacket.Error(TradeError.s_trade_error_meso, "trader", GearId, 50));
+        Assert.That((error.Code, error.Flag, error.Name, error.ItemId, error.Level), Is.EqualTo(((byte) 1, (byte) 14, "trader", GearId, (ushort) 50)));
+        Assert.That(Trade(TradePacket.Acknowledge()).Code, Is.EqualTo(2));
+        Assert.That(Trade(TradePacket.Decline("trader")).Name, Is.EqualTo("trader"));
+        Assert.That(Trade(TradePacket.StartTrade(8005)).Id, Is.EqualTo(8005));
+        Assert.That(Trade(TradePacket.EndTrade(true)).Flag, Is.EqualTo(1));
+        TradeMessage removed = Trade(TradePacket.RemoveItem(false, 3, 8001));
+        Assert.That((removed.Flag, removed.TradeSlot, removed.Id), Is.EqualTo(((byte) 0, 3, 8001L)));
+        TradeMessage mesos = Trade(TradePacket.SetMesos(true, 123456));
+        Assert.That((mesos.Flag, mesos.Meso), Is.EqualTo(((byte) 1, 123456L)));
+        Assert.That(Trade(TradePacket.AlreadyRequest()).Code, Is.EqualTo(14));
+    }
+
+    [Test]
+    public void OtherItemRequests() {
+        ByteReader reader = Request(FishingRequest.Cast(8001), RecvOp.Fishing);
+        Assert.That((reader.ReadByte(), reader.ReadLong()), Is.EqualTo(((byte) 0, 8001L)));
+        AtEnd(reader);
+        reader = Request(FishingRequest.Start(0x010203), RecvOp.Fishing);
+        Assert.That((reader.ReadByte(), reader.ReadInt()), Is.EqualTo(((byte) 9, 0x010203)));
+        AtEnd(reader);
+        reader = Request(FishingRequest.Catch(true), RecvOp.Fishing);
+        Assert.That((reader.ReadByte(), reader.ReadBool()), Is.EqualTo(((byte) 8, true)));
+        AtEnd(reader);
+        reader = Request(new ItemExchangeScrollRequest(8001, 8002, 5), RecvOp.ItemExchangeScroll);
+        Assert.That((reader.ReadByte(), reader.ReadLong(), reader.ReadLong(), reader.ReadInt()), Is.EqualTo(((byte) 1, 8001L, 8002L, 5)));
+        AtEnd(reader);
+        reader = Request(new TreasureMapCostRequest(8001, true), RecvOp.TreasureMap);
+        Assert.That((reader.ReadByte(), reader.ReadLong(), reader.ReadBool()), Is.EqualTo(((byte) 2, 8001L, true)));
+        AtEnd(reader);
+    }
 }
