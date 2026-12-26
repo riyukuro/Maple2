@@ -164,6 +164,8 @@ How it is built:
   skills a sub job may learn. A player glides without a glider item, by a glide that is free
   or that a skill book taught them. The ingest reads a mount's seats and a dungeon's time where the
   global files keep them.
+- **Holes in the data.** The global files name 334 buff levels and 22 region skill levels they do not have. Such a buff is not put on, and the log says so
+  once for each level. A level that is missing is looked for in the database once and then remembered, in every mode, until the metadata is reloaded.
 
 What works: login, a refused login with the client's own text, the character list, creation and deletion, the first map of each job with its
 cutscenes and npcs, walking, jumping, climbing, mounts, chat, map change, channel change, going back to the character select, and fights: the skill

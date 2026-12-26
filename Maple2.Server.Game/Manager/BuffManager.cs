@@ -110,7 +110,9 @@ public class BuffManager : IUpdatable {
     /// <param name="shieldHealth">What the shield of a saved buff had left; null gives it the whole.</param>
     public bool AddBuff(IActor caster, IActor owner, int id, short level, long startTick, int stacks = 0, int durationMs = -1, bool notifyField = true, EventConditionType type = EventConditionType.Activate, bool restored = false, bool onHit = false, long? shieldHealth = null) {
         if (!owner.Field.SkillMetadata.TryGetEffect(id, level, out AdditionalEffectMetadata? additionalEffect)) {
-            logger.Error("Invalid buff: {SkillId},{Level}", id, level);
+            if (owner.Field.SkillMetadata.NoteMissingEffect(id, level)) {
+                logger.Error("Invalid buff: {SkillId},{Level}", id, level);
+            }
             return false;
         }
 
