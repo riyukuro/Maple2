@@ -4,6 +4,7 @@ using Maple2.Model.Game.Dungeon;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Packets;
+using Maple2.Tools;
 using Maple2.Tools.Extensions;
 
 namespace Maple2.Server.Game.Packets;
@@ -26,9 +27,14 @@ public static class DungeonRoomPacket {
         UnitedRewardReset = 23, // the search and reward windows' own handlers; the record manager skips it
     }
 
+    // The global client has one mode more, 9 (the confirm box of a room's paid reward), and one between it and the
+    // closing photo: the modes from 10 on are one number higher there.
+    private static void WriteMode(this ByteWriter pWriter, Command command) =>
+        pWriter.WriteByte((byte) (ClientVersion.IsGms2 && command >= Command.DungeonResult ? command + 1 : command));
+
     public static ByteWriter Load(IDictionary<int, DungeonRecord> records) {
         var pWriter = Packet.Of(SendOp.RoomDungeon);
-        pWriter.Write<Command>(Command.Load);
+        pWriter.WriteMode(Command.Load);
         pWriter.WriteInt(records.Count);
         foreach ((int dungeonId, DungeonRecord record) in records) {
             pWriter.WriteInt(dungeonId);
@@ -40,7 +46,7 @@ public static class DungeonRoomPacket {
 
     public static ByteWriter Update(DungeonRecord record) {
         var pWriter = Packet.Of(SendOp.RoomDungeon);
-        pWriter.Write<Command>(Command.Update);
+        pWriter.WriteMode(Command.Update);
         pWriter.WriteClass<DungeonRecord>(record);
 
         return pWriter;
@@ -48,7 +54,7 @@ public static class DungeonRoomPacket {
 
     public static ByteWriter Modify(DungeonRoomModify modifyType, int dungeonId = 0) {
         var pWriter = Packet.Of(SendOp.RoomDungeon);
-        pWriter.Write<Command>(Command.Modify);
+        pWriter.WriteMode(Command.Modify);
         pWriter.Write<DungeonRoomModify>(modifyType);
         pWriter.WriteInt(dungeonId);
 
@@ -57,7 +63,7 @@ public static class DungeonRoomPacket {
 
     public static ByteWriter DungeonResult(DungeonState result, Dictionary<long, DungeonUserResult> statistics) {
         var pWriter = Packet.Of(SendOp.RoomDungeon);
-        pWriter.Write<Command>(Command.DungeonResult);
+        pWriter.WriteMode(Command.DungeonResult);
         pWriter.Write<DungeonState>(result);
         pWriter.WriteInt(statistics.Count);
         foreach (DungeonUserResult userResult in statistics.Values) {
@@ -72,7 +78,7 @@ public static class DungeonRoomPacket {
 
     public static ByteWriter Error(DungeonRoomError error, int arg = 0) {
         var pWriter = Packet.Of(SendOp.RoomDungeon);
-        pWriter.Write<Command>(Command.Error);
+        pWriter.WriteMode(Command.Error);
         pWriter.Write<DungeonRoomError>(error);
         pWriter.WriteInt(arg);
 
@@ -84,7 +90,7 @@ public static class DungeonRoomPacket {
     // (IsBoostActive, dungeonrecordcli.cpp:528); 0, 0 for none.
     public static ByteWriter BoostState(long expiry, long characterId) {
         var pWriter = Packet.Of(SendOp.RoomDungeon);
-        pWriter.Write<Command>(Command.BoostState);
+        pWriter.WriteMode(Command.BoostState);
         pWriter.WriteLong(expiry);
         pWriter.WriteLong(characterId);
 
@@ -96,14 +102,14 @@ public static class DungeonRoomPacket {
     // the united reward from record 1006 and shows s_dungeonSearch_success_united_reward_reset.
     public static ByteWriter UnitedRewardReset() {
         var pWriter = Packet.Of(SendOp.RoomDungeon);
-        pWriter.Write<Command>(Command.UnitedRewardReset);
+        pWriter.WriteMode(Command.UnitedRewardReset);
 
         return pWriter;
     }
 
     public static ByteWriter RankRewards(IDictionary<int, DungeonRankReward> rankRewards) {
         var pWriter = Packet.Of(SendOp.RoomDungeon);
-        pWriter.Write<Command>(Command.RankRewards);
+        pWriter.WriteMode(Command.RankRewards);
         pWriter.WriteInt(rankRewards.Count);
         foreach ((int id, DungeonRankReward reward) in rankRewards) {
             pWriter.WriteInt(id);
@@ -116,7 +122,7 @@ public static class DungeonRoomPacket {
     // OnAddReward reads the reward alone (id, count, expiry) and keys it by its id.
     public static ByteWriter RankReward(DungeonRankReward reward) {
         var pWriter = Packet.Of(SendOp.RoomDungeon);
-        pWriter.Write<Command>(Command.RankReward);
+        pWriter.WriteMode(Command.RankReward);
         pWriter.WriteClass<DungeonRankReward>(reward);
 
         return pWriter;

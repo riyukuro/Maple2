@@ -8,6 +8,7 @@ using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Packets;
 using Maple2.Server.Game.Model;
+using Maple2.Tools;
 using Maple2.Tools.Extensions;
 // ReSharper disable RedundantTypeArgumentsOfMethod
 
@@ -375,10 +376,14 @@ public static class CubePacket {
         pWriter.WriteInt(player.Home.Indoor.MapId);
         pWriter.WriteInt(player.Home.PlotMapId);
         pWriter.WriteInt(player.Home.PlotNumber);
+        if (ClientVersion.IsGms2) {
+            pWriter.WriteInt(player.Home.ApartmentNumber);
+        }
         pWriter.WriteUnicodeString(player.Home.Name);
         pWriter.WriteLong(player.Home.PlotExpiryTime);
         pWriter.WriteLong(player.Home.LastModified);
         pWriter.WriteBool(load);
+        if (ClientVersion.IsGms2) return pWriter; // without the home's open type
         // UserUGCMapInfo +0x40: the open type the home option dialog shows (0 public, 1 password, 2 private).
         pWriter.WriteByte(HomeOpenRules.OpenType(player.Home.Passcode));
 

@@ -1,3 +1,5 @@
+using Maple2.Tools;
+
 namespace Maple2.Model.Validators;
 
 // The design market's charge on a sold design, by the table the client shows (Ugc mode 21; the tooltip text is
@@ -6,9 +8,9 @@ namespace Maple2.Model.Validators;
 // seller with a sales total below 5,000 (value 70).
 public static class UgcMarketRules {
     // The table as KMS2 sends it at every login.
-    public static readonly (long Step, int Value)[] CostRows = [
-        (0, 70), (5000, 60), (10000, 50), (100000, 40), (200000, 20),
-    ];
+    public static readonly (long Step, int Value)[] CostRows = ClientVersion.IsGms2
+        ? [(0, 75)] // the global service sent this one row to everybody
+        : [(0, 70), (5000, 60), (10000, 50), (100000, 40), (200000, 20)];
 
     // The seller's share for a sales total: the last row whose step is below the total, as the tooltip's ranges
     // read (1 to 5,000, then 5,001 to 10,000, ...); a total of 0 has the first row. No rows: the whole price.
