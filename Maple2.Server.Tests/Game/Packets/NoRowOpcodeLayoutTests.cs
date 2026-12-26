@@ -9,6 +9,7 @@ using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Packets;
 using Maple2.Tools.Extensions;
+using Maple2.Tools;
 
 namespace Maple2.Server.Tests.Game.Packets;
 
@@ -36,6 +37,8 @@ public class NoRowOpcodeLayoutTests {
 
     // Client: UIItemRemakeOptionDialog::vfunc_79 (unnamed/unit_14129cfa0_itemremakeoptiondialog.cpp:324): kind 5 is
     // OnRemakeError (:1154): byte flag, int code.
+    // The global client reads the error as kind 4 (ChangeAttributesErrorTests).
+    [KmsClientOnly]
     [Test]
     public void ChangeAttributesErrorIsKind5() {
         ByteWriter writer = ChangeAttributesPacket.Error(ChangeAttributesError.s_itemremake_error_server_lack_price);
@@ -261,13 +264,15 @@ public class NoRowOpcodeLayoutTests {
         Assert.That(reader.ReadInt(), Is.EqualTo((int) ItemTag.None));
         Assert.That(reader.ReadInt(), Is.EqualTo(5));
         Assert.That(reader.ReadInt(), Is.EqualTo(0));
-        Assert.That(reader.ReadInt(), Is.EqualTo(88));
+        Assert.That(reader.ReadInt(), Is.EqualTo(ClientVersion.IsGms2 ? 92 : 88));
         Assert.That(reader.ReadInt(), Is.EqualTo(2));
         Assert.That(reader.Available, Is.EqualTo(0));
     }
 
     // Client: UIItemRemakeOptionDialog::FUN_1412a3460 (unit_14129cfa0_itemremakeoptiondialog.cpp:1142): kind 8
     // has no fields.
+    // The global client reads this as kind 6.
+    [KmsClientOnly]
     [Test]
     public void ChangeAttributesRefreshCostHasNoFields() {
         Assert.That(ChangeAttributesPacket.RefreshCost().ToArray(), Is.EqualTo(new byte[] { (byte) SendOp.ChangeAttributes, 0x00, 8 }));

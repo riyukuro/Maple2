@@ -17,17 +17,6 @@ namespace Maple2.Server.Tests.Global;
 
 // The requests of the life skills, events and homes, written by the global client's library and handed to their handlers.
 public partial class ClientReaderTests {
-    // A request that both clients write alike.
-    private static ByteReader Request(IOutPacket packet, RecvOp op) {
-        var writer = new ByteWriter();
-        writer.Write<ushort>(Client.Number(packet.Op));
-        packet.Write(writer);
-        byte[] bytes = writer.ToArray();
-        WireNumbers.ReadGms2(bytes, bytes.Length);
-        Assert.That((RecvOp) BitConverter.ToUInt16(bytes), Is.EqualTo(op));
-        return new ByteReader(bytes, sizeof(ushort));
-    }
-
     // A composed score as the client's writer streams it: length, instrument, title and the text.
     private static byte[] Score() {
         var writer = new ByteWriter();

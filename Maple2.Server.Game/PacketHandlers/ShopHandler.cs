@@ -4,6 +4,7 @@ using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Game.Session;
 using Maple2.Server.Game.Util;
+using Maple2.Tools;
 
 namespace Maple2.Server.Game.PacketHandlers;
 
@@ -58,7 +59,8 @@ public class ShopHandler : FieldPacketHandler {
     private void HandleBuy(GameSession session, IByteReader packet) {
         int shopItemId = packet.ReadInt();
         int quantity = packet.ReadInt();
-        int shopId = packet.ReadInt();
+        // The global client does not name the shop: the buy is for the open one.
+        int? shopId = ClientVersion.IsGms2 ? null : packet.ReadInt();
 
         session.Shop.Buy(shopItemId, quantity, shopId);
     }

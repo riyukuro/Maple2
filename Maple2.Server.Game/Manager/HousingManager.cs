@@ -227,7 +227,7 @@ public class HousingManager {
         UgcMapGroup.Cost contract = plot.Metadata.ContractCost;
 
         int costAmount = contract.Amount;
-        if (session.FindEvent(GameEventType.UGCMapContractSale).FirstOrDefault()?.Metadata.Data is UGCMapContractSale sale) {
+        if (EventSaleRules.PlotSale(session.FindEvent(GameEventType.UGCMapContractSale))?.Metadata.Data is UGCMapContractSale sale) {
             costAmount = EventSaleRules.PlotSaleCost(costAmount, sale.DiscountAmount);
         }
 
@@ -351,7 +351,7 @@ public class HousingManager {
         UgcMapGroup.Cost extension = Home.Outdoor.Metadata.ExtensionCost;
 
         int costAmount = extension.Amount;
-        if (session.FindEvent(GameEventType.UGCMapExtensionSale).FirstOrDefault()?.Metadata.Data is UGCMapExtensionSale sale) {
+        if (EventSaleRules.PlotSale(session.FindEvent(GameEventType.UGCMapExtensionSale))?.Metadata.Data is UGCMapExtensionSale sale) {
             costAmount = EventSaleRules.PlotSaleCost(costAmount, sale.DiscountAmount);
         }
 

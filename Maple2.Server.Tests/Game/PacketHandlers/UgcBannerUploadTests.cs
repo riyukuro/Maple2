@@ -11,6 +11,7 @@ using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model.Field;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Session;
+using Maple2.Tools;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -79,7 +80,7 @@ public class UgcBannerUploadTests {
             writer.WriteUnicodeString("");
             writer.WriteByte(0);
             writer.WriteByte(0);
-            writer.WriteUnicodeString("");
+            if (!ClientVersion.IsGms2) writer.WriteUnicodeString(""); // path
             writer.WriteLong(bannerId);
             writer.WriteByte((byte) slots.Length);
             foreach (BannerSlot slot in slots) {

@@ -10,6 +10,7 @@ using Maple2.PacketLib.Tools;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Maple2.Tools;
 
 namespace Maple2.Server.Tests.Game.PacketHandlers;
 
@@ -77,7 +78,7 @@ public class BeautyPaletteLockTests {
         writer.WriteByte(0);
         writer.WriteBool(false);
         writer.WriteInt(Eyes);
-        writer.WriteLong(0);
+        if (!ClientVersion.IsGms2) writer.WriteLong(0);
         WriteColor(writer, index);
     });
 

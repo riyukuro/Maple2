@@ -29,13 +29,6 @@ namespace Maple2.Server.Tests.Global;
 // Fishing, music, mastery, maids and the events' gifts: the global client reads them as the Korean one does, only
 // under other numbers.
 public partial class ClientReaderTests {
-    private static T ReadAll<T>(ByteWriter packet, Inbound op, Func<ByteReader, T> read) {
-        ByteReader reader = Wire(packet, op);
-        T message = read(reader);
-        AtEnd(reader);
-        return message;
-    }
-
     private static FishingMessage ReadFishing(ByteWriter packet) => ReadAll(packet, Inbound.Fishing, FishingMessage.Read);
 
     [Test]

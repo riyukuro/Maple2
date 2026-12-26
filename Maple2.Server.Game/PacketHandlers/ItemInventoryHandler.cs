@@ -176,9 +176,11 @@ public class ItemInventoryHandler : FieldPacketHandler {
 
     // The item lands on the field (CItemTransfer::CanDestroy: not bound, the trade bit); anything else is destroyed.
     // The client asks only the rule bits, never the item's transfer type or trade rarity, so a black-market-only
-    // item (sent with the trade bit, as KMS2 sends it) lands too.
+    // item (sent with the trade bit, as KMS2 sends it) lands too. The global client's CanDestroy asks the split bit (2)
+    // in place of the trade bit.
     internal static bool IsFieldDrop(Item item) {
-        return item.Transfer != null && !item.IsExpired() && item.Transfer.Flag.HasFlag(TransferFlag.Trade)
+        TransferFlag bit = ClientVersion.IsGms2 ? TransferFlag.Split : TransferFlag.Trade;
+        return item.Transfer != null && !item.IsExpired() && item.Transfer.Flag.HasFlag(bit)
                && item.Transfer.Binding == null;
     }
 }

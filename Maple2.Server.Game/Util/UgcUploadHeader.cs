@@ -1,5 +1,6 @@
 ﻿using Maple2.Model.Enum;
 using Maple2.PacketLib.Tools;
+using Maple2.Tools;
 
 namespace Maple2.Server.Game.Util;
 
@@ -20,7 +21,9 @@ public readonly record struct UgcUploadHeader(UgcType Type, long AccountId, long
         string ugcName = packet.ReadUnicodeString();
         packet.ReadByte(); // upload type
         packet.ReadByte(); // upload state
-        packet.ReadUnicodeString(); // path
+        if (!ClientVersion.IsGms2) { // the global client's CUgcUploadProxy::Write ends with the state byte
+            packet.ReadUnicodeString(); // path
+        }
 
         return new UgcUploadHeader(type, accountId, characterId, ugcUid, ugcName);
     }

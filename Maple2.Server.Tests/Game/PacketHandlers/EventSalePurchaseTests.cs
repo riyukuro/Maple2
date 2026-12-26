@@ -14,6 +14,7 @@ using Maple2.Server.Core.Packets;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Session;
+using Maple2.Tools;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -316,7 +317,9 @@ public class EventSalePurchaseTests {
         writer.WriteUnicodeString("");
         writer.WriteByte(0);
         writer.WriteByte(0);
-        writer.WriteUnicodeString("");
+        if (!ClientVersion.IsGms2) {
+            writer.WriteUnicodeString("");
+        }
         writer.WriteLong(0);
         writer.WriteInt(Design);
         writer.WriteInt(1);
@@ -355,6 +358,20 @@ public class EventSalePurchaseTests {
         Assert.That(test.Errors, Is.Empty);
         Assert.That(session.Currency.Meso, Is.EqualTo(5000 - 195));
         Assert.That(session.Currency.Meret, Is.EqualTo(5000));
+    }
+
+    // The lower rate started last: the price the design window of this server's client shows, once.
+    [Test]
+    public void Upload_CostsThePriceOfTheEventThatCounts() {
+        test.AddEvent(7001, GameEventType.SaleUgcDesign, new SaleUgcDesign(5000), DateTime.Now.AddDays(-3));
+        test.AddEvent(7002, GameEventType.SaleUgcDesign, new SaleUgcDesign(2000), DateTime.Now.AddDays(-1));
+        GameSession session = StartWithDesign(MeretMarketCurrencyType.Meret);
+        int price = ClientVersion.IsGms2 ? 312 : 195;
+
+        UgcHandler(session).Handle(session, Upload(price));
+
+        Assert.That(test.Errors, Is.Empty);
+        Assert.That(session.Currency.Meret, Is.EqualTo(5000 - price));
     }
 
     [Test]

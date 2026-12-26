@@ -10,6 +10,7 @@ using Maple2.Server.Core.Packets;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Maple2.Tools;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -100,7 +101,9 @@ public class LayoutNameTests {
             writer.WriteUnicodeString("");
             writer.WriteByte(0);
             writer.WriteByte(0);
-            writer.WriteUnicodeString("");
+            if (!ClientVersion.IsGms2) { // the path, which the global client does not write
+                writer.WriteUnicodeString("");
+            }
             writer.WriteLong(0);
             writer.WriteLong(7001);
             writer.WriteInt(Blueprint);

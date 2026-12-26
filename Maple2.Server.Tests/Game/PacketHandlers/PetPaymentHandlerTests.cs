@@ -169,6 +169,8 @@ public class PetPaymentHandlerTests {
         Assert.That(pet.Transfer.Binding, Is.Null);
     }
 
+    // The global client has no price in mesos for fragments: Global/ItemRuleTests.
+    [KmsClientOnly]
     [TestCase(30, 70000)]
     [TestCase(0, 100000)]
     public void PetChange_PaysLackingFragmentsInMesoFirst(int fragments, long fee) {
@@ -201,6 +203,8 @@ public class PetPaymentHandlerTests {
 
     // A gear change pays lacking fragments in meso as a pet change does
     // (UIItemRemakeOptionDialog::CanPayRemakePrice, itemremakeoptiondialog.cpp:797-800).
+    // The global client has no price in mesos for fragments: Global/ItemRuleTests.
+    [KmsClientOnly]
     [Test]
     public void GearChange_LackingFragmentsArePaidInMeso() {
         GameSession session = Login(meso: 10_000_000, fragments: 1, stones: 999, cells: 999);
@@ -217,6 +221,8 @@ public class PetPaymentHandlerTests {
     }
 
     // No fragment at all: the whole count is paid in meso and no refusal is sent.
+    // The global client has no price in mesos for fragments: Global/ItemRuleTests.
+    [KmsClientOnly]
     [Test]
     public void GearChange_WithoutAnyFragmentIsPaidInMeso() {
         GameSession session = Login(meso: 10_000_000, fragments: 0, stones: 999, cells: 999);
@@ -267,6 +273,8 @@ public class PetPaymentHandlerTests {
 
     // The materials leave between the fee and their take (another thread uses them while the meso packet goes out):
     // the change is given up and the fee comes back. Before, the fee was kept with nothing changed.
+    // The global client has no price in mesos for fragments: Global/ItemRuleTests.
+    [KmsClientOnly]
     [Test]
     public void GearChange_MaterialsGoneAfterTheFee_TheFeeComesBack() {
         GameSession session = Login(meso: 10_000_000, fragments: 0, stones: 999, cells: 999);
@@ -320,6 +328,8 @@ public class PetPaymentHandlerTests {
 
     // The lock item leaves while the meso packet goes out (another thread): the fee comes back and no material is
     // taken. Before, the fee and the materials were kept with nothing changed.
+    // The global client has no price in mesos for fragments: Global/ItemRuleTests.
+    [KmsClientOnly]
     [Test]
     public void GearChange_LockItemGoneAfterTheFee_TakesNothing() {
         GameSession session = Login(meso: 10_000_000, fragments: 0, stones: 999, cells: 999);

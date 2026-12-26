@@ -8,6 +8,7 @@ using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Maple2.Tools;
 using static Maple2.Model.Error.ItemSocketError;
 
 namespace Maple2.Server.Tests.Game.PacketHandlers;
@@ -68,6 +69,8 @@ public class GemstoneTakeOffPriceTests {
         });
     }
 
+    // The global client has no price in mesos for fragments: the next test.
+    [KmsClientOnly]
     [Test]
     public void FragmentsShort_ArePaidInMesos() {
         GameSession session = Start(skinType: 0, chipCount: 4, mesos: 6500);
@@ -79,6 +82,23 @@ public class GemstoneTakeOffPriceTests {
             Assert.That(session.Item.Inventory.Find(40200001).Count(), Is.EqualTo(1));
             Assert.That(Chips(session), Is.Zero);
             Assert.That(session.Currency.Meso, Is.EqualTo(500));
+        });
+    }
+
+    [Test]
+    public void FragmentsShort_RefusedInGlobalMode() {
+        if (!ClientVersion.IsGms2) Assert.Ignore("CLIENT_VERSION=12 needed");
+        GameSession session = Start(skinType: 0, chipCount: 9, mesos: 100_000_000);
+
+        TakeOff(session);
+
+        Assert.Multiple(() => {
+            Assert.That(gear.Socket!.Sockets[0], Is.Not.Null);
+            Assert.That(session.Item.Inventory.Find(40200001), Is.Empty);
+            Assert.That(Chips(session), Is.EqualTo(9));
+            Assert.That(session.Currency.Meso, Is.EqualTo(100_000_000));
+            Assert.That(Sent().Select(Convert.ToHexString),
+                Is.EqualTo(new[] { Convert.ToHexString(ItemSocketPacket.Error(error: s_itemsocketsystem_error_lack_price).ToArray()) }));
         });
     }
 

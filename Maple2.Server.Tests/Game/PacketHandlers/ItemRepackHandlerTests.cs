@@ -7,6 +7,7 @@ using Maple2.Model.Game;
 using Maple2.Model.Metadata;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
+using Maple2.Tools;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Packets;
 
@@ -26,7 +27,8 @@ public class ItemRepackHandlerTests {
     private static ItemMetadata TargetData(Func<ItemMetadata, ItemMetadata>? tweak = null) {
         ItemMetadata data = TestGameSession.Metadata(Target);
         data = data with {
-            Property = data.Property with { RepackCount = 2, RepackConsumeCount = 1 },
+            // The global client asks for a trade count in the data in place of the transfer type.
+            Property = data.Property with { RepackCount = 2, RepackConsumeCount = 1, TradableCount = ClientVersion.IsGms2 ? 1 : 0 },
             Limit = data.Limit with { Level = 40, TransferType = TransferType.BindOnEquip },
         };
         return tweak?.Invoke(data) ?? data;
@@ -225,10 +227,27 @@ public class ItemRepackHandlerTests {
     [TestCase(TransferType.Untradeable)]
     [TestCase(TransferType.BindOnLoot)]
     [TestCase(TransferType.BindOnUse)]
+    [KmsClientOnly] // the global client asks for a trade count (GlobalTradeCount)
     public void TransferTypeOtherThanEquipOrTrade_Answers8(TransferType type) {
         Build(data => data with { Limit = data.Limit with { TransferType = type } });
 
         Assert.That(Repack(), Is.EqualTo(new[] { Error(ItemRepackError.s_item_repacking_scroll_error_not_limit_tradable_item) }));
+    }
+
+    // The global client refuses an item with no trade count in its data, whatever its transfer type, and takes the
+    // others: every pet that can be repacked is of the pet type (CItemRePackingScrollTable::Check, 0x14061d670).
+    [TestCase(TransferType.BindPet, 1, true)]
+    [TestCase(TransferType.Untradeable, 1, true)]
+    [TestCase(TransferType.BindOnEquip, 1, true)]
+    [TestCase(TransferType.BindOnEquip, 0, false)]
+    [TestCase(TransferType.BindPet, 0, false)]
+    public void GlobalTradeCount(TransferType type, int count, bool works) {
+        if (!ClientVersion.IsGms2) Assert.Ignore("CLIENT_VERSION=12 needed");
+        Build(data => data with { Limit = data.Limit with { TransferType = type }, Property = data.Property with { TradableCount = count } });
+
+        Assert.That(Repack(), Is.EqualTo(new[] {
+            works ? ItemRepackPacket.Commit(target).ToArray() : Error(ItemRepackError.s_item_repacking_scroll_error_not_limit_tradable_item),
+        }));
     }
 
     [Test]

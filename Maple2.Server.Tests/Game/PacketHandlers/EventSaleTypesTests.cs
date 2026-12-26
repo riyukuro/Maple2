@@ -341,8 +341,9 @@ public class EventSaleTypesTests {
             var test = new TestGameSession();
             GameEvent low = test.AddEvent(1, GameEventType.PetComposeSale, new EventRate(1000));
             GameEvent high = test.AddEvent(2, GameEventType.PetComposeSale, new EventRate(3000));
-            Assert.That(EventSaleRules.HighestRate([low, high]), Is.EqualTo(3000));
-            Assert.That(EventSaleRules.HighestRate([]), Is.EqualTo(0));
+            Assert.That(EventSaleRules.RunningRate([low, high], false), Is.EqualTo(3000));
+            Assert.That(EventSaleRules.RunningRate([], false), Is.EqualTo(0));
+            Assert.That(EventSaleRules.RunningRate([], true), Is.EqualTo(0));
         });
     }
 
@@ -378,9 +379,58 @@ public class EventSaleTypesTests {
             GameEvent a = test.AddEvent(1, GameEventType.BlackMarketFeeDiscount, new BlackMarketFeeDiscount(300));
             GameEvent b = test.AddEvent(2, GameEventType.BlackMarketFeeDiscount, new BlackMarketFeeDiscount(150));
             GameEvent bad = test.AddEvent(3, GameEventType.BlackMarketFeeDiscount, new BlackMarketFeeDiscount(-5));
-            Assert.That(EventSaleRules.BlackMarketFeeRate([a, b, bad]), Is.EqualTo(150));
-            Assert.That(EventSaleRules.BlackMarketFeeRate([bad]), Is.EqualTo(-1));
-            Assert.That(EventSaleRules.BlackMarketFeeRate([]), Is.EqualTo(-1));
+            Assert.That(EventSaleRules.BlackMarketFeeRate([a, b, bad], false), Is.EqualTo(150));
+            Assert.That(EventSaleRules.BlackMarketFeeRate([bad], false), Is.EqualTo(-1));
+            Assert.That(EventSaleRules.BlackMarketFeeRate([], false), Is.EqualTo(-1));
+            // The global client's: the last started one, whatever its rate; a row out of range does not count.
+            Assert.That(EventSaleRules.BlackMarketFeeRate([b, a, bad], true), Is.EqualTo(150));
+            GameEvent later = test.AddEvent(4, GameEventType.BlackMarketFeeDiscount, new BlackMarketFeeDiscount(400), DateTime.Now.AddDays(-1));
+            Assert.That(EventSaleRules.BlackMarketFeeRate([later, a, b, bad], true), Is.EqualTo(400));
+            Assert.That(EventSaleRules.BlackMarketFeeRate([later, a, b, bad], false), Is.EqualTo(150));
+            Assert.That(EventSaleRules.BlackMarketFeeRate([bad], true), Is.EqualTo(-1));
+            Assert.That(EventSaleRules.BlackMarketFeeRate([], true), Is.EqualTo(-1));
+        });
+    }
+
+    // Two running events of one type, the higher rate started first: the Korean client shows the highest, the global
+    // client one value that the last started event set. The two upgrade sales are kept per event in both.
+    [TestCase(GameEventType.SaleEnchant, 1000)]
+    [TestCase(GameEventType.PetBattleExp, 1000)]
+    [TestCase(GameEventType.PetComposeSale, 1000)]
+    [TestCase(GameEventType.AdventureLevelBonusExpRate, 1000)]
+    [TestCase(GameEventType.SaleGemStoneUpgrade, 3000)]
+    [TestCase(GameEventType.SaleLapenshardUpgradeRGB, 3000)]
+    public void TwoEventsOfOneType_TheRateThatCounts(GameEventType type, int global) {
+        var test = new TestGameSession();
+        GameEvent last = test.AddEvent(1, type, new EventRate(1000), DateTime.Now.AddDays(-1));
+        GameEvent first = test.AddEvent(2, type, new EventRate(3000), DateTime.Now.AddDays(-2));
+        Assert.Multiple(() => {
+            Assert.That(EventSaleRules.RunningRate([last, first], false), Is.EqualTo(3000));
+            Assert.That(EventSaleRules.RunningRate([last, first], true), Is.EqualTo(global));
+        });
+    }
+
+    // The same for the events with a record of their own.
+    [Test]
+    public void TwoEventsOfOneType_OtherRecords() {
+        var test = new TestGameSession();
+        GameEvent[] Two(GameEventType type, GameEventData first, GameEventData last) => [
+            test.AddEvent(1, type, last, DateTime.Now.AddDays(-1)), test.AddEvent(2, type, first, DateTime.Now.AddDays(-2)),
+        ];
+        GameEvent[] chat = Two(GameEventType.SaleChat, new SaleChat(5000, 2000), new SaleChat(1000, 3000));
+        GameEvent[] design = Two(GameEventType.SaleUgcDesign, new SaleUgcDesign(5000), new SaleUgcDesign(2000));
+        GameEvent[] plot = Two(GameEventType.UGCMapContractSale, new UGCMapContractSale(5000), new UGCMapContractSale(2000));
+        Assert.Multiple(() => {
+            Assert.That(EventSaleRules.SaleChatRates(chat, false), Is.EqualTo((5000, 3000)));
+            Assert.That(EventSaleRules.SaleChatRates(chat, true), Is.EqualTo((1000, 3000)));
+            Assert.That(EventSaleRules.SaleChatRates([], true), Is.EqualTo((0, 0)));
+            Assert.That(EventSaleRules.UgcDesignRate(design, false), Is.EqualTo(5000));
+            Assert.That(EventSaleRules.UgcDesignRate(design, true), Is.EqualTo(2000));
+            Assert.That(EventSaleRules.UgcDesignRate([], true), Is.EqualTo(0));
+            Assert.That(EventSaleRules.PlotSale(plot, true)?.Metadata.Data, Is.EqualTo(new UGCMapContractSale(2000)));
+            Assert.That(EventSaleRules.PlotSale([plot[1], plot[0]], true)?.Metadata.Data, Is.EqualTo(new UGCMapContractSale(2000)));
+            Assert.That(EventSaleRules.PlotSale([plot[1], plot[0]], false), Is.SameAs(plot[1]));
+            Assert.That(EventSaleRules.PlotSale([], true), Is.Null);
         });
     }
 

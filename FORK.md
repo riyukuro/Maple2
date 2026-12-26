@@ -143,12 +143,25 @@ How it is built:
 - **Layouts.** Where a record differs, the code that writes it asks `ClientVersion.IsGms2` at that place. Done: the client's hello, the server list,
   the item record with its options (behind the amount it has one number more, the titles collected of a title item: always 0), the item bag, and what a player needs to walk around: the login by the text of the client's launcher, the
   player, field player and character list records, equip slots (by name there, by number in the Korean client), job, skill book and skill points,
-  the movement records of players, mounts and guides (the byte after the speed ends at 0x12 there, not 0x13), map properties, dropped items, character info, emotes, mounts, home profile, interact
-  requests and the triggers of a map (a movie, a cutscene, a guide; every mode from 7 on is one lower there). The other packets still have the Korean layout.
+  the movement records of players, mounts and guides (the byte after the speed ends at 0x12 there, not 0x13), map properties, dropped items,
+  character info, emotes, mounts, home profile, interact requests and the triggers of a map (a movie, a cutscene, a guide; every mode from 7 on
+  is one lower there). Also done: npc shops, the Meret Market with its designs, the premium club, the black market, beauty shops, currency windows,
+  trades, capsules and exchanges with an npc, and homes, life skills and events (below). The other packets still have the Korean layout.
 - **Packets the global client lacks** are never sent. `WireNumbers.Lacks(op, mode)` marks one in the packet's own class; a packet whose number has no
   global counterpart is found by itself. The connection drops it before it is counted for a resumed session, with one log line per kind.
 - **Error codes** of the shop, the beauty shop and the Meret Market are numbered differently (`ClientCodes`). The numbered texts (`StringCode`) are the
   global client's own, so it needs no map; special abilities above 179 do not exist there and are left out.
+- **Prices of the global client** where its code or script differs (each has a `global` parameter, so the tests of every run cover both forms):
+  equipment of level 57 and up sells for the fixed price of its rank as soon as it has no custom price
+  (the Korean client also wants the ordinary price to be 0); putting a design on sale costs 190, 290 or 390 merets by the designs already on sale;
+  a music score's lowest price comes from the constants; the black market keeps 10 % under `LOCALE=NA`.
+- **Two sale events of one kind at a time.** The Korean client shows the highest rate, the global client one value that the event started last has
+  set (`EventSaleRules.OneValueInGlobal`, ten kinds): enchanting, design price, housing plots and their extension, chat, pet experience and mastery, pet
+  merging, prestige experience, the black market fee. The global client forgets the value when any of the two ends; the server then starts the one that
+  still runs again in the clients, so the price shown stays the price charged.
+- **Highest price per item on the black market.** The global client has a table for it, but it is empty, so there is no such limit.
+- **No gifts from the Meret Market.** `feature.xml` gives `Gift`, `GiftPremium` and `GiftUgc` the version 99 for NA, and the live client is at 47:
+  the bill has no gift button, whatever the product's own flag says, and the server refuses a gift asked for all the same.
 - **Database.** The World stores the version at the first start. A server of the other version does not start on that database and says so; a used
   database without a stored version is a Korean server's. If it cannot be written, a Korean server warns and starts, a global one stops. Values that differ (stats, bag tabs, texts) are kept in the global numbering in either case.
 - **Tests.** The whole suite runs in a third process with `CLIENT_VERSION=12`. A test that compares a packet with the Korean client's form has the mark
@@ -157,23 +170,31 @@ How it is built:
   global client would show the number: they are not sent in this mode. A mail that brings an item (the return gift, the Mapleopoly tickets of the daily
   login and of the play time, whose texts the global client lacks as well) comes with no text instead. A row with a text the global client has is unchanged.
 - **Rules** that differ come from the global data (start map and items of each job, level cap, the rest exp bonus of 100 %) and need no switch.
+- **An item without a rank** in the global client's data has none there (the Korean client counts it as rank 1), and is imported so. A shop price
+  or a coin purchase compares that rank, so a database made before this needs a new ingest.
 - **Homes, life skills and events.** Homes with their furniture, budgets, layouts, blueprints, guests and votes, functional furniture, maids and ghost
   cats, gathering, crafting, fishing, music, taming, trophies, titles, hot time, attendance, the event gifts and the blocks of an account have the
-  global form. Four rules differ there:
+  global form. Three rules differ there:
   - Gathering in the homes of others has a count of its own with the lower limits, and its chance is multiplied by 0.3.
-  - Of two sale or bonus events of one kind only the one started last counts (nine kinds, `EventSaleRules.OneValueInGlobal`).
   - Ghost cats can be fed while a `QuestTag` event names them; the Korean version has a constant for it.
   - No apartment is sold: the four maps with apartment plots have no door in the global data, so nobody could enter one. The server refuses the sale.
 
 What works: login, a refused login with the client's own text, the character list, creation and deletion, the first map of each job with its
 cutscenes and npcs, walking, jumping, climbing, mounts, chat, map change, channel change, and going back to the character select. Tried by hand with
-the client: buying a plot, placing, turning, replacing and taking back furniture on it and in the home, a home from a template, its size, saving, clearing
-and loading a layout; harvesting an own crop, fishing, crafting, playing a score, an attendance gift by mail, the OX quiz; a second character visits that home, sees the owner
-build, harvests the crop (counted apart from the own one, with its own limit), nominates the owner once and is refused the furnishing mode. All of it was
-still there after a new login. The rest of homes, life skills and events is covered by the packet tests only. The global version has no guest book (its data switches the
-feature off). What does not:
-fights (the packets of skills, damage and effects), quest and shop windows, party, guild, club and group chat, enchanting and the
-other item windows, dungeons, player-made designs and the Meret Market. A window of these may stay empty, or the client may lose the connection.
+the client:
+
+- **Homes and life skills:** buying a plot, placing, turning, replacing and taking back furniture on it and in the home, a home from a template, its size,
+  saving, clearing and loading a layout; harvesting an own crop, fishing, crafting, playing a score, an attendance gift by mail, the OX quiz; a second
+  character visits that home, sees the owner build, harvests the crop (counted apart from the own one, with its own limit), nominates the owner once and
+  is refused the furnishing mode. All of it was still there after a new login. The rest of homes, life skills and events is covered by the packet
+  tests only. The global version has no guest book (its data switches the feature off).
+- **Shops and trades,** with the price, the limit and the stock checked each time: npc shops (buying, selling, buying back, sold out, limits), the Meret
+  Market (buying, cart, search), making a design, listing it and buying it as another player, the black market (list, buy, cancel, collect), hair, face,
+  make-up, skin colour, dye and hat position with money and with vouchers, the premium club, capsules and their coin shop, fusing fragments, and a
+  trade between two players. Tested without the client only: the shops opened from a menu (arena, fishing, mentor and others) and the restock of a shop.
+
+What does not work: fights (the packets of skills, damage and effects), quest windows, party, guild, club and group chat, enchanting and the other item
+windows, and dungeons. A window of these may stay empty, or the client may lose the connection.
 
 ## Fixes so far, by system
 
@@ -1805,7 +1826,7 @@ other item windows, dungeons, player-made designs and the Meret Market. A window
   - Chosen here: no hand list of scroll tags is kept in the code; the played client's pack stays the only source of its tags, as for the other played-client tables.
 - **Talent lock candies (LockItemOptionPet):** a pet's lock item is the candy the player put in the ingredient slot, sent as the change's second uid (TabContentsPetRemakeOption m_uidIngredient, UIItemRemakeScrollDialog m_nIngredientUid). The client lists as candies only LockItemOptionPet items with a parameter above 0 and lets the player keep up to min(talents - 1, parameter) talents (maxOptionLockCount; KR: 30000923, 30000924, 30001308 keep 1, 30001345, 30001346, 30001351 keep 2, 30001347 keeps 3). One candy is taken per change, whatever the count. Before, the server kept at most one option, so a two- or three-talent request was refused, and it took the first pet lock item in the bag instead of the chosen one. Gear still keeps one option with the first matching lock item. Every refused scroll change is logged at Warning with its error (the scroll dialog shows no text for most errors and goes back to its first page). Pet lock is off in the played client (no PetRemakeBlock01), so this applies where that feature is on.
 - **Outfit dismantle reward:** an outfit with no entry in the break ingredient table now gives what the script's calcMeratSkinItemBreakReward gives, the rule the client also uses to list it as dismantlable. Skin types 1, 2 and 5 give lucky bag coupons (40100027), types 3 and 4 the free ones (40100032), and the count grows with the grade. Type 99 and outfits with no skin type give nothing, and the client does not let those be staged. In the NA branch the script gives nothing for any outfit. Before, these outfits gave the same onyx as other gear. Each opened socket on such an outfit also gives back calcMeratSkinItemBreakRefundPercent of its unlock ingredient (75% of 690 SkinCrystal, 517 per socket, at least 1), as the client adds it to the reward list. The SkinCrystal tag pays out as item 40100027, from the tag rows of the client's table/itemdata.xml, so it adds to the lucky bag coupons of skin types 1, 2 and 5. The NA and JP branches refund 0%.
-- **Script branches only for other regions:** four server Lua functions keep NA or JP branches that the KR client's script pack does not have, and they are left as they are, since the NA and JP packs could not be compared: `CalcBlackMarketCostRate` gives 0.1 under NA (KR script 0.05), `CalcMeratSkinItemBreakRefundPercent` 0 under NA and JP (KR script 75), `CalcMeratSkinItemBreakReward` nothing under NA (KR script the lucky bag coupons), and `CalcRevivalMerat` 20/30/40/60 under JP (KR script 20 + 10 per revival, so 50 for the fourth). Under KR every one of them gives the KR script's value.
+- **Script branches only for other regions:** four server Lua functions keep NA or JP branches that the KR client's script pack does not have, and they are left as they are: `CalcBlackMarketCostRate` gives 0.1 under NA (KR script 0.05; the global client's script has the same 0.1), `CalcMeratSkinItemBreakRefundPercent` 0 under NA and JP (KR script 75), `CalcMeratSkinItemBreakReward` nothing under NA (KR script the lucky bag coupons), and `CalcRevivalMerat` 20/30/40/60 under JP (KR script 20 + 10 per revival, so 50 for the fourth). The global client's script also gives `CalcMeratSkinItemBreakRefundPercent` 0; its other two differ from the KR script too and were not gone through line by line. Under KR every one of them gives the KR script's value.
 - **Gear dismantle reward:** gear with no entry in the break ingredient table gave 700 to 1,000 onyx crystals times its rarity. KMS2 lists far less, by the item's sell price: onyx crystals (40100023) = the sell price at rarity 3 divided by 600, 280, 50 or 37.5 for rarity 1 to 4, rounded down, at least 1, the same number as min and max; a one-handed weapon (slot name OH) gives half. The chaos onyx row (40100024) is always listed, with 0 to 0 below rarity 4 (the result lists it with 0 too), 3 at rarity 4 and 1 to 2 for a one-handed weapon (`DismantleRules.Onyx`, `ChaosOnyx`). The amount paid now reaches the listed max (it was rolled below it). Not known, left as before or as rarity 4: rarity 5 and above, the part of the enchant level, and items KMS2 sessions show with other rewards (a pet gave a pet item and 5 onyx).
 - **Dismantle and the enchant level:** the dismantle reward does not depend on the item's enchant level. The client's break reward list (`CItemBreakManager`, `ItemBreakCommon`) does not read it; its only enchant test (`CItemBreakManager::FUN_1405316d0`: enchant level, enchant charge, plus level, pet growth) has no caller in the restored client. What KMS2 gave for an enchanted item at the dismantle is not known.
 - **Ability window:** learn (mode 2) and reset (mode 1) are handled, and so is the GM learn-all request (mode 3, sent by the client's `LearnAllAbility` chat command) for GM accounts only (see GM-only packets below). Chosen here: learn-all learns every table ability not learned yet without testing level, points or the open quest, sends the load packet with the whole list and counts no trophy. A learn counts the `character_ability_learn` trophies with the ability's category as target (trophies 23100216-23100220), and a reset counts `character_ability_reset` (23100221). Chosen here: the counts add up, so a relearn after a reset counts again. The abilities are the client's `table/characterability.xml`, a new metadata table: it needs a re-ingest, and the Release server stops at start without it. The learned ids are kept in the character's Experience JSON and the reset time in its Cooldown JSON (no migration). Bonus points are sent as 0: the client data gives them no source. A reset goes in KMS2's order: the meso, the load packet with an empty list and the new reset time, then the reset trophy. The client's mode 1 reader is empty and KMS2 never sends it, so the server no longer does either. The learned abilities' effects are given at each field entry only while CharacterAbility (45) is on: with it off the client has no ability window (`FUN_1401e0800`, characterability.cpp:290), so a character that learned abilities while it was on gets none of their effects. The effects are not saved, so none is held past the next entry.

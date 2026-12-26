@@ -29,17 +29,14 @@ public class ItemEnchantPickTests {
     }
 
     [Test]
-    public void AnItemThatCannotBeEnchanted_GetsTheInvalidItemLine([Values(4, 6)] int mode, [Values("limit broken", "time limit", "locked")] string why) {
+    public void AnItemThatCannotBeEnchanted_GetsTheInvalidItemLine([Values(4, 6)] int mode, [Values("limit broken", "time limit")] string why) {
         (TestGameSession test, GameSession session, Item gear) = Start(enchants: 3);
         switch (why) {
             case "limit broken":
                 gear.LimitBreak = new ItemLimitBreak { Level = 1 };
                 break;
-            case "time limit":
-                gear.ExpiryTime = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 3600;
-                break;
             default:
-                gear.IsLocked = true;
+                gear.ExpiryTime = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 3600;
                 break;
         }
         Pick(test, session, mode, gear.Uid);
@@ -53,6 +50,21 @@ public class ItemEnchantPickTests {
         Pick(test, session, mode, gear.Uid);
         Pick(test, session, mode, gear.Uid + 1000);
         Assert.That(Sent(test), Is.Empty);
+    }
+
+    // The player's lock keeps an item from being sold, traded, dropped or dismantled, not from being enchanted (the lock
+    // window says so): the pick gets no refusal and the item stays staged.
+    [Test]
+    public void ALockedItem_IsEnchantedLikeAnyOther([Values(4, 6)] int mode) {
+        (TestGameSession test, GameSession session, Item gear) = Start(enchants: 3);
+        gear.IsLocked = true;
+        Assert.That(session.ItemEnchant.StageItem(EnchantType.Ophelia, gear.Uid), Is.True);
+        test.TakeSent();
+        Pick(test, session, mode, gear.Uid);
+        Assert.Multiple(() => {
+            Assert.That(Sent(test), Is.Empty);
+            Assert.That(session.ItemEnchant.Type, Is.EqualTo(EnchantType.Ophelia));
+        });
     }
 
     // An npc whose script has no such line: the client's own notice (ItemEnchant 12, error 1).

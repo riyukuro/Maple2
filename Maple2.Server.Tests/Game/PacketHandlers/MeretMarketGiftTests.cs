@@ -116,7 +116,7 @@ public class MeretMarketGiftTests {
         byte[] answer = Answer();
         Assert.Multiple(() => {
             Assert.That(answer[2], Is.EqualTo(0x1F));
-            Assert.That(BitConverter.ToInt32(answer, answer.Length - 4), Is.EqualTo(code));
+            Assert.That(BitConverter.ToInt32(answer, answer.Length - 4), Is.EqualTo(ClientCodes.OfMeretMarket(code)));
             Assert.That(buyer.Currency.Meret, Is.EqualTo(5000));
             Assert.That(ReceiverMail(), Is.Empty);
             Assert.That(buyerTest.World.MailNotifications, Is.Empty);
@@ -191,7 +191,6 @@ public class MeretMarketGiftTests {
     }
 
     // A premium product no market has.
-    [KmsClientOnly]
     [Test]
     public void AnUnknownPremiumProductGift_IsRefused() {
         SetMarket();
@@ -274,7 +273,6 @@ public class MeretMarketGiftTests {
         yield return new TestCaseData(Row(Product) with { ProductType = 8 }).SetName("APremiumGift_OfARandomSale_IsRefused");
     }
 
-    [KmsClientOnly]
     [TestCaseSource(nameof(NotGiftable))]
     public void APremiumGift_NotGiftable(MeretMarketItemMetadata row) {
         SetMarket(row);
@@ -284,7 +282,6 @@ public class MeretMarketGiftTests {
 
     // The client's gift switches: the bill offers a premium gift with Gift and GiftPremium on, a design's with Gift and
     // GiftUgc (FUN_1406a5840 and FUN_1406a5800, commonfiles/meratmarketbasketinfo.cpp). They are off in the NA data.
-    [KmsClientOnly]
     [TestCase("Gift", true, true)]
     [TestCase("GiftPremium", true, false)]
     [TestCase("GiftUgc", false, true)]
@@ -301,13 +298,12 @@ public class MeretMarketGiftTests {
         Assert.Multiple(() => {
             Assert.That(premium[2], Is.EqualTo(premiumRefused ? 0x1F : 0x1E));
             Assert.That(ugc[2], Is.EqualTo(designRefused ? 0x1F : 0x1E));
-            Assert.That(BitConverter.ToInt32((premiumRefused ? premium : ugc)[^4..]), Is.EqualTo(0xA4));
+            Assert.That(BitConverter.ToInt32((premiumRefused ? premium : ugc)[^4..]), Is.EqualTo(ClientCodes.OfMeretMarket(0xA4)));
             Assert.That(buyer.Currency.Meret, Is.EqualTo(5000 - (premiumRefused ? 0 : 1000) - (designRefused ? 0 : 3000)));
         });
     }
 
     // A limited set is never a gift, whatever its flag.
-    [KmsClientOnly]
     [Test]
     public void ASetGift_IsRefused() {
         SetMarket(Row(Product) with { ProductType = 3 }, Row(Pack, parentId: Product));
@@ -318,7 +314,6 @@ public class MeretMarketGiftTests {
     }
 
     // The checks of a buy and of a gift hold for a premium gift as well.
-    [KmsClientOnly]
     [Test]
     public void APremiumGift_IsCheckedAsABuyAndAsAGift() {
         SetMarket(Row(Product));
@@ -372,14 +367,12 @@ public class MeretMarketGiftTests {
     }
 
     // The listing's price is not the one the gift page shows: 0x95, nothing paid or mailed.
-    [KmsClientOnly]
     [Test]
     public void AGiftAtAnotherPrice_IsRefused() {
         Buy(List(sellerTest.AccountId), receiverName, PayMeret, shownPrice: 2999);
         AssertRefused(0x95);
     }
 
-    [KmsClientOnly]
     [Test]
     public void AGiftToNoOne_IsRefused() {
         Buy(List(sellerTest.AccountId), "nobody-here", PayMeret);
@@ -387,7 +380,6 @@ public class MeretMarketGiftTests {
     }
 
     // A character whose deletion has begun takes no gift.
-    [KmsClientOnly]
     [Test]
     public void AGiftToACharacterBeingDeleted_IsRefused() {
         using (GameStorage.Request db = buyerTest.Storage.Context()) {
@@ -427,7 +419,6 @@ public class MeretMarketGiftTests {
         Assert.That(Echo(answer), Is.EqualTo((true, receiverName, "for you", 3000L, PayMeso)));
     }
 
-    [KmsClientOnly]
     [Test]
     public void AGiftToTheBuyersOwnAccount_IsRefused() {
         using (GameStorage.Request db = buyerTest.Storage.Context()) {
@@ -446,7 +437,6 @@ public class MeretMarketGiftTests {
         AssertRefused(0xB3);
     }
 
-    [KmsClientOnly]
     [Test]
     public void AGiftOfTheBuyersOwnDesign_IsRefused() {
         Buy(List(buyerTest.AccountId), receiverName, PayMeret);

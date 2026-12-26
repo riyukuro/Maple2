@@ -128,7 +128,6 @@ public class MeretMarketPremiumTests {
     // The same buy packet twice, for a package that may be bought once: its row asks for its own trophy not had
     // (the trophy is the KR one that counts the product; the requirement is made up here). The first buy completes
     // the trophy, so the repeat is refused (0xB1) before paying: the price is taken once and one item given.
-    [KmsClientOnly]
     [Test]
     public void ARepeatedBuyOfAOnceOnlyPackage_IsRefusedAndPaysOnce() {
         SetMarket(Row(Package, achievement: Trophy));
@@ -140,7 +139,7 @@ public class MeretMarketPremiumTests {
 
         Assert.Multiple(() => {
             Assert.That(first.Sub, Is.EqualTo(0x1E));
-            Assert.That(second, Is.EqualTo(((byte) 0x1F, 0xB1)));
+            Assert.That(second, Is.EqualTo(((byte) 0x1F, ClientCodes.OfMeretMarket(0xB1))));
             Assert.That(session.Currency.Meret, Is.EqualTo(4900));
             Assert.That(Owned(), Is.EqualTo(1));
         });
@@ -200,7 +199,6 @@ public class MeretMarketPremiumTests {
 
     // A page with another price, dearer or cheaper, is an old page: 0x95, nothing paid or given. Before, the server took
     // its own price without a word. A bigger pack is compared with its own price, not its parent's.
-    [KmsClientOnly]
     [TestCase(0, 69L)]
     [TestCase(0, 100L)]
     [TestCase(0, -70L)]
@@ -210,7 +208,7 @@ public class MeretMarketPremiumTests {
 
         Buy(Package, childId: childId, shownPrice: shown);
 
-        Assert.That(Answer(), Is.EqualTo(((byte) 0x1F, 0x95)));
+        Assert.That(Answer(), Is.EqualTo(((byte) 0x1F, ClientCodes.OfMeretMarket(0x95))));
         AssertNothingPaid();
         Assert.That(test.TrophyCounter(Trophy) ?? 0, Is.Zero);
 
@@ -278,7 +276,6 @@ public class MeretMarketPremiumTests {
     }
 
     // The sale window: before its start not on sale, after its end expired; inside it bought.
-    [KmsClientOnly]
     [Test]
     public void TheSaleWindow_IsChecked() {
         long now = DateTime.Now.ToEpochSeconds();
@@ -287,7 +284,7 @@ public class MeretMarketPremiumTests {
         Buy(Package);
         Assert.That(Answer().Code, Is.EqualTo(0x6A));
         Buy(OtherPackage);
-        Assert.That(Answer().Code, Is.EqualTo(0xAC));
+        Assert.That(Answer().Code, Is.EqualTo(ClientCodes.OfMeretMarket(0xAC)));
         AssertNothingPaid();
 
         Buy(BigPack);
@@ -295,18 +292,16 @@ public class MeretMarketPremiumTests {
     }
 
     // A bigger pack keeps its own sale window: its parent on sale does not put an ended pack on sale.
-    [KmsClientOnly]
     [Test]
     public void ABiggerPacksOwnSaleWindow_IsChecked() {
         long now = DateTime.Now.ToEpochSeconds();
         SetMarket(Row(Package), Row(BigPack, parentId: Package, saleEnd: now - 3600));
         Buy(Package, childId: BigPack);
-        Assert.That(Answer().Code, Is.EqualTo(0xAC));
+        Assert.That(Answer().Code, Is.EqualTo(ClientCodes.OfMeretMarket(0xAC)));
         AssertNothingPaid();
     }
 
     // The level range, the jobs and the trophy already had refuse the buy before anything is paid.
-    [KmsClientOnly]
     [Test]
     public void TheRowsLimits_RefuseBeforePaying() {
         short level = session.Player.Value.Character.Level;
@@ -316,15 +311,15 @@ public class MeretMarketPremiumTests {
             Row(BigPack, job: JobFilterFlag.None), Row(BigPack + 1, achievement: Trophy + 1000));
 
         Buy(Package);
-        Assert.That(Answer().Code, Is.EqualTo(0xB4));
+        Assert.That(Answer().Code, Is.EqualTo(ClientCodes.OfMeretMarket(0xB4)));
         if (level > 1) {
             Buy(OtherPackage);
-            Assert.That(Answer().Code, Is.EqualTo(0xB4));
+            Assert.That(Answer().Code, Is.EqualTo(ClientCodes.OfMeretMarket(0xB4)));
         }
         Buy(BigPack);
-        Assert.That(Answer().Code, Is.EqualTo(0xB5));
+        Assert.That(Answer().Code, Is.EqualTo(ClientCodes.OfMeretMarket(0xB5)));
         Buy(BigPack + 1);
-        Assert.That(Answer().Code, Is.EqualTo(0xB1));
+        Assert.That(Answer().Code, Is.EqualTo(ClientCodes.OfMeretMarket(0xB1)));
         AssertNothingPaid();
     }
 
@@ -339,12 +334,11 @@ public class MeretMarketPremiumTests {
     }
 
     // A product without the gift flag sent as a gift is refused and costs nothing (gifts: MeretMarketGiftTests).
-    [KmsClientOnly]
     [Test]
     public void AGiftOfAProductWithoutTheGiftFlag_IsRefused() {
         SetMarket(Row(Package));
         Buy(Package, gift: true, receiver: "Someone");
-        Assert.That(Answer().Code, Is.EqualTo(0xA4));
+        Assert.That(Answer().Code, Is.EqualTo(ClientCodes.OfMeretMarket(0xA4)));
         AssertNothingPaid();
         Assert.That(test.TrophyCounter(Trophy) ?? 0, Is.Zero);
     }

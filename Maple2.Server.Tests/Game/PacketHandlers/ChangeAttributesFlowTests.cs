@@ -106,6 +106,8 @@ public class ChangeAttributesFlowTests {
         Assert.That(Sent(), Is.EqualTo(new[] { Hex(ChangeAttributesPacket.StageItem(item.Uid, ChangeAttributesHandler.GetIngredients(item))) }));
     }
 
+    // The global client does not ask for the price: it has no such request.
+    [KmsClientOnly]
     [Test]
     public void AnItemNotHeldPutInTheSlot_IsRefused() {
         Handle(writer => {
@@ -214,6 +216,8 @@ public class ChangeAttributesFlowTests {
     }
 
     // The old options kept (3): nothing waits any more, in memory and stored.
+    // The global client does not say that the old options stay: it has no such request.
+    [KmsClientOnly]
     [Test]
     public void KeepingTheOldOptions_DropsTheChange() {
         Change();

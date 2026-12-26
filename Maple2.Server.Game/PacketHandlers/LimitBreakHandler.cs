@@ -1,7 +1,10 @@
-﻿using Maple2.PacketLib.Tools;
+﻿using Maple2.Model.Error;
+using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.PacketHandlers.Field;
+using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Maple2.Tools;
 
 namespace Maple2.Server.Game.PacketHandlers;
 
@@ -10,6 +13,8 @@ namespace Maple2.Server.Game.PacketHandlers;
 public class LimitBreakHandler : FieldPacketHandler {
     public override RecvOp OpCode => RecvOp.LimitBreak;
 
+    public const string Feature = "UnlimitedEnchant";
+
     private enum Command : byte {
         StageItem = 0,
         LimitBreak = 1,
@@ -17,6 +22,11 @@ public class LimitBreakHandler : FieldPacketHandler {
 
     public override void Handle(GameSession session, IByteReader packet) {
         var command = packet.Read<Command>();
+        // The global client opens this window only with the feature on, and its table has it off.
+        if (ClientVersion.IsGms2 && !session.ServerTableMetadata.FeatureTable.IsOn(Feature)) {
+            session.Send(LimitBreakPacket.Error(LimitBreakError.s_unlimited_enchant_err_invalid_item));
+            return;
+        }
 
         switch (command) {
             case Command.StageItem:

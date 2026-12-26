@@ -533,9 +533,10 @@ public sealed class ShopManager {
     // 3191) and on again only with a reply (ReadShopError, ReadPurchaseResult, ReadProductUpdate). A refusal whose
     // notice the client shows itself before it sends (the trophy, fame and guild npc checks) answers code 8, which
     // turns the window on with no notice.
-    public void Buy(int shopItemId, int quantity, int shopId) {
-        // The client names the shop of its window (UIShopDialog::SendPurchase); a buy for another shop is dropped.
-        if (!ShopOpen() || shopId != activeShop.Id) {
+    public void Buy(int shopItemId, int quantity, int? shopId) {
+        // The client names the shop of its window (UIShopDialog::SendPurchase); a buy for another shop is dropped. The
+        // global client names none (null).
+        if (!ShopOpen() || (shopId != null && shopId != activeShop.Id)) {
             session.Send(ShopPacket.Error(ShopError.s_err_no_notice, BuyCommand));
             return;
         }

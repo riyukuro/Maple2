@@ -8,6 +8,7 @@ using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.Session;
+using Maple2.Tools;
 using static Maple2.Model.Error.ItemSocketError;
 
 namespace Maple2.Server.Tests.Game.PacketHandlers;
@@ -30,6 +31,11 @@ public class GemstoneSocketSlotTests {
         ItemMetadata gearData = TestGameSession.Metadata(11200001, type: 1);
         gear = test.Store(gearData with { Property = gearData.Property with { SkinType = skinType } });
         gem = test.Store(TestGameSession.Metadata(40200001, type: 13), amount: 1);
+        // The price of taking a gem out: the global client asks for the fragments, mesos do not stand in for them.
+        ItemMetadata fragment = TestGameSession.Metadata(40100001, type: 2, slotMax: 30000);
+        if (ClientVersion.IsGms2) {
+            test.Store(fragment with { Property = fragment.Property with { Tag = ItemTag.CrystalPiece } }, amount: 1000);
+        }
         GameSession session = test.Start();
         test.TakeSent();
         gear = session.Item.Inventory.Get(gear.Uid)!;

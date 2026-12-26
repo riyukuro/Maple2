@@ -4,6 +4,7 @@ using Maple2.Model.Game;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Packets;
+using Maple2.Tools;
 using Maple2.Tools.Extensions;
 
 namespace Maple2.Server.Game.Packets;
@@ -40,7 +41,7 @@ public static class ItemEnchantPacket {
         pWriter.WriteInt(statDeltas.Count);
         foreach ((BasicAttribute attribute, BasicOption delta) in statDeltas) {
             pWriter.WriteShort(attribute.ClientStat());
-            pWriter.Write<BasicOption>(delta);
+            pWriter.WriteDelta(attribute, delta);
         }
 
         if (type is EnchantType.Ophelia) {
@@ -121,7 +122,7 @@ public static class ItemEnchantPacket {
         pWriter.WriteInt(statDeltas.Count);
         foreach ((BasicAttribute attribute, BasicOption delta) in statDeltas) {
             pWriter.WriteShort(attribute.ClientStat());
-            pWriter.Write<BasicOption>(delta);
+            pWriter.WriteDelta(attribute, delta);
         }
 
         return pWriter;
@@ -164,5 +165,13 @@ public static class ItemEnchantPacket {
         pWriter.Write<Command>(Command.Unknown16);
 
         return pWriter;
+    }
+
+    private static void WriteDelta(this IByteWriter writer, BasicAttribute attribute, in BasicOption delta) {
+        if (ClientVersion.IsGms2) {
+            delta.WriteGms2(writer, BasicOption.IsRatio(attribute));
+            return;
+        }
+        writer.Write<BasicOption>(delta);
     }
 }

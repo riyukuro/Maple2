@@ -519,7 +519,7 @@ public class GuildManager : IDisposable {
             GuildBuff buff = Guild.Buffs[index];
             levels.TryGetValue((short) buff.Level, out row);
             long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-            int saleRate = EventSaleRules.HighestRate(ServerTableMetadata.GetGameEvents()
+            int saleRate = EventSaleRules.RunningRate(ServerTableMetadata.GetGameEvents()
                 .Where(gameEvent => gameEvent.Metadata.Type == GameEventType.GuildSkillSale && gameEvent.IsActive(DateTime.Now)));
             GuildError error = GuildRules.CheckUseSkill(requestorId == Guild.LeaderCharacterId, buffId, row,
                 GuildProperty().Level, Guild.Funds, buff.ExpiryTime, now, saleRate);
