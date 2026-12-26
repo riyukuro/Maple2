@@ -3436,6 +3436,11 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
                 DropRank: spot.spotDropRank ? 1 : 0)); // TODO: Change this from a bool to int
         }
 
+        int ofClient = PlayedFishMastery.Apply(playedReader, FeatureLocaleFilter.Locale, fishes, spots);
+        if (ofClient > 0) {
+            Console.WriteLine($"fish: {ofClient} fishes and spots with the played client's mastery");
+        }
+
         Dictionary<int, IReadOnlyDictionary<short, FishTable.Lure>> lures = MapLures(LureRows(ParseFishLureRoot()));
 
         // Global Fish Boxes
