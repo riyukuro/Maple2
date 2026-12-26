@@ -1,10 +1,16 @@
 using System;
 using System.Collections.Generic;
+using Maple2.Model.Enum;
+using Maple2.Model.Game;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
+using Maple2.Tools.Extensions;
 using Ms2.Net;
 using Ms2.Net.Packets;
 using Ms2.Net.Wire;
+using ClientBuddyRequest = Ms2.Net.Packets.BuddyRequest;
+using ClientMentoringRequest = Ms2.Net.Packets.MentoringRequest;
+using ClientPartySearchRequest = Ms2.Net.Packets.PartySearchRequest;
 
 namespace Maple2.Server.Tests.Global;
 
@@ -14,7 +20,7 @@ public partial class ClientReaderTests {
     private static readonly GuildInviteInfo GuildInvitation = new() { GuildId = 7, GuildName = "Guild", Mark = "emblem.dds", Inviter = "Member", Invitee = "Second" };
 
     private static IEnumerable<TestCaseData> SocialRequests() {
-        // Fields: b byte, s short, i int, l long, w text.
+        // Fields: b byte, s short, i int, l long, f float, w text, h the hall of a reservation.
         static TestCaseData Case(IOutPacket packet, RecvOp op, byte mode, string fields = "", object? last = null) =>
             new TestCaseData(packet, op, mode, fields, last).SetName($"SocialRequest_{op}_{packet.GetType().Name}({mode})");
 
@@ -83,6 +89,84 @@ public partial class ClientReaderTests {
         yield return Case(new MailDeleteRequest([61, 62]), RecvOp.Mail, 13, "ill", 62L);
         yield return Case(new MailReadListRequest([61, 62]), RecvOp.Mail, 18, "ill", 62L);
         yield return Case(new MailCollectListRequest([61, 62]), RecvOp.Mail, 19, "ill", 62L);
+
+        yield return Case(ClientBuddyRequest.Invite("Second", "hello"), RecvOp.Buddy, 2, "ww", "hello");
+        yield return Case(ClientBuddyRequest.Accept(51), RecvOp.Buddy, 3, "l", 51L);
+        yield return Case(ClientBuddyRequest.Decline(51), RecvOp.Buddy, 4, "l", 51L);
+        yield return Case(ClientBuddyRequest.Block(51, "Second", "why"), RecvOp.Buddy, 5, "lww", "why");
+        yield return Case(ClientBuddyRequest.Unblock(51), RecvOp.Buddy, 6, "l", 51L);
+        yield return Case(ClientBuddyRequest.Remove(51), RecvOp.Buddy, 7, "l", 51L);
+        yield return Case(ClientBuddyRequest.EditMemo(51, "Second", "why"), RecvOp.Buddy, 10, "lww", "why");
+        yield return Case(ClientBuddyRequest.Cancel(51), RecvOp.Buddy, 17, "l", 51L);
+        yield return Case(new BuddyAutoRejectRequest(true), RecvOp.Buddy, 20, "i", 1);
+
+        yield return Case(ClientMentoringRequest.Reward(), RecvOp.Mentor, 0);
+        yield return Case(ClientMentoringRequest.MentorList(), RecvOp.Mentor, 2, "i", 0);
+        yield return Case(ClientMentoringRequest.AssignMentee(), RecvOp.Mentor, 4);
+        yield return Case(ClientMentoringRequest.Invite(23, "Second"), RecvOp.Mentor, 5, "lw", "Second");
+        yield return Case(ClientMentoringRequest.Accept(71), RecvOp.Mentor, 6, "l", 71L);
+        yield return Case(ClientMentoringRequest.Decline(71), RecvOp.Mentor, 7, "l", 71L);
+        yield return Case(ClientMentoringRequest.AssignMentor(), RecvOp.Mentor, 8);
+        yield return Case(ClientMentoringRequest.Load(), RecvOp.Mentor, 9);
+
+        yield return Case(new PartyRecruitRegisterRequest("Listing", true, 6), RecvOp.PartySearch, 0, "wbi", 6);
+        yield return Case(new PartyRecruitRemoveRequest(), RecvOp.PartySearch, 1);
+        yield return Case(new ClientPartySearchRequest(1, 2, 3, "text", 4, 12), RecvOp.PartySearch, 2, "iibwii", 12);
+
+        yield return Case(new BuddyBadgeModeRequest(0, 23), RecvOp.BuddyBadge, 0, "l", 23L);
+        yield return Case(new BuddyBadgeModeRequest(1, 23), RecvOp.BuddyBadge, 1, "l", 23L);
+        yield return Case(new BuddyBadgeNewcomerRequest(22, 23), RecvOp.BuddyBadge, 2, "ll", 23L);
+        yield return Case(new BuddyBadgeNameRequest(23), RecvOp.BuddyBadge, 3, "l", 23L);
+
+        yield return Case(new BuddyEmoteInviteRequest(90200001, 23), RecvOp.BuddyEmote, 0, "il", 23L);
+        yield return Case(new BuddyEmoteInviteReceived(23), RecvOp.BuddyEmote, 1, "l", 23L);
+        yield return Case(new BuddyEmoteRefuse(23, 3), RecvOp.BuddyEmote, 2, "lb", (byte) 3);
+        yield return Case(new BuddyEmoteAccept(90200001, 23, default, default, 90), RecvOp.BuddyEmote, 3, "ilfffffff", 90f);
+        yield return Case(new BuddyEmoteDecline(90200001, 23), RecvOp.BuddyEmote, 4, "il", 23L);
+        yield return Case(new BuddyEmoteCancel(90200001, 23), RecvOp.BuddyEmote, 6, "il", 23L);
+
+        yield return Case(new ChatStickerListRequest([3, 4]), RecvOp.ChatSticker, 1, "iii", 4);
+        yield return Case(ChatStickerRequest.Send(30, "window", 8), RecvOp.ChatSticker, 3, "iwb", (byte) 8);
+        yield return Case(ChatStickerRequest.SendInGroup(30, "window"), RecvOp.ChatSticker, 4, "iw", "window");
+        yield return Case(ChatStickerRequest.SetFavorite(30, true), RecvOp.ChatSticker, 5, "i", 30);
+        yield return Case(ChatStickerRequest.SetFavorite(30, false), RecvOp.ChatSticker, 6, "i", 30);
+
+        yield return Case(PremiumClubRequest.LoadClaimedItems(), RecvOp.PremiumClub, 1);
+        yield return Case(PremiumClubRequest.ClaimItem(5), RecvOp.PremiumClub, 2, "i", 5);
+        yield return Case(PremiumClubRequest.LoadGoods(), RecvOp.PremiumClub, 3);
+        yield return Case(PremiumClubRequest.PurchaseGoods(6), RecvOp.PremiumClub, 4, "i", 6);
+
+        yield return Case(SuperWorldChatRequest.Select(20300078), RecvOp.SuperWorldChat, 0, "i", 20300078);
+        yield return Case(SuperWorldChatRequest.Clear(), RecvOp.SuperWorldChat, 1);
+        yield return Case(new WeddingBillboardRequest(), RecvOp.WeddingBillboard, 4, "i", 0);
+
+        yield return Case(WeddingAction.ProposeTo("Second"), RecvOp.Wedding, 3, "w", "Second");
+        yield return Case(WeddingAction.ReplyPropose(2, 23), RecvOp.Wedding, 4, "sl", 23L);
+        yield return Case(WeddingAction.CancelPropose(23), RecvOp.Wedding, 5, "l", 23L);
+        yield return Case(new WeddingRequest(WeddingRequest.Divorce), RecvOp.Wedding, 7);
+        yield return Case(WeddingAction.ReplyDivorce(true), RecvOp.Wedding, 9, "s", (short) 13);
+        yield return Case(WeddingAction.Reserve(1, 2, 3000, true, true), RecvOp.Wedding, 13, "hb", (byte) 1);
+        yield return Case(WeddingAction.Answer7Or8(14, true), RecvOp.Wedding, 14, "s", (short) 7);
+        yield return Case(WeddingAction.Cancel(), RecvOp.Wedding, 16);
+        yield return Case(WeddingAction.Answer7Or8(17, true), RecvOp.Wedding, 17, "s", (short) 9);
+        yield return Case(WeddingAction.Answer7Or8(18, false), RecvOp.Wedding, 18, "s", (short) 10);
+        yield return Case(WeddingAction.Change(1, 2, 3000, true), RecvOp.Wedding, 20, "h", (1, 2, 3000L, true));
+        yield return Case(WeddingAction.Answer7Or8(21, true), RecvOp.Wedding, 21, "s", (short) 11);
+        yield return Case(WeddingAction.Enter(81), RecvOp.Wedding, 26, "l", 81L);
+        yield return Case(WeddingAction.Find("Second"), RecvOp.Wedding, 27, "w", "Second");
+        yield return Case(WeddingAction.Invite([new WeddingGuest(1, 12, 23, "Second")]), RecvOp.Wedding, 28, "isllw", "Second");
+        yield return Case(WeddingAction.ReplyMutualAgree(2, true), RecvOp.Wedding, 30, "bb", (byte) 1);
+        yield return Case(new WeddingRequest(WeddingRequest.CoupleMessage, "text"), RecvOp.Wedding, 34, "w", "text");
+        yield return Case(new WeddingRequest(WeddingRequest.SkillItem, null, 90000001), RecvOp.Wedding, 37, "i", 90000001);
+    }
+
+    [Test]
+    public void UserChatRequest_IsReadToTheEnd() {
+        ByteReader reader = Request(new UserChatRequest((int) ChatType.Club, "text", "Second", 41), RecvOp.UserChat);
+
+        Assert.That((reader.Read<ChatType>(), reader.ReadUnicodeString(), reader.ReadUnicodeString(), reader.ReadLong()),
+            Is.EqualTo((ChatType.Club, "text", "Second", 41L)));
+        AtEnd(reader);
     }
 
     [TestCaseSource(nameof(SocialRequests))]
@@ -96,11 +180,16 @@ public partial class ClientReaderTests {
                 's' => reader.ReadShort(),
                 'i' => reader.ReadInt(),
                 'l' => reader.ReadLong(),
+                'f' => reader.ReadFloat(),
+                'h' => Hall(reader.ReadClass<WeddingHall>()),
                 'w' => reader.ReadUnicodeString(),
                 _ => throw new ArgumentException(fields),
             };
         }
         AtEnd(reader);
         Assert.That(value, Is.EqualTo(last));
+        return;
+
+        static (int, int, long, bool) Hall(WeddingHall hall) => (hall.PackageId, hall.PackageHallId, hall.CeremonyTime, hall.Public);
     }
 }
