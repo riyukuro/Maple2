@@ -4,6 +4,7 @@ using Maple2.Model.Metadata;
 using Maple2.Model.Validators;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Game.PacketHandlers;
+using Maple2.Tools;
 using Maple2.Tools.Extensions;
 
 namespace Maple2.Server.Tests.Game;
@@ -24,6 +25,7 @@ public class ItemTransferRulesTests {
     [TestCase(5, 4, 0)]
     [TestCase(4, 4, 1)]
     [TestCase(6, 4, 2)]
+    [KmsClientOnly] // the global rule goes by rarity and trade count (GlobalRule)
     public void Tradable_IsTradeableAtAndPastItsTradeRarity(int rarity, int tradeMaxRarity, int tradableCount) {
         Item item = ItemOf(TransferType.Tradable, tradableCount, tradeMaxRarity, rarity);
         Assert.That(item.Transfer!.Flag & ~TransferFlag.Split, Is.EqualTo(TransferFlag.Trade));
@@ -34,6 +36,7 @@ public class ItemTransferRulesTests {
     // too (builds 2506-2522), so a used-up copy is not limited, can be dropped to the field and still lists.
     [TestCase(1)]
     [TestCase(0)]
+    [KmsClientOnly] // the global rule goes by rarity and trade count (GlobalRule)
     public void Tradable_StaysTradeableAtZeroTrades(int tradesLeft) {
         Item item = ItemOf(TransferType.Tradable, 1, 4, 4);
         item.Transfer!.RemainTrades = tradesLeft;
@@ -48,6 +51,7 @@ public class ItemTransferRulesTests {
     [TestCase(0)]
     [TestCase(1)]
     [TestCase(3)]
+    [KmsClientOnly] // the global rule goes by rarity and trade count (GlobalRule)
     public void Untradeable_IsNeverTradeable(int tradableCount) {
         Item item = ItemOf(TransferType.Untradeable, tradableCount, 4, 4);
         Assert.Multiple(() => {
@@ -69,7 +73,9 @@ public class ItemTransferRulesTests {
         writer.WriteClass<ItemTransfer>(item.Transfer);
         var reader = new ByteReader(writer.ToArray(), 0);
 
-        Assert.That(reader.ReadInt(), Is.EqualTo((int) TransferFlag.Bind));
+        // The global rule counts this type's trades.
+        TransferFlag counted = ClientVersion.IsGms2 && tradableCount > 0 ? TransferFlag.LimitTrade : TransferFlag.None;
+        Assert.That(reader.ReadInt(), Is.EqualTo((int) (TransferFlag.Bind | counted)));
         Assert.That(item.Transfer.Binding!.CharacterId, Is.EqualTo(5));
     }
 
@@ -77,6 +83,7 @@ public class ItemTransferRulesTests {
     [TestCase(1, 4)]
     [TestCase(4, 4)]
     [TestCase(6, 4)]
+    [KmsClientOnly] // the global rule goes by rarity and trade count (GlobalRule)
     public void BlackMarketOnly_IsTradeable(int rarity, int tradeMaxRarity) {
         Item item = ItemOf(TransferType.BlackMarketOnly, 0, tradeMaxRarity, rarity);
         Assert.That(item.Transfer!.Flag, Is.EqualTo(TransferFlag.Trade));
@@ -125,6 +132,7 @@ public class ItemTransferRulesTests {
     [TestCase(TransferType.BindOnTrade, 0, 1, 16, 1)]    // ComputeRule 0x10, InitFromItem 1 trade; 4 records of one id carry 16 with 0 left (a copy traded once?)
     [TestCase(TransferType.BindPet, 1, 1, 24, 1)]        // 4306
     [TestCase(TransferType.BlackMarketOnly, 0, 4, 4, 0)] // 1306
+    [KmsClientOnly] // the global rule goes by rarity and trade count (GlobalRule)
     public void NewItem_WritesTheKms2Rule(TransferType type, int tradableCount, int rarity, int rule, int count) {
         Item item = ItemOf(type, tradableCount, 4, rarity);
 
@@ -141,10 +149,50 @@ public class ItemTransferRulesTests {
     // itemsocketsystemutil.cpp:2641), and trade once: the trade takes it (TradeManager), and the item no longer trades.
     [TestCase(TransferType.BindOnEquip)]
     [TestCase(TransferType.BindOnTrade)]
+    [KmsClientOnly] // the global rule goes by rarity and trade count (GlobalRule)
     public void NoTradesInTheData_TradesOnce(TransferType type) {
         Item item = ItemOf(type, 0, 4, 1);
         Assert.That(TradeRules.IsTradeable(item.Transfer!.Flag, item.Transfer.RemainTrades, false), Is.True);
         Assert.That(TradeRules.IsTradeable(item.Transfer.Flag, item.Transfer.RemainTrades - 1, false), Is.False);
+    }
+
+    // The global client's CItemTransfer::ComputeRule and InitFromItem (0x140635ae0), trade limit 4: the rule and the
+    // count on the wire, whether the item trades, and whether a dropped one lands on the field (the split bit).
+    [TestCase(TransferType.Tradable, 0, 3, 6, true, true)]
+    [TestCase(TransferType.Tradable, 1, 3, 6, true, true)]
+    [TestCase(TransferType.Tradable, 0, 4, 0, false, false)]
+    [TestCase(TransferType.Tradable, 1, 4, 16, true, false)]
+    [TestCase(TransferType.Untradeable, 0, 1, 0, false, false)]
+    [TestCase(TransferType.Untradeable, 1, 1, 16, true, false)]
+    [TestCase(TransferType.BindOnLoot, 0, 3, 14, true, true)]
+    [TestCase(TransferType.BindOnLoot, 0, 4, 8, false, false)]
+    [TestCase(TransferType.BindOnEquip, 0, 3, 14, true, true)]
+    [TestCase(TransferType.BindOnEquip, 0, 4, 8, false, false)]
+    [TestCase(TransferType.BindOnEquip, 1, 3, 24, true, false)]
+    [TestCase(TransferType.BindOnEquip, 1, 5, 24, true, false)]
+    [TestCase(TransferType.BindOnUse, 0, 3, 14, true, true)]
+    [TestCase(TransferType.BindOnUse, 2, 4, 24, true, false)]
+    [TestCase(TransferType.BindOnTrade, 0, 4, 8, false, false)]
+    [TestCase(TransferType.BlackMarketOnly, 0, 3, 6, true, true)]
+    [TestCase(TransferType.BlackMarketOnly, 0, 4, 4, true, false)]
+    [TestCase(TransferType.BlackMarketOnly, 1, 4, 16, true, false)]
+    [TestCase(TransferType.BindPet, 1, 4, 24, true, false)]
+    [TestCase(TransferType.BindPet, 0, 4, 8, false, false)]
+    public void GlobalRule(TransferType type, int tradableCount, int rarity, int rule, bool trades, bool lands) {
+        if (!ClientVersion.IsGms2) Assert.Ignore("CLIENT_VERSION=12 needed");
+        Item item = ItemOf(type, tradableCount, 4, rarity);
+
+        var writer = new ByteWriter();
+        writer.WriteClass<ItemTransfer>(item.Transfer!);
+        var reader = new ByteReader(writer.ToArray(), 0);
+
+        Assert.Multiple(() => {
+            Assert.That(reader.ReadInt(), Is.EqualTo(rule));
+            reader.ReadBool();
+            Assert.That(reader.ReadInt(), Is.EqualTo(tradableCount));
+            Assert.That(TradeRules.IsTradeable(item.Transfer!.Flag, item.Transfer.RemainTrades, false), Is.EqualTo(trades));
+            Assert.That(ItemInventoryHandler.IsFieldDrop(item), Is.EqualTo(lands));
+        });
     }
 
     // The other types keep the data's trades (none here).

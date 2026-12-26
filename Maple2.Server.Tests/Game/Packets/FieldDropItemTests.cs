@@ -64,6 +64,7 @@ public class FieldDropItemTests {
 
     // The client only knows Trade (4), Bind (8) and LimitTrade (16); Split stays server-side and is not sent.
     [Test]
+    [KmsClientOnly] // the global client reads Split
     public void TransferFlagOmitsSplitOnTheWire() {
         var transfer = new ItemTransfer(TransferFlag.Trade | TransferFlag.Split, 2);
         var writer = new ByteWriter();

@@ -2,9 +2,12 @@ using System.Numerics;
 using Maple2.Model.Enum;
 using Maple2.Model.Error;
 using Maple2.Model.Game;
+using Maple2.Model.Metadata;
 using Maple2.Model.Validators;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Game.Packets;
+using Maple2.Server.Tests.Game;
+using Maple2.Tools;
 
 namespace Maple2.Server.Tests.Validators;
 
@@ -82,22 +85,35 @@ public class TradeRulesTests {
         Assert.That(TradeRules.IsTradeable(flag, remainTrades, bound), Is.EqualTo(expected));
     }
 
-    // CItemSocket::IsGemTradeable: only an unbound, unlocked gem of transfer type Tradable goes with the item.
-    [TestCase(false, true, TransferType.Tradable, true)]
-    [TestCase(true, true, TransferType.Tradable, false)]
-    [TestCase(false, false, TransferType.Tradable, false)]
-    [TestCase(false, true, TransferType.BindOnTrade, false)]
-    [TestCase(false, true, TransferType.BlackMarketOnly, false)]
-    [TestCase(false, true, TransferType.Untradeable, false)]
-    public void GemTradeable(bool bound, bool usable, TransferType type, bool expected) {
-        Assert.That(TradeRules.IsGemTradeable(bound, usable, type), Is.EqualTo(expected));
+    // CItemSocket::IsGemTradeable: only an unbound, unlocked gem whose data lets it be traded goes with the item.
+    [TestCase(false, true, true, true)]
+    [TestCase(true, true, true, false)]
+    [TestCase(false, false, true, false)]
+    [TestCase(false, true, false, false)]
+    public void GemTradeable(bool bound, bool usable, bool trade, bool expected) {
+        Assert.That(TradeRules.IsGemTradeable(bound, usable, trade), Is.EqualTo(expected));
+    }
+
+    // KMS2 lets a gem of transfer type Tradable go; the global client asks its rule for the trade bit at the gem's rank
+    // (4), which a black-market-only gem has and a tradable or bind-on-loot one below its limit only.
+    [TestCase(TransferType.Tradable, 4, true, false)]
+    [TestCase(TransferType.Tradable, 5, true, true)]
+    [TestCase(TransferType.BindOnTrade, 4, false, false)]
+    [TestCase(TransferType.BindOnLoot, 4, false, false)]
+    [TestCase(TransferType.BindOnLoot, 5, false, true)]
+    [TestCase(TransferType.BlackMarketOnly, 4, false, true)]
+    [TestCase(TransferType.Untradeable, 4, false, false)]
+    public void GemTrade(TransferType type, int tradeLimit, bool kms, bool global) {
+        ItemMetadata gem = TestGameSession.Metadata(40200001, type: 13);
+        gem = gem with { Limit = gem.Limit with { TransferType = type, TradeMaxRarity = tradeLimit } };
+        Assert.That(TradeRules.HasGemTrade(gem), Is.EqualTo(ClientVersion.IsGms2 ? global : kms));
     }
 
     [Test]
     public void GemsTradeable() {
-        TransferType? Type(int id) => id switch {
-            1 => TransferType.Tradable,
-            2 => TransferType.BindOnLoot,
+        bool? Type(int id) => id switch {
+            1 => true,
+            2 => false,
             _ => null,
         };
         var socket = new ItemSocket(1, 3);
