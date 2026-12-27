@@ -1,6 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Reflection;
+using System.Threading;
 using System.Threading.Tasks;
 using Maple2.Database.Context;
 using Maple2.Database.Storage;
@@ -104,7 +107,6 @@ public class RegisterTests {
     [TestCase("false", ExpectedResult = RegisterMode.Off)]
     public RegisterMode TheSetting(string? value) => Target.ParseRegister(value);
 
-    // Which of the two ways makes an account under each setting; the ticket goes the login's way.
     // An owner sees at the start why nobody can make an account.
     [TestCase(null, true, false)]
     [TestCase("login", true, false)]
@@ -120,6 +122,7 @@ public class RegisterTests {
         if (told) Assert.That(problem, Does.Contain(value).And.Contain("nobody can make an account"));
     }
 
+    // Which of the two ways makes an account under each setting; the ticket goes the login's way.
     [TestCase(RegisterMode.Login, true, true)]
     [TestCase(RegisterMode.Window, false, true)]
     [TestCase(RegisterMode.Off, false, false)]
@@ -330,6 +333,28 @@ public class RegisterTests {
         for (int i = 0; i < 4; i++) {
             Assert.That(Register("player" + i), Is.EqualTo(Answer.Made));
         }
+    }
+
+    // With too many password checks waiting no account is made, and it costs the player neither a try nor a new account.
+    [Test]
+    public void ARequestPastTheWaitingChecks_IsLimited_AndIsNoTry() {
+        var passwords = (PasswordWork) typeof(GlobalService).GetField("passwords", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
+        Limits(new LoginTryLimiter(3, 60, 2, TimeSpan.FromMinutes(5), () => 0, newAccounts: 1));
+        using var free = new ManualResetEventSlim();
+        var waiting = new List<Task<bool>>();
+        try {
+            while (passwords.TryRun(() => free.Wait(TimeSpan.FromMinutes(1))) is { } check) {
+                waiting.Add(check);
+            }
+            for (int i = 0; i < 4; i++) {
+                Assert.That(Register("player"), Is.EqualTo(Answer.Limited));
+            }
+            Assert.That(Accounts(), Is.Zero);
+        } finally {
+            free.Set();
+            Task.WaitAll(waiting.ToArray());
+        }
+        Assert.That(Register("player"), Is.EqualTo(Answer.Made));
     }
 
     // The slow hash does not run on the thread that took the call.
