@@ -38,6 +38,9 @@ public class ServerExtensionTests {
         writer.WriteShort(0);
     }
 
+    // What a login connection offers with the default settings.
+    private static readonly ExtensionSet LoginOffer = ExtensionSet.Implemented.Union(ExtensionSet.Of(ServerExtension.Register));
+
     private static IByteReader VersionWithBlock(ulong bits) => TestGameSession.Packet(writer => {
         RetailVersion(writer);
         ExtensionBlock.Write(writer, new ExtensionSet(bits));
@@ -59,10 +62,10 @@ public class ServerExtensionTests {
             Assert.That(retail, Has.Length.EqualTo(RetailHelloSize));
             Assert.That(offered.Take(RetailHelloSize), Is.EqualTo(retail));
             Assert.That(ExtensionBlock.TryRead(reader, out ExtensionSet offer), Is.True);
-            Assert.That(offer, Is.EqualTo(ExtensionSet.Implemented));
+            Assert.That(offer, Is.EqualTo(LoginOffer));
             Assert.That(offer.Has(ServerExtension.ChannelLoad), Is.True);
             Assert.That(reader.Available, Is.Zero);
-            Assert.That(session.ExtensionsOffered, Is.EqualTo(ExtensionSet.Implemented));
+            Assert.That(session.ExtensionsOffered, Is.EqualTo(LoginOffer));
         });
         session.Dispose();
     }
@@ -118,7 +121,7 @@ public class ServerExtensionTests {
         byte[] load = ExtensionPackets(test.TakeSent()).Single();
         var reader = new ByteReader(load, 2);
         Assert.Multiple(() => {
-            Assert.That(session.Extensions, Is.EqualTo(ExtensionSet.Implemented));
+            Assert.That(session.Extensions, Is.EqualTo(bits == ulong.MaxValue ? LoginOffer : ExtensionSet.Implemented));
             Assert.That(reader.Read<ExtensionCommand>(), Is.EqualTo(ExtensionCommand.ChannelLoad));
             Assert.That(reader.Read<ushort>(), Is.EqualTo(1));
             Assert.That(reader.ReadShort(), Is.EqualTo(1));

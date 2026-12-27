@@ -9,6 +9,8 @@ service Global {
   rpc Login(LoginRequest) returns (LoginResponse);
   // The web login (HTTPS): id and password in, a one-use login ticket out.
   rpc IssueTicket(TicketRequest) returns (TicketResponse);
+  // Makes an account (the Register extension): never a login, and no word about an account that is there.
+  rpc Register(RegisterRequest) returns (RegisterResponse);
 }
 
 message LoginRequest {
@@ -34,6 +36,50 @@ message TicketResponse {
   string ticket = 2;
   // Too many failed tries for the id or the address: refused without checking the password.
   bool limited = 3;
+}
+
+message RegisterRequest {
+  // The id as typed, and what the client's login writes behind it (its region code, or nothing).
+  string id = 1;
+  string region = 2;
+  string password = 3;
+  string machine_id = 4;
+  string client_ip = 5;
+}
+
+// The numbers of both enums go to the client as they are (ExtensionPacket.RegisterAnswer).
+message RegisterResponse {
+  enum Answer {
+    MADE = 0;
+    // The id has an account.
+    TAKEN = 1;
+    // Against the rule.
+    NOT_ALLOWED = 2;
+    // Too many tries for the id or the address, too many new accounts from the address, or too many checks waiting.
+    LIMITED = 3;
+    // MS2_REGISTER is off, a banned address or machine, maintenance, or a full server.
+    CLOSED = 4;
+    // The account server or the database does not answer.
+    FAILED = 5;
+  }
+
+  // With NOT_ALLOWED.
+  enum Rule {
+    NONE = 0;
+    ID_LENGTH = 1;
+    // Letters A to Z, digits, - and _.
+    ID_CHARACTERS = 2;
+    PASSWORD_LENGTH = 3;
+    // The characters of a plain keyboard, no space at either end.
+    PASSWORD_CHARACTERS = 4;
+    PASSWORD_IS_ID = 5;
+  }
+
+  Answer answer = 1;
+  Rule rule = 2;
+  // The shortest and longest the rule's text may be; 0 when the rule is not about a length.
+  int32 min = 3;
+  int32 max = 4;
 }
 
 message LoginResponse {

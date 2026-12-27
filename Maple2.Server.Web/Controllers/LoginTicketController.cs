@@ -20,9 +20,10 @@ namespace Maple2.Server.Web.Controllers;
 // ticket is ever logged.
 [Route("login")]
 public class LoginTicketController : ControllerBase {
-    private const int BodyLimit = 4096;
+    internal const int BodyLimit = 4096;
     private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(10);
-    private static readonly AddressRateLimiter Requests = new(30, TimeSpan.FromMinutes(1));
+    // One count for this and the request for an account (RegisterController).
+    internal static readonly AddressRateLimiter Requests = new(30, TimeSpan.FromMinutes(1));
 
     private readonly GlobalClient global;
 

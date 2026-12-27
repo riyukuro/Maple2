@@ -137,7 +137,7 @@ public class LoginGateTests {
         Assert.That(Login("player").Code, Is.EqualTo(LoginResponse.Types.Code.Ok));
     }
 
-    // A refused login of a new name makes no account (AutoRegister): the refusal comes first, a new account is no GM.
+    // A refused login of a new name makes no account: the refusal comes first, a new account is no GM.
     [Test]
     public void ARefusedNewName_MakesNoAccount() {
         gate.Maintenance = "Back at 10:00";

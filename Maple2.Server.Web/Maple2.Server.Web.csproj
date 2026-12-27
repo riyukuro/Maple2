@@ -35,4 +35,8 @@
     <ItemGroup>
       <Folder Include="Model\" />
     </ItemGroup>
+
+    <ItemGroup>
+        <InternalsVisibleTo Include="Maple2.Server.Tests" />
+    </ItemGroup>
 </Project>

@@ -44,12 +44,28 @@ public static class Target {
     // logins (web login, a launcher's ticket) get in then.
     public static bool PasswordLogin = true;
 
+    // MS2_REGISTER, read by World and Login: how an account is made (RegisterMode). Login connections offer the Register
+    // extension unless it is off.
+    public static RegisterMode Register = ParseRegister(Environment.GetEnvironmentVariable("MS2_REGISTER"));
+
+    // Where a client that takes tickets asks for an account: beside the ticket endpoint. Empty without one.
+    public static string RegisterUrl => LoginTicketUrl.Length > 0 ? new Uri(new Uri(LoginTicketUrl), "register").AbsoluteUri : "";
+
+    // A text that is none of the three makes no accounts: a typing mistake must not open a server that was to be closed.
+    public static RegisterMode ParseRegister(string? value) {
+        return value?.Trim().ToLowerInvariant() switch {
+            null or "" or "login" => RegisterMode.Login,
+            "window" => RegisterMode.Window,
+            _ => RegisterMode.Off,
+        };
+    }
+
     // LOGIN_TRIES_PER_ADDRESS: the wrong passwords one address (an IPv6 /56) may send in five minutes, over all ids and
     // both logins, before its tries are refused; 0 = no limit per address. The limits per id stay (LoginTryLimiter).
     public static readonly int LoginTriesPerAddress = 60;
 
-    // NEW_ACCOUNTS_PER_ADDRESS: the accounts one address (an IPv6 /56) may make in a day by logging in with a new id;
-    // 0 = no limit.
+    // NEW_ACCOUNTS_PER_ADDRESS: the accounts one address (an IPv6 /56) may make in a day by logging in with a new id
+    // or by asking for one; 0 = no limit.
     public static readonly int NewAccountsPerAddress = 20;
 
     // The connection limits of the Login server and of each Game server (Network/ConnectionLimits.cs); 0 is no limit.
@@ -249,6 +265,15 @@ public static class Target {
 
     // A limit's setting: a whole number from 0 (no limit) on; anything else keeps the default.
     private static int ParseLimit(string? value, int standard) => int.TryParse(value, out int limit) && limit >= 0 ? limit : standard;
+}
+
+public enum RegisterMode {
+    // A first login with a new id makes its account, and so does a request (the Register extension).
+    Login,
+    // Only a request makes an account; a new id is refused at the login as a wrong password is.
+    Window,
+    // Nobody can make an account.
+    Off,
 }
 
 public enum DesignLabAccess {

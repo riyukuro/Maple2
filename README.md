@@ -188,13 +188,14 @@ Servers:
 | `PCBANG_IP_RANGES` | Game | none | CIDR networks (comma separated) whose players get the PC bang bonus. |
 | `CASH_TEST_CATALOG` | Game | off | `true` turns on a test cash shop catalog: the cash shop window lists its test products, shows the merets as the balance, and buys and gifts them for merets. Off, the window lists nothing. |
 | `SERVER_EXTENSIONS` | Login, Game | on | `false` keeps the hello at its retail 19 bytes, so no client is offered an extension. On, only a client that answers the offer (MS2Godot) gets anything beyond retail packets. |
-| `WEB_HTTPS_PORT`, `WEB_HTTPS_CERT`, `WEB_HTTPS_KEY` | Web | unset | An HTTPS listener with a PEM certificate chain and key, for the ticket login (`POST /login/ticket`). The port without both files logs an error and serves no HTTPS. |
+| `WEB_HTTPS_PORT`, `WEB_HTTPS_CERT`, `WEB_HTTPS_KEY` | Web | unset | An HTTPS listener with a PEM certificate chain and key, for the ticket login (`POST /login/ticket`) and the request for an account beside it (`POST /login/register`). The port without both files logs an error and serves no HTTPS. |
 | `LOGIN_TICKET_URL` | Login | unset | The `https` address of that ticket endpoint. When set, login connections offer the ticket login to clients that take extensions. An address that is not `https` is ignored. |
-| `PASSWORD_LOGIN` | Login | on | `false` refuses logins that carry a password (the original client's login dialog), so only ticket logins get in. |
+| `PASSWORD_LOGIN` | Login | on | `false` refuses logins that carry a password (the original client's login dialog), so only ticket logins get in. Requests for an account (`MS2_REGISTER`) then come over HTTPS only, too. |
 | `SESSION_HOLD_SECONDS` | Game | `60` | How long a character stays in the field after its connection was lost, so that its client can take the session back. Only for clients that take that extension (MS2Godot); `0` turns it off, at most `600`. |
 | `PACKET_COMPRESSION` | Game | on | `false` stops the offer of compressed packets to clients that take that extension (MS2Godot). On, such a player's packets take a quarter to a third of the traffic, for about 300 KB of memory and a little processor time each. |
 | `LOGIN_TRIES_PER_ADDRESS` | World | `60` | Wrong password tries taken from one address in 5 minutes, over both logins (dialog and ticket). `0` turns this limit off; the limits per account (10 from one address, 60 from all) stay. |
-| `NEW_ACCOUNTS_PER_ADDRESS` | World | `20` | Accounts one address may make in 24 hours by a first login with a new id. `0` turns the limit off. |
+| `NEW_ACCOUNTS_PER_ADDRESS` | World | `20` | Accounts one address may make in 24 hours, by a first login with a new id and by a request (`MS2_REGISTER`) together. `0` turns the limit off. |
+| `MS2_REGISTER` | World, Login | `login` | How players get an account. `login`: a first login with a new id makes one, and so does the request of a client that can send it (MS2Godot). `window`: only the request does; a login with an unknown id is a wrong password. `off`: neither, the server takes no new accounts. Any other text counts as `off`. Set the same for both servers. |
 | `TEST_ACCOUNTS` | World, Login | off | **For test servers only.** `true` makes every new account a GM with 9,999,999 merets, gives new characters 999,999,999 mesos, and takes logins with an empty id or password. The servers warn at start while it is on. |
 | `PLAYER_STUN_REFUSES` | Game | casts | Not set, a skill cast from a player the server holds a stun effect on is refused (not a skill without a motion or an item's); an item use or a ride request is only logged. `1` refuses those two as well, `0` or `log` only logs all three. |
 | `SKILL_GATE_LOG` | Game | off | `1` logs a cast the client's own checks would have stopped, by the state its client last reported. Nothing is refused. |
@@ -223,10 +224,12 @@ Servers:
 - Set `DB_PASSWORD` to your own password.
 - The login dialog of the original client sends the password unencrypted. With `WEB_HTTPS_PORT` and `LOGIN_TICKET_URL`, clients
   that know the ticket login send it over HTTPS; `PASSWORD_LOGIN=false` then refuses the dialog.
+- Anyone can make an account by logging in with a new id. `MS2_REGISTER=window` asks for the client's own request instead, so a
+  mistyped id makes none; players of the original client cannot make one then. `off` closes the server to new accounts.
 - Wrong passwords and new accounts are limited per address. If every player reaches the server with one address (a proxy,
   Docker Desktop), set `LOGIN_TRIES_PER_ADDRESS` and `NEW_ACCOUNTS_PER_ADDRESS` to `0`, and raise
   `MAX_CONNECTIONS_PER_IP` and `MAX_WAITING_PER_IP`.
-- Web counts uploads, ranking requests, mentee searches and ticket logins per address, and reads no forwarded header. Behind a
+- Web counts uploads, ranking requests, mentee searches and ticket logins (with requests for an account) per address, and reads no forwarded header. Behind a
   proxy all players share one count (60, 120, 10 and 30 a minute): publish Web directly, or use a proxy that keeps the client's address.
 - Login and Game close a connection that does not log in, and limit the open ones (`LOGIN_WAIT_SECONDS`, `MAX_CONNECTIONS`).
   The defaults fit most servers; raise `MAX_CONNECTIONS` for more than 3000 players on one server process.

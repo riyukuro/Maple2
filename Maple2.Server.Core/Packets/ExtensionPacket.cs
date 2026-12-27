@@ -2,6 +2,7 @@ using System.Text;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Network;
+using Maple2.Server.Global.Service;
 using Maple2.Server.World.Service;
 
 namespace Maple2.Server.Core.Packets;
@@ -35,6 +36,11 @@ public enum ExtensionCommand : byte {
     // Server only, on a game connection with PacketCompression: one or more whole packets, compressed
     // (Network/PacketCompressor.cs).
     Compressed = 9,
+    // On a login connection with Register. Server, right before RequestLogin and only with WebLogin agreed too: byte 0,
+    // unicode string, the HTTPS address that takes the request. Client, in the place of ResponseLogin and only without
+    // WebLogin: unicode id, unicode password, unicode region (what the login writes behind the id), 16 bytes machine id.
+    // Server: byte 1, byte answer, byte rule, i16 min, i16 max (RegisterResponse); then the connection is closed.
+    Register = 10,
 }
 
 public static class ExtensionPacket {
@@ -42,6 +48,25 @@ public static class ExtensionPacket {
         var pWriter = Packet.Of(SendOp.Extension, 5 + url.Length * 2);
         pWriter.Write<ExtensionCommand>(ExtensionCommand.WebLogin);
         pWriter.WriteUnicodeString(url);
+        return pWriter;
+    }
+
+    public static ByteWriter RegisterAddress(string url) {
+        var pWriter = Packet.Of(SendOp.Extension, 6 + url.Length * 2);
+        pWriter.Write<ExtensionCommand>(ExtensionCommand.Register);
+        pWriter.WriteByte(0);
+        pWriter.WriteUnicodeString(url);
+        return pWriter;
+    }
+
+    public static ByteWriter RegisterAnswer(RegisterResponse response) {
+        var pWriter = Packet.Of(SendOp.Extension, 9);
+        pWriter.Write<ExtensionCommand>(ExtensionCommand.Register);
+        pWriter.WriteByte(1);
+        pWriter.WriteByte((byte) response.Answer);
+        pWriter.WriteByte((byte) response.Rule);
+        pWriter.WriteShort((short) response.Min);
+        pWriter.WriteShort((short) response.Max);
         return pWriter;
     }
 

@@ -37,6 +37,10 @@ public enum ServerExtension {
     // Design lab scripts (game connections only): extension command DesignLabScript gives the owner the stored script of
     // the project its room holds, and an empty script in a Ugd Save is a wanted erase (DesignLabProjects.Save).
     DesignLabScript = 10,
+    // Making an account (login connections only, offered unless MS2_REGISTER is off): extension command Register takes id
+    // and password and says what became of them. A connection that also agreed on WebLogin gets an HTTPS address for
+    // that instead, and no password is taken on it.
+    Register = 11,
 }
 
 // A set of extension bits. Bits past 63 are dropped: none is defined, and a reader ignores bits it does not know.

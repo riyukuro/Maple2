@@ -26,10 +26,20 @@ namespace Maple2.Server.Login.Session;
 public class LoginSession : Core.Network.Session {
     protected override PatchType Type => PatchType.Delete;
 
-    // A login connection also offers web login when the ticket endpoint is set.
-    protected override ExtensionSet Offer => Target.LoginTicketUrl.Length > 0
-        ? ExtensionSet.Implemented.Union(ExtensionSet.Of(ServerExtension.WebLogin))
-        : ExtensionSet.Implemented;
+    // A login connection also offers web login when the ticket endpoint is set, and the making of accounts when the
+    // server takes that and one of the two logins is there to use them.
+    protected override ExtensionSet Offer {
+        get {
+            ExtensionSet offer = ExtensionSet.Implemented;
+            if (Target.LoginTicketUrl.Length > 0) {
+                offer = offer.Union(ExtensionSet.Of(ServerExtension.WebLogin));
+            }
+            if (Target.Register != RegisterMode.Off && (Target.PasswordLogin || Target.LoginTicketUrl.Length > 0)) {
+                offer = offer.Union(ExtensionSet.Of(ServerExtension.Register));
+            }
+            return offer;
+        }
+    }
 
     private bool disposed;
     public readonly LoginServer Server;

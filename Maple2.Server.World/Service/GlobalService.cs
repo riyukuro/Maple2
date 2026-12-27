@@ -100,7 +100,7 @@ public partial class GlobalService : Global.GlobalBase {
     private readonly record struct PasswordCheck(Account? Account, LoginResponse? Refusal = null, bool Created = false, bool Limited = false);
 
     // The password check of both logins (the login dialog's and the web login's). A new id makes its account when
-    // AutoRegister is on. Everyone who may not log in gets the wrong password's answer, after the time a password check
+    // MS2_REGISTER says so (RegisterMode.Login). Everyone who may not log in gets the wrong password's answer, after the time a password check
     // takes: a wrong password, an unknown id that makes no account, a banned address with a new id, and an address over
     // its new accounts. A try over a limit gets that answer at once. The slow part runs in PasswordWork, with no
     // database connection, transaction or lock held.
@@ -120,7 +120,7 @@ public partial class GlobalService : Global.GlobalBase {
                 account = db.GetAccount(username);
                 if (account != null) {
                     hash = db.GetPasswordHash(account.Id);
-                } else if (Constant.AutoRegister) {
+                } else if (Target.Register == RegisterMode.Login) {
                     register = db.GetBanStatus(null, clientIp, machineId) is not { IsBanned: true, Ban: not null };
                 }
             }

@@ -15,6 +15,9 @@ public class ResponseVersionHandler : ResponseVersionHandler<LoginSession> {
 
         if (session.Extensions.Has(ServerExtension.WebLogin) && Target.LoginTicketUrl.Length > 0) {
             session.Send(ExtensionPacket.WebLogin(Target.LoginTicketUrl));
+            if (session.Extensions.Has(ServerExtension.Register)) {
+                session.Send(ExtensionPacket.RegisterAddress(Target.RegisterUrl));
+            }
         }
         session.Send(RequestPacket.Login());
     }
