@@ -105,6 +105,21 @@ public class RegisterTests {
     public RegisterMode TheSetting(string? value) => Target.ParseRegister(value);
 
     // Which of the two ways makes an account under each setting; the ticket goes the login's way.
+    // An owner sees at the start why nobody can make an account.
+    [TestCase(null, true, false)]
+    [TestCase("login", true, false)]
+    [TestCase("login", false, false)]
+    [TestCase(" Window ", true, false)]
+    [TestCase("window", false, true)]
+    [TestCase(" OFF ", true, false)]
+    [TestCase("windows", true, true)]
+    [TestCase("on", false, true)]
+    public void ASettingThatLetsNobodyIn_IsToldAtTheStart(string? value, bool serverExtensions, bool told) {
+        string? problem = RegisterSetting.Problem(value, serverExtensions);
+        Assert.That(problem != null, Is.EqualTo(told));
+        if (told) Assert.That(problem, Does.Contain(value).And.Contain("nobody can make an account"));
+    }
+
     [TestCase(RegisterMode.Login, true, true)]
     [TestCase(RegisterMode.Window, false, true)]
     [TestCase(RegisterMode.Off, false, false)]

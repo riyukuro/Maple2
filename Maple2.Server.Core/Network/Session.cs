@@ -869,8 +869,8 @@ public abstract partial class Session : IDisposable {
         TstAppend(CharacterId, TstText(op, packet));
     }
 
-    // The TST_PKT_DIR line of a received packet: a login, a request for an account or a reconnect shows its length only, as in the packet log
-    // (RecvText).
+    // The TST_PKT_DIR line of a received packet: a login, a request for an account or a reconnect shows its length
+    // only, as in the packet log (RecvText).
     public static string TstText(short op, ReadOnlySpan<byte> packet) =>
         (RecvOp) op switch {
             RecvOp.ResponseLogin => $"0x{op:X4}\t{packet.Length}\t(a login: not shown)",

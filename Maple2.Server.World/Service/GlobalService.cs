@@ -100,10 +100,10 @@ public partial class GlobalService : Global.GlobalBase {
     private readonly record struct PasswordCheck(Account? Account, LoginResponse? Refusal = null, bool Created = false, bool Limited = false);
 
     // The password check of both logins (the login dialog's and the web login's). A new id makes its account when
-    // MS2_REGISTER says so (RegisterMode.Login). Everyone who may not log in gets the wrong password's answer, after the time a password check
-    // takes: a wrong password, an unknown id that makes no account, a banned address with a new id, and an address over
-    // its new accounts. A try over a limit gets that answer at once. The slow part runs in PasswordWork, with no
-    // database connection, transaction or lock held.
+    // MS2_REGISTER says so (RegisterMode.Login). Everyone who may not log in gets the wrong password's answer, after
+    // the time a password check takes: a wrong password, an unknown id that makes no account, a banned address with a
+    // new id, and an address over its new accounts. A try over a limit gets that answer at once. The slow part runs in
+    // PasswordWork, with no database connection, transaction or lock held.
     // address: what the limits count by (AddressKey).
     private async Task<PasswordCheck> CheckPassword(string username, string password, string address, string clientIp, Guid machineId) {
         if (tries != null && !tries.TryStart(username, address)) {
