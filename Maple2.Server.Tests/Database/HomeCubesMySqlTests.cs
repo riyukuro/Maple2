@@ -168,7 +168,7 @@ public class HomeCubesMySqlTests {
     [Test]
     public void ALayoutLargerThanAPacket_IsStored() {
         const int count = 3000;
-        string notice = new('\uAC00', HomeEditRules.MaxNoticeLength);
+        string notice = new('\u20AC', HomeEditRules.MaxNoticeLength);
         FunctionCubeMetadata function = Function(FirstItem, ConfigurableCubeType.UGCNotice);
         var cubes = new List<PlotCube>();
         for (int i = 0; i < count; i++) {
