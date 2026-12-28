@@ -24,8 +24,8 @@ public static class DungeonRoomRules {
     }
 
     /// <summary>
-    /// How long the result waits after its closing photo. The global mode's recorded sessions send it with the photo
-    /// (35 of 35, at most 8 ms after it), so it does not wait there. No Korean session with a photo is recorded, and a
+    /// How long the result waits after its closing photo. GMS2 sends it with the photo
+    /// (35 of 35, at most 8 ms after it), so it does not wait there. KMS2 gives no case of a photo, and a
     /// result sent with it lies over the photo. So the Korean mode's waits as long as the client shows the banner (2 s,
     /// UIDungeonClosingPhotoDialog::OnClosingPhotoPacket) and then the photo (5 s, or 8 s with five players or more,
     /// OnLoadComplete there; chosen here): the photo opens the result window when it closes.
