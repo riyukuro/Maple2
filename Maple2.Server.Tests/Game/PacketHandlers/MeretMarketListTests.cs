@@ -497,6 +497,6 @@ public class MeretMarketListTests {
             Look = new UgcItemLook { Id = 1, Name = "Coat", Url = "" },
             Blueprint = new ItemBlueprint(),
         };
-        Assert.That(MeretMarketHandler.FilterByString([listing], "red").Count(), Is.EqualTo(1));
+        Assert.That(MeretMarketHandler.FilterByString([listing], "red", ItemNameTable.Empty).Count(), Is.EqualTo(1));
     }
 }

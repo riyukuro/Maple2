@@ -115,4 +115,5 @@ public class TableMetadata {
 [JsonDerivedType(typeof(SkillSetTable), typeDiscriminator: "skillset")]
 [JsonDerivedType(typeof(SkillTierTable), typeDiscriminator: "skilltier")]
 [JsonDerivedType(typeof(CubeTrapTable), typeDiscriminator: "cubetrap")]
+[JsonDerivedType(typeof(ItemNameTable), typeDiscriminator: "itemname")]
 public abstract record Table;

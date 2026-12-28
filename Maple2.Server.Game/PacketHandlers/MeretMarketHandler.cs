@@ -1284,7 +1284,7 @@ public class MeretMarketHandler : FieldPacketHandler {
         if (section != MeretMarketSection.Ugc) {
             IEnumerable<MarketItem> items = session.GetPremiumMarketItems(tabIds);
             if (text != null) {
-                items = FilterByString(items, text);
+                items = FilterByString(items, text, session.TableMetadata.ItemNameTable);
             }
             premium.AddRange(items.Where(item => Offered(item.ItemMetadata)));
         }
@@ -1414,10 +1414,12 @@ public class MeretMarketHandler : FieldPacketHandler {
                (job & item.Limit.JobRecommends.FilterFlags()) != JobFilterFlag.None;
     }
 
-    internal static IEnumerable<MarketItem> FilterByString(IEnumerable<MarketItem> items, string searchString) {
+    // The client sends the typed words as they are and shows a product by its own item table's name, so a product is
+    // found by each of its item's names (ItemNameTable).
+    internal static IEnumerable<MarketItem> FilterByString(IEnumerable<MarketItem> items, string searchString, ItemNameTable names) {
         return items.Where(item => item is UgcMarketItem ugc
             ? ugc.HasText(searchString)
-            : item.ItemMetadata.Name != null && item.ItemMetadata.Name.Contains(searchString, StringComparison.OrdinalIgnoreCase));
+            : names.HasText(item.ItemMetadata, searchString));
     }
 
     // The client's sort names (asbilldata.cpp:32): 1 Buy, 5 ChartOrder, 6 BuyTotal. ChartOrder is the shop table's own

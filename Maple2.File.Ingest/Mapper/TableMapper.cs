@@ -136,6 +136,7 @@ public class TableMapper : TypeMapper<TableMetadata> {
         yield return new TableMetadata { Name = TableNames.CUBE_TRAP, Table = ParseCubeTrapTable() };
         yield return new TableMetadata { Name = TableNames.STRING_COMMON, Table = ParseInventoryTabNames() };
         yield return new TableMetadata { Name = TableNames.GUILD_RANK_NAMES, Table = ParseGuildRankNames() };
+        yield return new TableMetadata { Name = TableNames.ITEM_NAMES, Table = ParseItemNames() };
         yield return new TableMetadata { Name = TableNames.USER_CONDITION_EVENT, Table = ParseUserConditionEventTable() };
         yield return new TableMetadata { Name = TableNames.PAYBACK, Table = ParsePayback() };
         yield return new TableMetadata { Name = TableNames.MENTORING_CONFIG, Table = ParseMentoringConfig() };
@@ -3499,6 +3500,35 @@ public class TableMapper : TypeMapper<TableMetadata> {
         for (int i = 0; i < GuildRankNameTable.Keys.Length; i++) {
             Console.WriteLine($"  {GuildRankNameTable.Keys[i]}: {(from[i] < 0 ? "none" : sources[from[i]].Source)}");
         }
+        return table;
+    }
+
+    // The languages a region's players use: its own client's strings (StringDirectory) and English; the global client
+    // has German and Portuguese too.
+    private static string[] PlayerLanguages(string locale) =>
+        locale == "NA" ? ["en", "de", "pt"] : new[] { StringDirectory(locale), "en" }.Distinct().ToArray();
+
+    // The items' names in the players' languages, from each language's itemname.xml: the played client's, then the
+    // data pack's. The names of the ingest's own language are the items' own (ItemMetadata.Name) and left out.
+    private ItemNameTable ParseItemNames() {
+        IReadOnlyDictionary<int, string>? Names(M2dReader? reader, string folder) {
+            string name = $"string/{folder}/{TableNames.ITEM_NAMES}";
+            return reader != null && reader.Files.Any(file => file.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
+                ? new ItemParser(reader, folder).ItemNames()
+                : null;
+        }
+
+        var lists = new List<IReadOnlyDictionary<int, string>>();
+        foreach (string folder in PlayerLanguages(locale)) {
+            foreach ((M2dReader? reader, string pack) in new[] { (playedReader, "played client"), ((M2dReader?) xmlReader, "data pack") }) {
+                if (Names(reader, folder) is { } list) {
+                    lists.Add(list);
+                    Console.WriteLine($"item names: {list.Count} from {pack} string/{folder}");
+                }
+            }
+        }
+        ItemNameTable table = ItemNameTable.Of(Names(xmlReader, language) ?? new Dictionary<int, string>(), lists);
+        Console.WriteLine($"item names: {table.Names.Count} items have a name besides the one in {language}");
         return table;
     }
 

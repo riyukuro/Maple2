@@ -73,6 +73,7 @@ public class TableMetadataStorage {
     private readonly Lazy<CubeTrapTable> cubeTrapTable;
     private readonly Lazy<InventoryTabNameTable> inventoryTabNameTable;
     private readonly Lazy<GuildRankNameTable> guildRankNameTable;
+    private readonly Lazy<ItemNameTable> itemNameTable;
     private readonly Lazy<UserConditionEventTable> userConditionEventTable;
     private readonly Lazy<PaybackTable> paybackTable;
     private readonly Lazy<MentoringConfigTable> mentoringConfigTable;
@@ -170,6 +171,7 @@ public class TableMetadataStorage {
     public CubeTrapTable CubeTrapTable => cubeTrapTable.Value;
     public InventoryTabNameTable InventoryTabNameTable => inventoryTabNameTable.Value;
     public GuildRankNameTable GuildRankNameTable => guildRankNameTable.Value;
+    public ItemNameTable ItemNameTable => itemNameTable.Value;
     public UserConditionEventTable UserConditionEventTable => userConditionEventTable.Value;
     public PaybackTable PaybackTable => paybackTable.Value;
     public MentoringConfigTable MentoringConfigTable => mentoringConfigTable.Value;
@@ -291,6 +293,8 @@ public class TableMetadataStorage {
         inventoryTabNameTable = Retrieve(context, TableNames.STRING_COMMON, InventoryTabNameTable.Empty);
         // A metadata db ingested before this table has no row: rank names are shown as stored.
         guildRankNameTable = Retrieve(context, TableNames.GUILD_RANK_NAMES, GuildRankNameTable.Empty);
+        // A metadata db ingested before this table has no row: searches know the items' ingested names only.
+        itemNameTable = Retrieve(context, TableNames.ITEM_NAMES, ItemNameTable.Empty);
         // A metadata db ingested before this table has no row: no user condition rows.
         userConditionEventTable = Retrieve(context, TableNames.USER_CONDITION_EVENT, UserConditionEventTable.Empty);
         // A metadata db ingested before this table has no row: no payback levels.

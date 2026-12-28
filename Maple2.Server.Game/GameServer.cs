@@ -77,7 +77,7 @@ public class GameServer : Server<GameSession> {
         }
     }
 
-    public GameServer(FieldManager.Factory fieldFactory, PacketRouter<GameSession> router, IComponentContext context, GameStorage gameStorage, ItemMetadataStorage itemMetadataStorage, ServerTableMetadataStorage serverTableMetadataStorage, IGraphicsContext debugGraphicsContext, int port, int channel, bool instancedContent = false)
+    public GameServer(FieldManager.Factory fieldFactory, PacketRouter<GameSession> router, IComponentContext context, GameStorage gameStorage, ItemMetadataStorage itemMetadataStorage, TableMetadataStorage tableMetadataStorage, ServerTableMetadataStorage serverTableMetadataStorage, IGraphicsContext debugGraphicsContext, int port, int channel, bool instancedContent = false)
             : base((ushort) port, router, context, serverTableMetadataStorage) {
         _channel = (short) channel;
         _instancedContent = instancedContent;
@@ -92,8 +92,9 @@ public class GameServer : Server<GameSession> {
         bannerCache = db.GetBanners().ToImmutableList();
 
         itemMetadataStorage.Load(serverTableMetadataStorage.MeretMarketTable.Entries.Values.Select(entry => entry.ItemId));
+        // An offer goes out with its item's name: when the metadata's language has none, with the one the client shows.
         premiumMarketCache = PremiumMarket(serverTableMetadataStorage.MeretMarketTable,
-            itemId => itemMetadataStorage.TryGet(itemId, out ItemMetadata? itemMetadata) ? itemMetadata : null);
+            itemId => itemMetadataStorage.TryGet(itemId, out ItemMetadata? itemMetadata) ? tableMetadataStorage.ItemNameTable.Named(itemMetadata) : null);
 
         WarnWithoutScoreBonus(serverTableMetadataStorage.DungeonScoreBonusTable, Logger);
 

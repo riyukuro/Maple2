@@ -553,7 +553,7 @@ public class BlackMarketRefusalTests {
         BlackMarketListing none = List(1);
         BlackMarketListing locked = List(1, socket: new ItemSocket(3, 0));
         BlackMarketListing one = List(1, socket: new ItemSocket(3, 1));
-        using var lookup = new Maple2.Server.World.Containers.BlackMarketLookup(test.Storage);
+        using var lookup = new Maple2.Server.World.Containers.BlackMarketLookup(test.Storage, test.TableMetadata);
         string[] categories = { metadata.Property.BlackMarketCategory };
 
         ICollection<long> Find(int minSockets, int maxSockets) => lookup.Search(categories, 0, 0, JobFilterFlag.None, 0, 0, 0,
@@ -566,6 +566,27 @@ public class BlackMarketRefusalTests {
         });
     }
 
+    // The player types the name the client shows, in any case, with or without its spaces; the metadata's own name works too.
+    [TestCase("\uad6c\ub984 \ubaa8\uc790", true)] // the Korean name
+    [TestCase("\uad6c\ub984\ubaa8", true)]
+    [TestCase("CLOUD", true)]
+    [TestCase("cloudhat", true)]
+    [TestCase("\ubaa8\uc790 \uad6c\ub984", false)]
+    [TestCase("rain", false)]
+    [TestCase("", true)]
+    public void Search_FindsTheNameInEveryLanguage(string typed, bool found) {
+        test = new TestGameSession();
+        BlackMarketListing listing = List(1);
+        test.Register(metadata with { Name = "Cloud Hat" });
+        test.SetTable(new ItemNameTable(new Dictionary<int, string[]> { [metadata.Id] = ["\uad6c\ub984 \ubaa8\uc790"] }));
+        using var lookup = new Maple2.Server.World.Containers.BlackMarketLookup(test.Storage, test.TableMetadata);
+
+        ICollection<long> answer = lookup.Search([metadata.Property.BlackMarketCategory], 0, 0, JobFilterFlag.None, 0, 0, 0,
+            0, 3, typed, 1, BlackMarketSort.PriceAscending, new Dictionary<BasicAttribute, BasicOption>(), new Dictionary<SpecialAttribute, SpecialOption>());
+
+        Assert.That(answer, Is.EqualTo(found ? new[] { listing.Id } : []));
+    }
+
     // Listings the World was not told of: a new one is found by a later search, and one taken back is no longer found.
     // Before, both waited for the World server's next start.
     [Test]
@@ -575,7 +596,7 @@ public class BlackMarketRefusalTests {
         TimeSpan interval = Maple2.Server.World.Containers.BlackMarketLookup.CheckInterval;
         try {
             Maple2.Server.World.Containers.BlackMarketLookup.CheckInterval = TimeSpan.Zero;
-            using var lookup = new Maple2.Server.World.Containers.BlackMarketLookup(test.Storage);
+            using var lookup = new Maple2.Server.World.Containers.BlackMarketLookup(test.Storage, test.TableMetadata);
             BlackMarketListing added = List(1);
             using (GameStorage.Request db = test.Storage.Context()) {
                 Assert.That(db.DeleteBlackMarketListing(gone.Id), Is.True);

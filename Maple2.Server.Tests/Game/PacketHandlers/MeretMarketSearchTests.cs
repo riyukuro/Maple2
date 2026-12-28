@@ -163,7 +163,7 @@ public class MeretMarketSearchTests {
                 found = found.Where(item => item.TabId is Tab or SubTab);
             }
             if (text.Length > 0) {
-                found = MeretMarketHandler.FilterByString(found, text);
+                found = MeretMarketHandler.FilterByString(found, text, session.TableMetadata.ItemNameTable);
             }
             found = found.Where(item => MeretMarketHandler.IsFor(item.ItemMetadata, (GenderFilterFlag) gender, (JobFilterFlag) job));
             long[] all = MeretMarketHandler.Sort(found, sort, tab != 1 && sortJob, tab != 1 && sortGender).Select(Id).ToArray();
@@ -175,6 +175,29 @@ public class MeretMarketSearchTests {
             Assert.That(total, Is.EqualTo(all.Length), asked);
             Assert.That(entries.Select(Id), Is.EqualTo(all.Skip(skip).Take(take)), asked);
         }
+    }
+
+    // The client sends the typed words as they are and shows a product by its own table's name, so a product is found by
+    // that name as well as by the metadata's, in any case, with or without its spaces.
+    [TestCase("\ube68\uac04 \ubc30\uc9c0", 1)] // the Korean name
+    [TestCase("\ubc30\uc9c0", 2)]
+    [TestCase("\ube68\uac04\ubc30\uc9c0", 1)]
+    [TestCase("ROTES", 1)]
+    [TestCase("product1", 1)]
+    [TestCase("Product 1", 1)]
+    [TestCase("1 product", 0)]
+    public void AProductIsFoundByItsNameInEveryLanguage(string typed, int count) {
+        SetTab(false, false);
+        SetPremium(Premium(1, 1, Tab, 100), Premium(2, 2, Tab, 100));
+        test.SetTable(new ItemNameTable(new Dictionary<int, string[]> {
+            [FirstItem + 1] = ["\ube68\uac04 \ubc30\uc9c0", "Rotes Abzeichen"],
+            [FirstItem + 2] = ["\ubc30\uc9c0"],
+        }));
+
+        var search = TestGameSession.Packet(writer => Condition(writer, Tab, (byte) GenderFilterFlag.All, 0xFFFFFFF, MeretMarketSort.None, typed, 1, 18)).ReadClass<MeretMarketSearch>();
+        (ICollection<MarketItem> entries, int total) = Handler().SearchPage(session, search, MeretMarketSection.Premium);
+
+        Assert.That((entries.Count, total), Is.EqualTo((count, count)));
     }
 
     // A tab that sorts by job, with items of different jobs.

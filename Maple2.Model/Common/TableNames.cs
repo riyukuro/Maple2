@@ -120,6 +120,8 @@ public static class TableNames {
     public const string STRING_COMMON = "stringcommon.xml";
     // The default guild rank names, from the same file (a table row of its own).
     public const string GUILD_RANK_NAMES = "stringcommon.xml/guildgrade";
+    // The items' names in the players' languages (ItemNameTable).
+    public const string ITEM_NAMES = "itemname.xml";
 
     public static readonly Dictionary<string, string> ItemOptionVariationTableNames = new Dictionary<string, string> {
         { "acc", ITEM_OPTION_VARIATION_ACC },

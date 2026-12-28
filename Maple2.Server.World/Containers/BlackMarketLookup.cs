@@ -11,6 +11,7 @@ namespace Maple2.Server.World.Containers;
 
 public class BlackMarketLookup : IDisposable {
     private readonly GameStorage gameStorage;
+    private readonly TableMetadataStorage tableMetadata;
 
     private readonly ConcurrentDictionary<long, BlackMarketListing> listings;
 
@@ -18,8 +19,9 @@ public class BlackMarketLookup : IDisposable {
     internal static TimeSpan CheckInterval = TimeSpan.FromMinutes(1);
     private long nextCheck;
 
-    public BlackMarketLookup(GameStorage gameStorage) {
+    public BlackMarketLookup(GameStorage gameStorage, TableMetadataStorage tableMetadata) {
         this.gameStorage = gameStorage;
+        this.tableMetadata = tableMetadata;
         listings = new ConcurrentDictionary<long, BlackMarketListing>();
 
         // Load all listings from the database.
@@ -68,7 +70,8 @@ public class BlackMarketLookup : IDisposable {
                 continue;
             }
 
-            if (!string.IsNullOrEmpty(name) && !listing.Item.Metadata.Name?.Contains(name) == true) {
+            // By the name the player's client shows, as the Meret Market's search.
+            if (!string.IsNullOrWhiteSpace(name) && !tableMetadata.ItemNameTable.HasText(listing.Item.Metadata, name)) {
                 continue;
             }
 

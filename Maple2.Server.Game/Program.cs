@@ -189,6 +189,7 @@ builder.Services.AddSingleton<GameServer>(provider => new GameServer(
     provider.GetRequiredService<IComponentContext>(),
     provider.GetRequiredService<GameStorage>(),
     provider.GetRequiredService<ItemMetadataStorage>(),
+    provider.GetRequiredService<TableMetadataStorage>(),
     provider.GetRequiredService<ServerTableMetadataStorage>(),
     debugGraphicsContext,
     response.GamePort,

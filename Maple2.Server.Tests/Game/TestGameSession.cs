@@ -190,6 +190,7 @@ public sealed class TestGameSession {
         SetTable(InventoryTabNameTable.Empty);
         // Guild ranks are shown as stored (no client default names).
         SetTable(GuildRankNameTable.Empty);
+        SetTable(ItemNameTable.Empty);
         // The mentoring caps and coins: KMS2's file.
         SetTable(MentoringConfigTable.Kms2);
         // No client item option tables (the GMS2 profile) until a test sets them: items take the server pack's options.
