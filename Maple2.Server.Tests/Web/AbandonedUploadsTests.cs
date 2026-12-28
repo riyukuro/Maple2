@@ -23,13 +23,16 @@ public class AbandonedUploadsTests {
     private static readonly string? Connection = Environment.GetEnvironmentVariable("MS2_TEST_GAME_DB");
 
     private readonly DateTime now = DateTime.UtcNow;
+    // One for all cases: each root makes Entity Framework build its services again, and it refuses after twenty in one run.
+    private static readonly InMemoryDatabaseRoot Root = new();
+
     private DbContextOptions options = null!;
     private WebStorage web = null!;
     private string root = null!;
 
     [SetUp]
     public void SetUp() {
-        Use(new DbContextOptionsBuilder().UseInMemoryDatabase(Guid.NewGuid().ToString(), new InMemoryDatabaseRoot())
+        Use(new DbContextOptionsBuilder().UseInMemoryDatabase(Guid.NewGuid().ToString(), Root)
             .ConfigureWarnings(warnings => warnings.Ignore(InMemoryEventId.TransactionIgnoredWarning)).Options);
         root = Path.Combine(TestContext.CurrentContext.WorkDirectory, $"uploads-{Guid.NewGuid()}");
         Directory.CreateDirectory(root);
