@@ -10,6 +10,7 @@ using Maple2.Server.Core.Constants;
 using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Tests.Core;
+using Maple2.Tools;
 
 namespace Maple2.Server.Tests.Game;
 
@@ -70,9 +71,9 @@ public class DungeonClosingPhotoTests {
         public readonly DungeonRoomRecord Record;
         public readonly DungeonFieldManager Field;
 
-        public TwoPlayers(bool withRankTable) {
+        public TwoPlayers(bool withRankTable, DungeonGroupType group = DungeonGroupType.normal) {
             B = new TestGameSession(A.Options);
-            DungeonRoomMetadata room = TestGameSession.DungeonRoom(Room, 90000501) with { GroupType = DungeonGroupType.normal };
+            DungeonRoomMetadata room = TestGameSession.DungeonRoom(Room, 90000501) with { GroupType = group };
             foreach (TestGameSession test in new[] { A, B }) {
                 test.SetTable(new DungeonRoomTable(new Dictionary<int, DungeonRoomMetadata> { [Room] = room }));
                 test.SetTable(new DungeonConfigTable(new Dictionary<int, int>(), withRankTable
@@ -193,16 +194,83 @@ public class DungeonClosingPhotoTests {
         room.BLeaves();
 
         room.Field.ChangeState(DungeonState.Clear);
+        room.Field.SendDueResults(long.MaxValue);
 
         List<byte[]> sentA = room.A.TakeSent();
         List<byte[]> sentB = room.B.TakeSent();
         Assert.Multiple(() => {
             Assert.That(Photo(sentA)?.Entries.Select(entry => entry.CharacterId), Is.EqualTo(new[] { room.A.CharacterId }));
-            Assert.That(sentA.Count(packet => TestGameSession.Op(packet) == SendOp.DungeonReward && packet[2] == 0), Is.EqualTo(1));
+            Assert.That(sentA.Count(IsResult), Is.EqualTo(1));
             Assert.That(sentB.Select(TestGameSession.Op), Has.None.EqualTo(SendOp.RoomDungeon).And.None.EqualTo(SendOp.DungeonReward));
             Assert.That(room.Record.UserResults.Keys, Is.EquivalentTo(new[] { room.A.CharacterId, room.B.CharacterId }));
             Assert.That(room.A.Errors.Concat(room.B.Errors), Is.Empty);
         });
+    }
+
+    private static bool IsResult(byte[] packet) => TestGameSession.Op(packet) == SendOp.DungeonReward && packet[2] == 0;
+
+    // Korean mode: the result's packet follows when the photo has closed, for each player once; what it names is given
+    // at the result already. Global mode: with the photo, as recorded. Before, the photo lay behind the result.
+    [TestCase(DungeonState.Clear)]
+    [TestCase(DungeonState.Fail)]
+    public void TheResultFollowsThePhoto(DungeonState state) {
+        var room = new TwoPlayers(withRankTable: true);
+        int atOnce = ClientVersion.IsGms2 ? 1 : 0;
+        long before = Environment.TickCount64;
+
+        room.Field.ChangeState(state);
+
+        List<byte[]> sentA = room.A.TakeSent();
+        Assert.That(Photo(sentA), Is.Not.Null);
+        Assert.That((sentA.Count(IsResult), room.B.TakeSent().Count(IsResult)), Is.EqualTo((atOnce, atOnce)));
+        Assert.That(room.A.Session.Quest.DungeonResultMarked, Is.True);
+        Assert.That(room.RecordA.IsDungeonSuccess, Is.EqualTo(state == DungeonState.Clear));
+
+        room.Field.SendDueResults(before + 6999);
+        Assert.That(room.A.TakeSent().Count(IsResult), Is.Zero, "the photo still shows");
+        room.Field.SendDueResults(Environment.TickCount64 + 7000);
+        Assert.That((room.A.TakeSent().Count(IsResult), room.B.TakeSent().Count(IsResult)), Is.EqualTo((1 - atOnce, 1 - atOnce)));
+        room.Field.SendDueResults(long.MaxValue);
+        Assert.That(room.A.TakeSent().Count(IsResult), Is.Zero, "once");
+    }
+
+    // One of the party leaves while the photo shows: its result goes with it and the other one's still waits.
+    [Test]
+    public void APlayerWhoLeavesDuringThePhotoTakesOnlyItsOwnResult() {
+        var room = new TwoPlayers(withRankTable: true);
+        room.Field.ChangeState(DungeonState.Clear);
+        int atOnce = ClientVersion.IsGms2 ? 1 : 0;
+        Assert.That(room.A.TakeSent().Count(IsResult), Is.EqualTo(atOnce));
+        room.B.TakeSent();
+
+        room.B.Session.Dungeon.SendHeldResult(); // what every way out of the field calls (DungeonOwedResultTests)
+        room.BLeaves();
+
+        Assert.That((room.A.TakeSent().Count(IsResult), room.B.TakeSent().Count(IsResult)), Is.EqualTo((0, 1 - atOnce)));
+        room.Field.SendDueResults(long.MaxValue);
+        Assert.That((room.A.TakeSent().Count(IsResult), room.B.TakeSent().Count(IsResult)), Is.EqualTo((1 - atOnce, 0)));
+    }
+
+    // A room that takes results again (the Colosseum): the waiting one goes out before the next one's photo, as it was.
+    [Test]
+    public void ANextResultSendsTheWaitingOneBeforeItsPhoto() {
+        var room = new TwoPlayers(withRankTable: true, DungeonGroupType.colosseum);
+        room.Field.ChangeState(DungeonState.Clear);
+        byte[]? first = room.A.TakeSent().SingleOrDefault(IsResult);
+        Assert.That(first == null, Is.EqualTo(!ClientVersion.IsGms2));
+
+        room.Field.ChangeState(DungeonState.Fail);
+
+        List<byte[]> sent = room.A.TakeSent();
+        if (first == null) {
+            int result = sent.FindIndex(IsResult);
+            Assert.That(result, Is.GreaterThanOrEqualTo(0));
+            Assert.That(result, Is.LessThan(sent.FindIndex(packet => TestGameSession.Op(packet) == SendOp.RoomDungeon && packet[2] == WireModes.RoomDungeon(10))));
+            Assert.That(sent[result][3], Is.EqualTo(1), "the clear's own packet");
+            room.Field.SendDueResults(long.MaxValue);
+            sent = room.A.TakeSent();
+        }
+        Assert.That(sent.Single(IsResult)[3], Is.Zero, "the fail");
     }
 
     // A player alone in a room it entered alone: no photo (KMS2 retail evidence: 17 solo clears, none with one).

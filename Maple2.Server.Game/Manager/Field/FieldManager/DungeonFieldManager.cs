@@ -10,6 +10,7 @@ using Maple2.Server.Game.Model;
 using Grpc.Core;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.World.Service;
+using Maple2.Tools;
 using Serilog;
 using WorldClient = Maple2.Server.World.Service.World.WorldClient;
 
@@ -144,6 +145,7 @@ public class DungeonFieldManager : FieldManager {
     private bool lobbyClosing;
 
     protected override void UpdateRoomTimer(long tickCount) {
+        SendDueResults(tickCount);
         base.UpdateRoomTimer(tickCount);
         if (RoomTimer is null && (lobbyClosing || LobbyExpires(tickCount))) {
             lobbyExpiryHandled = true;
@@ -154,6 +156,13 @@ public class DungeonFieldManager : FieldManager {
             if (!lobbyClosing) {
                 resultLogger.Debug("Dungeon {DungeonId} room time ran out, disposing lobby {MapId}", DungeonId, MapId);
             }
+        }
+    }
+
+    // The results whose closing photo has been shown (DungeonManager.SendHeldResult).
+    internal void SendDueResults(long tickCount) {
+        foreach (FieldPlayer player in Players.Values) {
+            player.Session.Dungeon.SendHeldResult(tickCount);
         }
     }
 
@@ -188,6 +197,10 @@ public class DungeonFieldManager : FieldManager {
         Dictionary<long, DungeonFieldManager> fields = RoomFieldsOfPlayers();
         DungeonFieldManager[] otherFields = fields.Values.Where(field => field != this).Distinct().ToArray();
         DungeonState result = DungeonRoomRecord.State;
+        // A room that takes several results: the one before goes out before this one's photo opens.
+        foreach (long characterId in fields.Keys) {
+            OnPlayerField(fields, characterId, player => player.Session.Dungeon.SendHeldResult());
+        }
 
         // The run is over: the client stops offering the give-up vote. The original server sends Stage(1) first, then
         // mode 2 (OnSyncMissions) with every mission and PlayTime's real start/end epoch seconds.
@@ -285,10 +298,13 @@ public class DungeonFieldManager : FieldManager {
     }
 
     private void GiveResult(FieldPlayer player, DungeonOwedResult result) {
+        // The client's photo shows only the players it has in its field.
+        int shown = result.Photo?.Keys.Count(id => TryGetPlayerById(id, out _)) ?? 0;
+        int holdMs = DungeonRoomRules.ResultHoldMs(ClientVersion.IsGms2, result.Photo != null, shown);
         if (result.State == DungeonState.Clear) {
-            CompleteRun(player, result);
+            CompleteRun(player, result, holdMs);
         } else if (result.State == DungeonState.Fail) {
-            player.Session.Dungeon.FailDungeon(result.EndTick);
+            player.Session.Dungeon.FailDungeon(result.EndTick, holdMs);
         }
     }
 
@@ -320,9 +336,9 @@ public class DungeonFieldManager : FieldManager {
     }
 
     // The clear of one player of the room: its reward and the clear conditions.
-    private void CompleteRun(FieldPlayer player, DungeonOwedResult result) {
+    private void CompleteRun(FieldPlayer player, DungeonOwedResult result, int holdMs) {
         long characterId = player.Value.Character.Id;
-        player.Session.Dungeon.CompleteDungeon(result.EndTimestamp, DungeonRoomRules.WithOtherRookie(characterId, result.Veterans), result.EndTick);
+        player.Session.Dungeon.CompleteDungeon(result.EndTimestamp, DungeonRoomRules.WithOtherRookie(characterId, result.Veterans), result.EndTick, holdMs);
         player.Session.ConditionUpdate(ConditionType.dungeon_clear,
             codeLong: DungeonId);
         // The room's group type (1 normal or adventure, 2 raid, 3 chaos raid) is the code of dungeon_clear_group.

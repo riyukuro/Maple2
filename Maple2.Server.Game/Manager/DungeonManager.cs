@@ -12,6 +12,7 @@ using Maple2.Model.Game.Event;
 using Maple2.Model.Game.Party;
 using Maple2.Model.Metadata;
 using Maple2.Model.Validators;
+using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Packets;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Packets;
@@ -951,7 +952,8 @@ public class DungeonManager {
     }
 
     /// <param name="withRookie">Another player of the clear played the room as a rookie.</param>
-    public void CompleteDungeon(long clearTimestamp, bool withRookie = false, long? endTick = null) {
+    /// <param name="holdMs">How long the result's packet waits (DungeonRoomRules.ResultHoldMs); the rewards do not.</param>
+    public void CompleteDungeon(long clearTimestamp, bool withRookie = false, long? endTick = null, int holdMs = 0) {
         if (Lobby == null || Metadata == null || UserRecord == null) {
             return;
         }
@@ -1012,7 +1014,7 @@ public class DungeonManager {
         }
 
         UserRecord.WithParty = InParty();
-        session.Send(DungeonRewardPacket.Dungeon(UserRecord));
+        SendResult(UserRecord, holdMs);
         session.Quest.MarkDungeonResult();
         foreach (Action grant in grants) {
             grant();
@@ -1025,7 +1027,7 @@ public class DungeonManager {
     // keeps its defaults (the Clear Time text "time", 0 mesos and exp, the guild rows). OnRewardPacket
     // (uidungeonrewarddialog.cpp:557) reads the win flag first and shows s_dungeon_reward_title_fail and
     // s_dungeon_reward_fail_time when it is false.
-    public void FailDungeon(long? endTick = null) {
+    public void FailDungeon(long? endTick = null, int holdMs = 0) {
         if (Lobby == null || Metadata == null || UserRecord == null) {
             return;
         }
@@ -1033,8 +1035,35 @@ public class DungeonManager {
         UserRecord.TotalSeconds = (int) ((endTick ?? Lobby.DungeonRoomRecord.EndTick) - Lobby.DungeonRoomRecord.StartTick) / 1000;
         UserRecord.WithParty = InParty();
         KeepGlobalScore(DateTime.Now.ToEpochSeconds());
-        session.Send(DungeonRewardPacket.Dungeon(UserRecord));
+        SendResult(UserRecord, holdMs);
         session.Quest.MarkDungeonResult();
+    }
+
+    // A result whose closing photo is still shown (DungeonRoomRules.ResultHoldMs). Only its packet waits: everything it
+    // names is stored and given already. Written at the result, as a later one of the same room starts the record anew.
+    private sealed record HeldResult(ByteWriter Packet, long DueTick);
+    private HeldResult? heldResult;
+
+    private void SendResult(DungeonUserRecord record, int holdMs) {
+        SendHeldResult();
+        ByteWriter packet = DungeonRewardPacket.Dungeon(record);
+        if (holdMs <= 0) {
+            session.Send(packet);
+            return;
+        }
+        Volatile.Write(ref heldResult, new HeldResult(packet, Environment.TickCount64 + holdMs));
+    }
+
+    /// <summary>
+    /// Sends the result that waits for its closing photo, once. With a tick only when it is due (the dungeon field's
+    /// update); without one at once: before the player leaves the field by any way, and before the room's next result.
+    /// </summary>
+    public void SendHeldResult(long? tick = null) {
+        HeldResult? held = Volatile.Read(ref heldResult);
+        if (held == null || tick < held.DueTick || Interlocked.CompareExchange(ref heldResult, null, held) != held) {
+            return;
+        }
+        session.Send(held.Packet);
     }
 
     // Global mode: every result, a fail's too, counts for the scores of the room's record. The room window shows the best

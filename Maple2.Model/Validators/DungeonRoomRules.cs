@@ -23,6 +23,26 @@ public static class DungeonRoomRules {
         return state == DungeonState.Fail || (state == DungeonState.Clear && players > 1);
     }
 
+    /// <summary>
+    /// How long the result waits after its closing photo. The global mode's recorded sessions send it with the photo
+    /// (35 of 35, at most 8 ms after it), so it does not wait there. No Korean session with a photo is recorded, and a
+    /// result sent with it lies over the photo. So the Korean mode's waits as long as the client shows the banner (2 s,
+    /// UIDungeonClosingPhotoDialog::OnClosingPhotoPacket) and then the photo (5 s, or 8 s with five players or more,
+    /// OnLoadComplete there; chosen here): the photo opens the result window when it closes.
+    /// </summary>
+    /// <param name="shown">The players of the photo the client has in its field: it leaves out the others.</param>
+    public static int ResultHoldMs(bool globalMode, bool photo, int shown) {
+        if (globalMode || !photo) {
+            return 0;
+        }
+        return ClosingBannerMs + (shown >= LongPhotoPlayers ? LongClosingPhotoMs : ClosingPhotoMs);
+    }
+
+    private const int ClosingBannerMs = 2000;
+    private const int ClosingPhotoMs = 5000;
+    private const int LongClosingPhotoMs = 8000;
+    private const int LongPhotoPlayers = 5;
+
     public enum CreateVerdict {
         Ok,
         UnderMinUserCount,

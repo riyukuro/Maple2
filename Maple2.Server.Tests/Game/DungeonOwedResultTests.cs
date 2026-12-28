@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
@@ -10,6 +11,7 @@ using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Session;
+using Maple2.Tools;
 using Maple2.Tools.Scheduler;
 
 namespace Maple2.Server.Tests.Game;
@@ -91,7 +93,60 @@ public class DungeonOwedResultTests {
         }
     }
 
-    private int Results() => test.TakeSentOps().Count(op => op == SendOp.DungeonReward);
+    // With the one that waits for its closing photo.
+    private int Results() {
+        Session.Dungeon.SendHeldResult();
+        return SentResults();
+    }
+
+    private int SentResults() => test.TakeSentOps().Count(op => op == SendOp.DungeonReward);
+
+    // The player leaves the field, for another one of the room or out of it, or goes to another server, while its
+    // photo shows: the result goes out before that, and never again.
+    [TestCase("room")]
+    [TestCase("out")]
+    [TestCase("server")]
+    [TestCase("closed")]
+    public void AResultThatWaitsForItsPhotoGoesOutBeforeThePlayerLeaves(string way) {
+        StartMove(stage);
+        Assert.That(Session.EnterField(), Is.True);
+        test.TakeSent();
+        stage.ChangeState(DungeonState.Fail);
+        Assert.That(SentResults(), Is.EqualTo(ClientVersion.IsGms2 ? 1 : 0));
+
+        switch (way) {
+            case "room":
+                StartMove(lobby);
+                break;
+            case "out":
+                StartMove(null);
+                break;
+            case "server":
+                Session.MigrationSave();
+                break;
+            case "closed":
+                typeof(GameSession).GetMethod("CloseLeaveField", Any)!.Invoke(Session, null);
+                break;
+        }
+
+        Assert.That(SentResults(), Is.EqualTo(ClientVersion.IsGms2 ? 0 : 1));
+        stage.SendDueResults(long.MaxValue);
+        Assert.That(Results(), Is.Zero, "once");
+    }
+
+    // The player arrives after the room failed: its photo opens at the arrival, so its result waits from there.
+    [Test]
+    public void AnOwedResultWaitsFromItsOwnPhotoOn() {
+        StartMove(stage);
+        lobby.ChangeState(DungeonState.Fail);
+        Assert.That(Session.EnterField(), Is.True);
+
+        List<SendOp> sent = test.TakeSentOps();
+        Assert.That(sent, Does.Contain(SendOp.RoomDungeon));
+        Assert.That(sent.Count(op => op == SendOp.DungeonReward), Is.EqualTo(ClientVersion.IsGms2 ? 1 : 0));
+        stage.SendDueResults(Environment.TickCount64 + 7000);
+        Assert.That(SentResults(), Is.EqualTo(ClientVersion.IsGms2 ? 0 : 1));
+    }
 
     [TestCase(DungeonState.Clear)]
     [TestCase(DungeonState.Fail)]

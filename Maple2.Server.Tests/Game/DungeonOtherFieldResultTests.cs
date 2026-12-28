@@ -70,6 +70,7 @@ public class DungeonOtherFieldResultTests {
     public void AFailReachesAPlayerInTheLobby() {
         stage.ChangeState(DungeonState.Fail);
         lobby.RunFieldActions();
+        test.Session.Dungeon.SendHeldResult(); // it waits for the photo (DungeonClosingPhotoTests)
 
         Assert.That(test.TakeSentOps().Count(op => op == SendOp.DungeonReward), Is.EqualTo(1));
     }

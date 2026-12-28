@@ -508,6 +508,7 @@ public partial class GameSession {
     internal void SaveForMove(Action? undo, Action stored, Action refused) {
         SettleSaves();
         GiveOwedDungeonResult();
+        Dungeon?.SendHeldResult();
         if (preMigrationSaved || !CanSaveBehind(out _)) {
             if (MigrationSave(undo)) {
                 Stored();

@@ -849,6 +849,8 @@ public sealed partial class GameSession : Core.Network.Session {
         // The end of a save that is still being written changes the state it was made from: before anything is left.
         SettleSaves();
         CancelMapBuild();
+        // The result of the dungeon this player leaves, if its closing photo still showed.
+        Dungeon?.SendHeldResult();
         entryCounted = default;
         InteractStarted.Clear();
         InteractStartTick = null;
@@ -2832,6 +2834,7 @@ public sealed partial class GameSession : Core.Network.Session {
     // 30 s each); before the share-lock read, the same save waited on the reset's rows in the database, up to 50 s.
     public bool MigrationSave(Action? undo = null) {
         GiveOwedDungeonResult();
+        Dungeon?.SendHeldResult();
         return MoveSettled() && MoveStoredOrEnded(MoveUnanswered ? SaveResult.NoAnswer : SaveBeforeLeaving(), undo);
     }
 

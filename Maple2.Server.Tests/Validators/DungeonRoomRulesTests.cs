@@ -448,4 +448,17 @@ public class DungeonRoomRulesTests {
     public void ClosingPhoto(DungeonState state, int players, bool expected) {
         Assert.That(DungeonRoomRules.SendsClosingPhoto(state, players), Is.EqualTo(expected));
     }
+
+    // Korean mode: the banner's 2 s and the photo's 5 s, or 8 s from five shown players on. No photo, or the global
+    // mode, whose recorded results came with the photo: no wait.
+    [TestCase(false, true, 1, 7000)]
+    [TestCase(false, true, 4, 7000)]
+    [TestCase(false, true, 5, 10000)]
+    [TestCase(false, true, 10, 10000)]
+    [TestCase(false, false, 0, 0)]
+    [TestCase(true, true, 1, 0)]
+    [TestCase(true, true, 10, 0)]
+    public void TheResultWaitsForItsPhoto(bool globalMode, bool photo, int shown, int expected) {
+        Assert.That(DungeonRoomRules.ResultHoldMs(globalMode, photo, shown), Is.EqualTo(expected));
+    }
 }
