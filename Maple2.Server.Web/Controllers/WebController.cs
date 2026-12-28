@@ -540,8 +540,69 @@ public class WebController : ControllerBase {
     // server that stops between the save and the rename leaves the part taken without its file: TakenKey stores the next
     // try's. The name of its own is the same for each try, so that try writes over what the stopped one left.
     private IResult? StoreResource(UgcType type, UploadTarget target, UgcResource resource, DateTime now, byte[] fileBytes) {
+        IResult? stored;
         lock (UploadLock(resource.Id)) {
-            return StoreResourceLocked(type, target, resource, now, fileBytes);
+            stored = StoreResourceLocked(type, target, resource, now, fileBytes);
+        }
+        if (stored != null) {
+            LimitUnconfirmed(resource);
+        }
+        return stored;
+    }
+
+    // An account's uploads that were never confirmed: with one more than UgcRules.UnconfirmedMax the oldest goes.
+    private void LimitUnconfirmed(UgcResource stored) {
+        try {
+            long[] owners;
+            using (GameStorage.Request db = gameStorage.Context()) {
+                owners = db.CharactersOfItsAccount(stored.OwnerId);
+            }
+            List<UgcResource> unconfirmed;
+            using (WebStorage.Request db = webStorage.Context()) {
+                unconfirmed = db.UnconfirmedUploads(owners.Length > 0 ? owners : [stored.OwnerId]);
+            }
+            foreach (UgcResource oldest in unconfirmed.Take(unconfirmed.Count - UgcRules.UnconfirmedMax).Where(upload => upload.Id != stored.Id)) {
+                DeleteUnconfirmed(webStorage, Paths.WEB_DATA_DIR, oldest.Id);
+            }
+        } catch (Exception ex) {
+            Log.Warning(ex, "Unconfirmed uploads of {CharacterId} not limited", stored.OwnerId);
+        }
+    }
+
+    /// <summary>Deletes an upload nobody confirmed, its row and its files under root. False when it stays.</summary>
+    public static bool DeleteUnconfirmed(WebStorage storage, string root, long id) {
+        lock (UploadLock(id)) {
+            using WebStorage.Request db = storage.Context();
+            return db.DeleteUpload(id, upload => DeleteFiles(root, upload));
+        }
+    }
+
+    private static bool DeleteFiles(string root, UgcResource upload) {
+        UgcType[] kinds = upload.Type switch {
+            UgcType.Item or UgcType.Furniture or UgcType.Mount => [upload.Type, UgcType.ItemIcon],
+            UgcType.LayoutBlueprint => [upload.Type, UgcType.BlueprintIcon],
+            _ => [upload.Type],
+        };
+        try {
+            foreach (UgcType kind in kinds) {
+                if (Target(kind, upload.OwnerId, upload, "") is not { } target) {
+                    continue;
+                }
+                string folder = Path.Combine(root, target.Folder), file = Path.Combine(folder, target.File);
+                if (!Directory.Exists(folder)) {
+                    continue;
+                }
+                System.IO.File.Delete(file);
+                System.IO.File.Delete(WrittenName(file));
+                // A blueprint has a folder of its own; the others share theirs.
+                if (upload.Type == UgcType.LayoutBlueprint && !Directory.EnumerateFileSystemEntries(folder).Any()) {
+                    Directory.Delete(folder);
+                }
+            }
+            return true;
+        } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+            Log.Warning(ex, "Files of the unconfirmed upload {UgcUid} not deleted", upload.Id);
+            return false;
         }
     }
 

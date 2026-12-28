@@ -45,6 +45,7 @@ public partial class WebStorage {
                 OwnerId = ownerId,
                 TargetId = targetId,
                 UploadUntil = uploadUntil,
+                UploadedParts = uploadUntil == null ? (byte) 0 : UgcRules.UploadUnconfirmed,
             };
             Context.UgcResource.Add(model);
 
@@ -117,6 +118,61 @@ public partial class WebStorage {
             }
             Context.UgcResource.Update(model);
             return Context.TrySaveChanges();
+        }
+
+        // The upload's files are about to be named by something stored (keep), or were not after all: only an upload
+        // that is not kept is deleted (DeleteUpload). False when the upload is gone, or the row could not be written.
+        public bool KeepUpload(long id, bool keep = true) {
+            // Again when the row changed in between: a repeated file's take, or the web server's delete.
+            for (int i = 0; i < 5; i++) {
+                Model.UgcResource? model = Context.UgcResource.Find(id);
+                if (model == null) {
+                    return false;
+                }
+                byte parts = (byte) (keep ? model.UploadedParts & ~UgcRules.UploadUnconfirmed : model.UploadedParts | UgcRules.UploadUnconfirmed);
+                if (parts == model.UploadedParts || model.UploadUntil == null) {
+                    return true;
+                }
+                model.UploadedParts = parts;
+                Context.UgcResource.Update(model);
+                bool saved = Context.TrySaveChanges(out DbUpdateConcurrencyException? conflict);
+                Context.ChangeTracker.Clear();
+                if (saved || conflict == null) {
+                    return saved;
+                }
+            }
+            return false;
+        }
+
+        // Uploads never confirmed whose window ended before the time, in the order of their ids.
+        public List<UgcResource> UnconfirmedUploads(DateTime endedBefore, long afterId, int count) {
+            return Context.UgcResource
+                .Where(ugc => ugc.Id > afterId && ugc.UploadUntil < endedBefore && (ugc.UploadedParts & UgcRules.UploadUnconfirmed) != 0)
+                .OrderBy(ugc => ugc.Id).Take(count).AsEnumerable().Select(ugc => (UgcResource) ugc).ToList();
+        }
+
+        // The characters' uploads that have a file and are not confirmed, the oldest first.
+        public List<UgcResource> UnconfirmedUploads(ICollection<long> ownerIds) {
+            const byte files = UgcRules.UploadFile | UgcRules.UploadIcon;
+            return Context.UgcResource
+                .Where(ugc => ownerIds.Contains(ugc.OwnerId) && ugc.UploadUntil != null
+                    && (ugc.UploadedParts & UgcRules.UploadUnconfirmed) != 0 && (ugc.UploadedParts & files) != 0)
+                .OrderBy(ugc => ugc.UploadUntil).AsEnumerable().Select(ugc => (UgcResource) ugc).ToList();
+        }
+
+        // Deletes an upload that is not confirmed. The row goes first and stays locked until the files are gone, so a
+        // confirmation either keeps the upload before (KeepUpload; nothing is deleted then) or finds it gone. A file that
+        // stays keeps the row, for the next try.
+        public bool DeleteUpload(long id, Func<UgcResource, bool> deleteFiles) {
+            Model.UgcResource? model = Context.UgcResource.Find(id);
+            if (model == null || (model.UploadedParts & UgcRules.UploadUnconfirmed) == 0) {
+                return false;
+            }
+            BeginTransaction();
+            Context.UgcResource.Remove(model);
+            bool deleted = Context.TrySaveChanges(out _);
+            Context.ChangeTracker.Clear();
+            return deleted && deleteFiles(model) && Commit();
         }
     }
 }

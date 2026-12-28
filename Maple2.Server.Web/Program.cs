@@ -100,6 +100,8 @@ builder.Services.AddGrpcClient<Login.LoginClient>(options => {
     options.Address = new Uri($"http://{loginService}:{Target.GrpcLoginPort}");
 }).AddGrpcSecret().AddGrpcReconnect().AddInterceptor(() => DefaultDeadline.Login);
 
+builder.Services.AddHostedService<Maple2.Server.Web.AbandonedUploads>();
+
 // The web login asks the world for its tickets (LoginTicketController).
 builder.Services.AddGrpcClient<Maple2.Server.Global.Service.Global.GlobalClient>(options => {
     options.Address = Target.GrpcWorldUri;

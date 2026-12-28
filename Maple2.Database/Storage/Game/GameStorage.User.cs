@@ -434,6 +434,13 @@ public partial class GameStorage {
                 && Context.Character.Any(character => character.Id == characterId && character.AccountId == accountId);
         }
 
+        // The character and the others of its account.
+        public long[] CharactersOfItsAccount(long characterId) {
+            return Context.Character.Where(character => character.Id == characterId)
+                .SelectMany(own => Context.Character.Where(character => character.AccountId == own.AccountId))
+                .Select(character => character.Id).ToArray();
+        }
+
         // The profile picture path stored for the character (Ugc 11 writes it at once, in game and in the lobby), or
         // null for no character. The web server keeps that file when a new picture is uploaded.
         public string? GetCharacterPicture(long characterId) {

@@ -164,7 +164,7 @@ public class UgcUploadTests {
         Assert.That(Take(open, UgcRules.UploadFile), Is.False);
         using WebStorage.Request read = web.Context();
         UgcResource resource = read.GetUgc(open)!;
-        Assert.That((resource.UploadUntil, resource.UploadedParts, resource.OwnerId), Is.EqualTo(((DateTime?) Now.AddMinutes(5), (byte) 3, Owner)));
+        Assert.That((resource.UploadUntil, resource.UploadedParts, resource.OwnerId), Is.EqualTo(((DateTime?) Now.AddMinutes(5), (byte) (3 | UgcRules.UploadUnconfirmed), Owner)));
         Assert.That(WebController.UploadRefusal(UgcType.LayoutBlueprint, 1, Owner, resource, 10, Now), Is.EqualTo(WebController.UploadTaken));
     }
 
@@ -179,7 +179,7 @@ public class UgcUploadTests {
         Assert.That(db.TakeUpload(id, UgcRules.UploadFile, Now), Is.True);
         Assert.That(db.GiveBackUpload(id, UgcRules.UploadFile), Is.True);
         Assert.That(db.GiveBackUpload(id, UgcRules.UploadFile), Is.False);
-        Assert.That(db.GetUgc(id)!.UploadedParts, Is.EqualTo(UgcRules.UploadIcon));
+        Assert.That(db.GetUgc(id)!.UploadedParts, Is.EqualTo(UgcRules.UploadIcon | UgcRules.UploadUnconfirmed));
         Assert.That(db.TakeUpload(id, UgcRules.UploadIcon, Now), Is.False);
         Assert.That(db.TakeUpload(id, UgcRules.UploadFile, Now), Is.True);
     }

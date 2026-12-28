@@ -17,6 +17,14 @@ public static class UgcRules {
     // (BlueprintIcon) sends before it (UploadPendingUgc :114-116).
     public const byte UploadFile = 1;
     public const byte UploadIcon = 2;
+    // Set with the upload's opening, gone once the game server used its files (UgcHandler.HandleConfirmation): with it
+    // nothing stored names them, so the web server deletes them (AbandonedUploads). Uploads from before this mark have
+    // none and stay.
+    public const byte UploadUnconfirmed = 4;
+    // Chosen here: how long after its window an unconfirmed upload is kept (the client confirms at once), and how many
+    // of them with a file an account has at a time (the client makes one after the other); one more takes the oldest.
+    public static readonly TimeSpan UnconfirmedKept = TimeSpan.FromHours(1);
+    public const int UnconfirmedMax = 5;
 
     public static byte UploadPart(UgcType kind) => kind is UgcType.ItemIcon or UgcType.BlueprintIcon ? UploadIcon : UploadFile;
 

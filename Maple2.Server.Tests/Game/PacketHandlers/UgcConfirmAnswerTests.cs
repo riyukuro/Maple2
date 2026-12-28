@@ -148,6 +148,40 @@ public class UgcConfirmAnswerTests {
         Assert.That(answers[0].Skip(2).Take(2).ToArray(), Is.EqualTo(new byte[] { 0, (byte) UgcType.Banner }));
     }
 
+    // The web server deletes an upload that is not confirmed: the confirmation keeps it before anything names its file,
+    // and a refused one gives it up again. When the world's answer is lost the guild may show the picture: kept.
+    [TestCase("ok", true)]
+    [TestCase("refused", false)]
+    [TestCase("no answer", true)]
+    [TestCase("not staged", false)]
+    public void AConfirmedUploadIsKept(string world, bool kept) {
+        GameSession session = Start();
+        SetGuild(session);
+        UgcResource resource = Resource(UgcType.GuildBanner, session.Guild.Id, "ms2/poster.png");
+        bool Marked() {
+            using WebStorage.Request db = web.Context();
+            return (db.GetUgc(resource.Id)!.UploadedParts & Maple2.Model.Validators.UgcRules.UploadUnconfirmed) != 0;
+        }
+        bool? markedAtTheWorld = null;
+        test.World.GuildWorld = _ => {
+            markedAtTheWorld = Marked();
+            return world switch {
+                "refused" => new GuildResponse { Error = (int) GuildError.s_guild_err_no_authority },
+                "no answer" => throw new Grpc.Core.RpcException(new Grpc.Core.Status(Grpc.Core.StatusCode.DeadlineExceeded, "")),
+                _ => new GuildResponse(),
+            };
+        };
+        if (world != "not staged") {
+            session.StagedGuildPoster = new GuildPoster { Id = 3, OwnerId = session.CharacterId, OwnerName = "n", ResourceId = resource.Id };
+        }
+        Assert.That(Marked(), Is.True);
+
+        Handler(session).Handle(session, Confirm(session, UgcType.GuildBanner, resource.Id));
+
+        Assert.That(markedAtTheWorld, Is.EqualTo(world == "not staged" ? null : (bool?) false));
+        Assert.That(Marked(), Is.EqualTo(!kept));
+    }
+
     // A banner confirmation without a paid upload shows nothing; it is answered with Ugc 0 as well.
     [Test]
     public void Banner_WithoutAPaidUpload_UnlocksWithUgcZero() {

@@ -39,7 +39,8 @@ public class UploadActionTests {
     [SetUp]
     public void SetUp() {
         fault = new SaveFault();
-        web = new WebStorage(new DbContextOptionsBuilder().UseInMemoryDatabase(Guid.NewGuid().ToString()).AddInterceptors(fault).Options, NullLogger<WebStorage>.Instance);
+        web = new WebStorage(new DbContextOptionsBuilder().UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .ConfigureWarnings(warnings => warnings.Ignore(InMemoryEventId.TransactionIgnoredWarning)).AddInterceptors(fault).Options, NullLogger<WebStorage>.Instance);
         var game = new GameStorage(new DbContextOptionsBuilder().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options,
             null!, null!, null!, null!, null!, null!, NullLogger<GameStorage>.Instance, null!);
         controller = new WebController(web, game, new MemoryCache(new MemoryCacheOptions()), null!, null!);
@@ -105,7 +106,7 @@ public class UploadActionTests {
     private (string? Path, byte Parts) Row(long id) {
         using WebStorage.Request db = web.Context();
         UgcResource resource = db.GetUgc(id)!;
-        return (resource.Path, resource.UploadedParts);
+        return (resource.Path, (byte) (resource.UploadedParts & ~UgcRules.UploadUnconfirmed));
     }
 
     // The database fails on one save of the upload (the first, or the one after it): the file, the row's path and the
@@ -200,6 +201,34 @@ public class UploadActionTests {
 
         public override InterceptionResult<int> SavingChanges(DbContextEventData eventData, InterceptionResult<int> result) {
             return ++saves == failOn ? throw new DbUpdateException("The test made this save fail") : result;
+        }
+    }
+
+    // Uploads that nobody confirms: the oldest goes when there are more than UgcRules.UnconfirmedMax, with its files. A
+    // confirmed one does not count and stays.
+    [Test]
+    public async Task MoreUnconfirmedUploadsThanTheLimit_TakeTheOldest() {
+        var ids = new System.Collections.Generic.List<long>();
+        string Folder(long id) => Path.Combine(Paths.WEB_DATA_DIR, "blueprint", id.ToString());
+        try {
+            for (int i = 0; i < UgcRules.UnconfirmedMax + 2; i++) {
+                using WebStorage.Request db = web.Context();
+                long id = db.CreateUgc(UgcType.LayoutBlueprint, Owner, 0, DateTime.UtcNow.AddMinutes(1 + i))!.Id;
+                Assume.That(Directory.Exists(Folder(id)), Is.False); // never one of a real upload
+                ids.Add(id);
+                Assert.That((await Post(Body(1, (int) UgcType.LayoutBlueprint, Account, Owner, id, Png.Length, Png))).Status, Is.EqualTo(200));
+                if (i == 0) {
+                    Assert.That(db.KeepUpload(id), Is.True);
+                }
+            }
+
+            using WebStorage.Request read = web.Context();
+            Assert.That(ids.Select(id => read.GetUgc(id) != null), Is.EqualTo(ids.Select((_, i) => i != 1)));
+            Assert.That(ids.Select(id => Directory.Exists(Folder(id))), Is.EqualTo(ids.Select((_, i) => i != 1)));
+        } finally {
+            foreach (string made in ids.Select(Folder).Where(Directory.Exists)) {
+                Directory.Delete(made, true);
+            }
         }
     }
 

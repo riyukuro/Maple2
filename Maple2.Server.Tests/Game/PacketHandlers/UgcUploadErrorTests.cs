@@ -116,7 +116,7 @@ public class UgcUploadErrorTests {
         long uid = System.BitConverter.ToInt64(upload, 4);
         using WebStorage.Request db = web.Context();
         Maple2.Model.Game.UgcResource resource = db.GetUgc(uid)!;
-        Assert.That((resource.OwnerId, resource.TargetId, resource.UploadedParts), Is.EqualTo((session.CharacterId, (long) Design, (byte) 0)));
+        Assert.That((resource.OwnerId, resource.TargetId, resource.UploadedParts), Is.EqualTo((session.CharacterId, (long) Design, Maple2.Model.Validators.UgcRules.UploadUnconfirmed)));
         Assert.That(resource.UploadUntil, Is.InRange(before + Maple2.Model.Validators.UgcRules.UploadWindow, System.DateTime.UtcNow + Maple2.Model.Validators.UgcRules.UploadWindow));
     }
 

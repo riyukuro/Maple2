@@ -464,11 +464,14 @@ public class UgcHandler : FieldPacketHandler {
 
         using WebStorage.Request webRequest = WebStorage.Context();
         UgcResource? resource = webRequest.GetUgc(ugcUid);
-        if (resource == null) {
+        // Only the uploader's own is confirmed. It is kept from here on: the web server deletes it otherwise (AbandonedUploads).
+        if (resource == null || resource.OwnerId != session.CharacterId || !webRequest.KeepUpload(ugcUid)) {
             Logger.Warning("Failed to find UGC resource {UgcUid}", ugcUid);
             session.Send(UgcPacket.Error(info.Type, UgcError.Refused));
             return;
         }
+        // Whether something that names the files was, or may have been, stored.
+        bool stored = false;
 
         // The client keeps its upload locked until the server answers its confirmation (CUgcManager::OnUgc): Ugc 4
         // (the stored path) finishes the upload, Ugc 0 drops it. Every confirmation sends one of the two.
@@ -506,6 +509,9 @@ public class UgcHandler : FieldPacketHandler {
 
         if (!answered) {
             session.Send(UgcPacket.Error(info.Type, UgcError.Refused));
+            if (!stored) {
+                webRequest.KeepUpload(ugcUid, keep: false);
+            }
         }
 
         session.StagedUgcItem = null;
@@ -539,9 +545,11 @@ public class UgcHandler : FieldPacketHandler {
                     },
                 };
 
+                stored = true; // also when its answer is lost
                 GuildResponse response = World.Guild(request);
                 var error = (GuildError) response.Error;
                 if (error != GuildError.none) {
+                    stored = false;
                     session.Send(GuildPacket.Error(error));
                     return;
                 }
@@ -572,9 +580,11 @@ public class UgcHandler : FieldPacketHandler {
                     },
                 };
 
+                stored = true; // also when its answer is lost
                 GuildResponse response = World.Guild(request);
                 var error = (GuildError) response.Error;
                 if (error != GuildError.none) {
+                    stored = false;
                     session.Send(GuildPacket.Error(error));
                     return;
                 }
@@ -601,6 +611,7 @@ public class UgcHandler : FieldPacketHandler {
             }
 
             // The slots with the picture and the fee are one store.
+            stored = true;
             string[] before = staged.Select(slot => slot.Template!.Url).ToArray();
             if (!session.TrySavePurchase(db => {
                     foreach (BannerSlot slot in staged) {
@@ -650,6 +661,7 @@ public class UgcHandler : FieldPacketHandler {
             }
 
             item.Template.Url = resource.Path;
+            stored = true;
             long uid;
 
             // Dont create the item if it's a furniture since it's tied to account id
@@ -713,6 +725,7 @@ public class UgcHandler : FieldPacketHandler {
             }
 
             UgcItemLook? before = item.Template;
+            stored = true;
             look.Url = resource.Path;
             item.Template = look;
 
