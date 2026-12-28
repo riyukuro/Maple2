@@ -130,7 +130,7 @@ public static class PlayerControlRules {
         if (!player.Buffs.Stunned && player.State != ActorState.Stun) {
             return false;
         }
-        List<Buff> buffs = BuffManager.CopyFromHandler(player.Buffs.EnumerateBuffs);
+        List<Buff> buffs = player.Buffs.EnumerateBuffs();
         Held held = Of(buffs);
         StunWatch watch = player.Session.Config.StunWatch;
         long tick = player.Field.FieldTick;

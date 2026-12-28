@@ -58,10 +58,8 @@ public class BuffManager : IUpdatable {
 
     public void ResetActor(IActor actor) {
         Actor = actor;
-        foreach ((int id, List<Buff> buffDict) in buffs) {
-            foreach (Buff buff in buffDict) {
-                buff.ResetActor(actor);
-            }
+        foreach (Buff buff in EnumerateBuffs()) {
+            buff.ResetActor(actor);
         }
     }
 
@@ -303,49 +301,55 @@ public class BuffManager : IUpdatable {
     }
 
     private Buff? GetBuff(int buffId, int casterObjectId = 0) {
-        if (casterObjectId > 0) {
-            if (this.buffs.TryGetValue(buffId, out List<Buff>? buffs)) {
-                return buffs.FirstOrDefault(buff => buff.Caster.ObjectId == casterObjectId);
-            }
-        } else {
-            if (this.buffs.TryGetValue(buffId, out List<Buff>? buffs)) {
-                return buffs.FirstOrDefault();
-            }
-        }
-        return null;
+        List<Buff> held = EnumerateBuffs(buffId);
+        return casterObjectId > 0 ? held.FirstOrDefault(buff => buff.Caster.ObjectId == casterObjectId) : held.FirstOrDefault();
     }
 
+    // Buffs are read, added and removed by the field thread, the packet handlers and the timers alike, so a list is only
+    // touched under its own lock and read as a copy. Before, a copy taken while another thread removed a buff could hold
+    // an empty slot (Remove then met a null), miss a held buff or throw. A list stays in the dictionary once it is made.
     private bool TryAdd(Buff buff) {
-        if (this.buffs.TryGetValue(buff.Id, out List<Buff>? buffs)) {
-            Buff? casterBuff = buffs.FirstOrDefault(b => b.Caster.ObjectId == buff.Caster.ObjectId);
-            if (casterBuff != null) {
+        List<Buff> list = buffs.GetOrAdd(buff.Id, _ => []);
+        lock (list) {
+            if (list.Any(held => held.Caster.ObjectId == buff.Caster.ObjectId)) {
                 return false;
             }
-            buffs.Add(buff);
-            InvalidateSums();
-            return true;
+            list.Add(buff);
         }
-
-        bool added = this.buffs.TryAdd(buff.Id, [buff]);
         InvalidateSums();
-        return added;
+        return true;
     }
 
-    public List<Buff> EnumerateBuffs() => buffs.Values.SelectMany(list => list).ToList();
-    public List<Buff> EnumerateBuffs(int buffId) => this.buffs.TryGetValue(buffId, out List<Buff>? buffs) ? buffs.ToList() : [];
-    // A copy of the held buffs taken off the field thread (a cast check runs on the packet handler's; the spirit rate, the
-    // sums and a begin condition's buff tests are read from both threads): the field thread
-    // may add or remove one while the lists are copied, and the copy is then taken again. A copy that raced a removal
-    // without throwing can hold an empty slot (a null at the list's end): it is dropped.
-    internal static List<Buff> CopyFromHandler(Func<List<Buff>> copy) {
-        for (int attempt = 0; ; attempt++) {
-            try {
-                List<Buff> copied = copy();
-                copied.RemoveAll(buff => buff is null);
-                return copied;
-            } catch (Exception ex) when (attempt < 4 && ex is InvalidOperationException or ArgumentException) {
-                // A held list moved while it was copied.
+    // False when the buff is no longer held: another thread took it off first, and answers for it.
+    private bool TryRemove(Buff buff) {
+        if (!buffs.TryGetValue(buff.Id, out List<Buff>? list)) {
+            return false;
+        }
+        lock (list) {
+            if (!list.Remove(buff)) {
+                return false;
             }
+        }
+        InvalidateSums();
+        return true;
+    }
+
+    public List<Buff> EnumerateBuffs() {
+        List<Buff> held = [];
+        foreach ((_, List<Buff> list) in buffs) {
+            lock (list) {
+                held.AddRange(list);
+            }
+        }
+        return held;
+    }
+
+    public List<Buff> EnumerateBuffs(int buffId) {
+        if (!buffs.TryGetValue(buffId, out List<Buff>? list)) {
+            return [];
+        }
+        lock (list) {
+            return [.. list];
         }
     }
 
@@ -453,7 +457,7 @@ public class BuffManager : IUpdatable {
     }
 
     // The players' hits come on their packet handlers' threads, the dots and the end of a shield's time on the field's.
-    private List<Buff> HeldShields() => Shields(CopyFromHandler(EnumerateBuffs)).ToList();
+    private List<Buff> HeldShields() => Shields(EnumerateBuffs()).ToList();
 
     public bool HoldsShield => HeldShields().Count > 0;
 
@@ -555,7 +559,7 @@ public class BuffManager : IUpdatable {
     }
     // An enabled buff of this id is held (the attackPossibleEffectID test: a buff whose begin condition is off does not count).
     public bool HoldsEnabled(int effectId) {
-        foreach (Buff buff in CopyFromHandler(() => EnumerateBuffs(effectId))) {
+        foreach (Buff buff in EnumerateBuffs(effectId)) {
             if (buff.Enabled) {
                 return true;
             }
@@ -573,7 +577,7 @@ public class BuffManager : IUpdatable {
         if (SkillCastRules.ChangedWithinSlack(groupGainTicks.TryGetValue(group, out long gained) ? gained : null, tick)) {
             return false;
         }
-        return CopyFromHandler(EnumerateBuffs).Any(buff => buff.Enabled && buff.Metadata.Property.Group == group);
+        return EnumerateBuffs().Any(buff => buff.Enabled && buff.Metadata.Property.Group == group);
     }
     // The enabled buffs that cut cooldowns and were lost within the slack, with no other of their id held since: the
     // client started a cast's cooldown with them when it sent the cast before it heard of the loss (or the cast itself
@@ -644,7 +648,7 @@ public class BuffManager : IUpdatable {
             return current;
         }
         int version = Volatile.Read(ref sumsVersion);
-        current = SumsOf(CopyFromHandler(EnumerateBuffs));
+        current = SumsOf(EnumerateBuffs());
         if (version == Volatile.Read(ref sumsVersion)) {
             Volatile.Write(ref sums, current);
         }
@@ -652,11 +656,11 @@ public class BuffManager : IUpdatable {
     }
 
     // The consume spirit rates of the enabled buffs held, each times its stack count: -1 makes casts free.
-    public float ConsumeSpRate => CopyFromHandler(EnumerateBuffs).Where(buff => buff.Counted).Sum(buff => buff.Metadata.Consume.SpRate * buff.Stacks);
+    public float ConsumeSpRate => EnumerateBuffs().Where(buff => buff.Counted).Sum(buff => buff.Metadata.Consume.SpRate * buff.Stacks);
 
     // An enabled buff held lists the skill among the ones its holder cannot cast.
     public bool SkillUseDisabled(int skillId) {
-        return Util.SkillCastRules.DisabledByBuff(CopyFromHandler(EnumerateBuffs).Where(buff => buff.Counted).Select(buff => buff.Metadata.Property.SkillUseDisableIds), skillId);
+        return Util.SkillCastRules.DisabledByBuff(EnumerateBuffs().Where(buff => buff.Counted).Select(buff => buff.Metadata.Property.SkillUseDisableIds), skillId);
     }
 
     // The skillUseDisable main-type masks of the enabled buffs held, OR'd (AdditionalCliList::FUN_140972a00).
@@ -670,7 +674,7 @@ public class BuffManager : IUpdatable {
         return mask;
     }
 
-    public int SkillUseDisableMask() => SkillUseDisableMask(CopyFromHandler(EnumerateBuffs));
+    public int SkillUseDisableMask() => SkillUseDisableMask(EnumerateBuffs());
 
     // The forceApplyTarget bits of the enabled buffs held, OR'd (AdditionalCliList::FUN_140972a00): the target kinds the
     // holder's skills take on top of their own (1 hostile, 2 friendly). A charm (40500014, 5 s) gives 2.
@@ -713,8 +717,10 @@ public class BuffManager : IUpdatable {
     // dictionary's enumerator takes no lock and makes no copy, where its Values property locks and copies.
     public bool Hidden() {
         foreach (KeyValuePair<int, List<Buff>> pair in buffs) {
-            if (Hidden(pair.Value)) {
-                return true;
+            lock (pair.Value) {
+                if (Hidden(pair.Value)) {
+                    return true;
+                }
             }
         }
         return false;
@@ -992,7 +998,7 @@ public class BuffManager : IUpdatable {
     // server's npc AI never takes). The client loads the list and leaves it to the server. A player's state comes from
     // its state sync on the packet handler's thread, so the buffs are copied as there.
     public void ClearOnState(ActorState state) {
-        (int buffId, int casterId)[] cleared = CopyFromHandler(EnumerateBuffs)
+        (int buffId, int casterId)[] cleared = EnumerateBuffs()
             .Where(buff => buff.Metadata.Property.ClearConditions is { } states && states.Contains(state))
             .Select(buff => (buff.Id, buff.Caster.ObjectId))
             .ToArray();
@@ -1222,11 +1228,7 @@ public class BuffManager : IUpdatable {
         //TODO: Check if buff is removable/should be removed
         bool refreshStats = false;
         List<Buff> buffsToRemove = [];
-        List<Buff> buffsEnum = EnumerateBuffs();
-        foreach (Buff buff in buffsEnum) {
-            if (buff.Id != id) {
-                continue;
-            }
+        foreach (Buff buff in EnumerateBuffs(id)) {
             if (!RemoveMatches(buff.Metadata.Property.CasterIndividualBuff, buff.Caster.ObjectId, casterId)) {
                 continue;
             }
@@ -1242,7 +1244,10 @@ public class BuffManager : IUpdatable {
         }
 
         foreach (Buff buff in buffsToRemove) {
-            RemoveInternal(buff);
+            // Taken off by another thread since the copy: that one tells the field and the triggers.
+            if (!TryRemove(buff)) {
+                continue;
+            }
             // AdditionalCliList::Remove (additionalcli_2.cpp:259-265) takes the level's skill set off.
             if (Actor is FieldPlayer setHolder) {
                 setHolder.Session.SkillSets.Remove(buff.Metadata.Property.SkillSetId);
@@ -1272,21 +1277,6 @@ public class BuffManager : IUpdatable {
         }
 
         return true;
-
-        void RemoveInternal(Buff buffToRemove) {
-            if (!buffs.TryGetValue(buffToRemove.Id, out List<Buff>? buffList)) {
-                logger.Error("Buff {Id} doesn't exist in buffs {Buffs}. Buffs to remove {BuffsToRemove}", buffToRemove.Id, buffs, buffsToRemove);
-                return;
-            }
-            if (buffList.Contains(buffToRemove)) {
-                if (!buffList.Remove(buffToRemove)) {
-                    logger.Error("Failed to remove buff {Id} from {Object}", buffToRemove.Id, Actor.ObjectId);
-                }
-                InvalidateSums();
-            } else {
-                logger.Error("Buff {Id} doesn't exist in buff list {BuffList}. Buffs to remove {BuffsToRemove}", buffToRemove.Id, buffList, buffsToRemove);
-            }
-        }
     }
 
     public void OnDeath() {

@@ -1098,18 +1098,49 @@ public class BuffAttributeTests {
         Assert.That(Buffs.GroupHeldSettled(10, later), Is.False, "a move of Enabled does");
     }
 
-    // A copy of the held buffs taken while the field thread removes one can hold a null slot without throwing; the
-    // cast checks' copy drops it, and a copy that throws is taken again.
+    // Buffs of one id come and go on several threads (the player's packets, the field's update, a monster's hit) while
+    // others remove and read them. Before, a removal went through a list another thread was changing: it met an empty
+    // slot or an exception, and the buff stayed.
     [Test]
-    public void CopyFromHandler_DropsARacedSlotAndRetries() {
-        Buff held = DisabledBuffTests.Held(DisabledBuffTests.Effect(10000051), enabled: true);
-        Assert.That(BuffManager.CopyFromHandler(() => [held, null!]), Is.EqualTo(new[] { held }));
-        int calls = 0;
-        List<Buff> copied = BuffManager.CopyFromHandler(() => ++calls < 3 ? throw new InvalidOperationException() : [held]);
-        Assert.Multiple(() => {
-            Assert.That(copied, Is.EqualTo(new[] { held }));
-            Assert.That(calls, Is.EqualTo(3));
-        });
+    public void BuffsOfOneIdAddedAndRemovedOnSeveralThreads() {
+        const int id = 10000051;
+        Start(MapType.None, Effect(id, Plain with { DurationTick = 60000 }));
+        var failed = new System.Collections.Concurrent.ConcurrentQueue<Exception>();
+        bool stop = false;
+        void Run(Action action) {
+            try {
+                action();
+            } catch (Exception e) when (failed.Count < 5) {
+                failed.Enqueue(e);
+            } catch (Exception) {
+                // enough of them
+            }
+        }
+        System.Threading.Tasks.Task[] others = Enumerable.Range(0, 3).Select(i => System.Threading.Tasks.Task.Factory.StartNew(() => {
+            while (!System.Threading.Volatile.Read(ref stop)) {
+                Run(() => {
+                    if (i == 0) {
+                        Buffs.HasBuff(id);
+                        Buffs.EnumerateBuffs().Any(buff => buff.Id == id);
+                    } else {
+                        Buffs.Remove(id, Player.ObjectId);
+                    }
+                });
+            }
+        }, System.Threading.Tasks.TaskCreationOptions.LongRunning)).ToArray();
+        for (int i = 0; i < 20_000; i++) {
+            Run(() => Add(id));
+            Run(() => Buffs.Remove(id, Player.ObjectId));
+            if (i % 100 == 0) {
+                test.TakeSent();
+            }
+        }
+        System.Threading.Volatile.Write(ref stop, true);
+        System.Threading.Tasks.Task.WaitAll(others);
+        Run(() => Buffs.Remove(id, Player.ObjectId));
+
+        Assert.That(failed, Is.Empty);
+        Assert.That(Buffs.EnumerateBuffs(id), Is.Empty);
     }
 
     // clearDistanceFromCaster (KR 62100022: 300, a 20 s buff): the buff ends at its next update once its holder is

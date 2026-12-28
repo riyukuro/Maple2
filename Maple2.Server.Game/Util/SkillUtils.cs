@@ -343,7 +343,7 @@ public static class SkillUtils {
         }
 
         foreach ((int id, short level, bool owned, int count, CompareType compare) in condition.Buff) {
-            List<Buff> buffs = BuffManager.CopyFromHandler(() => target.Buffs.EnumerateBuffs(id));
+            List<Buff> buffs = target.Buffs.EnumerateBuffs(id);
             bool validBuff = false;
             foreach (Buff buff in buffs) {
                 if (buff.Level < level) {
@@ -405,7 +405,7 @@ public static class SkillUtils {
         // HasEnabledWithIdAndCaster, basecollision.cpp:333-336) and as RangeTargetSelect.Excludes does. That holds with and
         // without checkActivateBuff: the original's packets show it only for a test with the flag (11100291 stays on beside
         // a 11100302 that is switched off).
-        if (condition.HasNotBuffIds.Length > 0 && condition.HasNotBuffIds.Any(id => BuffManager.CopyFromHandler(() => target.Buffs.EnumerateBuffs(id))
+        if (condition.HasNotBuffIds.Length > 0 && condition.HasNotBuffIds.Any(id => target.Buffs.EnumerateBuffs(id)
                 .Any(buff => buff.Enabled && (!condition.HasNotBuffOwned || buff.Caster.ObjectId == ownedBy.ObjectId)))) {
             return false;
         }
