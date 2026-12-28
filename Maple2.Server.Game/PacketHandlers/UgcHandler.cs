@@ -470,6 +470,9 @@ public class UgcHandler : FieldPacketHandler {
             session.Send(UgcPacket.Error(info.Type, UgcError.Refused));
             return;
         }
+        // This confirmation took the mark off. An upload without it was confirmed before, or is from before the mark
+        // existed: something may name its files, so a refusal here never marks it.
+        bool unconfirmed = (resource.UploadedParts & UgcRules.UploadUnconfirmed) != 0;
         // Whether something that names the files was, or may have been, stored.
         bool stored = false;
 
@@ -509,7 +512,7 @@ public class UgcHandler : FieldPacketHandler {
 
         if (!answered) {
             session.Send(UgcPacket.Error(info.Type, UgcError.Refused));
-            if (!stored) {
+            if (unconfirmed && !stored) {
                 webRequest.KeepUpload(ugcUid, keep: false);
             }
         }

@@ -182,6 +182,30 @@ public class UgcConfirmAnswerTests {
         Assert.That(Marked(), Is.EqualTo(!kept));
     }
 
+    // A confirmation of an upload that is not marked (confirmed already, or stored before uploads had the mark) makes
+    // nothing and is refused; something may name its files, so it does not get the mark.
+    [TestCase(true)]
+    [TestCase(false)]
+    public void ASecondConfirmationDoesNotGiveUpTheUpload(bool confirmedBefore) {
+        GameSession session = Start();
+        SetGuild(session);
+        UgcResource resource = Resource(UgcType.GuildBanner, session.Guild.Id, "ms2/poster.png");
+        if (confirmedBefore) {
+            session.StagedGuildPoster = new GuildPoster { Id = 3, OwnerId = session.CharacterId, OwnerName = "n", ResourceId = resource.Id };
+            Handler(session).Handle(session, Confirm(session, UgcType.GuildBanner, resource.Id));
+        } else {
+            using WebStorage.Request old = web.Context();
+            Assert.That(old.KeepUpload(resource.Id), Is.True);
+        }
+        test.TakeSent();
+
+        Handler(session).Handle(session, Confirm(session, UgcType.GuildBanner, resource.Id));
+
+        Assert.That(Answers().Single().Skip(2).Take(2).ToArray(), Is.EqualTo(new byte[] { 0, (byte) UgcType.GuildBanner }));
+        using WebStorage.Request db = web.Context();
+        Assert.That(db.GetUgc(resource.Id)!.UploadedParts & Maple2.Model.Validators.UgcRules.UploadUnconfirmed, Is.Zero);
+    }
+
     // A banner confirmation without a paid upload shows nothing; it is answered with Ugc 0 as well.
     [Test]
     public void Banner_WithoutAPaidUpload_UnlocksWithUgcZero() {
