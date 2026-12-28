@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
+using Maple2.Database.Context;
 using Maple2.Database.Storage;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
@@ -11,6 +12,7 @@ using Maple2.Server.Web;
 using Maple2.Server.Web.Controllers;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Maple2.Server.Tests.Web;
@@ -21,15 +23,21 @@ public class AbandonedUploadsTests {
     private static readonly string? Connection = Environment.GetEnvironmentVariable("MS2_TEST_GAME_DB");
 
     private readonly DateTime now = DateTime.UtcNow;
+    private DbContextOptions options = null!;
     private WebStorage web = null!;
     private string root = null!;
 
     [SetUp]
     public void SetUp() {
-        web = new WebStorage(new DbContextOptionsBuilder().UseInMemoryDatabase(Guid.NewGuid().ToString())
-            .ConfigureWarnings(warnings => warnings.Ignore(InMemoryEventId.TransactionIgnoredWarning)).Options, NullLogger<WebStorage>.Instance);
+        Use(new DbContextOptionsBuilder().UseInMemoryDatabase(Guid.NewGuid().ToString(), new InMemoryDatabaseRoot())
+            .ConfigureWarnings(warnings => warnings.Ignore(InMemoryEventId.TransactionIgnoredWarning)).Options);
         root = Path.Combine(TestContext.CurrentContext.WorkDirectory, $"uploads-{Guid.NewGuid()}");
         Directory.CreateDirectory(root);
+    }
+
+    private void Use(DbContextOptions database) {
+        options = database;
+        web = new WebStorage(database, NullLogger<WebStorage>.Instance);
     }
 
     [TearDown]
@@ -54,11 +62,9 @@ public class AbandonedUploadsTests {
             System.IO.File.WriteAllBytes(file, [1]);
             return file;
         }).ToArray();
-        UgcResource row = db.GetUgc(resource.Id)!;
-        using WebStorage.Request again = web.Context();
-        Assert.That(again.SaveUgc(new UgcResource {
-            Id = row.Id, Path = row.Path, Type = row.Type, UploadUntil = now - ended, UploadedParts = row.UploadedParts, TargetId = row.TargetId,
-        }, Owner), Is.True);
+        using var context = new Ms2Context(options);
+        context.UgcResource.Single(row => row.Id == resource.Id).UploadUntil = now - ended;
+        context.SaveChanges();
         return (resource.Id, files);
     }
 
@@ -139,7 +145,7 @@ public class AbandonedUploadsTests {
         if (Connection == null) {
             Assert.Ignore("the row's lock needs a real database: set MS2_TEST_GAME_DB");
         }
-        web = new WebStorage(new DbContextOptionsBuilder().UseMySql(Connection, ServerVersion.AutoDetect(Connection)).Options, NullLogger<WebStorage>.Instance);
+        Use(new DbContextOptionsBuilder().UseMySql(Connection, ServerVersion.AutoDetect(Connection)).Options);
         long id = Upload(UgcType.Banner, Old).Id;
         Task<bool> confirm = null!;
 
