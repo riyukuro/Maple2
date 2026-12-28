@@ -161,7 +161,7 @@ public class DungeonFieldManager : FieldManager {
 
     // The results whose closing photo has been shown (DungeonManager.SendHeldResult).
     internal void SendDueResults(long tickCount) {
-        foreach (FieldPlayer player in Players.Values) {
+        foreach ((_, FieldPlayer player) in Players) {
             player.Session.Dungeon.SendHeldResult(tickCount);
         }
     }
