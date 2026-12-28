@@ -1417,9 +1417,10 @@ public class MeretMarketHandler : FieldPacketHandler {
     // The client sends the typed words as they are and shows a product by its own item table's name, so a product is
     // found by each of its item's names (ItemNameTable).
     internal static IEnumerable<MarketItem> FilterByString(IEnumerable<MarketItem> items, string searchString, ItemNameTable names) {
+        string letters = ItemNameTable.Letters(searchString);
         return items.Where(item => item is UgcMarketItem ugc
             ? ugc.HasText(searchString)
-            : names.HasText(item.ItemMetadata, searchString));
+            : names.HasText(item.ItemMetadata, letters));
     }
 
     // The client's sort names (asbilldata.cpp:32): 1 Buy, 5 ChartOrder, 6 BuyTotal. ChartOrder is the shop table's own

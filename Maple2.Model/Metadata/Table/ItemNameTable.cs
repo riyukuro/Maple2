@@ -12,7 +12,11 @@ public record ItemNameTable(IReadOnlyDictionary<int, string[]> Names) : Table {
     // The item with that name.
     public ItemMetadata Named(ItemMetadata item) => string.IsNullOrWhiteSpace(item.Name) && NameOf(item) is { Length: > 0 } name ? item with { Name = name } : item;
 
-    // Whether one of the item's names holds the text, in any case and with or without its spaces.
+    // The text without its spaces, made once for a search: the names are compared without them, and a text of many
+    // thousand spaces would be walked again for each letter of each name.
+    public static string Letters(string text) => string.Concat(text.Where(letter => !char.IsWhiteSpace(letter)));
+
+    // Whether one of the item's names holds the text (Letters), in any case and with or without its spaces.
     public bool HasText(ItemMetadata item, string text) {
         if (item.Name != null && Holds(item.Name, text)) {
             return true;

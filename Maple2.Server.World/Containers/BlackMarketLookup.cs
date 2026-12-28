@@ -5,6 +5,7 @@ using Maple2.Model;
 using Maple2.Model.Enum;
 using Maple2.Model.Error;
 using Maple2.Model.Game;
+using Maple2.Model.Metadata;
 using Serilog;
 
 namespace Maple2.Server.World.Containers;
@@ -60,6 +61,7 @@ public class BlackMarketLookup : IDisposable {
                                     int maxSocketCount, string name, int startPage, BlackMarketSort sortBy, Dictionary<BasicAttribute, BasicOption> basicOptions, Dictionary<SpecialAttribute, SpecialOption> specialOptions) {
         CheckStored();
         IList<BlackMarketListing> results = new List<BlackMarketListing>();
+        string letters = ItemNameTable.Letters(name);
 
         foreach (BlackMarketListing listing in listings.Values) {
             if (listing.ExpiryTime < DateTime.UtcNow.ToEpochSeconds()) {
@@ -71,7 +73,7 @@ public class BlackMarketLookup : IDisposable {
             }
 
             // By the name the player's client shows, as the Meret Market's search.
-            if (!string.IsNullOrWhiteSpace(name) && !tableMetadata.ItemNameTable.HasText(listing.Item.Metadata, name)) {
+            if (letters.Length > 0 && !tableMetadata.ItemNameTable.HasText(listing.Item.Metadata, letters)) {
                 continue;
             }
 

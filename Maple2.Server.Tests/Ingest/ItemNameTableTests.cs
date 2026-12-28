@@ -33,6 +33,15 @@ public class ItemNameTableTests {
         Assert.That(ItemNameTable.Holds(name, text), Is.EqualTo(holds));
     }
 
+    // A search asks every offer, so a text is stripped once: 30,000 spaces in it cost each name nothing.
+    [Test]
+    public void ALongTextIsComparedByItsLettersOnly() {
+        string spaces = new(' ', 30_000);
+        Assert.That(ItemNameTable.Letters($"{spaces}re\t{spaces}D hat\u3000"), Is.EqualTo("reDhat"));
+        Assert.That(ItemNameTable.Letters(spaces), Is.Empty);
+        Assert.That(ItemNameTable.Holds("Red Hat", ItemNameTable.Letters($"{spaces}re{spaces}D hat")), Is.True);
+    }
+
     [Test]
     public void TheTableKeepsTheOtherNamesInTheirOrder() {
         ItemNameTable table = ItemNameTable.Of(
