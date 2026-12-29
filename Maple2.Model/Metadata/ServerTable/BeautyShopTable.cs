@@ -7,7 +7,6 @@ public record BeautyShopTable(IReadOnlyDictionary<int, BeautyShopMetadata> Entri
 public record BeautyShopMetadata(
     int Id,
     BeautyShopCategory Category,
-    int SubType,
     BeautyShopCostMetadata StyleCostMetadata,
     BeautyShopCostMetadata ColorCostMetadata,
     bool IsRandom,

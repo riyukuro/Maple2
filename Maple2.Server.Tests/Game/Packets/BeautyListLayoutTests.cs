@@ -26,7 +26,7 @@ public class BeautyListLayoutTests {
 
     private static BeautyShop Shop() {
         var cost = new BeautyShopCostMetadata(ShopCurrencyType.Meret, 170, "", 0);
-        return new BeautyShop(new BeautyShopMetadata(508, BeautyShopCategory.Hair, 17, cost, cost, false, false,
+        return new BeautyShop(new BeautyShopMetadata(508, BeautyShopCategory.Hair, cost, cost, false, false,
             20300246, 20300244, ItemTag.None, [], []), []);
     }
 

@@ -24,7 +24,7 @@ public class BeautyShopTypeTests {
     private static readonly BeautyShopCostMetadata Free = new(ShopCurrencyType.Meso, 0, string.Empty, 0);
 
     private static BeautyShopMetadata Shop(int id, BeautyShopCategory category, bool random = false) =>
-        new(id, category, 0, Free, Free, random, false, 0, 0, ItemTag.None, [], []);
+        new(id, category, Free, Free, random, false, 0, 0, ItemTag.None, [], []);
 
     private static ScriptFunctionMetadata Function(int npcId, string uiArg, string uiName) => new(npcId, 1, ScriptType.Npc, 1, true, 99,
         uiName, uiArg, "", 0, 0, "", "", [], [], 0, "", "", "", 0, 0, 0, 0, false);

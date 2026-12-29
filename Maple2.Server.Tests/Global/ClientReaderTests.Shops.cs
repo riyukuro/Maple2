@@ -126,7 +126,7 @@ public partial class ClientReaderTests {
     private static readonly BeautyShopCostMetadata BeautyCost = new(ShopCurrencyType.Meret, 170, "", 0);
 
     private static BeautyShop Salon() {
-        var shop = new BeautyShop(new BeautyShopMetadata(508, BeautyShopCategory.Hair, 17, BeautyCost, BeautyCost, false, false, 20300246, 20300244, ItemTag.None, [], []), [
+        var shop = new BeautyShop(new BeautyShopMetadata(508, BeautyShopCategory.Hair, BeautyCost, BeautyCost, false, false, 20300246, 20300244, ItemTag.None, [], []), [
             new BeautyShopItem(10200001, BeautyCost, 1, 12, 3, 20, ShopItemLabel.New),
             new BeautyShopItem(10200002, BeautyCost, 1, 0, 0, 0, ShopItemLabel.None),
         ]);
@@ -161,11 +161,15 @@ public partial class ClientReaderTests {
     }
 
     // Recorded global shop heads: the field behind the returned voucher is the item tag of the shop's own voucher.
-    [TestCase(505, 28, ItemTag.beauty_makeup, 20)]
-    [TestCase(504, 17, ItemTag.beauty_hair, 17)]
-    [TestCase(510, 20, ItemTag.None, 0)]
-    public void BeautyShopVoucherTag(int shopId, int kmsNumber, ItemTag tag, int expected) {
-        var shop = new BeautyShop(new BeautyShopMetadata(shopId, BeautyShopCategory.Hair, kmsNumber, BeautyCost, BeautyCost, false, false, 0, 20300037, tag, [], []), []);
+    [TestCase(500, ItemTag.beauty_face, 16)]
+    [TestCase(501, ItemTag.beauty_skin, 19)]
+    [TestCase(504, ItemTag.beauty_hair, 17)]
+    [TestCase(505, ItemTag.beauty_makeup, 20)]
+    [TestCase(506, ItemTag.beauty_itemcolor, 18)]
+    [TestCase(509, ItemTag.None, 0)]
+    [TestCase(510, ItemTag.None, 0)]
+    public void BeautyShopVoucherTag(int shopId, ItemTag tag, int expected) {
+        var shop = new BeautyShop(new BeautyShopMetadata(shopId, BeautyShopCategory.Hair, BeautyCost, BeautyCost, false, false, 0, 20300037, tag, [], []), []);
         var writer = new ByteWriter();
         shop.WriteTo(writer);
         const int tagOffset = 1 + 4 + 4 + 4 + 1 + 4; // type, shop id, category, voucher, random, returned voucher

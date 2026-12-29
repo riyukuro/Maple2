@@ -25,8 +25,9 @@ public class BeautyShop : IByteSerializable {
         writer.WriteInt(Metadata.CouponId);
         writer.WriteBool(Metadata.IsRandom); // KMS2 sends 1 for the random hair shop, 0 for the dye shop
         writer.WriteInt(Metadata.ReturnCouponId);
-        // The global client looks for its voucher by this item tag; the numbers kept for KMS name another tag for two shops. Its tag numbers are the server's own.
-        writer.WriteInt(ClientVersion.IsGms2 ? (int) Metadata.CouponTag : Metadata.SubType);
+        // The item tag of the shop's voucher: the client offers "use voucher" while the bag holds an item of it
+        // (UIBeautyShopDialog::IsCouponSaleActive, uibeautyshopdialog.cpp:2154; UIItemColoringDialog::GetCouponCount).
+        writer.WriteInt(ItemTagMap.ToClient(Metadata.CouponTag));
         writer.WriteByte();
         writer.WriteClass<BeautyShopCost>(Metadata.StyleCostMetadata);
         writer.WriteClass<BeautyShopCost>(Metadata.ColorCostMetadata);

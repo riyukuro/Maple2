@@ -51,7 +51,7 @@ public class BeautyOfferedLookTests {
         worn = session.Item.Equips.Get(worn.Uid)!; // the session's own copy
         worn.Appearance = appearance;
         var fee = new BeautyShopCostMetadata(ShopCurrencyType.Meso, 1000, string.Empty, 0);
-        session.BeautyShop = new BeautyShop(new BeautyShopMetadata(504, category, 0, fee, fee, false, false, 0, 0, ItemTag.None, [], []),
+        session.BeautyShop = new BeautyShop(new BeautyShopMetadata(504, category, fee, fee, false, false, 0, 0, ItemTag.None, [], []),
             [new BeautyShopItem(Hair, fee, 1, 0, 0, 0, default)]) {
             Type = category is BeautyShopCategory.Dye or BeautyShopCategory.Mirror ? BeautyShopType.Modify : BeautyShopType.Default,
         };

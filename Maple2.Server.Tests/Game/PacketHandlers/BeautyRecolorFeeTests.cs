@@ -28,7 +28,7 @@ public class BeautyRecolorFeeTests {
         test.EnterMap(TestGameSession.Map(2000062));
         var style = new BeautyShopCostMetadata(ShopCurrencyType.Meso, 1000, string.Empty, 0);
         var color = new BeautyShopCostMetadata(ShopCurrencyType.Meso, 300, string.Empty, 0);
-        session.BeautyShop = new BeautyShop(new BeautyShopMetadata(505, category, 0, style, color, false, false, 0, 0, ItemTag.None, [], []), []) {
+        session.BeautyShop = new BeautyShop(new BeautyShopMetadata(505, category, style, color, false, false, 0, 0, ItemTag.None, [], []), []) {
             Type = type,
         };
         session.Currency.Meso = 5000;

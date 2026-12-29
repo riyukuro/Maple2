@@ -52,7 +52,7 @@ public class BeautyPaletteLockTests {
         wornEyes.Appearance = new ItemAppearance(new EquipColor(white, white, white, Palette, OpenColor));
         var fee = new BeautyShopCostMetadata(ShopCurrencyType.Meso, 1000, string.Empty, 0);
         var row = new BeautyShopItem(Eyes, fee, 1, 0, 0, 0, default);
-        session.BeautyShop = new BeautyShop(new BeautyShopMetadata(500, category, 0, fee, fee, false, false, 0, 0, ItemTag.None, [], []), [row]) {
+        session.BeautyShop = new BeautyShop(new BeautyShopMetadata(500, category, fee, fee, false, false, 0, 0, ItemTag.None, [], []), [row]) {
             Type = category == BeautyShopCategory.Dye ? BeautyShopType.Modify : BeautyShopType.Default,
         };
         session.Currency.Meso = 5000;

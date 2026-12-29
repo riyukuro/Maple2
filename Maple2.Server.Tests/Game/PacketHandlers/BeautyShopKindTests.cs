@@ -31,7 +31,7 @@ public class BeautyShopKindTests {
 
     private static BeautyShopMetadata Row(int id, bool random, params BeautyShopItem[] items) {
         var fee = new BeautyShopCostMetadata(ShopCurrencyType.Meso, 300, string.Empty, 0);
-        return new BeautyShopMetadata(id, BeautyShopCategory.Hair, 0, fee, fee, random, false, 0, 0, ItemTag.None, items, []);
+        return new BeautyShopMetadata(id, BeautyShopCategory.Hair, fee, fee, random, false, 0, 0, ItemTag.None, items, []);
     }
 
     [TestCase(BeautyShopType.Default, 0)]

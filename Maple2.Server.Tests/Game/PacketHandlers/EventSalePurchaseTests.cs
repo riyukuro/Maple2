@@ -153,7 +153,7 @@ public class EventSalePurchaseTests {
     private GameSession StartInShop(ShopCurrencyType currency) {
         GameSession session = test.Start();
         var fee = new BeautyShopCostMetadata(currency, 1000, string.Empty, 0);
-        session.BeautyShop = new BeautyShop(new BeautyShopMetadata(Shop, BeautyShopCategory.Skin, 0, fee, fee, false, false, 0, 0, ItemTag.None, [], []), []);
+        session.BeautyShop = new BeautyShop(new BeautyShopMetadata(Shop, BeautyShopCategory.Skin, fee, fee, false, false, 0, 0, ItemTag.None, [], []), []);
         session.Currency.Meso = 5000;
         session.Currency.Meret = 5000;
         test.TakeSent();

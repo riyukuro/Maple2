@@ -28,7 +28,7 @@ public class BeautyGearDyeTests {
         test.Start();
         test.EnterMap(TestGameSession.Map(2000062));
         var fee = new BeautyShopCostMetadata(ShopCurrencyType.Meso, 1000, string.Empty, 0);
-        session.BeautyShop = new BeautyShop(new BeautyShopMetadata(506, BeautyShopCategory.Dye, 0, fee, fee, false, false, 0, 0, ItemTag.None, [], []), []) {
+        session.BeautyShop = new BeautyShop(new BeautyShopMetadata(506, BeautyShopCategory.Dye, fee, fee, false, false, 0, 0, ItemTag.None, [], []), []) {
             Type = BeautyShopType.Modify,
         };
         test.TakeSent();
@@ -81,7 +81,7 @@ public class BeautyGearDyeTests {
     [TestCase(BeautyShopCategory.Skin)]
     public void ADyeOutsideTheItemColorShopIsRefused(BeautyShopCategory category) {
         var fee = new BeautyShopCostMetadata(ShopCurrencyType.Meso, 1000, string.Empty, 0);
-        session.BeautyShop = new BeautyShop(new BeautyShopMetadata(505, category, 0, fee, fee, false, false, 0, 0, ItemTag.None, [], []), []) {
+        session.BeautyShop = new BeautyShop(new BeautyShopMetadata(505, category, fee, fee, false, false, 0, 0, ItemTag.None, [], []), []) {
             Type = category == BeautyShopCategory.Skin ? BeautyShopType.Modify : BeautyShopType.Default,
         };
         session.Currency.Meso = 5000;

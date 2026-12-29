@@ -33,7 +33,7 @@ public class BeautyFiniteAppearanceTests {
         test.EnterMap(TestGameSession.Map(2000062));
         worn = session.Item.Equips.Get(worn.Uid)!; // the session's own copy
         var fee = new BeautyShopCostMetadata(ShopCurrencyType.Meso, 1000, string.Empty, 0);
-        session.BeautyShop = new BeautyShop(new BeautyShopMetadata(506, category, 0, fee, fee, false, false, 0, 0, ItemTag.None, [], []), []) { Type = type };
+        session.BeautyShop = new BeautyShop(new BeautyShopMetadata(506, category, fee, fee, false, false, 0, 0, ItemTag.None, [], []), []) { Type = type };
         session.Currency.Meso = 5000;
         test.TakeSent();
     }

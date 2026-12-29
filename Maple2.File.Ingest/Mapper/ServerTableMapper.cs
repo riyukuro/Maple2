@@ -3163,18 +3163,6 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
             entries.Add(shopId, new BeautyShopMetadata(
                 Id: shop.shopID,
                 Category: (BeautyShopCategory) shop.categoryID,
-                SubType: shop.shopID switch {
-                    // Hardcoding this because I'm not sure where this information is located in the xmls
-                    500 => 16,
-                    501 => 19,
-                    504 => 17,
-                    505 => 28,
-                    506 => 18,
-                    508 => 21,
-                    509 => 0,
-                    510 => 20,
-                    _ => 0,
-                },
                 StyleCostMetadata: new BeautyShopCostMetadata(
                     CurrencyType: (ShopCurrencyType) shop.stylePaymentType,
                     Price: shop.stylePrice,

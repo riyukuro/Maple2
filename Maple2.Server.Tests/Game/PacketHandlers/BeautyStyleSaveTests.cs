@@ -56,7 +56,7 @@ public class BeautyStyleSaveTests {
     private void Open(BeautyShopType type) {
         var style = new BeautyShopCostMetadata(ShopCurrencyType.Meso, 1000, string.Empty, 0);
         var color = new BeautyShopCostMetadata(ShopCurrencyType.Meso, 0, string.Empty, 0);
-        session.BeautyShop = new BeautyShop(new BeautyShopMetadata(510, BeautyShopCategory.Hair, 0, style, color, false, false, 0, 0,
+        session.BeautyShop = new BeautyShop(new BeautyShopMetadata(510, BeautyShopCategory.Hair, style, color, false, false, 0, 0,
             ItemTag.None, [], []), []) {
             Type = type,
         };
@@ -157,7 +157,7 @@ public class BeautyStyleSaveTests {
     private Item BuyHairInASale(bool pcRoom = false) {
         test.AddEvent(7001, GameEventType.SaleBeautyShop, new SaleBeautyShop(510, 3000, pcRoom));
         var fee = new BeautyShopCostMetadata(ShopCurrencyType.Meso, 1000, string.Empty, 0);
-        session.BeautyShop = new BeautyShop(new BeautyShopMetadata(510, BeautyShopCategory.Hair, 0, fee, fee, false, false, 0, 0,
+        session.BeautyShop = new BeautyShop(new BeautyShopMetadata(510, BeautyShopCategory.Hair, fee, fee, false, false, 0, 0,
             ItemTag.None, [], []), [new BeautyShopItem(OtherHairId, fee, 1, 0, 0, 0, default)]);
         Send(3, writer => {
             writer.WriteByte(0);

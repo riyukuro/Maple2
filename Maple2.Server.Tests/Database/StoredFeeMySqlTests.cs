@@ -635,7 +635,7 @@ public class StoredFeeMySqlTests : MySqlSessionTests {
         session.Beauty = new BeautyManager(session);
         session.Beauty.SavePreviousHair(worn);
         var fee = new BeautyShopCostMetadata(ShopCurrencyType.Meso, 300, string.Empty, 0);
-        session.BeautyShop = new BeautyShop(new BeautyShopMetadata(508, BeautyShopCategory.Hair, 0, fee, fee, true, false, Coupon, 0,
+        session.BeautyShop = new BeautyShop(new BeautyShopMetadata(508, BeautyShopCategory.Hair, fee, fee, true, false, Coupon, 0,
             ItemTag.None, [], []), []) {
             Type = BeautyShopType.Random,
         };

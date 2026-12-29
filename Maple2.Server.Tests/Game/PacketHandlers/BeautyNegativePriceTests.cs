@@ -25,7 +25,7 @@ public class BeautyNegativePriceTests {
         test.SetServerTable(new ConstantsTable(KarmaTokenMax: 30000));
         var style = new BeautyShopCostMetadata(ShopCurrencyType.Meso, 1000, string.Empty, 0);
         var color = new BeautyShopCostMetadata(currency, price, string.Empty, 0);
-        session.BeautyShop = new BeautyShop(new BeautyShopMetadata(501, BeautyShopCategory.Skin, 0, style, color, false, false, 0, 0, ItemTag.None, [], []), []) {
+        session.BeautyShop = new BeautyShop(new BeautyShopMetadata(501, BeautyShopCategory.Skin, style, color, false, false, 0, 0, ItemTag.None, [], []), []) {
             Type = BeautyShopType.Modify,
         };
         session.Currency.Meso = 5000;

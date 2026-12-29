@@ -53,7 +53,7 @@ public class BeautyFeePathTests {
         var style = new BeautyShopCostMetadata(ShopCurrencyType.Meso, 1000, string.Empty, 0);
         var color = new BeautyShopCostMetadata(ShopCurrencyType.Meso, 300, string.Empty, 0);
         var row = new BeautyShopItem(NewFace, style, 1, 0, 0, 0, ShopItemLabel.None);
-        session.BeautyShop = new BeautyShop(new BeautyShopMetadata(ShopId, BeautyShopCategory.Face, 0, style, color, false, false, 0,
+        session.BeautyShop = new BeautyShop(new BeautyShopMetadata(ShopId, BeautyShopCategory.Face, style, color, false, false, 0,
             VoucherCouponId, ItemTag.beauty_face, [row], []), [row]) {
             Type = BeautyShopType.Default,
         };
@@ -245,7 +245,7 @@ public class BeautyFeePathTests {
         var style = new BeautyShopCostMetadata(ShopCurrencyType.Meso, 300, string.Empty, 0);
         var color = new BeautyShopCostMetadata(ShopCurrencyType.Meso, 0, string.Empty, 0);
         var row = new BeautyShopItem(10200001, style, 1, 0, 0, 0, ShopItemLabel.None);
-        session.BeautyShop = new BeautyShop(new BeautyShopMetadata(504, BeautyShopCategory.Hair, 0, style, color, false, false, 0, 0,
+        session.BeautyShop = new BeautyShop(new BeautyShopMetadata(504, BeautyShopCategory.Hair, style, color, false, false, 0, 0,
             ItemTag.None, [row], []), [row]) {
             Type = BeautyShopType.Random,
         };

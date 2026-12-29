@@ -45,7 +45,7 @@ public class BeautyRandomHairTests {
         var style = new BeautyShopCostMetadata(currency, 300, string.Empty, 0);
         var color = new BeautyShopCostMetadata(ShopCurrencyType.Meso, 0, string.Empty, 0);
         var row = new BeautyShopItem(10200001, style, 1, 0, 0, 0, ShopItemLabel.None);
-        session.BeautyShop = new BeautyShop(new BeautyShopMetadata(ShopId, BeautyShopCategory.Hair, 0, style, color, false, false, 0, 0,
+        session.BeautyShop = new BeautyShop(new BeautyShopMetadata(ShopId, BeautyShopCategory.Hair, style, color, false, false, 0, 0,
             ItemTag.None, [row], []), [row]) {
             Type = type,
         };
@@ -124,7 +124,7 @@ public class BeautyRandomHairTests {
         test.EnterMap(TestGameSession.Map(2000062));
         session.Beauty = new BeautyManager(session);
         var fee = new BeautyShopCostMetadata(ShopCurrencyType.Meso, 300, string.Empty, 0);
-        session.BeautyShop = new BeautyShop(new BeautyShopMetadata(508, BeautyShopCategory.Hair, 0, fee, fee, true, false, coupon, 0,
+        session.BeautyShop = new BeautyShop(new BeautyShopMetadata(508, BeautyShopCategory.Hair, fee, fee, true, false, coupon, 0,
             ItemTag.None, [], []), []) {
             Type = BeautyShopType.Random,
         };
@@ -157,7 +157,7 @@ public class BeautyRandomHairTests {
         var fee = new BeautyShopCostMetadata(ShopCurrencyType.Meso, 300, string.Empty, 0);
         var row = new BeautyShopItem(10200001, fee, 1, 0, 0, 0, ShopItemLabel.None);
         test.SetServerTable(new BeautyShopTable(new Dictionary<int, BeautyShopMetadata> {
-            [600] = new(600, BeautyShopCategory.Hair, 0, fee, fee, true, false, coupon, 0, ItemTag.None, [row], []),
+            [600] = new(600, BeautyShopCategory.Hair, fee, fee, true, false, coupon, 0, ItemTag.None, [row], []),
         }));
         test.SetTable(new ItemOptionPickTable(new Dictionary<int, IReadOnlyDictionary<int, ItemOptionPickTable.Option>>()));
         test.SetTable(new ItemOptionConstantTable(new Dictionary<int, IReadOnlyDictionary<int, ItemOptionConstant>>()));
@@ -210,7 +210,7 @@ public class BeautyRandomHairTests {
         session.Beauty = new BeautyManager(session);
         session.Beauty.SavePreviousHair(worn);
         var fee = new BeautyShopCostMetadata(ShopCurrencyType.Meso, 300, string.Empty, 0);
-        session.BeautyShop = new BeautyShop(new BeautyShopMetadata(508, BeautyShopCategory.Hair, 0, fee, fee, true, false, coupon, 0,
+        session.BeautyShop = new BeautyShop(new BeautyShopMetadata(508, BeautyShopCategory.Hair, fee, fee, true, false, coupon, 0,
             ItemTag.None, [], []), []) {
             Type = BeautyShopType.Random,
         };
@@ -249,7 +249,7 @@ public class BeautyRandomHairTests {
         session.Beauty = new BeautyManager(session);
         session.Beauty.SavePreviousHair(worn);
         var fee = new BeautyShopCostMetadata(ShopCurrencyType.Meso, 300, string.Empty, 0);
-        session.BeautyShop = new BeautyShop(new BeautyShopMetadata(508, BeautyShopCategory.Hair, 0, fee, fee, true, false, coupon, 0,
+        session.BeautyShop = new BeautyShop(new BeautyShopMetadata(508, BeautyShopCategory.Hair, fee, fee, true, false, coupon, 0,
             ItemTag.None, [], []), []) {
             Type = BeautyShopType.Random,
         };

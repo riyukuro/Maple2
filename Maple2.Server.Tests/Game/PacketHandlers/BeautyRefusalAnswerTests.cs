@@ -51,7 +51,7 @@ public class BeautyRefusalAnswerTests {
         worn.Appearance = new HairAppearance(EquipColor.None, 1f, frontLength: 1f);
         var fee = new BeautyShopCostMetadata(currency, 1000, string.Empty, 0);
         BeautyShopItem[] items = rows ? [new BeautyShopItem(Other, fee, 1, 0, 0, level, default)] : [];
-        session.BeautyShop = new BeautyShop(new BeautyShopMetadata(504, category, 0, fee, fee, false, false, 0, 0, coupon, items, []), items) { Type = type };
+        session.BeautyShop = new BeautyShop(new BeautyShopMetadata(504, category, fee, fee, false, false, 0, 0, coupon, items, []), items) { Type = type };
         session.Currency.Meso = 5000;
         test.TakeSent();
     }

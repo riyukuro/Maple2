@@ -25,7 +25,7 @@ public class BeautyShopLockTests {
         test.EnterMap(TestGameSession.Map(2000062));
         var fee = new BeautyShopCostMetadata(ShopCurrencyType.Meso, 1000, string.Empty, 0);
         var item = new BeautyShopItem(Eyes, fee, 1, achievementId, rank, requiredLevel, default);
-        session.BeautyShop = new BeautyShop(new BeautyShopMetadata(Shop, default, 0, fee, fee, false, false, 0, 0, ItemTag.None, [], []), [item]);
+        session.BeautyShop = new BeautyShop(new BeautyShopMetadata(Shop, default, fee, fee, false, false, 0, 0, ItemTag.None, [], []), [item]);
         session.Currency.Meso = 5000;
         test.TakeSent();
     }
