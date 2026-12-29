@@ -203,6 +203,13 @@ public partial class ClientReaderTests {
             foreach (Inbound op in Enum.GetValues<Inbound>()) {
                 // the client names no global number for these two
                 if (op is Inbound.DataPatch or Inbound.ShutdownNotice) continue;
+                // only the global client has this one (CSceneStateGame::OnItemTitleCount, a title item's new count), and no
+                // packet of this server may come out as it: the Korean 0x5F is its 0x60, the Korean 0x60 its 0x62
+                if (op == Inbound.ItemTitleCount) {
+                    Assert.That(Client.Number(op), Is.EqualTo(0x61), op.ToString());
+                    Assert.That(Enum.GetValues<SendOp>().Where(sent => WireNumbers.ToGms2(sent) == 0x61), Is.Empty, op.ToString());
+                    continue;
+                }
                 ushort number = WireNumbers.ToGms2((SendOp) ProtocolProfile.Kms2525.Number(op));
                 bool known = Client.TryInbound(number, out Inbound found);
                 Assert.That(known ? found : (Inbound?) null, Is.EqualTo(number == WireNumbers.NONE ? (Inbound?) null : op), op.ToString());
