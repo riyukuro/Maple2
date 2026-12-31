@@ -300,14 +300,17 @@ public class EventBoardTests {
         try {
             Target.ServerWindows = "";
             GameSession off = new TestGameSession().Start();
-            off.WriteHello();
+            byte[] helloOff = off.WriteHello().ToArray();
             Target.ServerWindows = "boards";
             GameSession on = new TestGameSession().Start();
-            on.WriteHello();
+            byte[] helloOn = on.WriteHello().ToArray();
 
             Assert.Multiple(() => {
                 Assert.That(off.ExtensionsOffered.Has(ServerExtension.ServerWindows), Is.False);
                 Assert.That(on.ExtensionsOffered, Is.EqualTo(off.ExtensionsOffered.Union(ExtensionSet.Of(ServerExtension.ServerWindows))));
+                // Every client gets the hello. The original one reads its first 19 bytes; the offer's bit is behind them, and nothing else moves.
+                Assert.That(helloOn, Has.Length.EqualTo(helloOff.Length));
+                Assert.That(Enumerable.Range(0, helloOn.Length).Where(i => helloOn[i] != helloOff[i]), Is.EqualTo(new[] { 19 + 8 + (int) ServerExtension.ServerWindows / 8 }));
             });
         } finally {
             Target.ServerWindows = before;
