@@ -30,6 +30,33 @@ public sealed class ServerWindowForm {
         return form;
     }
 
+    // Throws FormatException when an address names two things, or nothing: the client does not take such a window.
+    public void Check() {
+        var names = new HashSet<string> { "foot", "window" };
+        foreach (JsonObject named in Objects(root["foot"]).Concat(Objects(root["tabs"]))) {
+            Fresh(named, names);
+        }
+        foreach (JsonObject part in AllParts()) {
+            // A part of these kinds is named by a press.
+            if (part["id"] != null || part["buttons"] != null || Text(part, "part") is "number" or "choice") {
+                Fresh(part, names);
+            }
+            foreach (string list in new[] { "rows", "buttons", "options" }) {
+                var inside = new HashSet<string>();
+                foreach (JsonObject named in Objects(part[list])) {
+                    Fresh(named, inside);
+                }
+            }
+        }
+    }
+
+    private static void Fresh(JsonObject named, HashSet<string> seen) {
+        string id = Text(named, "id");
+        if (id.Length == 0 || !seen.Add(id)) {
+            throw new FormatException(id.Length == 0 ? "something in the window needs an \"id\"" : $"the id \"{id}\" is there twice");
+        }
+    }
+
     // As it is sent: with the seconds left now.
     public byte[] Body(long now) => ServerWindowPacket.Bytes(Left(root, now));
 

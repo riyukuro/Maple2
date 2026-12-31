@@ -365,6 +365,35 @@ public class ServerWindowManagerTests {
         Assert.That(client.Windows, Is.Empty);
     }
 
+    private static readonly Action<JsonObject>[] Doubled = [
+        shown => Wares(shown).Add(new JsonObject { ["id"] = "sword", ["title"] = "sword" }),
+        shown => ((JsonArray) shown["parts"]!).Add(new JsonObject { ["part"] = "number", ["id"] = "amount", ["min"] = 1, ["max"] = 9, ["value"] = 1 }),
+        shown => ((JsonArray) shown["parts"]!).Add(new JsonObject { ["part"] = "text", ["id"] = "wares", ["text"] = "x" }),
+        shown => ((JsonArray) shown["foot"]!).Add(new JsonObject { ["id"] = "again", ["text"] = "Again" }),
+        shown => shown["parts"]![0]!["id"] = "foot",
+    ];
+
+    private static JsonArray Wares(JsonObject shown) => (JsonArray) shown["parts"]![2]!["rows"]!;
+
+    // An id that is there twice names nothing: the client does not take such a window, and no press could be told apart.
+    [Test]
+    public void AWindowWithAnIdTwice_IsNotOpened_AndAnOpenOneCloses([Range(0, 4)] int which) {
+        Doubled[which](shop.Now);
+        Hello();
+        windows.Handle(new ServerWindowRequest.Ask(++act, "shop"));
+        Assert.That(client.Windows, Is.Empty);
+
+        shop.Now = Rows(("sword", 100, true), ("bow", 200, false));
+        windows.Handle(new ServerWindowRequest.Ask(++act, "shop"));
+        uint window = client.Windows.Keys.Single();
+        shop.OnPress = _ => {
+            Doubled[which](shop.Now);
+            return new ServerWindowReply(true);
+        };
+        Assert.That(Press(window, 1), Is.True, "the press was done, and is answered");
+        Assert.That(client.Windows, Is.Empty);
+    }
+
     // Any window to any other: the client has the server's window after each, whether it came as a change or whole.
     [Test]
     public void AfterAnyChange_TheClientHasTheServersWindow() {

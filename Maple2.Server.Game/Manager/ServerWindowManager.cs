@@ -263,6 +263,7 @@ public sealed class ServerWindowManager {
     private (ServerWindowForm Form, byte[] Body)? Describe(ServerWindow window, ServerWindowForm? before, long now) {
         try {
             ServerWindowForm form = ServerWindowForm.Of(window.Describe(viewer!), now, before);
+            form.Check();
             byte[] body = form.Body(now);
             if (body.Length <= ServerWindowPacket.MaxBody) {
                 return (form, body);
