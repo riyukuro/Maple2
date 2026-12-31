@@ -75,6 +75,7 @@ public class ServerWindowManagerTests {
         }
 
         private static JsonObject Body(byte[] packet, int at) {
+            Assert.That(BitConverter.ToInt32(packet, at + 1), Is.LessThanOrEqualTo(ServerWindowPacket.MaxBody), "the client drops a longer body");
             var sent = new MemoryStream(packet, at + 9, packet.Length - at - 9);
             return (JsonObject) JsonNode.Parse(packet[at] == 0 ? sent : new DeflateStream(sent, CompressionMode.Decompress))!;
         }
@@ -363,6 +364,26 @@ public class ServerWindowManagerTests {
         Hello();
         windows.Handle(new ServerWindowRequest.Ask(1, "shop"));
         Assert.That(client.Windows, Is.Empty);
+    }
+
+    // Every row is another one: the change names each row's place too, and is longer than the window itself.
+    [Test]
+    public void AChangeOverTheLimit_IsSentAsTheWholeWindow() {
+        JsonObject Many(char id) => new() {
+            ["title"] = "Shop", ["parts"] = new JsonArray(new JsonObject {
+                ["part"] = "list", ["id"] = "wares", ["rows"] = new JsonArray(Enumerable.Range(0, 1700).Select(i =>
+                    (JsonNode) new JsonObject { ["id"] = $"{id}{i}", ["title"] = "0123456789" }).ToArray()),
+            }),
+        };
+        shop.Now = Many('a');
+        uint window = OpenShop();
+        shop.Now = Many('b');
+        client.Kinds.Clear();
+        Look();
+
+        Assert.That(client.Kinds, Is.EqualTo(new byte[] { 1 }));
+        Assert.That(client.Windows[window].Revision, Is.EqualTo(2));
+        SameAsTheClients(window);
     }
 
     private static readonly Action<JsonObject>[] Doubled = [

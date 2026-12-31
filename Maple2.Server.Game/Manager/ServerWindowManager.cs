@@ -253,10 +253,11 @@ public sealed class ServerWindowManager {
         page.Form = form;
         page.Revision++;
         page.Note();
-        if (change == null) {
+        // A change names each row's place, so it can be longer than the window itself.
+        if (change == null || ServerWindowPacket.Bytes(change) is not { Length: <= ServerWindowPacket.MaxBody } bytes) {
             SendOpen(page, ServerWindowCause.None, 0, body);
         } else {
-            send(ServerWindowPacket.Change(page.Number, page.Revision, ServerWindowPacket.Bytes(change)));
+            send(ServerWindowPacket.Change(page.Number, page.Revision, bytes));
         }
     }
 
