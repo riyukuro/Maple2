@@ -28,8 +28,17 @@ public class ExtensionHandler : ExtensionHandler<GameSession> {
         ExtensionCommand command = reader.Peek<ExtensionCommand>();
         if (command == ExtensionCommand.ServerWindows) {
             // On the field thread as well: a press may give items. Dropped here when it is too long or one too many.
-            return !session.Extensions.Has(ServerExtension.ServerWindows) || reader.Available > ServerWindowRequest.MaxSize + 1
-                   || !session.TakesWindowRequest(Environment.TickCount64) || windows.TryHandleDeferred(session, reader);
+            if (!session.Extensions.Has(ServerExtension.ServerWindows) || reader.Available > ServerWindowRequest.MaxSize + 1
+                || !session.TakesWindowRequest(Environment.TickCount64)) {
+                return true;
+            }
+            // The hello answers the offer, which goes out at the entry: it comes while the client still loads the field,
+            // when the field takes nothing yet. It gives nothing and moves nothing, so it is taken here.
+            if (reader.Available > 1 && reader.Peek<ushort>() >> 8 == ServerWindowRequest.HelloKind) {
+                Take(session, reader);
+                return true;
+            }
+            return windows.TryHandleDeferred(session, reader);
         }
         if (command != ExtensionCommand.RemoteMotion) {
             return false;
@@ -48,6 +57,14 @@ public class ExtensionHandler : ExtensionHandler<GameSession> {
         packet.Read<ExtensionCommand>();
         if (session.Extensions.Has(ServerExtension.SeamlessChannel) && packet.Available == 6) {
             session.AskSeamless(packet.ReadShort(), packet.ReadInt());
+        }
+    }
+
+    // Bytes that are no request are dropped.
+    private static void Take(GameSession session, IByteReader packet) {
+        packet.Read<ExtensionCommand>();
+        if (ServerWindowRequest.Read(packet.ReadBytes(packet.Remaining())) is { } request) {
+            session.Windows?.Handle(request);
         }
     }
 
@@ -98,18 +115,13 @@ public class ExtensionHandler : ExtensionHandler<GameSession> {
         }
     }
 
-    // ExtensionCommand.ServerWindows: what the player did in a window the server described. Bytes that are no request
-    // are dropped.
+    // ExtensionCommand.ServerWindows: what the player did in a window the server described.
     internal sealed class ServerWindowHandler : FieldPacketHandler {
         public override RecvOp OpCode => RecvOp.Extension;
 
         public override void Handle(GameSession session, IByteReader packet) {
-            if (session.State != SessionState.Connected || session.Field == null || session.Windows == null) {
-                return;
-            }
-            packet.Read<ExtensionCommand>();
-            if (ServerWindowRequest.Read(packet.ReadBytes(packet.Remaining())) is { } request) {
-                session.Windows.Handle(request);
+            if (session.State == SessionState.Connected && session.Field != null) {
+                Take(session, packet);
             }
         }
     }

@@ -352,12 +352,15 @@ public class EventBoardTests {
     public void AClientWithTheExtension_OpensTheBoard_SeesItMove_AndTakesTheReward() {
         Agree(test, ExtensionSet.Of(ServerExtension.ServerWindows));
         test.EnterMap(TestGameSession.Map(2000023));
+        // the offer comes at the entry to the server, and the client says hello while it still loads the field
+        session.State = SessionState.ChangeMap;
         session.StartWindows([board]);
         session.Windows!.SendOffer();
         Receive(0, 1, 2, (byte) 'e', (byte) 'n', 2, 4, (byte) 'l', (byte) 'i', (byte) 's', (byte) 't', 9, (byte) 'c', (byte) 'o', (byte) 'u', (byte) 'n', (byte) 't',
             (byte) 'd', (byte) 'o', (byte) 'w', (byte) 'n');
         Assert.That(Extensions(test).Select(packet => packet[3]), Is.EqualTo(new byte[] { 0 }));
 
+        session.State = SessionState.Connected;
         Receive(1, 1, 0, 0, 0, 5, (byte) 'd', (byte) 'a', (byte) 'i', (byte) 'l', (byte) 'y');
         byte[] open = Extensions(test).Single();
         Assert.That((open[3], open[12], open[13]), Is.EqualTo(((byte) 1, (byte) ServerWindowCause.Act, (byte) 1)));
