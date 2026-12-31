@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using Maple2.Model.Enum;
 using Maple2.Model.Metadata;
 using Maple2.Server.Core.Packets;
+using Maple2.Server.Game.Model.ServerWindows;
 using Serilog;
 
 namespace Maple2.Server.Game.Util;
@@ -25,6 +26,9 @@ public sealed class BoardText {
     }
 
     public static implicit operator BoardText(string text) => new(text, null, null);
+
+    // The languages it is written in; none for a text that is the same in all.
+    public IEnumerable<string> Languages => languages?.Keys ?? [];
 
     // The text for a language: its own, the one before the first '-' or '_', English, else the first in the file.
     public JsonNode In(string language) {
@@ -207,7 +211,16 @@ public static class EventBoards {
                 Logger.Error("Event boards: goal {Number} of {Board} is left out: {Reason}", list.IndexOf(node) + 1, id, ex.Message);
             }
         }
-        return new EventBoard(id, title, goals, texts);
+        var board = new EventBoard(id, title, goals, texts);
+        IEnumerable<BoardText> all = goals.SelectMany(goal => new[] { goal.Title, goal.Text }).OfType<BoardText>().Concat(texts.Values).Append(title);
+        foreach (string language in all.SelectMany(text => text.Languages).Append("").Distinct()) {
+            // The client drops a longer window. Some room stays for the digits of the counts.
+            int size = EventBoardWindow.Longest(board, language);
+            if (size > ServerWindowPacket.MaxBody - 1024) {
+                throw new FormatException($"its window would have {size} bytes{(language.Length > 0 ? $" in \"{language}\"" : "")}, a window has up to {ServerWindowPacket.MaxBody}; use fewer goals or shorter texts");
+            }
+        }
+        return board;
     }
 
     private static BoardGoal ReadGoal(JsonObject goal, Func<int, bool> itemExists) {

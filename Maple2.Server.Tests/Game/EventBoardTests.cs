@@ -13,6 +13,7 @@ using Maple2.Server.Core.Network;
 using Maple2.Server.Core.Packets;
 using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Manager.Field;
+using Maple2.Server.Game.Model.ServerWindows;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Game.Session;
@@ -94,6 +95,26 @@ public class EventBoardTests {
     [TestCase("{ \"title\": \"T\", \"texts\": [ \"Take it\" ], \"goals\": [] }")]
     [TestCase("{ \"title\": { \"en\": \"T\", \"kr\": \"\\u3164\" }, \"goals\": [] }")]
     public void AFileThatIsNoBoard_SaysWhy(string json) => Assert.That(() => Read(json), Throws.InstanceOf<FormatException>());
+
+    // A window has 64 KB; one that is larger would be offered in the menu and never open.
+    [TestCase("kr", 500, false)]
+    [TestCase("en", 500, false)]
+    [TestCase("kr", 300, true)]
+    public void ABoardLargerThanAWindow_IsNoBoard(string language, int length, bool fits) {
+        string text = $"{{ \"en\": \"short\", \"{language}\": \"{new string('\uAC00', length)}\" }}".Replace("\"en\": \"short\", \"en\"", "\"en\"");
+        string goals = string.Join(',', Enumerable.Range(0, EventBoards.MaxGoals).Select(i =>
+            $"{{ \"id\": \"g{i}\", \"title\": {text}, \"text\": {text}, \"condition\": \"npc\", \"times\": 1, {Reward} }}"));
+        string json = $"{{ \"title\": \"T\", \"texts\": {{ \"notDone\": {text} }}, \"goals\": [ {goals} ] }}";
+
+        if (!fits) {
+            Assert.That(() => Read(json), Throws.InstanceOf<FormatException>().With.Message.Contains(ServerWindowPacket.MaxBody.ToString()));
+            return;
+        }
+        board = Read(json);
+        day = new EventBoardManager(session, [board]);
+        var window = new EventBoardWindow(day, board);
+        Assert.That(ServerWindowPacket.Bytes(window.Describe(new ServerWindowViewer(language, new HashSet<string> { "countdown" }))), Has.Length.InRange(50_000, ServerWindowPacket.MaxBody));
+    }
 
     [Test]
     public void AFolder_GivesTheBoardsThatCanBeRead() {

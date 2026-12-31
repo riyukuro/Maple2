@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Maple2.Server.Core.Packets;
 using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Util;
 
@@ -14,24 +15,38 @@ public sealed class EventBoardWindow(EventBoardManager boards, EventBoard board)
 
     public override JsonObject Describe(ServerWindowViewer viewer) {
         (long left, IReadOnlyList<(BoardGoal Goal, long Count, bool Taken)> goals) = boards.Day(board);
+        return Describe(board, viewer, left, goals);
+    }
+
+    // The bytes of the board's window in a language when no goal is done, or when every reward was taken: the longest it gets,
+    // but for some digits.
+    public static int Longest(EventBoard board, string language) {
+        var viewer = new ServerWindowViewer(language, new HashSet<string> { "countdown" });
+        return new[] { false, true }.Max(taken => ServerWindowPacket.Bytes(Describe(board, viewer, 86400,
+            board.Goals.Select(goal => (goal, taken ? goal.Condition.Value : goal.Condition.Value - 1, taken)).ToList())).Length);
+    }
+
+    private static JsonObject Describe(EventBoard board, ServerWindowViewer viewer, long left, IReadOnlyList<(BoardGoal Goal, long Count, bool Taken)> goals) {
+        JsonNode Text(string name) => board.Text(name).In(viewer.Language);
         var parts = new JsonArray();
         if (viewer.Parts.Contains("countdown")) {
-            parts.Add(new JsonObject { ["part"] = "countdown", ["id"] = "end", ["text"] = Text("newGoals", viewer), ["seconds"] = left });
+            parts.Add(new JsonObject { ["part"] = "countdown", ["id"] = "end", ["text"] = Text("newGoals"), ["seconds"] = left });
         }
         var rows = new JsonArray();
         foreach ((BoardGoal goal, long count, bool taken) in goals) {
-            rows.Add(Row(goal, count, taken, viewer));
+            rows.Add(Row(board, goal, count, taken, viewer));
         }
-        parts.Add(new JsonObject { ["part"] = "list", ["id"] = Goals, ["empty"] = Text("empty", viewer), ["rows"] = rows });
+        parts.Add(new JsonObject { ["part"] = "list", ["id"] = Goals, ["empty"] = Text("empty"), ["rows"] = rows });
         return new JsonObject { ["title"] = board.Title.In(viewer.Language), ["parts"] = parts };
     }
 
-    private JsonObject Row(BoardGoal goal, long count, bool taken, ServerWindowViewer viewer) {
+    private static JsonObject Row(EventBoard board, BoardGoal goal, long count, bool taken, ServerWindowViewer viewer) {
+        JsonNode Text(string name) => board.Text(name).In(viewer.Language);
         bool done = count >= goal.Condition.Value;
-        var button = new JsonObject { ["id"] = Claim, ["text"] = Text("claim", viewer) };
+        var button = new JsonObject { ["id"] = Claim, ["text"] = Text("claim") };
         if (taken || !done) {
             button["on"] = false;
-            button["why"] = Text(taken ? "claimed" : "notDone", viewer);
+            button["why"] = Text(taken ? "claimed" : "notDone");
         }
         var items = new JsonArray();
         foreach (BoardReward reward in goal.Reward) {
