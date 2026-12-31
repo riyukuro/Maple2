@@ -45,7 +45,8 @@ public sealed partial class GameSession : Core.Network.Session {
     protected override PatchType Type => PatchType.Ignore;
     protected override ExtensionSet Offer => GameOffer
         .Union(Target.SessionHold > TimeSpan.Zero ? ExtensionSet.Of(ServerExtension.SessionResume) : ExtensionSet.Empty)
-        .Union(Target.PacketCompression ? ExtensionSet.Of(ServerExtension.PacketCompression) : ExtensionSet.Empty);
+        .Union(Target.PacketCompression ? ExtensionSet.Of(ServerExtension.PacketCompression) : ExtensionSet.Empty)
+        .Union(Target.ServerWindows.Length > 0 ? ExtensionSet.Of(ServerExtension.ServerWindows) : ExtensionSet.Empty);
     private static readonly ExtensionSet GameOffer = ExtensionSet.Implemented.Union(ExtensionSet.Of(ServerExtension.RemoteMotion, ServerExtension.DesignLabScript,
         ServerExtension.SeamlessChannel, ServerExtension.BalanceTables));
     // The design lab project version whose script this connection's client has: it sent it, or got it
@@ -818,6 +819,7 @@ public sealed partial class GameSession : Core.Network.Session {
 
         SendResumeOptions();
         SendBalanceHash();
+        OfferWindows();
         entered = true;
         return true;
     }
@@ -846,6 +848,7 @@ public sealed partial class GameSession : Core.Network.Session {
     public long SummonedPetUid => Pet?.Pet.Uid ?? resummonPetUid;
 
     private void LeaveField() {
+        Windows?.Forget();
         // The end of a save that is still being written changes the state it was made from: before anything is left.
         SettleSaves();
         CancelMapBuild();
@@ -1715,6 +1718,7 @@ public sealed partial class GameSession : Core.Network.Session {
         Achievement.Update(conditionType, counter, targetString, targetLong, codeString, codeLong);
         Quest.Update(conditionType, counter, targetString, targetLong, codeString, codeLong, fieldMapId);
         EventConditionUpdate(conditionType, targetString, targetLong, codeString, codeLong);
+        boardDay?.Update(conditionType, counter, targetString, targetLong, codeString, codeLong);
     }
 
     // club_join, once for each club the player is a member of, whichever way the player got the club: the login's club

@@ -130,6 +130,11 @@ public enum GameEventUserValueType {
     // its list and reads this one nowhere.
     MapleopolyResultPending = 2470,
 
+    // The event boards of SERVER_WINDOWS (EventBoardManager): today's progress, "board/goal:12,...", and the rewards taken
+    // today, "board/goal,...". Not KMS2 values; the server never sends them (GameEventManager.ServerOnly).
+    EventBoardCounts = 2480,
+    EventBoardClaims = 2481,
+
     // Long-term attendance (LongTermAttendGift), read by its dialog (uilongtermattendgiftdialog.cpp)
     LongTermAttendClaimedDays = 2700, // claimed reward days, "5,11,20"
     LongTermAttendPoints = 2701,

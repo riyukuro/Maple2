@@ -362,6 +362,7 @@ public class FieldPlayer : Actor<Player> {
         base.Update(tickCount);
         UpdateHealthSync(tickCount);
         Session.GameEvent.Update(tickCount);
+        Session.UpdateWindows(tickCount);
         scheduler.InvokeAll();
 
         SendFlag(tickCount);

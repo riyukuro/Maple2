@@ -41,6 +41,14 @@ public enum ExtensionCommand : byte {
     // WebLogin: unicode id, unicode password, unicode region (what the login writes behind the id), 16 bytes machine id.
     // Server: byte 1, byte answer, byte rule, i16 min, i16 max (RegisterResponse); then the connection is closed.
     Register = 10,
+
+    // 11 is the data packs' (extension bit 12).
+
+    // Windows the server describes (ServerWindowPacket, ServerWindowRequest): a kind byte, then the kind's fields.
+    // Server: 0 the menu entries, 1 a window, 2 a change of it, 3 its end, 4 the answer to a press. Client: 0 its
+    // language and the parts it draws, 1 a menu entry chosen, 2 a button pressed, 3 a window closed, 4 a window asked
+    // for again.
+    ServerWindows = 12,
 }
 
 public static class ExtensionPacket {

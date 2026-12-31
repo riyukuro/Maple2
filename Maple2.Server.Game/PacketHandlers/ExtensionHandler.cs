@@ -17,11 +17,21 @@ namespace Maple2.Server.Game.PacketHandlers;
 
 public class ExtensionHandler : ExtensionHandler<GameSession> {
     private readonly RemoteMotionHandler motion = new();
+    private readonly ServerWindowHandler windows = new();
 
     // The early copy of a movement record goes through the field's packet queue as UserSync and RideSync do, so it
     // stays in order with them. Every other command is handled where it was, on the receive thread.
     public override bool TryHandleDeferred(GameSession session, IByteReader reader) {
-        if (reader.Available < 1 || reader.Peek<ExtensionCommand>() != ExtensionCommand.RemoteMotion) {
+        if (reader.Available < 1) {
+            return false;
+        }
+        ExtensionCommand command = reader.Peek<ExtensionCommand>();
+        if (command == ExtensionCommand.ServerWindows) {
+            // On the field thread as well: a press may give items. Dropped here when it is too long or one too many.
+            return !session.Extensions.Has(ServerExtension.ServerWindows) || reader.Available > ServerWindowRequest.MaxSize + 1
+                   || !session.TakesWindowRequest(Environment.TickCount64) || windows.TryHandleDeferred(session, reader);
+        }
+        if (command != ExtensionCommand.RemoteMotion) {
             return false;
         }
         // Taken here, before the packet is copied into the field's queue; a copy over the limit is dropped (TakesEarlyCopy).
@@ -85,6 +95,22 @@ public class ExtensionHandler : ExtensionHandler<GameSession> {
             using var buffer = new PoolByteWriter();
             buffer.Early(session.Player.ObjectId, record, ride);
             session.Field.Broadcast(buffer, ServerExtension.RemoteMotion, sender: session);
+        }
+    }
+
+    // ExtensionCommand.ServerWindows: what the player did in a window the server described. Bytes that are no request
+    // are dropped.
+    internal sealed class ServerWindowHandler : FieldPacketHandler {
+        public override RecvOp OpCode => RecvOp.Extension;
+
+        public override void Handle(GameSession session, IByteReader packet) {
+            if (session.State != SessionState.Connected || session.Field == null || session.Windows == null) {
+                return;
+            }
+            packet.Read<ExtensionCommand>();
+            if (ServerWindowRequest.Read(packet.ReadBytes(packet.Remaining())) is { } request) {
+                session.Windows.Handle(request);
+            }
         }
     }
 }

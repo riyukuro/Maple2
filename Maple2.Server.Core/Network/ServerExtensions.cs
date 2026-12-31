@@ -41,6 +41,13 @@ public enum ServerExtension {
     // and password and says what became of them. A connection that also agreed on WebLogin gets an HTTPS address for
     // that instead, and no password is taken on it.
     Register = 11,
+
+    // 12 is the data packs' (extension command 11).
+
+    // Windows the server describes (game connections, offered while SERVER_WINDOWS names a folder): extension command
+    // ServerWindows carries the description of a window, its changes and the buttons the player presses. The client draws
+    // it; the description is data, never code.
+    ServerWindows = 13,
 }
 
 // A set of extension bits. Bits past 63 are dropped: none is defined, and a reader ignores bits it does not know.
