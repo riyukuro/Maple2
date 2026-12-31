@@ -78,6 +78,8 @@ public class EventBoardTests {
     [TestCase("\"condition\": \"npc\", \"times\": 1, \"reward\": [ { \"item\": 20000001, \"count\": -1 } ]")]
     [TestCase("\"condition\": \"npc\", \"times\": 1, \"picture\": { \"pack\": \"../a\" }, " + Reward)]
     [TestCase("\"condition\": \"npc\", \"times\": 1, \"text\": \"a\\u202Eb\", " + Reward)]
+    [TestCase("\"condition\": \"npc\", \"times\": 1, \"text\": \"\\u200B\\u3164\", " + Reward)]
+    [TestCase("\"condition\": \"npc\", \"times\": 1, \"picture\": { \"sign\": \"qest\" }, " + Reward)]
     public void AGoalThatCannotWork_IsLeftOut(string fields) {
         Assert.That(Read(Goal("\"condition\": \"npc\", \"times\": 1, " + Reward)).Goals, Has.Count.EqualTo(1));
         Assert.That(Read(Goal(fields)).Goals, Is.Empty);
@@ -88,6 +90,9 @@ public class EventBoardTests {
     [TestCase("{ \"title\": \"T\" }")]
     [TestCase("{ \"title\": \"0123456789012345678901234567890123456789+\", \"goals\": [] }")]
     [TestCase("{ \"title\": \"T\", \"texts\": { \"clam\": \"x\" }, \"goals\": [] }")]
+    [TestCase("{ \"title\": \"T\", \"texts\": \"Take it\", \"goals\": [] }")]
+    [TestCase("{ \"title\": \"T\", \"texts\": [ \"Take it\" ], \"goals\": [] }")]
+    [TestCase("{ \"title\": { \"en\": \"T\", \"kr\": \"\\u3164\" }, \"goals\": [] }")]
     public void AFileThatIsNoBoard_SaysWhy(string json) => Assert.That(() => Read(json), Throws.InstanceOf<FormatException>());
 
     [Test]

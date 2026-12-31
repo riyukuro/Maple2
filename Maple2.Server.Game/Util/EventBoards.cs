@@ -95,8 +95,8 @@ public sealed class BoardText {
     }
 
     private static string Checked(string text, int most) {
-        if (text.Trim().Length == 0) {
-            throw new FormatException("a text is empty");
+        if (ServerWindowText.IsBlank(text)) {
+            throw new FormatException("a text has nothing to see");
         }
         if (ServerWindowText.Length(text) > most) {
             throw new FormatException($"\"{text[..20]}...\" is longer than {most} characters");
@@ -120,6 +120,9 @@ public static class EventBoards {
     public const int MaxBoards = 8;
     public const int MaxGoals = 20;
     public const int MaxRewards = 8;
+
+    // The client's own small pictures.
+    private static readonly string[] Signs = ["quest", "done", "gift", "mesos", "merets", "star", "lock", "clock"];
 
     // The texts a file may replace under "texts", and their most characters.
     public static readonly ImmutableDictionary<string, (BoardText Text, int Most)> Texts = new Dictionary<string, (BoardText, int)> {
@@ -177,8 +180,8 @@ public static class EventBoards {
             throw new FormatException("the file is not an object");
         }
         var texts = new Dictionary<string, BoardText>();
-        if (root["texts"] is JsonObject given) {
-            foreach ((string name, JsonNode? text) in given) {
+        if (root["texts"] is { } changed) {
+            foreach ((string name, JsonNode? text) in changed as JsonObject ?? throw new FormatException("\"texts\" is not an object")) {
                 if (!Texts.TryGetValue(name, out (BoardText, int Most) known)) {
                     throw new FormatException($"\"texts\" has no \"{name}\"; it takes {string.Join(", ", Texts.Keys.Order())}");
                 }
@@ -244,7 +247,11 @@ public static class EventBoards {
         (string kind, JsonNode? value) = picture.First();
         if (kind is "item" or "npc") {
             Whole(value, kind, 1, int.MaxValue);
-        } else if (value is not JsonValue one || !one.TryGetValue(out string? name) || !(kind == "sign" ? ServerWindowRequest.IsName(name) : kind == "pack" && ServerWindowText.IsPath(name))) {
+        } else if (kind == "sign") {
+            if (value is not JsonValue sign || !sign.TryGetValue(out string? of) || !Signs.Contains(of)) {
+                throw new FormatException($"\"sign\" is one of {string.Join(", ", Signs)}");
+            }
+        } else if (kind != "pack" || value is not JsonValue one || !one.TryGetValue(out string? name) || !ServerWindowText.IsPath(name)) {
             throw new FormatException("\"picture\" names one of item, npc, sign or pack");
         }
         return (JsonObject) picture.DeepClone();
