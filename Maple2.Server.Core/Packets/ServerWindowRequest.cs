@@ -7,9 +7,9 @@ namespace Maple2.Server.Core.Packets;
 // sends, Read returns a whole message or null, and never throws: every length is tested before it is used, and every
 // name is one of the few characters a name may have.
 public abstract record ServerWindowRequest {
-    // The most bytes of a message, the command byte included: a press with its 20 values is under 1 KB.
     // The kind byte of the hello, which the server takes before the player is in the field.
     public const byte HelloKind = 0;
+    // The most bytes of a message, the command byte included: a press with its 20 values is under 1 KB.
     public const int MaxSize = 4096;
     public const int MaxParts = 64;
     public const int MaxValues = 20;
