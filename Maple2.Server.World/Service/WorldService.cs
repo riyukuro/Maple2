@@ -74,6 +74,7 @@ public partial class WorldService : World.WorldBase {
         response.Channels.AddRange(channels);
         List<short> playerChannels = playerLookup.GetOnlinePlayerInfos().Select(player => player.Channel).ToList();
         response.Online = OnlineOn(playerChannels, channels);
+        response.Players = EveryoneOnline(playerChannels);
         response.ChannelOnline.AddRange(OnlinePerChannel(playerChannels, response.Channels));
         return Task.FromResult(response);
     }
@@ -83,6 +84,9 @@ public partial class WorldService : World.WorldBase {
         Dictionary<int, int> counts = playerChannels.GroupBy(channel => (int) channel).ToDictionary(group => group.Key, group => group.Count());
         return channels.Select(channel => counts.GetValueOrDefault(channel)).ToList();
     }
+
+    // Every character online, on whatever channel; an offline one's is -1 (ChannelsResponse.players).
+    internal static int EveryoneOnline(IEnumerable<short> playerChannels) => playerChannels.Count(channel => channel >= 0);
 
     // The traffic is the online characters over the listed channels' capacity, so only the characters on a listed
     // channel count: one on an instanced-content or inactive channel, which is not listed, does not.

@@ -14,4 +14,12 @@ public class ChannelsOnlineTests {
 
         Assert.That(WorldService.OnlineOn(players, listed), Is.EqualTo(3));
     }
+
+    // What the server list shows as players online: one in a dungeon plays too.
+    [Test]
+    public void EveryoneOnline_CountsAlsoWhoIsOnAChannelThatIsNotListed() {
+        short[] players = [1, 1, 2, 3, 0, -1];
+
+        Assert.That(WorldService.EveryoneOnline(players), Is.EqualTo(5));
+    }
 }

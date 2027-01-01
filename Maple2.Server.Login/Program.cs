@@ -56,6 +56,11 @@ if (ServerData.Problem() is { } serverDataProblem) {
     Console.Error.WriteLine(serverDataProblem);
     Environment.Exit(1);
 }
+// The same for a file for the server list that a client would not show (SERVER_INFO).
+if (ServerInfo.Problem() is { } serverInfoProblem) {
+    Console.Error.WriteLine(serverInfoProblem);
+    Environment.Exit(1);
+}
 
 IConfigurationRoot configRoot = new ConfigurationBuilder()
     .SetBasePath(Directory.GetCurrentDirectory())

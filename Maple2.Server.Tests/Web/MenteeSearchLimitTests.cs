@@ -1,6 +1,7 @@
 using System;
 using System.Net;
 using Maple2.PacketLib.Tools;
+using Maple2.Server.Core.Helpers;
 using Maple2.Server.Web.Controllers;
 using Maple2.Server.Web.Packet;
 

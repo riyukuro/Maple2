@@ -138,6 +138,12 @@ public sealed class TestLoginSession {
         // The characters on channel 1 (ChannelsResponse.channel_online); null: a World that sends no counts.
         public int? ChannelOnline;
 
+        // Everyone online, also on a channel that is not listed (ChannelsResponse.players); null: a World that does not say.
+        public int? Players;
+
+        // How often Channels was asked.
+        public int ChannelsAsked;
+
         // Thrown by Channels: a world that cannot list its channels.
         public RpcException? ChannelsError;
 
@@ -146,12 +152,16 @@ public sealed class TestLoginSession {
 
         public override ChannelsResponse Channels(ChannelsRequest request, CallOptions options) {
             ChannelsDeadline = options.Deadline;
+            ChannelsAsked++;
             if (ChannelsError != null) {
                 throw ChannelsError;
             }
             var response = new ChannelsResponse { Channels = { 1 }, Online = Online };
             if (ChannelOnline != null) {
                 response.ChannelOnline.Add(ChannelOnline.Value);
+            }
+            if (Players != null) {
+                response.Players = Players.Value;
             }
             return response;
         }

@@ -191,6 +191,8 @@ message ChannelsResponse {
   // Characters online on each listed channel, in the order of channels (the channel load extension). Empty from a
   // World older than this field.
   repeated int32 channel_online = 3;
+  // All characters online, also on a channel that is not listed (a dungeon's). Not set by a World older than this field.
+  optional int32 players = 4;
 }
 
 message GuildInfo {
