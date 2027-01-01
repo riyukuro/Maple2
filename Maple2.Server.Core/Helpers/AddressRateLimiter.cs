@@ -1,9 +1,8 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Net;
-using Maple2.Server.Core.Helpers;
 
-namespace Maple2.Server.Web.Controllers;
+namespace Maple2.Server.Core.Helpers;
 
 // A fixed-window count of accepted requests per client address. A refused request is not counted, so a client that
 // keeps asking gets in again when its window ends. Behind a reverse proxy, a carrier-grade NAT or one shared NAT (an

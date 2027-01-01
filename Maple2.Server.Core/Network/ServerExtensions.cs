@@ -51,6 +51,11 @@ public enum ServerExtension {
     // ServerWindows carries the description of a window, its changes and the buttons the player presses. The client draws
     // it; the description is data, never code.
     ServerWindows = 13,
+
+    // What the server tells a client's server list (login connections only, offered while SERVER_INFO names a file):
+    // extension command ServerInfo gives its text, picture, addresses and players online to a client that asks. The list
+    // asks on a connection of its own that never logs in.
+    ServerInfo = 17,
 }
 
 // A set of extension bits. Bits past 63 are dropped: none is defined, and a reader ignores bits it does not know.

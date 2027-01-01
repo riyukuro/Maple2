@@ -51,6 +51,13 @@ public enum ExtensionCommand : byte {
     // language and the parts it draws, 1 a menu entry chosen, 2 a button pressed, 3 a window closed, 4 a window asked
     // for again.
     ServerWindows = 12,
+
+    // On a login connection with ServerInfo. Client: byte 0, it asks for the info; byte 1, for the picture; each is answered
+    // once per connection. Server: byte 0, u8 version 1, u16 count, then per field u8 id, u16 length, its bytes (a reader
+    // skips an id it does not know): 1 i32 players online, 2 i32 the most, 3 the text, 4 the Discord address, 5 the website
+    // (UTF-8), 6 the picture's SHA-256 (32 bytes) and i32 size. What the server does not have or know is left out.
+    // Server: byte 1, i32 offset, u16 count, that many bytes of the picture; all pieces at once, in order.
+    ServerInfo = 16,
 }
 
 public static class ExtensionPacket {
@@ -70,6 +77,50 @@ public static class ExtensionPacket {
         pWriter.WriteLong(data.Size);
         pWriter.WriteUnicodeString(data.Name);
         pWriter.WriteUnicodeString(data.Address);
+        return pWriter;
+    }
+
+    // players: how many are online, null when that is not known.
+    public static ByteWriter ServerInfo(ServerInfo info, int? players) {
+        var fields = new List<(byte Id, byte[] Bytes)>();
+        if (info.ShowsPlayers && players != null) {
+            fields.Add((1, BitConverter.GetBytes(players.Value)));
+        }
+        if (info.Most != null) {
+            fields.Add((2, BitConverter.GetBytes(info.Most.Value)));
+        }
+        foreach ((byte id, string text) in new[] { ((byte) 3, info.Text), ((byte) 4, info.Discord), ((byte) 5, info.Website) }) {
+            if (text.Length > 0) {
+                fields.Add((id, Encoding.UTF8.GetBytes(text)));
+            }
+        }
+        if (info.Picture.Length > 0) {
+            fields.Add((6, [.. info.PictureHash, .. BitConverter.GetBytes(info.Picture.Length)]));
+        }
+
+        var pWriter = Packet.Of(SendOp.Extension, 7 + fields.Sum(field => 3 + field.Bytes.Length));
+        pWriter.Write<ExtensionCommand>(ExtensionCommand.ServerInfo);
+        pWriter.WriteByte(0);
+        pWriter.WriteByte(1);
+        pWriter.Write<ushort>((ushort) fields.Count);
+        foreach ((byte id, byte[] bytes) in fields) {
+            pWriter.WriteByte(id);
+            pWriter.Write<ushort>((ushort) bytes.Length);
+            pWriter.WriteBytes(bytes);
+        }
+        return pWriter;
+    }
+
+    public const int PicturePiece = 16 << 10;
+
+    public static ByteWriter ServerPicture(byte[] picture, int offset) {
+        byte[] piece = picture.AsSpan(offset, Math.Min(PicturePiece, picture.Length - offset)).ToArray();
+        var pWriter = Packet.Of(SendOp.Extension, 10 + piece.Length);
+        pWriter.Write<ExtensionCommand>(ExtensionCommand.ServerInfo);
+        pWriter.WriteByte(1);
+        pWriter.WriteInt(offset);
+        pWriter.Write<ushort>((ushort) piece.Length);
+        pWriter.WriteBytes(piece);
         return pWriter;
     }
 

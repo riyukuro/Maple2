@@ -27,7 +27,8 @@ public class LoginSession : Core.Network.Session {
     protected override PatchType Type => PatchType.Delete;
 
     // A login connection also offers web login when the ticket endpoint is set, and the making of accounts when the
-    // server takes that and one of the two logins is there to use them, and the server's own data when it has some.
+    // server takes that and one of the two logins is there to use them, the server's own data when it has some, and its
+    // words for the server list when its owner wrote any.
     protected override ExtensionSet Offer {
         get {
             ExtensionSet offer = ExtensionSet.Implemented;
@@ -40,6 +41,9 @@ public class LoginSession : Core.Network.Session {
             if (ServerData.Current != null) {
                 offer = offer.Union(ExtensionSet.Of(ServerExtension.ServerData));
             }
+            if (ServerInfo.Current != null) {
+                offer = offer.Union(ExtensionSet.Of(ServerExtension.ServerInfo));
+            }
             return offer;
         }
     }
@@ -51,6 +55,10 @@ public class LoginSession : Core.Network.Session {
     // another pack. Our client asks its player before it logs in, so this is for one that logs in all the same. A client without the
     // extension is never held: the original one can not have the pack.
     public bool LacksServerData => Extensions.Has(ServerExtension.ServerData) && ServerData.Current is { Needed: true } data && !data.Is(DataLaid);
+
+    // The server list's asks this connection had answered (ExtensionCommand.ServerInfo): each once.
+    public bool InfoSent { get; set; }
+    public bool PictureSent { get; set; }
 
     private bool disposed;
     public readonly LoginServer Server;
@@ -248,7 +256,7 @@ public class LoginSession : Core.Network.Session {
         try {
             return World.Channels(new ChannelsRequest(), deadline: DateTime.UtcNow.Add(ExtensionHandler<LoginSession>.ChannelsDeadline));
         } catch (RpcException ex) {
-            Logger.Warning("Channel load not sent: {Status}", ex.StatusCode);
+            Logger.Warning("No channel load or player count: the world did not answer ({Status})", ex.StatusCode);
             return null;
         }
     }
