@@ -1,0 +1,254 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Text.Json;
+using M2dXmlGenerator;
+using Maple2.File.Ingest.Helpers;
+using Maple2.Model.Enum;
+using Maple2.Model.Metadata;
+
+namespace Maple2.Server.Tests.Ingest;
+
+// The skills a server pack changes: how they are found, what is refused and with which words, and how a change of the
+// played client lies over a row. Synthetic packs.
+[NonParallelizable]
+public class PackSkillsTests {
+    private const string Feature = "<ms2><feature name=\"On\" KR=\"1\"/><feature name=\"Off\" KR=\"9\"/></ms2>";
+    private const string Setting = "<ms2><setting type=\"Live\" KR=\"2\"/></ms2>";
+
+    // Two skills of the game: one that stands, one that leaps.
+    private const string Stands = """
+        <ms2><basic><kinds type="0" continueSkill="0"/><stateAttr battle="1"/><ui attackType="1"/></basic>
+        <level value="1"><beginCondition cooldownTime="5" probability="1"/><consume hpRate="0"/><motion><motionProperty sequenceName="Attack_A" sequenceSpeed="1" loopCount="3"/>
+        <attack point="p1" targetCount="8"><rangeProperty rangeType="box" distance="450" rangeOffset="0,0,50"/><damageProperty count="1" rate="2.5" pushUpDistance="1200"/></attack></motion></level></ms2>
+        """;
+    private const string Leaps = """
+        <ms2><basic><kinds type="0"/></basic>
+        <level value="1"><beginCondition cooldownTime="10"/><motion><motionProperty sequenceName="Leap_A" movedistance="600" moveangle="0"/></motion></level>
+        <level value="2"><beginCondition cooldownTime="9"/><motion><motionProperty sequenceName="Leap_A" movedistance="450"/></motion></level></ms2>
+        """;
+    private const string Played = """
+        <ms2><skill id="101"><basic><kinds element="1"/><autoTargeting autoTargetUseMove="1" autoTargetingMaxDistance="300"/></basic><level value="1" cooldown="5000"><motion sequenceName="Attack_A" loopCount="2"><attack point="p1"><damage rate="2"/></attack></motion></level></skill>
+        <skill id="102"><basic><kinds element="2"/><push back="5" up="0"/></basic><level value="1" cooldown="1000"/><level value="2" cooldown="900"/></skill></ms2>
+        """;
+
+    private string root = null!;
+    private Dictionary<string, int> features = null!;
+
+    [SetUp]
+    public void SetUp() {
+        root = Directory.CreateTempSubdirectory("ms2-pack-skills-test-").FullName;
+        features = FeatureLocaleFilter.Features;
+    }
+
+    [TearDown]
+    public void TearDown() {
+        FeatureLocaleFilter.Features = features;
+        Directory.Delete(root, true);
+    }
+
+    private string Pack(string folder, params (string Name, string Text)[] files) {
+        string dir = Path.Combine(root, folder), loose = Path.Combine(root, folder + "-files");
+        Directory.CreateDirectory(dir);
+        var all = new Dictionary<string, string>();
+        foreach ((string name, string text) in files.Concat([("table/feature.xml", Feature), ("table/feature_setting.xml", Setting)])) {
+            string path = Path.Combine(loose, name);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            System.IO.File.WriteAllText(path, text);
+            all[name] = path;
+        }
+        string pack = Path.Combine(dir, "Xml.m2d");
+        PlayedClientOverlay.Create(all, pack);
+        return pack;
+    }
+
+    private string Stock() => Pack("stock", ("skill/0/1.xml", Stands), ("skill/0/2.xml", Leaps));
+
+    private (PackSkills? Skills, string Problems) Read(string data, Dictionary<string, string> settings, string? played = null, params string[] replaced) {
+        var problems = new List<string>();
+        PackSkills? skills = PackSkills.Read(data, played, replaced, "KR", "Live", name => settings.GetValueOrDefault(name), problems);
+        return (skills, string.Join("\n", problems));
+    }
+
+    private (PackSkills? Skills, string Problems) ReadData(params (string Name, string Text)[] files) {
+        string stock = Stock();
+        return Read(Pack("changed", files), new Dictionary<string, string> { [PackSkills.DataOption] = Path.GetDirectoryName(stock)! });
+    }
+
+    private (PackSkills? Skills, string Problems) ReadPlayed(string changed, params string[] replaced) {
+        string played = Pack("played-stock", ("skilldata/000.xml", Played));
+        return Read(Stock(), new Dictionary<string, string> { [PackSkills.PlayedOption] = played }, Pack("played", ("skilldata/000.xml", changed)), replaced);
+    }
+
+    [Test]
+    public void NoPackAndNoSetting_NothingIsCompared() {
+        (PackSkills? skills, string problems) = Read(Stock(), []);
+        Assert.That(skills, Is.Null);
+        Assert.That(problems, Is.Empty);
+    }
+
+    [Test]
+    public void TheGamesOwnData_HasNoChangedSkill() {
+        (PackSkills? skills, string problems) = ReadData(("skill/0/1.xml", Stands), ("skill/0/2.xml", Leaps));
+        Assert.That(skills, Is.Null);
+        Assert.That(problems, Is.Empty);
+    }
+
+    [Test]
+    public void ChangedAndNewSkills_AreTaken() {
+        (PackSkills? skills, string problems) = ReadData(
+            ("skill/0/1.xml", Stands.Replace("rate=\"2.5\"", "rate=\"1.5\"").Replace("cooldownTime=\"5\"", "cooldownTime=\"8\"")),
+            ("skill/0/2.xml", Leaps.Replace("cooldownTime=\"10\"", "cooldownTime=\"3\"")),
+            ("skill/0/3.xml", Stands.Replace("loopCount=\"3\"", "loopCount=\"1\"").Replace("pushUpDistance=\"1200\"", "pushUpDistance=\"800\"")));
+        Assert.That(problems, Is.Empty);
+        Assert.That(skills!.ToString(), Does.Contain("3 in the data folder (1 new)"));
+    }
+
+    // Each names the file, the skill, the level, the value and the reason.
+    [TestCase("rate=\"2.5\"", "rate=\"2.6\"", "skill/0/1.xml: skill 1: level 1: motion/attack/damageProperty@rate '2.6': the game's skills have 0 to 2.5 there")]
+    [TestCase("rate=\"2.5\"", "rate=\"much\"", "motion/attack/damageProperty@rate 'much': 'much' is no number")]
+    [TestCase("rate=\"2.5\"", "rate=\"NaN\"", "'NaN' is no number")]
+    [TestCase("rate=\"2.5\"", "rate=\"-1\"", "the game's skills have 0 to 2.5 there")]
+    [TestCase("rate=\"2.5\"", "rate=\"1,2\"", "one number belongs there")]
+    [TestCase("rangeOffset=\"0,0,50\"", "rangeOffset=\"0,50\"", "three numbers belong there")]
+    [TestCase("rangeType=\"box\"", "rangeType=\"star\"", "rangeProperty@rangeType 'star': not one of box")]
+    [TestCase("targetCount=\"8\"", "targets=\"8\"", "motion/attack@targets: the game's skills have no such attribute there")]
+    [TestCase("<consume hpRate=\"0\"/>", "<eats/>", "level 1: <eats>: the game's skills have no such element there")]
+    [TestCase("level value=\"1\"", "level value=\"400\"", "@value '400'")]
+    [TestCase("level value=\"1\"", "level value=\"1.5\"", "'1.5' is no level")]
+    [TestCase("</ms2>", "", "skill/0/1.xml: skill 1: no XML")]
+    public void AValueOutsideTheGames_IsRefused(string from, string to, string expected) {
+        (_, string problems) = ReadData(("skill/0/1.xml", Stands.Replace(from, to)), ("skill/0/2.xml", Leaps));
+        Assert.That(problems, Does.Contain(expected));
+    }
+
+    // Also where the value is one that another of the game's skills has.
+    [TestCase("movedistance=\"600\"", "movedistance=\"450\"")]
+    [TestCase("moveangle=\"0\"", "moveangle=\"90\"")]
+    [TestCase("movedistance=\"600\"", "")]
+    [TestCase("value=\"2\"", "value=\"1\"")]
+    public void AnotherWayOfTheCaster_IsRefused(string from, string to) {
+        (_, string problems) = ReadData(("skill/0/1.xml", Stands), ("skill/0/2.xml", Leaps.Replace(from, to)));
+        Assert.That(problems, Does.Contain("may not change how a skill moves its caster"));
+    }
+
+    [Test]
+    public void ANewSkillThatMoves_IsRefused_ANewLevelMayGoAsItsSkillDoes() {
+        (_, string moved) = ReadData(("skill/0/1.xml", Stands), ("skill/0/2.xml", Leaps), ("skill/0/3.xml", Leaps));
+        Assert.That(moved, Does.Contain("skill/0/3.xml: skill 3: level 1: a new skill that moves its caster"));
+        string level = Leaps.Replace("</ms2>", Leaps[Leaps.IndexOf("<level value=\"2\"", StringComparison.Ordinal)..].Replace("value=\"2\"", "value=\"3\""));
+        (PackSkills? skills, string problems) = ReadData(("skill/0/1.xml", Stands), ("skill/0/2.xml", level));
+        Assert.That(problems, Is.Empty);
+        Assert.That(skills, Is.Not.Null);
+    }
+
+    [Test]
+    public void AThrowHigherThanAPlayerMayRise_IsTheGamesOwnOnly() {
+        (_, string same) = ReadData(("skill/0/1.xml", Stands.Replace("rate=\"2.5\"", "rate=\"1\"")), ("skill/0/2.xml", Leaps));
+        Assert.That(same, Is.Empty);
+        (_, string higher) = ReadData(("skill/0/1.xml", Stands), ("skill/0/2.xml", Leaps), ("skill/0/3.xml", Stands));
+        Assert.That(higher, Does.Contain("skill 3: level 1: motion/attack/damageProperty@pushUpDistance '1200': throws its target higher than 900"));
+    }
+
+    [Test]
+    public void ALevelForNoFeatureOfThisServer_IsSaid() {
+        (_, string problems) = ReadData(("skill/0/1.xml", Stands.Replace("<level ", "<level feature=\"Off\" ")), ("skill/0/2.xml", Leaps));
+        Assert.That(problems, Does.Contain("it has no level for this server's features and locale"));
+    }
+
+    [Test]
+    public void ABadFileName_IsSaid() {
+        (_, string problems) = ReadData(("skill/0/1.xml", Stands), ("skill/0/2.xml", Leaps), ("skill/0/new.xml", Stands));
+        Assert.That(problems, Is.EqualTo("skill/0/new.xml: the file's name is no skill id"));
+    }
+
+    [Test]
+    public void ManyProblems_AreCut() {
+        (_, string problems) = ReadData(Enumerable.Range(10, 40).Select(id => ($"skill/0/{id}.xml", Leaps)).ToArray());
+        Assert.That(problems.Split('\n'), Has.Length.EqualTo(21));
+        Assert.That(problems, Does.EndWith("and 60 more"));
+    }
+
+    [Test]
+    public void ThePlayedClientsSkill_IsCheckedTheSameWay() {
+        Assert.That(ReadPlayed(Played.Replace("rate=\"2\"", "rate=\"9\"")).Problems,
+            Is.EqualTo("skilldata/000.xml: skill 101: level 1: motion/attack/damage@rate '9': the game's skills have 0 to 2 there"));
+        Assert.That(ReadPlayed(Played.Replace("back=\"5\"", "back=\"3\"")).Problems, Does.Contain("skill 102: a server pack may not change how"));
+        Assert.That(ReadPlayed(Played.Replace("MaxDistance=\"300\"", "MaxDistance=\"200\"")).Problems, Does.Contain("skill 101: a server pack may not change how"));
+        Assert.That(ReadPlayed(Played.Replace("id=\"102\"", "id=\"-7\"")).Problems, Does.Contain("skill '-7': this is no skill id"));
+    }
+
+    [Test]
+    public void AFileOfTheOverlayFolders_IsNoChangeOfThePack() {
+        (PackSkills? skills, string problems) = ReadPlayed(Played.Replace("rate=\"2\"", "rate=\"9\""), "SkillData/000.xml");
+        Assert.That(skills, Is.Null);
+        Assert.That(problems, Is.Empty);
+    }
+
+    [Test]
+    public void ThePlayedClientsChange_LiesOverTheRow() {
+        (PackSkills? skills, string problems) = ReadPlayed(Played.Replace("rate=\"2\"", "rate=\"1\"").Replace("cooldown=\"900\"", "cooldown=\"700\"")
+            .Replace("<level value=\"1\" cooldown=\"1000\"/>", string.Empty).Replace("element=\"1\"", "element=\"2\""));
+        Assert.That(problems, Is.Empty);
+        Assert.That(skills!.ToString(), Does.Contain("2 in the played client (0 new, 0 taken out)"));
+
+        var built = new System.Xml.XmlDocument();
+        built.LoadXml(Played);
+        var first = (System.Xml.XmlElement) built.SelectSingleNode("ms2/skill[@id='101']")!;
+        // What only the data folder has: the client's file says nothing of it.
+        SkillMetadataLevel level = PlayedClientSkills.BuildLevel(first, first["level"]!) with { Recovery = new SkillMetadataRecovery(7, 0.5f) };
+        SkillMetadataProperty property = PlayedClientSkills.BuildProperty(first, 1) with { Emotion = "Smile" };
+        SkillMetadataState state = PlayedClientSkills.BuildState(101, first);
+        var levels = new Dictionary<short, SkillMetadataLevel> { [1] = level };
+        Assert.That(skills.Lay(101, ref property, ref state, levels), Is.True);
+
+        Assert.That(property.Element, Is.EqualTo((Element) 2));
+        Assert.That(property.Emotion, Is.EqualTo("Smile"));
+        Assert.That(levels[1].Motions[0].Attacks[0].Damage.Rate, Is.EqualTo(1f));
+        Assert.That(levels[1].Recovery.SpValue, Is.EqualTo(7));
+        Assert.That(levels[1].Condition.CooldownTime, Is.EqualTo(5f));
+
+        // A level the pack took out is gone, the other has its new cooldown.
+        var second = (System.Xml.XmlElement) built.SelectSingleNode("ms2/skill[@id='102']")!;
+        System.Xml.XmlElement[] own = second.ChildNodes.OfType<System.Xml.XmlElement>().Where(child => child.Name == "level").ToArray();
+        levels = new Dictionary<short, SkillMetadataLevel> { [1] = PlayedClientSkills.BuildLevel(second, own[0]), [2] = PlayedClientSkills.BuildLevel(second, own[1]) };
+        Assert.That(skills.Lay(102, ref property, ref state, levels), Is.True);
+        Assert.That(levels.Keys, Is.EqualTo(new short[] { 2 }));
+        Assert.That(levels[2].Condition.CooldownTime, Is.EqualTo(0.7f));
+    }
+
+    [Test]
+    public void ASkillTakenOut_IsSaid() {
+        int from = Played.IndexOf("<skill id=\"102\"", StringComparison.Ordinal);
+        (PackSkills? skills, _) = ReadPlayed(Played[..from] + "</ms2>");
+        SkillMetadataProperty property = null!;
+        SkillMetadataState state = null!;
+        Assert.That(skills!.Lay(102, ref property, ref state, []), Is.False);
+        Assert.That(skills.Lay(101, ref property, ref state, []), Is.True);
+    }
+
+    [Test]
+    public void WithAPack_TheGamesFileIsFoundByTheLinksBesideIt() {
+        if (OperatingSystem.IsWindows()) {
+            Assert.Ignore("links need rights there");
+        }
+        string stock = Stock();
+        string merged = Pack("merged", ("skill/0/1.xml", Stands.Replace("rate=\"2.5\"", "rate=\"9\"")), ("skill/0/2.xml", Leaps));
+        System.IO.File.WriteAllText(Path.Combine(root, "stock", "Server.m2d"), "");
+        System.IO.File.CreateSymbolicLink(Path.Combine(root, "merged", "Server.m2d"), Path.Combine(root, "stock", "Server.m2d"));
+        var settings = new Dictionary<string, string> { ["DATA_PACK"] = BuiltPack("skill/0/1.xml") };
+        Assert.That(Read(merged, settings).Problems, Does.Contain("the game's skills have 0 to 2.5 there"));
+        Assert.That(Read(stock, settings).Problems, Does.Contain("DATA_PACK changes skills, and nothing tells which of"));
+        Assert.That(Read(stock, new Dictionary<string, string> { ["DATA_PACK"] = BuiltPack("itemdata/1.xml") }).Problems, Is.Empty);
+    }
+
+    private string BuiltPack(string changed) {
+        string dir = Path.Combine(root, "pack-" + Path.GetFileName(Path.GetDirectoryName(changed)) + changed.Length), hash = new('a', 64);
+        Directory.CreateDirectory(Path.Combine(dir, "files"));
+        System.IO.File.WriteAllText(Path.Combine(dir, "list.json"), $$"""{"format":1,"files":[{"sha256":"{{hash}}","size":1,"rows":true}]}""");
+        System.IO.File.WriteAllText(Path.Combine(dir, "files", hash), $$"""{"changes":[{"file":"{{changed}}","set":{} } ] }""");
+        return dir;
+    }
+}

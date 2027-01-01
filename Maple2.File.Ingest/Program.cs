@@ -187,6 +187,18 @@ if (serverDataDir != null) {
     throw new FileNotFoundException($"Could not find Server.m2d file at path: {serverPath}\n" + DataPack.Hint);
 }
 
+// The skills that a server pack changes, checked before a database is touched.
+var skillProblems = new List<string>();
+PackSkills? packSkills = PackSkills.Read(xmlPath, playedXmlPath, PlayedClientOverlay.Files(playedOverlayDirs).Keys.ToArray(), locale, env,
+    Environment.GetEnvironmentVariable, skillProblems);
+if (skillProblems.Count > 0) {
+    Console.Error.WriteLine("The changed skills cannot be imported, nothing was changed:\n  " + string.Join("\n  ", skillProblems));
+    Environment.Exit(1);
+}
+if (packSkills != null) {
+    Console.WriteLine(packSkills);
+}
+
 // The migrations of the game database (GAME_DB_NAME) run in the World server's project.
 DotnetTool.EnsureEf();
 Console.WriteLine("Migrating game database...");
@@ -302,7 +314,7 @@ UpdateDatabase(metadataContext, new UgcMapMapper(xmlReader));
 UpdateDatabase(metadataContext, new ExportedUgcMapMapper(xmlReader));
 UpdateDatabase(metadataContext, new RideMapper(xmlReader, playedReader));
 UpdateDatabase(metadataContext, new ScriptMapper(xmlReader, language, playedReader));
-UpdateDatabase(metadataContext, new SkillMapper(xmlReader, language, playedReader));
+UpdateDatabase(metadataContext, new SkillMapper(xmlReader, language, playedReader, packSkills));
 UpdateDatabase(metadataContext, new TableMapper(xmlReader, language, playedReader, serverReader, locale));
 UpdateDatabase(metadataContext, new AchievementMapper(xmlReader, playedReader));
 UpdateDatabase(metadataContext, new FunctionCubeMapper(xmlReader, playedReader));
