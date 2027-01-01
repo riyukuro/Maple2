@@ -109,12 +109,24 @@ public class ServerInfoTests {
     [TestCase("""{"players": "yes"}""")]
     [TestCase("""{"most": 0}""")]
     [TestCase("""{"most": 1.5}""")]
+    [TestCase("""{"most": 100000}""")]
+    [TestCase("""{"text": "\u3164 \u2800"}""")]
     [TestCase("""{"picture": "none.png"}""")]
     [TestCase("""{"discord": "discord.gg/harbortown"}""")]
     [TestCase("""{"discord": "http://discord.gg/harbortown"}""")]
+    [TestCase("""{"discord": "https://www.example.com/harbortown"}""")]
+    [TestCase("""{"discord": "https://discord.gg.example.com/harbortown"}""")]
+    [TestCase("""{"discord": "https://notdiscord.com/harbortown"}""")]
+    [TestCase("""{"discord": "https://pages.discord.com/harbortown"}""")]
+    [TestCase("""{"discord": "https://discord.gg:8443/harbortown"}""")]
     [TestCase("""{"website": "https://"}""")]
     [TestCase("""{"website": "https://localhost/"}""")]
     [TestCase("""{"website": "https://10.0.0.1/"}""")]
+    [TestCase("""{"website": "https://0x7f.1/"}""")]
+    [TestCase("""{"website": "https://home.local/"}""")]
+    [TestCase("""{"website": "https://my.localhost/"}""")]
+    [TestCase("""{"website": "https://www..example.com/"}""")]
+    [TestCase("""{"website": "https://www.example.com./"}""")]
     [TestCase("""{"website": "https://www.example.com@other.example/"}""")]
     [TestCase("""{"website": "https://www.example.com%2eother.example/"}""")]
     [TestCase("""{"website": "https://www.example.com\\other"}""")]
@@ -135,6 +147,11 @@ public class ServerInfoTests {
             Assert.That(Read($$"""{"text": "{{new string('a', 161)}}"}""", null, out _), Is.Null);
             Assert.That(Info($$"""{"website": "{{address.PadRight(200, 'a')}}"}""").Website, Has.Length.EqualTo(200));
             Assert.That(Read($$"""{"website": "{{address.PadRight(201, 'a')}}"}""", null, out _), Is.Null);
+            Assert.That(Read($$"""{"website": "{{address.PadRight(199, 'a')}}|"}""", null, out _), Is.Null, "the client writes three characters for the last one");
+            Assert.That(Info("{\"most\": 99999}").Most, Is.EqualTo(99999));
+            Assert.That(Info("{\"website\": \"https://example.com:8443/a\"}").Website, Is.EqualTo("https://example.com:8443/a"));
+            Assert.That(Info("{\"discord\": \"https://discord.com/invite/harbortown\"}").Discord, Is.EqualTo("https://discord.com/invite/harbortown"));
+            Assert.That(Info("{\"text\": \"  \"}").Text, Is.Empty, "no text");
         });
     }
 

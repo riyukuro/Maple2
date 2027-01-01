@@ -13,7 +13,7 @@ public sealed class ServerInfo {
     public const string Setting = "SERVER_INFO";
 
     // What the client takes; it leaves out what is past them, so such a file stops the start instead.
-    public const int MaxText = 160, MaxAddress = 200, MaxPicture = 512 << 10, MaxWide = 1024, MaxHigh = 512;
+    public const int MaxText = 160, MaxAddress = 200, MaxPicture = 512 << 10, MaxWide = 1024, MaxHigh = 512, MaxPlayers = 99_999;
     private const int MaxFile = 64 << 10, MaxMarks = 4;
 
     // The one of this process, null for none. Set at the start only.
@@ -59,7 +59,7 @@ public sealed class ServerInfo {
                         text = TextOf(entry);
                         break;
                     case "discord":
-                        discord = AddressOf(entry);
+                        discord = AddressOf(entry, "discord.gg", "discord.com");
                         break;
                     case "website":
                         website = AddressOf(entry);
@@ -72,8 +72,8 @@ public sealed class ServerInfo {
                         break;
                     case "most":
                         most = entry.Value.GetInt32();
-                        if (most < 1) {
-                            throw new FormatException("most is less than 1");
+                        if (most is < 1 or > MaxPlayers) {
+                            throw new FormatException($"most is {most}, it goes from 1 to {MaxPlayers}");
                         }
                         break;
                     default: // a mistyped name would be left out without a word
@@ -120,14 +120,15 @@ public sealed class ServerInfo {
             throw new FormatException($"{entry.Name} has {text.Length} characters, at most {MaxText} are taken");
         }
         if (!Shows(text)) {
-            throw new FormatException($"{entry.Name} has a line break or characters that do not show; it is one paragraph of plain text");
+            throw new FormatException($"{entry.Name} has a line break or characters that do not show, or nothing else than blanks; it is one paragraph of plain text");
         }
         return text;
     }
 
     // The client shows the whole address and opens nothing but a plain https one. A name in another alphabet is written
-    // as its xn-- form, which is what the client shows of it.
-    private static string AddressOf(JsonProperty entry) {
+    // as its xn-- form, which is what the client shows of it. With sites given it is of one of them: a button that bears
+    // their name opens nothing else.
+    private static string AddressOf(JsonProperty entry, params string[] sites) {
         string address = (entry.Value.GetString() ?? "").Trim();
         if (address.Length == 0) {
             return "";
@@ -136,27 +137,46 @@ public sealed class ServerInfo {
         ReadOnlySpan<char> host = address.Length <= 8 ? "" : end < 0 ? address.AsSpan(8) : address.AsSpan(8, end);
         if (address.Length > MaxAddress || !address.StartsWith("https://", StringComparison.Ordinal) || address.AsSpan().IndexOfAnyExceptInRange('!', '~') >= 0
             || address.Contains('\\') || host.IndexOfAny('@', '%') >= 0 || !host.Contains('.')
-            || !Uri.TryCreate(address, UriKind.Absolute, out Uri? uri) || uri.HostNameType != UriHostNameType.Dns) {
-            throw new FormatException($"{entry.Name} '{address}' is no address the client opens: https:// and the name of a site, at most {MaxAddress} plain characters");
+            || !Uri.TryCreate(address, UriKind.Absolute, out Uri? uri) || uri.HostNameType != UriHostNameType.Dns
+            || !IsSite(uri.IdnHost) || Written(uri) is not { Length: <= MaxAddress } written || new Uri(written).AbsoluteUri != written) {
+            throw new FormatException($"{entry.Name} '{address}' is no address the client opens: https:// and the name of a site on the internet, at most {MaxAddress} plain characters");
+        }
+        if (sites.Length > 0 && (!sites.Contains(uri.IdnHost) || !uri.IsDefaultPort)) {
+            throw new FormatException($"{entry.Name} '{address}' is no address of {string.Join(" or ", sites)}; any other page belongs in website");
         }
         return address;
     }
 
-    // No character that hides, breaks the line or turns the writing direction, and no pile of marks over one letter.
+    // The form the client makes of an address, whose length counts there: a '"' becomes %22.
+    private static string Written(Uri uri) => "https://" + uri.IdnHost + (uri.IsDefaultPort ? "" : ":" + uri.Port.ToString(CultureInfo.InvariantCulture))
+        + uri.GetComponents(UriComponents.PathAndQuery | UriComponents.Fragment, UriFormat.UriEscaped);
+
+    // A name a browser looks up on the internet: none of the own network, and no last part that it would read as a number.
+    private static bool IsSite(string host) {
+        string[] parts = host.Split('.');
+        return host.Length <= 253 && parts.Length > 1 && parts.All(part => part.Length is > 0 and <= 63 && part.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_'))
+            && !char.IsAsciiDigit(parts[^1][0]) && parts[^1] is not ("local" or "localhost");
+    }
+
+    // No character that hides, breaks the line or turns the writing direction, no pile of marks over one letter, and not blanks
+    // alone: the Hangul fillers and the empty braille pattern count as such.
     private static bool Shows(string text) {
         int marks = 0;
+        bool seen = text.Length == 0;
         foreach (Rune rune in text.EnumerateRunes()) {
             UnicodeCategory category = Rune.GetUnicodeCategory(rune);
             if (rune.Value == 0xFFFD || category is UnicodeCategory.Control or UnicodeCategory.Format or UnicodeCategory.LineSeparator
                 or UnicodeCategory.ParagraphSeparator or UnicodeCategory.Surrogate or UnicodeCategory.PrivateUse or UnicodeCategory.OtherNotAssigned) {
                 return false;
             }
-            marks = category is UnicodeCategory.NonSpacingMark or UnicodeCategory.EnclosingMark ? marks + 1 : 0;
+            bool mark = category is UnicodeCategory.NonSpacingMark or UnicodeCategory.EnclosingMark;
+            marks = mark ? marks + 1 : 0;
             if (marks > MaxMarks) {
                 return false;
             }
+            seen |= !mark && category != UnicodeCategory.SpaceSeparator && rune.Value is not (0x115F or 0x1160 or 0x3164 or 0xFFA0 or 0x2800);
         }
-        return true;
+        return seen;
     }
 
     // Whether the client takes the picture: a whole PNG whose size, read from its header, is within the limits.
