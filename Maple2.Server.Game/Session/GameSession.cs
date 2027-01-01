@@ -46,7 +46,8 @@ public sealed partial class GameSession : Core.Network.Session {
     protected override ExtensionSet Offer => GameOffer
         .Union(Target.SessionHold > TimeSpan.Zero ? ExtensionSet.Of(ServerExtension.SessionResume) : ExtensionSet.Empty)
         .Union(Target.PacketCompression ? ExtensionSet.Of(ServerExtension.PacketCompression) : ExtensionSet.Empty)
-        .Union(Target.ServerWindows.Length > 0 ? ExtensionSet.Of(ServerExtension.ServerWindows) : ExtensionSet.Empty);
+        .Union(Target.ServerWindows.Length > 0 ? ExtensionSet.Of(ServerExtension.ServerWindows) : ExtensionSet.Empty)
+        .Union(ServerData.Current != null ? ExtensionSet.Of(ServerExtension.ServerData) : ExtensionSet.Empty);
     private static readonly ExtensionSet GameOffer = ExtensionSet.Implemented.Union(ExtensionSet.Of(ServerExtension.RemoteMotion, ServerExtension.DesignLabScript,
         ServerExtension.SeamlessChannel, ServerExtension.BalanceTables));
     // The design lab project version whose script this connection's client has: it sent it, or got it
@@ -109,6 +110,9 @@ public sealed partial class GameSession : Core.Network.Session {
         RecvOp.RequestTimeSync,
     };
     public override bool AcceptsPacket(RecvOp op) => (AccountId != 0 && Player is not null) || PreLoginOps.Contains(op);
+    // The client answers the offer of the server's data at once, before its key (ExtensionCommand.ServerData). Only the login
+    // server asks for that answer, so it is not taken here.
+    public override bool ExpectsEarly(RecvOp op) => op == RecvOp.Extension && Extensions.Has(ServerExtension.ServerData);
     private volatile bool packetsClosed;
     // The session's packets that wait for the field's thread (FieldQueueLimit).
     internal FieldQueueCount QueuedForField;

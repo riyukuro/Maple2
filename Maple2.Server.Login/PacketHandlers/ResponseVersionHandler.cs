@@ -19,6 +19,9 @@ public class ResponseVersionHandler : ResponseVersionHandler<LoginSession> {
                 session.Send(ExtensionPacket.RegisterAddress(Target.RegisterUrl));
             }
         }
+        if (session.Extensions.Has(ServerExtension.ServerData) && ServerData.Current is { } data) {
+            session.Send(ExtensionPacket.ServerData(data));
+        }
         session.Send(RequestPacket.Login());
     }
 }

@@ -30,6 +30,11 @@ public class ResponseKeyHandler : PacketHandler<LoginSession> {
         if (session.ReauthRefuses("ResponseKey")) {
             return;
         }
+        if (session.LacksServerData) {
+            session.Send(MigrationPacket.MoveResult(s_move_err_default));
+            session.CutAfterSend();
+            return;
+        }
         long accountId = packet.ReadLong();
         ulong token = packet.Read<ulong>();
         var machineId = packet.Read<Guid>();

@@ -61,6 +61,11 @@ if ((GameDbModule.OtherClient() ?? DataDbModule.OtherClient()) is { } otherClien
     Console.Error.WriteLine(otherClient);
     Environment.Exit(1);
 }
+// The same for a data pack that can not be offered (DATA_PACK).
+if (ServerData.Problem() is { } serverDataProblem) {
+    Console.Error.WriteLine(serverDataProblem);
+    Environment.Exit(1);
+}
 
 IConfigurationRoot configRoot = new ConfigurationBuilder()
     .SetBasePath(Directory.GetCurrentDirectory())

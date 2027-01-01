@@ -23,6 +23,13 @@ public class ExtensionHandler : ExtensionHandler<LoginSession> {
     #endregion
 
     public override void Handle(LoginSession session, IByteReader packet) {
+        if (packet.Available == 2 + ServerData.HashSize && packet.Peek<ExtensionCommand>() == ExtensionCommand.ServerData) {
+            packet.Read<ExtensionCommand>();
+            if (session.Extensions.Has(ServerExtension.ServerData) && packet.ReadByte() == 1) {
+                session.DataLaid = packet.ReadBytes(ServerData.HashSize);
+            }
+            return;
+        }
         if (packet.Available < 1 || packet.Peek<ExtensionCommand>() != ExtensionCommand.Register) {
             base.Handle(session, packet);
             return;

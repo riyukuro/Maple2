@@ -31,7 +31,7 @@ public class PreLoginPacketTests {
     }
 
     // A socket that connected and has not logged in: no account, no player, no field.
-    private static GameSession NotLoggedIn(TestGameSession test) {
+    internal static GameSession NotLoggedIn(TestGameSession test) {
         GameSession session = test.Start();
         typeof(GameSession).GetField("preMigrationSaved", Any)!.SetValue(session, false);
         typeof(Session).GetProperty(nameof(Session.AccountId), Any)!.SetValue(session, 0L);

@@ -35,6 +35,13 @@ public class LoginHandler : PacketHandler<LoginSession> {
         if (session.ReauthRefuses("ResponseLogin")) {
             return;
         }
+        // Before the password or the ticket is looked at. The client knows what is missing from the offer it got.
+        if (session.LacksServerData) {
+            Logger.Information("A login without this server's data refused");
+            session.Send(LoginResultPacket.Error((byte) LoginResponse.Types.Code.ErrorPassport, "", 0));
+            session.Disconnect();
+            return;
+        }
         ResponseLoginData request = ResponseLoginData.Read(packet);
         var command = (Command) request.Type;
         Guid machineId = request.MachineId;

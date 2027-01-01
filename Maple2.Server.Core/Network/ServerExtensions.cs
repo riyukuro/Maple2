@@ -42,7 +42,10 @@ public enum ServerExtension {
     // that instead, and no password is taken on it.
     Register = 11,
 
-    // 12 is the data packs' (extension command 11).
+    // The server's own data (offered while DATA_PACK names a built pack): extension command ServerData names the pack
+    // before the login, and the client, which loads and lays it before it logs in, says which one it runs with. Without
+    // the bit a client is never refused for it.
+    ServerData = 12,
 
     // Windows the server describes (game connections, offered while SERVER_WINDOWS names a folder): extension command
     // ServerWindows carries the description of a window, its changes and the buttons the player presses. The client draws

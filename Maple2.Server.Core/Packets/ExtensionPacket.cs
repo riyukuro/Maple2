@@ -41,8 +41,10 @@ public enum ExtensionCommand : byte {
     // WebLogin: unicode id, unicode password, unicode region (what the login writes behind the id), 16 bytes machine id.
     // Server: byte 1, byte answer, byte rule, i16 min, i16 max (RegisterResponse); then the connection is closed.
     Register = 10,
-
-    // 11 is the data packs' (extension bit 12).
+    // On a connection with ServerData. Server, right before RequestLogin or RequestKey: byte 0, 32 bytes, the SHA-256 of
+    // the pack's list, byte 1 when players need it, i64 size of its files, unicode name, unicode address (ServerData).
+    // Client, at once: byte 1, 32 bytes, the same of the pack it runs with, zeros for none.
+    ServerData = 11,
 
     // Windows the server describes (ServerWindowPacket, ServerWindowRequest): a kind byte, then the kind's fields.
     // Server: 0 the menu entries, 1 a window, 2 a change of it, 3 its end, 4 the answer to a press. Client: 0 its
@@ -56,6 +58,18 @@ public static class ExtensionPacket {
         var pWriter = Packet.Of(SendOp.Extension, 5 + url.Length * 2);
         pWriter.Write<ExtensionCommand>(ExtensionCommand.WebLogin);
         pWriter.WriteUnicodeString(url);
+        return pWriter;
+    }
+
+    public static ByteWriter ServerData(ServerData data) {
+        var pWriter = Packet.Of(SendOp.Extension, 17 + Network.ServerData.HashSize + (data.Name.Length + data.Address.Length) * 2);
+        pWriter.Write<ExtensionCommand>(ExtensionCommand.ServerData);
+        pWriter.WriteByte(0);
+        pWriter.WriteBytes(data.Hash);
+        pWriter.WriteBool(data.Needed);
+        pWriter.WriteLong(data.Size);
+        pWriter.WriteUnicodeString(data.Name);
+        pWriter.WriteUnicodeString(data.Address);
         return pWriter;
     }
 

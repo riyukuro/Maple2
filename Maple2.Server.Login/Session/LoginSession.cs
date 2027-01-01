@@ -27,7 +27,7 @@ public class LoginSession : Core.Network.Session {
     protected override PatchType Type => PatchType.Delete;
 
     // A login connection also offers web login when the ticket endpoint is set, and the making of accounts when the
-    // server takes that and one of the two logins is there to use them.
+    // server takes that and one of the two logins is there to use them, and the server's own data when it has some.
     protected override ExtensionSet Offer {
         get {
             ExtensionSet offer = ExtensionSet.Implemented;
@@ -37,9 +37,20 @@ public class LoginSession : Core.Network.Session {
             if (Target.Register != RegisterMode.Off && (Target.PasswordLogin || Target.LoginTicketUrl.Length > 0)) {
                 offer = offer.Union(ExtensionSet.Of(ServerExtension.Register));
             }
+            if (ServerData.Current != null) {
+                offer = offer.Union(ExtensionSet.Of(ServerExtension.ServerData));
+            }
             return offer;
         }
     }
+
+    // The pack the client said it runs with (ExtensionCommand.ServerData); null until it did.
+    public byte[]? DataLaid { get; set; }
+
+    // True when this server's players need its data and a client that agreed on the extension runs without it, or with
+    // another pack. Our client asks its player before it logs in, so this is for one that logs in all the same. A client without the
+    // extension is never held: the original one can not have the pack.
+    public bool LacksServerData => Extensions.Has(ServerExtension.ServerData) && ServerData.Current is { Needed: true } data && !data.Is(DataLaid);
 
     private bool disposed;
     public readonly LoginServer Server;
