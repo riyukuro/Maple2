@@ -76,6 +76,20 @@ service World {
   rpc Pvp(PvpRequest) returns (PvpResponse);
   // The online players per field and channel, for the world map's crowd view (RequestWorldmap 1).
   rpc MapPopulation(MapPopulationRequest) returns (MapPopulationResponse);
+  // The note a player's client logs in with after the announced restart (the ServerRestart extension).
+  rpc ReturnNote(ReturnNoteRequest) returns (ReturnNoteResponse);
+}
+
+message ReturnNoteRequest {
+  bytes plan_id = 1;
+  int64 account_id = 2;
+  bytes client_key = 3;
+}
+
+message ReturnNoteResponse {
+  // Empty: none for this plan or key.
+  bytes note = 1;
+  bytes server_key = 2;
 }
 
 enum Server {

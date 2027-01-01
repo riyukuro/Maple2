@@ -50,6 +50,13 @@ public class ExtensionHandler : ExtensionHandler<GameSession> {
 
     // The ask is read on the receive thread, before the Channel request behind it is queued for the field thread.
     public override void Handle(GameSession session, IByteReader packet) {
+        if (packet.Available == 2 + ReturnProof.PLAN_SIZE + ReturnProof.KEY_SIZE && packet.Peek<ExtensionCommand>() == ExtensionCommand.ServerRestart) {
+            packet.Read<ExtensionCommand>();
+            if (session.Extensions.Has(ServerExtension.ServerRestart) && packet.ReadByte() == 0) {
+                session.AskReturnNote(packet.ReadBytes(ReturnProof.PLAN_SIZE), packet.ReadBytes(ReturnProof.KEY_SIZE));
+            }
+            return;
+        }
         if (packet.Available < 1 || packet.Peek<ExtensionCommand>() != ExtensionCommand.SeamlessChannel) {
             base.Handle(session, packet);
             return;

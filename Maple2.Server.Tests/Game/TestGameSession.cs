@@ -980,6 +980,15 @@ public sealed class TestGameSession {
             return MigrateInAnswer ?? throw new RpcException(new Status(StatusCode.NotFound, "no MigrateInAnswer set"));
         }
 
+        // The World's answer to a client's key for a planned restart; the requests.
+        public Func<ReturnNoteRequest, ReturnNoteResponse>? NoteAnswer;
+        public readonly List<ReturnNoteRequest> NoteRequests = [];
+
+        public override AsyncUnaryCall<ReturnNoteResponse> ReturnNoteAsync(ReturnNoteRequest request, CallOptions options) {
+            NoteRequests.Add(request);
+            return Unwaited(() => NoteAnswer == null ? throw new RpcException(new Status(StatusCode.Unavailable, "no world")) : NoteAnswer(request));
+        }
+
         // The answer to a PlayerWarp (where a player stands); none set is a refusal. PlayerWarpRelay, when set,
         // answers instead (a stand-in for the World passing the request to another server). Each request is kept.
         public PlayerWarpResponse? PlayerWarpAnswer;

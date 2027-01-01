@@ -51,6 +51,11 @@ public enum ServerExtension {
     // ServerWindows carries the description of a window, its changes and the buttons the player presses. The client draws
     // it; the description is data, never code.
     ServerWindows = 13,
+
+    // Planned restarts (every connection). On a game connection extension command ServerRestart tells the plan (when, how
+    // long, why), its end and "down now", and gives the client a note for its account; on a login connection after the
+    // restart the client comes back with the note and the key it made for it instead of a password (ReturnProof).
+    ServerRestart = 15,
 }
 
 // A set of extension bits. Bits past 63 are dropped: none is defined, and a reader ignores bits it does not know.
@@ -58,7 +63,7 @@ public readonly record struct ExtensionSet(ulong Bits) {
     public static readonly ExtensionSet Empty = new(0);
 
     // The extensions every connection offers; a login or game session adds its own (Session.Offer).
-    public static readonly ExtensionSet Implemented = Of(ServerExtension.ChannelLoad);
+    public static readonly ExtensionSet Implemented = Of(ServerExtension.ChannelLoad, ServerExtension.ServerRestart);
 
     public bool IsEmpty => Bits == 0;
 

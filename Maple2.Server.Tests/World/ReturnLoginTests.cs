@@ -1,0 +1,236 @@
+using System;
+using System.Linq;
+using System.Security.Cryptography;
+using Google.Protobuf;
+using Maple2.Database.Context;
+using Maple2.Database.Storage;
+using Maple2.Model.Enum;
+using Maple2.Model.Game;
+using Maple2.Server.Core.Constants;
+using Maple2.Server.Core.Network;
+using Maple2.Server.Global.Service;
+using Maple2.Server.World;
+using Maple2.Server.World.Restart;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.Logging.Abstractions;
+using Code = Maple2.Server.Global.Service.LoginResponse.Types.Code;
+using Proof = Maple2.Server.Global.Service.ReturnProveResponse.Types.Code;
+
+namespace Maple2.Server.Tests.World;
+
+// The login with a planned restart's note at the World: it stands for the password and for nothing else, so a ban, the
+// maintenance and a full server count as at any login; and the plan's row in the database.
+public class ReturnLoginTests {
+    private sealed class Gate : ILoginGate {
+        public string? Maintenance { get; set; }
+        public int Online;
+        public int Channels = 1;
+
+        public (int Online, int Channels) Load() => (Online, Channels);
+        public bool AccountOnline(long accountId) => false;
+    }
+
+    private static readonly TimeSpan Ten = TimeSpan.FromMinutes(10);
+
+    private readonly Guid machineId = Guid.NewGuid();
+    private DbContextOptions options = null!;
+    private GameStorage storage = null!;
+    private HandClock clock = null!;
+    private RestartPlans plans = null!;
+    private Gate gate = null!;
+    private GlobalService service = null!;
+    private Returner client = null!;
+    private byte[] plan = [];
+    private long accountId;
+
+    // An account with a note, and the World started again after the restart.
+    [SetUp]
+    public void SetUp() {
+        options = new DbContextOptionsBuilder()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .ConfigureWarnings(warnings => warnings.Ignore(InMemoryEventId.TransactionIgnoredWarning))
+            .Options;
+        storage = new GameStorage(options, null!, null!, null!, null!, null!, null!, NullLogger<GameStorage>.Instance, null!);
+        accountId = Account("player", AdminPermissions.None);
+        gate = new Gate();
+        clock = new HandClock();
+        client = new Returner();
+        using (var before = new RestartPlans(new RestartStore(storage), clock)) {
+            plan = before.Set(Ten, Ten, "Update").Plan.Id;
+            client.Take(before, plan, accountId);
+            clock.Advance(Ten);
+        }
+        WorldStarts();
+    }
+
+    [TearDown]
+    public void TearDown() {
+        plans.Dispose();
+        client.Dispose();
+    }
+
+    private void WorldStarts() {
+        plans = new RestartPlans(new RestartStore(storage), clock);
+        service = new GlobalService(storage, gate, restarts: plans);
+    }
+
+    // As LoginGateTests: a Debug build's CreateAccount makes every account Admin.
+    private long Account(string name, AdminPermissions permissions) {
+        long id;
+        using (GameStorage.Request db = storage.Context()) {
+            id = db.CreateAccount(new Account { Username = name, MachineId = machineId }, "secret").Id;
+        }
+        using var context = new Ms2Context(options);
+        context.Account.Find(id)!.Permissions = permissions.ToString();
+        context.SaveChanges();
+        return id;
+    }
+
+    private LoginResponse Login(ReturnLogin login) => service.Login(new LoginRequest {
+        Return = login,
+        MachineId = machineId.ToString(),
+        ClientIp = "127.0.0.1",
+    }, null!).Result;
+
+    private LoginResponse Login(int purpose = 2) => Login(client.Login(plan, purpose));
+
+    private ReturnProveResponse Prove(byte[]? id = null) => service.ReturnProve(new ReturnProveRequest {
+        PlanId = ByteString.CopyFrom(id ?? plan),
+        ClientNonce = ByteString.CopyFrom(new byte[32]),
+        ServerNonce = ByteString.CopyFrom(new byte[32]),
+    }, null!).Result;
+
+    private int Rows() {
+        using var context = new Ms2Context(options);
+        return context.ServerInfo.Count(row => row.Key.StartsWith("Return-"));
+    }
+
+    [TestCase(1)]
+    [TestCase(2)]
+    public void TheNote_LogsItsAccountIn(int purpose) {
+        Assert.That(Prove().Code, Is.EqualTo(Proof.Ok));
+        LoginResponse response = Login(purpose);
+        Assert.That((response.Code, response.AccountId), Is.EqualTo((Code.Ok, accountId)));
+    }
+
+    [Test]
+    public void ABan_Holds() {
+        using (GameStorage.Request db = storage.Context()) {
+            db.CreateBan(accountId, "cheating", TimeSpan.FromDays(1));
+        }
+        LoginResponse response = Login();
+        Assert.That((response.Code, response.Message), Is.EqualTo((Code.Restricted, "cheating")));
+    }
+
+    [Test]
+    public void ABannedMachine_Holds() {
+        long other = Account("other", AdminPermissions.None);
+        using (GameStorage.Request db = storage.Context()) {
+            db.CreateBan(other, "cheating", TimeSpan.FromDays(1), machineId: machineId);
+        }
+        Assert.That(Login().Code, Is.EqualTo(Code.Restricted));
+    }
+
+    // A server that is not open yet: the client waits, and the refused logins are not counted.
+    [Test]
+    public void WhileTheServerIsClosedOrFull_TheClientWaits_AndKeepsItsLogins() {
+        gate.Maintenance = "checking";
+        Assert.That(Prove().Code, Is.EqualTo(Proof.Wait));
+        Assert.That(Prove().Signature, Is.Empty);
+        for (int i = 0; i < RestartPlans.MAX_LOGINS + 5; i++) {
+            Assert.That(Login().Code, Is.EqualTo(Code.Maintenance));
+        }
+        gate.Maintenance = null;
+        gate.Channels = 0;
+        Assert.That(Prove().Code, Is.EqualTo(Proof.Wait), "no channel yet");
+        gate.Channels = 1;
+        gate.Online = Target.ChannelCapacity;
+        Assert.That(Login().Code, Is.EqualTo(Code.FullServer));
+        gate.Online = 0;
+        Assert.That(Prove().Code, Is.EqualTo(Proof.Ok));
+        Assert.That(Login().Code, Is.EqualTo(Code.Ok));
+    }
+
+    [Test]
+    public void ANote_TakesAFewEntriesOnly() {
+        for (int i = 0; i < RestartPlans.MAX_ENTRIES; i++) {
+            Assert.That(Login().Code, Is.EqualTo(Code.Ok));
+        }
+        Assert.That(Login().Code, Is.EqualTo(Code.ErrorPassport));
+    }
+
+    // Somebody who read the note on the line, without the key that stayed in the client.
+    [Test]
+    public void ACopiedNote_IsRefused() {
+        using var thief = new Returner { Note = client.Note, ServerKey = client.ServerKey };
+        Assert.That(Login(thief.Login(plan, 2)).Code, Is.EqualTo(Code.ErrorPassport));
+    }
+
+    // The note says whose it is under the World's signature: another account's number in it is no note.
+    [Test]
+    public void ANoteChangedToAnotherAccount_IsRefused() {
+        long gm = Account("gm", AdminPermissions.Admin);
+        using var thief = new Returner { Note = (byte[]) client.Note.Clone(), ServerKey = client.ServerKey };
+        BitConverter.GetBytes(gm).CopyTo(thief.Note, 17);
+        Assert.That(Login(thief.Login(plan, 2)).Code, Is.EqualTo(Code.ErrorPassport));
+        client.Note = thief.Note;
+        Assert.That(Login().Code, Is.EqualTo(Code.ErrorPassport));
+    }
+
+    // The note comes before the name and the password of the same request, so neither is tried.
+    [Test]
+    public void ABadNote_IsNotTriedAsAPassword() {
+        ReturnLogin bad = client.Login(plan, 2);
+        bad.Signature = ByteString.CopyFrom(RandomNumberGenerator.GetBytes(64));
+        LoginResponse response = service.Login(new LoginRequest {
+            Return = bad,
+            Username = "player",
+            Password = "secret",
+            MachineId = machineId.ToString(),
+            ClientIp = "127.0.0.1",
+        }, null!).Result;
+        Assert.That(response.Code, Is.EqualTo(Code.ErrorPassport));
+    }
+
+    [Test]
+    public void AnUnknownPlan_OrAServerWithoutRestarts_SendsTheClientToTheLogin() {
+        Assert.That(Prove(new byte[16]).Code, Is.EqualTo(Proof.Unknown));
+        service = new GlobalService(storage, gate);
+        Assert.That(Prove().Code, Is.EqualTo(Proof.Unknown));
+        Assert.That(Login().Code, Is.EqualTo(Code.ErrorPassport));
+    }
+
+    // The database: one row from the command to the plan's end, and none for an owner who never gives the command.
+    [Test]
+    public void TheRow_ComesWithTheCommand_AndGoesWithThePlan() {
+        Assert.That(Rows(), Is.EqualTo(1));
+        clock.Advance(Ten + RestartPlans.Late);
+        plans.Dispose();
+        WorldStarts();
+        Assert.That(Rows(), Is.Zero, "an ended plan's row goes at the next start");
+
+        plans.Set(Ten, Ten, "Again");
+        Assert.That(Rows(), Is.EqualTo(1));
+        plans.Set(Ten + Ten, Ten, "Later");
+        Assert.That(Rows(), Is.EqualTo(1), "moved");
+        plans.Cancel();
+        Assert.That(Rows(), Is.Zero);
+    }
+
+    [Test]
+    public void WithoutTheCommand_TheDatabaseIsNotWritten() {
+        using (var context = new Ms2Context(options)) {
+            context.ServerInfo.RemoveRange(context.ServerInfo);
+            context.SaveChanges();
+        }
+        plans.Dispose();
+        WorldStarts();
+        clock.Advance(TimeSpan.FromDays(3));
+        Assert.That(Prove().Code, Is.EqualTo(Proof.Unknown));
+        plans.Cancel();
+
+        using var after = new Ms2Context(options);
+        Assert.That(after.ServerInfo.Count(), Is.Zero);
+    }
+}

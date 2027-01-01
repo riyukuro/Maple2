@@ -510,6 +510,15 @@ message AdminRequest {
     string message = 2;
   }
 
+  // The planned restart (RestartPlans, kept by the world server). action: 0 take it back, 1 announce or move it, 2 status
+  // only. The answer carries the plan.
+  message Restart {
+    int32 action = 1;
+    int32 minutes = 2;
+    int32 down_minutes = 3;
+    string reason = 4;
+  }
+
   int64 requester_id = 1;
   oneof request {
     Alert alert = 2;
@@ -521,7 +530,26 @@ message AdminRequest {
     Notice notice = 8;
     BanWord ban_word = 9;
     Maintenance maintenance = 10;
+    Restart restart = 11;
+    // From the world server to its channels.
+    RestartState restart_state = 12;
   }
+}
+
+// The planned restart as it stands; without a plan id there is none (any more).
+message RestartState {
+  bytes plan_id = 1;
+  // Unix milliseconds.
+  int64 due = 2;
+  // How long the server is expected to be down.
+  int32 down_seconds = 3;
+  string reason = 4;
+  // Its time has come: the players go now.
+  bool now = 5;
+  // With now: the process ends once they have gone (RESTART_STOPS_SERVER).
+  bool stop = 6;
+  // Over how long the clients spread their return.
+  int32 spread_seconds = 7;
 }
 
 message AdminResponse {
@@ -532,6 +560,8 @@ message AdminResponse {
   bool notice_login = 4;
   // The maintenance text after a Maintenance request (empty: none).
   string maintenance = 5;
+  // The plan after a Restart request.
+  RestartState restart = 6;
 }
 
 message DisconnectRequest {

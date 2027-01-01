@@ -448,6 +448,14 @@ public class ChannelClientLookup : IEnumerable<(int, ChannelClient)> {
                 logger.Warning(ex, "Channel {Channel}: notice banner replay failed", channel.Id);
             }
         }
+        // The planned restart; also that there is none any more, for a channel that ran on while the World started again.
+        if (worldServer.RestartReplay() is { } restart) {
+            try {
+                channel.Client.Admin(new AdminRequest { RestartState = restart });
+            } catch (RpcException ex) {
+                logger.Warning(ex, "Channel {Channel}: restart replay failed", channel.Id);
+            }
+        }
     }
 
     // The other channels are told through the lookup's queue of each: one that hangs delays neither the players after it

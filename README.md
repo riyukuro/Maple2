@@ -205,6 +205,7 @@ Servers:
 | `SKILL_GATE_LOG` | Game | off | `1` logs a cast the client's own checks would have stopped, by the state its client last reported. Nothing is refused. |
 | `CHANNEL_CAPACITY` | all | `200` | Players per channel. It sets the server list's traffic bar and when a login is refused as a full server (GM accounts pass). |
 | `MAINTENANCE_MESSAGE` | World | unset | Turns maintenance on at start with this text. Logins are refused with it (GM accounts pass). The GM command `maintenance` changes it while the server runs. |
+| `RESTART_STOPS_SERVER` | World | off | `true`: at the time of a restart announced with the GM command `restart`, and after every player is saved and sent away, the channels and the World end their processes, for an owner whose service manager (or `restart: unless-stopped` in `compose.yml`) starts them again. The login and web servers run on. Off, the owner stops and starts the servers. |
 | `DESIGN_LAB` | Game | `gm` | Who may use `/designlab` (a private room of the GameMaker map): `gm` GameMaster accounts, `all` any character of level 10 or above, `off` nobody. See "Design lab room" in [Fixes so far](FORK.md#fixes-so-far-by-system). |
 | `DESIGN_LAB_ROOMS` | Game | `50` | The most design lab rooms open at once per channel; `/designlab` is refused above it. |
 | `NOTICE_BANNER`, `NOTICE_LOGIN` | World | off | `1` turns on the notice banner at field entry and the login notice at start. The GM command `noticedialog` changes them while the server runs. See "Notice config" in [Fixes so far](FORK.md#fixes-so-far-by-system). |

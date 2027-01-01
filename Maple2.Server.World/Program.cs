@@ -24,6 +24,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Maple2.Server.World.Login;
+using Maple2.Server.World.Restart;
 using MySqlConnector;
 using Serilog;
 
@@ -125,6 +126,9 @@ builder.Host.ConfigureContainer<ContainerBuilder>(autofac => {
         .SingleInstance();
     autofac.Register(_ => new LoginTryLimiter())
         .SingleInstance();
+    // The planned restart (the GM restart command) and the notes players come back with.
+    autofac.Register(context => new RestartPlans(new RestartStore(context.Resolve<GameStorage>())))
+        .SingleInstance();
 
     // Register WorldServer and inject dependencies
     autofac.RegisterType<WorldServer>()
@@ -196,7 +200,7 @@ worldLock.Watch(() => {
     app.Lifetime.StopApplication();
 });
 
-app.Services.GetService<WorldServer>();
+app.Services.GetRequiredService<WorldServer>().StopProcess = app.Lifetime.StopApplication;
 app.UseRouting();
 app.MapGet("/", () => "Communication with gRPC endpoints must be made through a gRPC client.");
 app.MapGrpcService<WorldService>();

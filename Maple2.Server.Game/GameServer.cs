@@ -26,7 +26,7 @@ using Maple2.Tools;
 
 namespace Maple2.Server.Game;
 
-public class GameServer : Server<GameSession> {
+public partial class GameServer : Server<GameSession> {
     private readonly object mutex = new();
     private readonly FieldManager.Factory fieldFactory;
     private readonly HashSet<GameSession> connectingSessions;
@@ -505,6 +505,7 @@ public class GameServer : Server<GameSession> {
         keepAliveTimer?.Dispose();
 
         StopListening();
+        StopForRestart();
         CloseSessions();
         fieldFactory.Dispose();
 
@@ -523,7 +524,9 @@ public class GameServer : Server<GameSession> {
     // The sessions not yet loading a character are closed outside the lock: the close of one whose character's load
     // has begun waits for that load (GameSession.Dispose), and the load takes this lock (OnConnected). Closed under
     // it, the close waited its whole CloseWait for a load that could not go on, then went on beside it.
-    internal void CloseSessions() {
+    internal void CloseSessions() => CloseSessions("GameServer Maintenance");
+
+    internal void CloseSessions(string text) {
         long end = Environment.TickCount64 + (long) GameSession.CloseWait.TotalMilliseconds;
         GameSession[] connecting;
         lock (mutex) {
@@ -533,7 +536,7 @@ public class GameServer : Server<GameSession> {
         GameSession[] all = open.Concat(Closing.Values).Distinct().ToArray();
 
         foreach (GameSession session in open) {
-            session.Send(NoticePacket.Disconnect(new InterfaceText("GameServer Maintenance")));
+            session.Send(NoticePacket.Disconnect(new InterfaceText(text)));
         }
         var left = new ConcurrentQueue<GameSession>(open);
         for (int i = Math.Min(StopCloses, open.Length); i > 0; i--) {

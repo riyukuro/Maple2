@@ -51,6 +51,11 @@ public enum ExtensionCommand : byte {
     // language and the parts it draws, 1 a menu entry chosen, 2 a button pressed, 3 a window closed, 4 a window asked
     // for again.
     ServerWindows = 12,
+
+    // Planned restarts, a kind byte first (the MS2Godot client's docs/planned-restarts.md). Game server: 0 the plan,
+    // 1 no plan any more, 2 down now, 3 the note. Game client: 0 its key. Login server: 4 its proof, 5 not now or
+    // never. Login client: 1 asks for the proof, 2 the note with its own proof.
+    ServerRestart = 14,
 }
 
 public static class ExtensionPacket {
@@ -114,6 +119,53 @@ public static class ExtensionPacket {
         pWriter.WriteInt(rawSize);
         pWriter.WriteInt(deflated.Length);
         pWriter.WriteBytes(deflated);
+        return pWriter;
+    }
+
+    private static ByteWriter Restart(int size, byte kind) {
+        var pWriter = Packet.Of(SendOp.Extension, 2 + size);
+        pWriter.Write<ExtensionCommand>(ExtensionCommand.ServerRestart);
+        pWriter.WriteByte(kind);
+        return pWriter;
+    }
+
+    // The time left and not the time of day: the client's clock may be wrong.
+    public static ByteWriter RestartPlan(RestartState plan, long millisecondsLeft) {
+        ByteWriter pWriter = Restart(ReturnProof.PLAN_SIZE + 14 + plan.Reason.Length * 2, 0);
+        pWriter.WriteBytes(plan.PlanId.ToByteArray());
+        pWriter.WriteInt((int) Math.Min(int.MaxValue, millisecondsLeft));
+        pWriter.WriteInt(plan.DownSeconds);
+        pWriter.WriteInt(plan.SpreadSeconds);
+        pWriter.WriteUnicodeString(plan.Reason);
+        return pWriter;
+    }
+
+    public static ByteWriter RestartEnded() => Restart(0, 1);
+
+    public static ByteWriter RestartDown(RestartState plan) {
+        ByteWriter pWriter = Restart(ReturnProof.PLAN_SIZE + 8, 2);
+        pWriter.WriteBytes(plan.PlanId.ToByteArray());
+        pWriter.WriteInt(plan.DownSeconds);
+        pWriter.WriteInt(plan.SpreadSeconds);
+        return pWriter;
+    }
+
+    public static ByteWriter RestartNote(ReadOnlySpan<byte> planId, ReadOnlySpan<byte> serverKey, ReadOnlySpan<byte> note) {
+        ByteWriter pWriter = Restart(ReturnProof.PLAN_SIZE + ReturnProof.KEY_SIZE + ReturnProof.NOTE_SIZE, 3);
+        pWriter.WriteBytes([.. planId, .. serverKey, .. note]);
+        return pWriter;
+    }
+
+    public static ByteWriter ReturnProven(ReadOnlySpan<byte> serverNonce, ReadOnlySpan<byte> signature) {
+        ByteWriter pWriter = Restart(ReturnProof.NONCE_SIZE + ReturnProof.SIGNATURE_SIZE, 4);
+        pWriter.WriteBytes([.. serverNonce, .. signature]);
+        return pWriter;
+    }
+
+    // Never: this server knows no such restart (any more), and the player logs in. Else the client asks again later.
+    public static ByteWriter ReturnNotNow(bool never) {
+        ByteWriter pWriter = Restart(1, 5);
+        pWriter.WriteBool(never);
         return pWriter;
     }
 
