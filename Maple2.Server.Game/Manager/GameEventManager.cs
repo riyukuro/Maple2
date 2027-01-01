@@ -140,7 +140,7 @@ public sealed class GameEventManager {
                 }
             }
         }
-        foreach (GameEventUserValue value in added) {
+        foreach (GameEventUserValue value in added.Where(value => !ServerOnly(value.Type))) {
             session.Send(GameEventUserValuePacket.Update(value));
         }
     }
@@ -873,8 +873,14 @@ public sealed class GameEventManager {
         lock (valuesLock) {
             gameEventUserValue = SetLocked(gameEventId, type, value);
         }
-        session.Send(GameEventUserValuePacket.Update(gameEventUserValue));
+        if (!ServerOnly(type)) {
+            session.Send(GameEventUserValuePacket.Update(gameEventUserValue));
+        }
     }
+
+    // The values the server keeps for itself: no client reads them, so none is sent them.
+    public static bool ServerOnly(GameEventUserValueType type) =>
+        type is GameEventUserValueType.EventBoardCounts or GameEventUserValueType.EventBoardClaims;
 
     private GameEventUserValue SetLocked(int gameEventId, GameEventUserValueType type, object value) {
         if (!eventValues.TryGetValue(gameEventId, out Dictionary<GameEventUserValueType, GameEventUserValue>? eventDictionary)) {
@@ -909,7 +915,7 @@ public sealed class GameEventManager {
         // even when empty, so a character entered after another does not keep the other's values.
         List<GameEventUserValue> values;
         lock (valuesLock) {
-            values = eventValues.Values.SelectMany(dict => dict.Values).ToList();
+            values = eventValues.Values.SelectMany(dict => dict.Values).Where(value => !ServerOnly(value.Type)).ToList();
         }
         session.Send(GameEventUserValuePacket.Load(values.Where(value => GameEventUserValuePacket.Store(value.Type) == GameEventUserValuePacket.FirstStore).ToList()));
         session.Send(GameEventUserValuePacket.Load(values.Where(value => GameEventUserValuePacket.Store(value.Type) == GameEventUserValuePacket.SecondStore).ToList(),

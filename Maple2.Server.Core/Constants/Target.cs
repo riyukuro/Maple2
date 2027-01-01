@@ -84,6 +84,10 @@ public static class Target {
     // little time per packet and about 300 KB per player whose client takes it.
     public static bool PacketCompression = true;
 
+    // SERVER_WINDOWS: a folder of event boards (*.json), which the Game server shows in windows it describes itself, to
+    // clients that take the ServerWindows extension. Empty (the default) offers nothing.
+    public static string ServerWindows = "";
+
     // Players a game channel is meant to hold, for the server list's traffic. Neither the client nor the KR data
     // names a number, so CHANNEL_CAPACITY sets it.
     public static readonly int ChannelCapacity = 200;
@@ -222,6 +226,8 @@ public static class Target {
         if (bool.TryParse(Environment.GetEnvironmentVariable("PACKET_COMPRESSION"), out bool packetCompression)) {
             PacketCompression = packetCompression;
         }
+
+        ServerWindows = Environment.GetEnvironmentVariable("SERVER_WINDOWS")?.Trim() ?? "";
 
         if (Uri.TryCreate(Environment.GetEnvironmentVariable("LOGIN_TICKET_URL"), UriKind.Absolute, out Uri? ticketUrl)
             && ticketUrl.Scheme == Uri.UriSchemeHttps) {
