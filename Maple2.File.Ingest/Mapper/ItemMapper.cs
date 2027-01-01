@@ -28,7 +28,8 @@ public class ItemMapper : TypeMapper<ItemMetadata> {
     private readonly IReadOnlySet<int> globalBoxes;
     private readonly string language;
 
-    public static Dictionary<int, ItemMetadata> ItemMetadataById { get; } = new();
+    // What the later mappers take from the items (ImportFacts reads it back from the table when this mapper does not run).
+    public static Dictionary<int, ItemFacts> ItemFactsById { get; } = new();
 
     // Off: the played client's item values are not taken over the pack's (PlayedItemValues), as before they were;
     // nor the played client's extraction table's glamour forge counts: the rows the saved-item migration tests compare
@@ -183,7 +184,7 @@ public class ItemMapper : TypeMapper<ItemMetadata> {
             } else if (PlayedTables.PackIsClients) {
                 itemMetadata = WithLook(itemMetadata, data);
             }
-            ItemMetadataById[id] = itemMetadata;
+            ItemFactsById[id] = ItemFacts.Of(itemMetadata);
             if (known != null) {
                 if (itemMetadata.Property.NotInPlayedClient) notInPlayed++;
                 else inPlayed++;
@@ -219,7 +220,7 @@ public class ItemMapper : TypeMapper<ItemMetadata> {
                 if (itemMetadata.Housing != null) playedHousing++;
                 if (playedSetItems.Contains(id) && itemMetadata.Property.SetOptionIds.Length == 0) playedSetRows++;
                 if (playedExtractionItems.Contains(id) && !itemExtractionTryCount.ContainsKey(id)) playedExtractionRows++;
-                ItemMetadataById[id] = itemMetadata;
+                ItemFactsById[id] = ItemFacts.Of(itemMetadata);
                 playedOnly++;
                 playedByRange[id / 1000000] = playedByRange.GetValueOrDefault(id / 1000000) + 1;
                 yield return itemMetadata;

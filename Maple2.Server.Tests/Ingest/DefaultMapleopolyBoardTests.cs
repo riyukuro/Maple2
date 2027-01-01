@@ -127,13 +127,13 @@ public class DefaultMapleopolyBoardTests {
         FeatureLevels.Apply();
 
         // The item ingest runs before this one and holds the client's items.
-        List<int> added = items.Where(item => ItemMapper.ItemMetadataById.TryAdd(item, ClientItem(item))).ToList();
+        List<int> added = items.Where(item => ItemMapper.ItemFactsById.TryAdd(item, ItemFacts.Of(ClientItem(item)))).ToList();
         var mapper = new ServerTableMapper(serverReader, clientReader, playedReader);
         try {
             return (GameEventTable) typeof(ServerTableMapper).GetMethod("ParseGameEventTable", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(mapper, null)!;
         } finally {
             foreach (int item in added) {
-                ItemMapper.ItemMetadataById.Remove(item);
+                ItemMapper.ItemFactsById.Remove(item);
             }
         }
     }

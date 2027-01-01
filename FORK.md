@@ -73,6 +73,20 @@ The ingest (`Maple2.File.Ingest`) fills the metadata database from the folder `M
 - **The data folder's `Xml.m2d` is checked first:** an owner who put only `Server.m2d` and `Server.m2h` of the pack into a Korean client's `Data` folder kept the client's own `Xml.m2d`, and the ingest had filled a part of its tables when it ended in a null reference (that file has no `item`, `npc` and `skill` entries, only `itemdata`, `npcdata` and `skilldata`, and its effects have no `beginCondition`). The ingest and the setup's `check-setup data` now look at the pack's entries, not at its hash, before a database is touched (`DataPack.XmlProblem`): one sentence names the pack's four files and where the client's own `Xml.m2d` belongs. Tested: DataPackXmlTests.
 - **When it does not start:** the README has one place for the messages of a server that does not start or cannot be entered. `setup.bat -NoNavmesh` with an empty `Navmeshes` folder ended with "Done. Start the server with start.bat."; it now says that the Game server will not start and what to run. Tested: setup-tests.ps1.
 
+### Import only what you changed
+
+`dotnet run -- --only <names>` in `Maple2.File.Ingest` reads the named tables again instead of all of them. The database is then exactly what a full ingest would have made of the same data.
+
+- **Names**, comma separated, in any case: `items`, `npcs` (or `monsters`), `maps`, `skills`, `effects`, `quests`, `achievements` (or `trophies`), `scripts`, `triggers`, `pets`, `rides` (or `mounts`), `animations`, `tables` (the client's own tables), and `shops`, `drops`, `events` or `server-tables`, which are all one table of the database, `server-table`. Each table can also be named as the database has it. An unknown name stops the ingest with the list, and nothing is changed.
+- **What else is taken along.** Every run notes which files each table was made from, and a part run compares them. A table that is not named but reads a file that is another now is taken along, with a line that says why, for example `Taken along: quest (...)`. So a name too few does no harm. The last lines say what was read, what was written and what was left alone.
+- **Everything is read once** when the program itself, a setting of the ingest or the set of packs is another than at the last run; a line says which. This is so after every update of the server.
+- **Once a day `server-table` comes along** (about half a minute): some of its rows are counted from the day of the ingest.
+- **All or nothing.** The tables are written together at the end of one transaction. A part run that stops or is interrupted leaves the database as it was.
+- **It needs a full ingest first**, made by this version: on an empty or older database it stops and says so. It does not go together with `--drop-data`, and it leaves the game database alone (a full ingest migrates it).
+- **Restart the servers afterwards.** They read the metadata once and keep it.
+
+Tested: `PartImportTests`, and full and part ingests of changed data compared table by table.
+
 ### Tables read from the client's data (Ms2.Formats)
 
 Some tables are read the way the client's own loader reads them, from the client's data, so the server holds the rows the player's client holds. The reader is the client table code of [MS2Godot](https://github.com/riyukuro/MS2Godot) (`src/Ms2.Formats/Tables`, AGPL-3.0, as this fork), a folder that uses nothing but `System.Xml.Linq`. This fork carries a copy of it as its own project, `third_party/Ms2.Formats.Tables`, so it builds on its own (no submodule, no package): `SOURCE` there names the MS2Godot commit the files come from, `NOTICE.md` the licence, and `tools/ms2formats/sync-tables.sh <MS2Godot checkout> <commit>` copies a newer commit's files in. The copied files are not edited here; a change goes to MS2Godot first.

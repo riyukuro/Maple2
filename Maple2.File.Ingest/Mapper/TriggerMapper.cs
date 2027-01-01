@@ -50,6 +50,8 @@ public class TriggerMapper : TypeMapper<TriggerMetadata> {
     }
 
     protected override IEnumerable<TriggerMetadata> Map() {
+        PackReads.NoteNames(dataReader, "trigger");
+        PackReads.NoteNames(playedReader, "trigger");
         List<(string Name, bool Played)> picked = Pick(dataReader.Files.Select(file => file.Name), playedReader?.Files.Select(file => file.Name));
         if (playedReader != null) {
             Console.WriteLine($"triggers: {picked.Count(pick => pick.Played)} from the played client, {picked.Count(pick => !pick.Played)} only in the data pack");

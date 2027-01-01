@@ -139,7 +139,7 @@ public class MapEntityMapper : TypeMapper<MapEntity> {
                             // npc of its tag (02000328's empty one) spawns nothing and is left out.
                             List<SpawnGroupEntry> groups = ServerGroupSpawn.Groups(groupSpawns, groupSpawn.NpcGroupTag ?? string.Empty,
                                 IntPairs(groupSpawn.NpcGroupCount), IntPairs(groupSpawn.NpcGroupProbability).ToDictionary(),
-                                NpcMapper.NpcMetadataById.ContainsKey);
+                                NpcMapper.NpcIds.Contains);
                             if (groups.Count == 0) {
                                 continue;
                             }
@@ -156,8 +156,7 @@ public class MapEntityMapper : TypeMapper<MapEntity> {
                                     npcCount = 1;
                                 }
 
-                                NpcMapper.NpcMetadataById.TryGetValue(npcId, out NpcMetadata? npcMetadata);
-                                if (npcMetadata == null) {
+                                if (!NpcMapper.NpcIds.Contains(npcId)) {
                                     return null;
                                 }
 

@@ -176,7 +176,7 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
     protected override IEnumerable<StoredSkillMetadata> Map() {
         List<StoredSkillMetadata> skills = MapSkills().ToList();
         // The global client is the pack's own: its kinds stand on the skills already and no played client is needed.
-        if ((!ClientVersion.IsGms2 && (playedReader == null || played.Count == 0)) || ItemMapper.ItemMetadataById.Count == 0) {
+        if ((!ClientVersion.IsGms2 && (playedReader == null || played.Count == 0)) || ItemMapper.ItemFactsById.Count == 0) {
             return skills;
         }
         foreach ((int id, (System.Xml.XmlElement skill, _)) in playedSkills) {
@@ -226,7 +226,7 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
                 granted.UnionWith(setSkills);
             }
         }
-        foreach (ItemMetadata item in ItemMapper.ItemMetadataById.Values) {
+        foreach (ItemFacts item in ItemMapper.ItemFactsById.Values) {
             if (item.Skill is { } itemSkill) {
                 granted.Add(itemSkill.Id);
                 granted.Add(itemSkill.WeaponId);
