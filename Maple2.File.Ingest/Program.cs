@@ -190,7 +190,7 @@ if (serverDataDir != null) {
 // The skills that a server pack changes, checked before a database is touched.
 var skillProblems = new List<string>();
 PackSkills? packSkills = PackSkills.Read(xmlPath, playedXmlPath, PlayedClientOverlay.Files(playedOverlayDirs).Keys.ToArray(), locale, env,
-    Environment.GetEnvironmentVariable, skillProblems);
+    Environment.GetEnvironmentVariable, skillProblems, Console.Out);
 if (skillProblems.Count > 0) {
     Console.Error.WriteLine("The changed skills cannot be imported, nothing was changed:\n  " + string.Join("\n  ", skillProblems));
     Environment.Exit(1);

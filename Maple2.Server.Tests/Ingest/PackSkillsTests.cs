@@ -244,6 +244,38 @@ public class PackSkillsTests {
         Assert.That(Read(stock, new Dictionary<string, string> { ["DATA_PACK"] = BuiltPack("itemdata/1.xml") }).Problems, Is.Empty);
     }
 
+    [Test]
+    public void WithoutAPack_LinksAreNotFollowed_ButSaid() {
+        if (OperatingSystem.IsWindows()) {
+            Assert.Ignore("links need rights there");
+        }
+        Stock();
+        string merged = Pack("merged", ("skill/0/1.xml", Stands.Replace("rate=\"2.5\"", "rate=\"2\"")), ("skill/0/2.xml", Leaps));
+        System.IO.File.WriteAllText(Path.Combine(root, "stock", "Server.m2d"), "");
+        System.IO.File.CreateSymbolicLink(Path.Combine(root, "merged", "Server.m2d"), Path.Combine(root, "stock", "Server.m2d"));
+        var problems = new List<string>();
+        string Log(string? pack, string? unchanged, bool expected) {
+            var log = new StringWriter();
+            PackSkills? found = PackSkills.Read(merged, null, [], "KR", "Live", name => name == "DATA_PACK" ? pack : name == PackSkills.DataOption ? unchanged : null, problems, log);
+            Assert.That(problems, Is.Empty);
+            Assert.That(found != null, Is.EqualTo(expected));
+            return log.ToString();
+        }
+        Assert.That(Log(null, null, false), Does.Contain("set DATA_PACK, or name").And.Contain("has 1 skill files"));
+        Assert.That(Log(BuiltPack("skill/0/1.xml"), null, true), Is.Empty);
+        Assert.That(Log(null, Path.Combine(root, "stock"), true), Is.Empty);
+    }
+
+    [Test]
+    public void OnlyTheDataFoldersFileChanged_IsSaid_WithAPlayedClient() {
+        Stock();
+        string changed = Pack("changed", ("skill/0/1.xml", Stands.Replace("rate=\"2.5\"", "rate=\"2\"")), ("skill/0/2.xml", Leaps));
+        string played = Pack("played", ("skilldata/0.xml", Played));
+        string? Setting(string name) => name == PackSkills.DataOption ? Path.Combine(root, "stock") : name == PackSkills.PlayedOption ? played : null;
+        Assert.That(PackSkills.Read(changed, played, [], "KR", "Live", Setting, [])!.ToString(), Does.Contain("of skill 1 only the data folder's file is changed"));
+        Assert.That(PackSkills.Read(changed, null, [], "KR", "Live", Setting, [])!.ToString(), Does.Not.Contain("only the data folder's file"));
+    }
+
     private string BuiltPack(string changed) {
         string dir = Path.Combine(root, "pack-" + Path.GetFileName(Path.GetDirectoryName(changed)) + changed.Length), hash = new('a', 64);
         Directory.CreateDirectory(Path.Combine(dir, "files"));

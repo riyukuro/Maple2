@@ -32,21 +32,30 @@ public sealed class PackSkills {
     private readonly Dictionary<int, (Skill? Stock, Skill? Changed)> played = [];
     private readonly List<int> both = [];
     private int dataSkills, newDataSkills;
+    private bool withPlayed;
 
     private PackSkills() { }
 
     // Null when no skill of the data is another than the game's, or nothing tells so. With problems nothing may be imported.
-    public static PackSkills? Read(string dataXml, string? playedXml, IReadOnlyCollection<string> replaced, string locale, string env, Func<string, string?> setting, List<string> problems) {
+    public static PackSkills? Read(string dataXml, string? playedXml, IReadOnlyCollection<string> replaced, string locale, string env, Func<string, string?> setting, List<string> problems, TextWriter? log = null) {
         string? stockFolder = Set(setting(DataOption)), stockPlayed = Set(setting(PlayedOption)), pack = Set(setting(PackOption));
         bool onePack = playedXml == null || PlayedClientOverlay.SameFile(playedXml, dataXml);
         string? dataStock = Stock(dataXml, stockFolder == null ? null : Path.Combine(stockFolder, Path.GetFileName(dataXml)), DataOption,
             onePack ? [SkillFiles, PlayedFiles] : [SkillFiles], pack, problems);
         string? playedStock = onePack ? null : Stock(playedXml!, stockPlayed, PlayedOption, [PlayedFiles], pack, problems);
+        if (problems.Count == 0 && pack == null) {
+            if (stockFolder == null) {
+                WarnOfCopy(dataXml, DataOption, onePack ? [SkillFiles, PlayedFiles] : [SkillFiles], log);
+            }
+            if (!onePack && stockPlayed == null) {
+                WarnOfCopy(playedXml!, PlayedOption, [PlayedFiles], log);
+            }
+        }
         if (problems.Count > 0 || (dataStock == null && playedStock == null)) {
             return null;
         }
 
-        var found = new PackSkills();
+        var found = new PackSkills { withPlayed = !onePack };
         // The readers are closed before the import opens its own: a pack opens only once on Windows.
         using M2dReader? data = dataStock == null ? null : new M2dReader(dataXml);
         using M2dReader? dataBefore = dataStock == null ? null : new M2dReader(dataStock);
@@ -90,15 +99,13 @@ public sealed class PackSkills {
             }
             return PlayedClientOverlay.SameFile(named, path) ? null : named;
         }
-        if (pack == null || new FileInfo(path).LinkTarget != null) {
-            return null; // merge writes only the packs that it changed, the others are links to the game's
+        if (pack == null) {
+            return null;
         }
-        string folder = Path.GetDirectoryName(Path.GetFullPath(path))!;
-        string[] candidates = new DirectoryInfo(folder).EnumerateFileSystemInfos()
-            .Where(entry => entry.LinkTarget != null)
-            .Select(entry => Path.Combine(Path.GetDirectoryName(Path.GetFullPath(entry.LinkTarget!, folder))!, Path.GetFileName(path)))
-            .Where(candidate => System.IO.File.Exists(candidate) && !PlayedClientOverlay.SameFile(candidate, path))
-            .Distinct().ToArray();
+        string[]? candidates = Beside(path);
+        if (candidates == null) {
+            return null;
+        }
         if (candidates.Length == 1) {
             return candidates[0];
         }
@@ -109,6 +116,35 @@ public sealed class PackSkills {
             problems.Add(problem);
         }
         return null;
+    }
+
+    // The packs of this name in the folders that the files beside it are linked to; null when it is a link itself: merge
+    // writes only the packs that it changed, the others are links to the game's.
+    private static string[]? Beside(string path) {
+        if (new FileInfo(path).LinkTarget != null) {
+            return null;
+        }
+        string folder = Path.GetDirectoryName(Path.GetFullPath(path))!;
+        return new DirectoryInfo(folder).EnumerateFileSystemInfos()
+            .Where(entry => entry.LinkTarget != null)
+            .Select(entry => Path.Combine(Path.GetDirectoryName(Path.GetFullPath(entry.LinkTarget!, folder))!, Path.GetFileName(path)))
+            .Where(candidate => System.IO.File.Exists(candidate) && !PlayedClientOverlay.SameFile(candidate, path))
+            .Distinct().ToArray();
+    }
+
+    // Links alone do not make a folder one that merge wrote: somebody may keep the packs of two versions that way. So
+    // without the pack nothing is compared, but it is said.
+    private static void WarnOfCopy(string path, string option, string[] folders, TextWriter? log) {
+        if (log == null || Beside(path) is not [string other]) {
+            return;
+        }
+        using var now = new M2dReader(path);
+        using var before = new M2dReader(other);
+        int files = folders.Sum(folder => Changed(now, path, before, other, folder, []).Count);
+        if (files > 0) {
+            log.WriteLine($"{path} has {files} skill files that {other} has not, or not the same. If a server pack was merged into it, its skills are " +
+                          $"neither checked nor all taken over: set {PackOption}, or name the folder or file without the pack in {option}, and import again.");
+        }
     }
 
     // Whether the built pack changes a file of one of the folders.
@@ -396,7 +432,7 @@ public sealed class PackSkills {
             text += $", {played.Count} in the played client ({added} new, {gone} taken out)";
         }
         int[] half = both.Where(id => !played.ContainsKey(id)).ToArray();
-        return half.Length == 0 || played.Count == 0 ? text : text + $"; of skill {string.Join(", ", half.Take(10))}{(half.Length > 10 ? " ..." : string.Empty)} " +
+        return half.Length == 0 || !withPlayed && played.Count == 0 ? text : text + $"; of skill {string.Join(", ", half.Take(10))}{(half.Length > 10 ? " ..." : string.Empty)} " +
             "only the data folder's file is changed: what the played client has of its own goes first";
     }
 }
