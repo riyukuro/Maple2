@@ -200,13 +200,11 @@ public sealed class PackSkillRules {
     // What moves the caster in the skill's <basic>: the client's skill data has the whole skill's there.
     private static string BasicWay(XmlElement skill) => Common(Child(skill, "basic"));
 
+    // <push> is not among it: the client throws the body of a killed npc with it, the caster stays.
     private static string Common(XmlElement? parent) {
         var way = new List<string>();
         if (Aims(parent)) {
             way.Add($"target {Value(Child(parent, "autoTargeting"), "autoTargetingMaxDistance")}");
-        }
-        if (Child(parent, "push") is { } push) {
-            way.AddRange(Values(push, _ => true));
         }
         if (Child(parent, "glideProperty") is { } glide) {
             way.AddRange(Values(glide, name => !name.StartsWith("ani", StringComparison.Ordinal) && !name.Contains("ffect", StringComparison.Ordinal)));

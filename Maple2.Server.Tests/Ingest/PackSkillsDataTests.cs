@@ -170,7 +170,7 @@ public class PackSkillsDataTests {
                     attribute.Value = old;
                     if (taken == 0 && refused++ >= 0) {
                         Assert.That(problems[0].Contains("how a skill moves its caster") || problems[0].Contains("throws its target"), Is.True, $"{path}: {problems[0]}");
-                        Assert.That(Moves.Contains(name) || path.Contains("push") || path.Contains("glide"), Is.True, $"{path}: {problems[0]}");
+                        Assert.That(Moves.Contains(name) || name == "pushUpDistance" || path.Contains("glide"), Is.True, $"{path}: {problems[0]}");
                     }
                     break;
                 }

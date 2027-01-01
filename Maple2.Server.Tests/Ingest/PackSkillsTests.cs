@@ -145,6 +145,17 @@ public class PackSkillsTests {
     }
 
     [Test]
+    public void HowFarAKilledNpcFlies_IsNoMoveOfTheCaster() {
+        const string throwing = "<push back=\"150\" up=\"0\"/>";
+        string stock = Stands.Replace("<motion>", throwing + "<motion>").Replace("1200", "800");
+        Pack("stock", ("skill/0/1.xml", stock), ("skill/0/2.xml", Leaps));
+        string changed = Pack("changed", ("skill/0/1.xml", stock.Replace("150", "100")), ("skill/0/2.xml", Leaps), ("skill/0/3.xml", stock));
+        (PackSkills? skills, string problems) = Read(changed, new() { [PackSkills.DataOption] = Path.Combine(root, "stock") });
+        Assert.That(problems, Is.Empty);
+        Assert.That(skills!.ToString(), Does.Contain("2 in the data folder (1 new)"));
+    }
+
+    [Test]
     public void AThrowHigherThanAPlayerMayRise_IsTheGamesOwnOnly() {
         (_, string same) = ReadData(("skill/0/1.xml", Stands.Replace("rate=\"2.5\"", "rate=\"1\"")), ("skill/0/2.xml", Leaps));
         Assert.That(same, Is.Empty);
@@ -175,7 +186,7 @@ public class PackSkillsTests {
     public void ThePlayedClientsSkill_IsCheckedTheSameWay() {
         Assert.That(ReadPlayed(Played.Replace("rate=\"2\"", "rate=\"9\"")).Problems,
             Is.EqualTo("skilldata/000.xml: skill 101: level 1: motion/attack/damage@rate '9': the game's skills have 0 to 2 there"));
-        Assert.That(ReadPlayed(Played.Replace("back=\"5\"", "back=\"3\"")).Problems, Does.Contain("skill 102: a server pack may not change how"));
+        Assert.That(ReadPlayed(Played.Replace("back=\"5\"", "back=\"3\"")).Problems, Is.Empty);
         Assert.That(ReadPlayed(Played.Replace("MaxDistance=\"300\"", "MaxDistance=\"200\"")).Problems, Does.Contain("skill 101: a server pack may not change how"));
         Assert.That(ReadPlayed(Played.Replace("id=\"102\"", "id=\"-7\"")).Problems, Does.Contain("skill '-7': this is no skill id"));
     }
