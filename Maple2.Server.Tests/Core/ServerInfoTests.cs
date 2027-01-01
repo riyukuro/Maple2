@@ -94,7 +94,7 @@ public class ServerInfoTests {
             Assert.That(info.PictureHash, Is.EqualTo(SHA256.HashData(picture)));
             Assert.That(Info("{}").ShowsPlayers, Is.True, "the number is shown unless the file says no");
             Assert.That(Info("""{"players": false, "most": 5}""").Most, Is.Null);
-            Assert.That(Info("""{"text": "작은 마을 🌊 café"}""").Text, Is.EqualTo("작은 마을 🌊 café"));
+            Assert.That(Info("{\"text\": \"\uC791\uC740 \uB9C8\uC744 \U0001F30A caf\u00E9\"}").Text, Is.EqualTo("\uC791\uC740 \uB9C8\uC744 \U0001F30A caf\u00E9"));
         });
     }
 
