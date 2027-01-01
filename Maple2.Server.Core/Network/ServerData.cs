@@ -22,7 +22,8 @@ public sealed class ServerData {
 
     public const int HashSize = 32;
     // What the client reads at most.
-    private const int MaxList = 8 << 20, MaxName = 100, MaxAddress = 500;
+    private const int MaxList = 8 << 20, MaxName = 100, MaxAddress = 500, MaxFiles = 20_000, MaxFile = 64 << 20;
+    private const long MaxAll = 1L << 30;
 
     // The pack of this process, null for none. Set at the start only.
     public static ServerData? Current { get; internal set; }
@@ -103,11 +104,19 @@ public sealed class ServerData {
             }
 
             var files = new Dictionary<string, long>(StringComparer.Ordinal);
-            foreach (JsonElement file in root.GetProperty("files").EnumerateArray()) {
+            JsonElement rows = root.GetProperty("files");
+            if (rows.GetArrayLength() > MaxFiles) {
+                throw new FormatException($"it has {rows.GetArrayLength()} files, the client takes at most {MaxFiles}");
+            }
+            long all = 0; // as the client counts, a file named twice counts twice
+            foreach (JsonElement file in rows.EnumerateArray()) {
                 string hash = file.GetProperty("sha256").GetString() ?? "";
                 long size = file.GetProperty("size").GetInt64();
                 if (hash.Length != HashSize * 2 || !hash.All(char.IsAsciiHexDigitLower) || size < 1 || files.GetValueOrDefault(hash, size) != size) {
                     throw new FormatException($"file {hash} of {size} bytes: no hash in small letters, no size, or the same file with two sizes");
+                }
+                if (size > MaxFile || (all += size) > MaxAll) {
+                    throw new FormatException($"file {hash} of {size} bytes: the client takes at most {MaxFile} bytes a file and {MaxAll} in all");
                 }
                 files[hash] = size;
                 if (served && (new FileInfo(Path.Combine(folder, "files", hash)) is var there) && (!there.Exists || there.Length != size)) {

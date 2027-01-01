@@ -154,6 +154,25 @@ public class ServerDataTests {
         yield return new TestCaseData(ListText().Replace("\"needed\":true", "\"needed\":1")).SetArgDisplayNames("needed is a number");
     }
 
+    // The numbers of the client's ServerPackRules: it would refuse such a pack after the player has said yes.
+    private static IEnumerable<TestCaseData> TooMuch() {
+        const int most = 64 << 20;
+        static string Rows(int count, long size) => string.Join(',', Enumerable.Range(0, count).Select(i => $$"""{"path":"Model/{{i}}.nif","size":{{size}},"sha256":"{{i:x64}}"}"""));
+        yield return new TestCaseData(Rows(20_000, 1), Rows(20_001, 1)).SetArgDisplayNames("files");
+        yield return new TestCaseData(Rows(1, most), Rows(1, most + 1)).SetArgDisplayNames("one file");
+        yield return new TestCaseData(Rows(16, most), Rows(16, most) + "," + Rows(1, most)).SetArgDisplayNames("all files, one of them named twice");
+    }
+
+    [TestCaseSource(nameof(TooMuch))]
+    public void APackLargerThanTheClientTakes_IsAProblem(string fits, string tooMuch) {
+        Build(ListText(files: fits));
+        Assert.That(ServerData.Read(folder, "https://data.example.test/pack", null, Web, false, out string? problem), Is.Not.Null, problem);
+
+        Build(ListText(files: tooMuch));
+        Assert.That(ServerData.Read(folder, "https://data.example.test/pack", null, Web, false, out problem), Is.Null);
+        Assert.That(problem, Does.StartWith("DATA_PACK: ").And.Contain("at most"));
+    }
+
     [TestCaseSource(nameof(BadLists))]
     public void AListTheClientWouldNotTake_IsAProblem(string list) {
         Build(list);
