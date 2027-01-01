@@ -18,6 +18,7 @@ namespace Maple2.Server.Game.PacketHandlers;
 public class ExtensionHandler : ExtensionHandler<GameSession> {
     private readonly RemoteMotionHandler motion = new();
     private readonly ServerWindowHandler windows = new();
+    private readonly ServerBlockHandler blocks = new();
 
     // The early copy of a movement record goes through the field's packet queue as UserSync and RideSync do, so it
     // stays in order with them. Every other command is handled where it was, on the receive thread.
@@ -38,7 +39,16 @@ public class ExtensionHandler : ExtensionHandler<GameSession> {
                 Take(session, reader);
                 return true;
             }
+            if (reader.Available > 1 && reader.Peek<ushort>() >> 8 == ServerWindowRequest.PressKind && !session.TakesPress(Environment.TickCount64)) {
+                return true;
+            }
             return windows.TryHandleDeferred(session, reader);
+        }
+        if (command == ExtensionCommand.ServerBlocks) {
+            // As the windows: on the field thread, and what is too long or too much is dropped before it is copied. The
+            // hello was taken before the key (GameSession.TakesEarly); a second one is nothing.
+            return session.Blocks == null || reader.Available < 2 || !session.TakesBlockRequest((byte) (reader.Peek<ushort>() >> 8), reader.Available - 1)
+                   || blocks.TryHandleDeferred(session, reader);
         }
         if (command != ExtensionCommand.RemoteMotion) {
             return false;
@@ -122,6 +132,21 @@ public class ExtensionHandler : ExtensionHandler<GameSession> {
         public override void Handle(GameSession session, IByteReader packet) {
             if (session.State == SessionState.Connected && session.Field != null) {
                 Take(session, packet);
+            }
+        }
+    }
+
+    // ExtensionCommand.ServerBlocks: a press on a panel or place of this server, or what the player sees of it.
+    internal sealed class ServerBlockHandler : FieldPacketHandler {
+        public override RecvOp OpCode => RecvOp.Extension;
+
+        public override void Handle(GameSession session, IByteReader packet) {
+            if (session.State != SessionState.Connected || session.Field == null) {
+                return;
+            }
+            packet.Read<ExtensionCommand>();
+            if (ServerBlockRequest.Read(packet.ReadBytes(packet.Remaining())) is { } request) {
+                session.Blocks?.Handle(request);
             }
         }
     }

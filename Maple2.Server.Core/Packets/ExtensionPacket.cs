@@ -51,6 +51,10 @@ public enum ExtensionCommand : byte {
     // language and the parts it draws, 1 a menu entry chosen, 2 a button pressed, 3 a window closed, 4 a window asked
     // for again.
     ServerWindows = 12,
+    // Both ways, a kind byte first. Client to server (ServerBlockRequest): 0 the client's hello, once a connection and
+    // before its key, 6 a button pressed, 7 what the player sees. Server to client (ServerBlockPacket): 1 a panel or the
+    // filling of a place, 2 its values, 3 it goes, 4 marks, 5 a word.
+    ServerBlocks = 13,
 }
 
 public static class ExtensionPacket {

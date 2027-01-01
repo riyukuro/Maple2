@@ -51,6 +51,11 @@ public enum ServerExtension {
     // ServerWindows carries the description of a window, its changes and the buttons the player presses. The client draws
     // it; the description is data, never code.
     ServerWindows = 13,
+
+    // Blocks of a server with features of its own (game connections, offered while a feature uses them,
+    // ServerBlockFeatures): panels, fillings of a place in a game window, marks and words (extension command ServerBlocks).
+    // The client says first which of them it knows, and is sent nothing else.
+    ServerBlocks = 14,
 }
 
 // A set of extension bits. Bits past 63 are dropped: none is defined, and a reader ignores bits it does not know.

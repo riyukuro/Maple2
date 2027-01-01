@@ -33,6 +33,9 @@ public class PacketRouter<T> where T : Session {
         // An op the session does not take yet (a game session before its login, GameSession.AcceptsPacket): dropped,
         // one line per op per session.
         if (!session.AcceptsPacket(op)) {
+            if (session.TakesEarly(op, reader)) {
+                return;
+            }
             if (!session.ExpectsEarly(op) && session.UnhandledOps.ShouldLog(op)) {
                 logger.Warning("Dropped op {OpCode} before the session's login ({Session})", $"0x{(ushort) op:X4}", session);
             }

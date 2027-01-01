@@ -26,6 +26,7 @@ using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Manager.Items;
 using Maple2.Server.Game.Model;
+using Maple2.Server.Game.Model.ServerBlocks;
 using Maple2.Server.Game.PacketHandlers.Field;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Game.PacketHandlers;
@@ -47,7 +48,8 @@ public sealed partial class GameSession : Core.Network.Session {
         .Union(Target.SessionHold > TimeSpan.Zero ? ExtensionSet.Of(ServerExtension.SessionResume) : ExtensionSet.Empty)
         .Union(Target.PacketCompression ? ExtensionSet.Of(ServerExtension.PacketCompression) : ExtensionSet.Empty)
         .Union(Target.ServerWindows.Length > 0 ? ExtensionSet.Of(ServerExtension.ServerWindows) : ExtensionSet.Empty)
-        .Union(ServerData.Current != null ? ExtensionSet.Of(ServerExtension.ServerData) : ExtensionSet.Empty);
+        .Union(ServerData.Current != null ? ExtensionSet.Of(ServerExtension.ServerData) : ExtensionSet.Empty)
+        .Union(ServerBlockFeatures.Any ? ExtensionSet.Of(ServerExtension.ServerBlocks) : ExtensionSet.Empty);
     private static readonly ExtensionSet GameOffer = ExtensionSet.Implemented.Union(ExtensionSet.Of(ServerExtension.RemoteMotion, ServerExtension.DesignLabScript,
         ServerExtension.SeamlessChannel, ServerExtension.BalanceTables));
     // The design lab project version whose script this connection's client has: it sent it, or got it
@@ -801,6 +803,7 @@ public sealed partial class GameSession : Core.Network.Session {
         // The pet auto flag: on as the client starts with it, and after a move between game servers the flag the player
         // left it at, which the client keeps across the move (one CPetManager for the process). It is not stored.
         Send(petAuto);
+        StartBlocks();
         SendFieldEnter(kept);
         Dungeon.SendStageEnter();
         // The design market's charge table, where KMS2 sends it.
@@ -853,6 +856,7 @@ public sealed partial class GameSession : Core.Network.Session {
 
     private void LeaveField() {
         Windows?.Forget();
+        Blocks?.LeaveField();
         // The end of a save that is still being written changes the state it was made from: before anything is left.
         SettleSaves();
         CancelMapBuild();
