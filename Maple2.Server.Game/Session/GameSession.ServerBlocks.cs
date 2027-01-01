@@ -23,6 +23,8 @@ public partial class GameSession {
     private TokenBucket? sights;
     private ServerBlockRequest.Hello? blockHello;
     private bool blockHelloRead;
+    // The client runs with the pack this server offers now, so a panel can be named instead of sent.
+    private bool hasPack;
 
     // Null when the client did not agree on the extension, or did not say what it knows.
     public ServerBlockManager? Blocks { get; private set; }
@@ -42,6 +44,12 @@ public partial class GameSession {
 
     // The client says what it knows right before its key, so that words can go out before the field. Read once.
     public override bool TakesEarly(RecvOp op, IByteReader reader) {
+        if (op == RecvOp.Extension && Extensions.Has(ServerExtension.ServerBlocks) && Extensions.Has(ServerExtension.ServerData)
+            && reader.Available == 2 + ServerData.HashSize && reader.Peek<ushort>() == ((ushort) ExtensionCommand.ServerData | 1 << 8)) {
+            reader.Read<ushort>();
+            hasPack = ServerData.Current?.Is(reader.ReadBytes(ServerData.HashSize)) == true;
+            return true;
+        }
         if (op != RecvOp.Extension || blockHelloRead || !Extensions.Has(ServerExtension.ServerBlocks) || reader.Available < 2
             || reader.Peek<ushort>() != ((ushort) ExtensionCommand.ServerBlocks | ServerBlockRequest.HelloKind << 8)) {
             return false;
@@ -59,7 +67,7 @@ public partial class GameSession {
         if (blockHello == null || Blocks != null || !ServerBlockFeatures.Any) {
             return;
         }
-        var blocks = new ServerBlockManager(blockHello, Send, () => Environment.TickCount64);
+        var blocks = new ServerBlockManager(blockHello, Send, () => Environment.TickCount64, hasPack: hasPack);
         ServerBlockFeatures.Start(this, blocks);
         Blocks = blocks;
         blocks.Update(inField: false);

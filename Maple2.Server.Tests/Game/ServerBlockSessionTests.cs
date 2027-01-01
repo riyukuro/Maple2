@@ -143,6 +143,46 @@ public class ServerBlockSessionTests {
         Assert.That(Kinds(test.TakeSent()), Is.EqualTo(new byte[] { 4 }));
     });
 
+    // A panel of the pack goes by its name only to a client that said it runs with the pack offered now.
+    [TestCase(0, true)]
+    [TestCase(1, false)]
+    [TestCase(-1, false)]
+    public void APanelOfThePack_IsNamedToAClientThatHasIt(int changed, bool named) {
+        string folder = System.IO.Directory.CreateTempSubdirectory("server-blocks-").FullName;
+        void Meter(GameSession session, ServerBlockManager blocks) =>
+            blocks.ShowFromPack("meter", new JsonObject { ["where"] = "hud", ["parts"] = new JsonArray(new JsonObject { ["part"] = "text", ["text"] = "Hi" }) });
+        ServerBlockFeatures.Register(Meter);
+        try {
+            byte[] file = [1, 2, 3];
+            string hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(file)).ToLowerInvariant();
+            System.IO.Directory.CreateDirectory(System.IO.Path.Combine(folder, "files"));
+            System.IO.File.WriteAllBytes(System.IO.Path.Combine(folder, "files", hash), file);
+            System.IO.File.WriteAllText(System.IO.Path.Combine(folder, "list.json"),
+                $$"""{"format":1,"id":"more","name":"More","revision":1,"base":{"region":"KMS","version":2525},"needed":false,"requires":[],"files":[{"path":"Model/a.nif","size":3,"sha256":"{{hash}}"}],"assets":[]}""");
+            ServerData.Current = ServerData.Read(folder, "https://data.example.test/pack", null, new Uri("http://203.0.113.9:4000"), false, out string? problem);
+            Assert.That(problem, Is.Null);
+
+            TestGameSession test = Live(ExtensionSet.Of(ServerExtension.ServerBlocks).Union(ExtensionSet.Of(ServerExtension.ServerData)));
+            if (changed >= 0) {
+                byte[] laid = [.. ServerData.Current!.Hash];
+                laid[0] ^= (byte) changed;
+                Assert.That(test.Session.TakesEarly(RecvOp.Extension, TestGameSession.Packet(writer => {
+                    writer.WriteByte((byte) ExtensionCommand.ServerData);
+                    writer.WriteByte(1);
+                    writer.WriteBytes(laid);
+                })), Is.True);
+            }
+            test.Session.TakesEarly(RecvOp.Extension, Extension(Hello()));
+            Start(test);
+            byte[] show = test.TakeSent().Single(packet => packet[2] == (byte) ExtensionCommand.ServerBlocks);
+            Assert.That(show[13] == 2, Is.EqualTo(named), "2: a name of the pack, else a body, plain or packed");
+        } finally {
+            ServerBlockFeatures.Unregister(Meter);
+            ServerData.Current = null;
+            System.IO.Directory.Delete(folder, true);
+        }
+    }
+
     // Presses are counted by the server itself, windows and blocks together.
     [Test]
     public void MoreThanTenPressesASecond_AreDropped() => With(() => {

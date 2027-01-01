@@ -136,8 +136,10 @@ public class ServerBlockManagerTests {
         blocks = Knowing(All);
     }
 
-    private ServerBlockManager Knowing(params (int, string, int)[] knows) =>
-        new((ServerBlockRequest.Hello) ServerBlockRequest.Read(ServerBlockPacketTests.Hello(knows: knows))!, packet => client.Take(packet, now), () => now, [.. Places]);
+    private ServerBlockManager Knowing(params (int, string, int)[] knows) => Knowing(false, knows);
+
+    private ServerBlockManager Knowing(bool hasPack, params (int, string, int)[] knows) =>
+        new((ServerBlockRequest.Hello) ServerBlockRequest.Read(ServerBlockPacketTests.Hello(knows: knows))!, packet => client.Take(packet, now), () => now, [.. Places], hasPack);
 
     private void Run(int ms = 50, int turns = 1, bool inField = true) {
         for (; turns > 0; turns--) {
@@ -228,11 +230,13 @@ public class ServerBlockManagerTests {
         Assert.That(client.Kinds, Has.Count.EqualTo(4), "one that was never sent needs no hide");
     }
 
-    [Test]
-    public void ABodyFromThePack_IsSentByItsName() {
+    [TestCase(true)]
+    [TestCase(false)]
+    public void ABodyFromThePack_IsSentByItsName_ToAClientThatHasThePack(bool hasPack) {
+        blocks = Knowing(hasPack, All);
         ServerBlockPanel panel = blocks.ShowFromPack("meter", Panel(), pressed: pressed.Add)!;
         Run();
-        Assert.That(client.Panels[panel.Number].Body.ToJsonString(), Is.EqualTo("{\"pack\":\"meter\"}"));
+        Assert.That(client.Panels[panel.Number].Body.ToJsonString(), Is.EqualTo(hasPack ? "{\"pack\":\"meter\"}" : Panel().ToJsonString()));
         Press(panel, values: ("amount", 3L));
         Assert.That(pressed, Has.Count.EqualTo(1));
         Assert.That(blocks.ShowFromPack("../meter", Panel()), Is.Null);

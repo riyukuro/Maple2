@@ -49,13 +49,17 @@ public sealed class ServerBlockManager {
     private bool entering = true;
     private volatile bool again;
 
+    private readonly bool hasPack;
+
     public string Language => hello.Language;
     public bool Phone => hello.Phone;
     // The player stands in a map, after each change of it. Marks and the panels of the map before are gone: set them here.
     public event Action? Entered;
 
-    // clock: milliseconds that never go back. places: for tests, else every place this server knows.
-    public ServerBlockManager(ServerBlockRequest.Hello hello, Action<ByteWriter> send, Func<long> clock, ImmutableArray<ServerBlockPlace>? places = null) {
+    // clock: milliseconds that never go back. places: for tests, else every place this server knows. hasPack: the client
+    // said it runs with the pack this server offers.
+    public ServerBlockManager(ServerBlockRequest.Hello hello, Action<ByteWriter> send, Func<long> clock, ImmutableArray<ServerBlockPlace>? places = null, bool hasPack = false) {
+        this.hasPack = hasPack;
         this.hello = hello;
         this.send = send;
         this.clock = clock;
@@ -69,9 +73,10 @@ public sealed class ServerBlockManager {
     // have, or when the body is wrong (then with a line in the log).
     public ServerBlockPanel? Show(JsonObject body, bool forMap = false, Action<ServerBlockPress>? pressed = null) => Add(body, null, forMap, pressed);
 
-    // The same with a body the client has in the server's pack: blocks/panels/<name>.json, which body must be.
+    // The same with a body of the server's pack: blocks/panels/<name>.json, which body must be. A client that has the pack
+    // gets its name, any other the body.
     public ServerBlockPanel? ShowFromPack(string name, JsonObject body, bool forMap = false, Action<ServerBlockPress>? pressed = null) =>
-        ServerWindowRequest.IsName(name) ? Add(body, name, forMap, pressed) : null;
+        ServerWindowRequest.IsName(name) ? Add(body, hasPack ? name : null, forMap, pressed) : null;
 
     // A mark at a place of the present map or at an object: the mark as the client reads it, without its "id".
     public bool Put(uint id, JsonObject mark) {
