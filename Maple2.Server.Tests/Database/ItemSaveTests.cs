@@ -86,8 +86,8 @@ public class ItemSaveTests {
 
         session.Item.Inventory.Get(changed)!.Amount = 5;
         Assume.That(session.Item.Inventory.Consume(removed), Is.True, "consume");
-        // Added after the last save (a row made elsewhere, as a mail attachment's): written although its values are
-        // the row's, since no save of this server stored it (its row changed behind the server shows the write).
+        // Added after the last save (as a mail attachment is): written, for the bag gives it a slot its row does not
+        // have (its row changed behind the server shows the write).
         Item add = test.Store(metadata[3], 3);
         Assume.That(session.Item.Inventory.Add(add), Is.True, "add");
         long added = add.Uid;
@@ -352,14 +352,18 @@ public class ItemSaveTests {
         }
     }
 
-    // A created item has no loaded values: its first save writes its row (as an item a mail or the market made).
+    // A created item's row holds its values (as an item a mail or the market made): a save of the unchanged item writes
+    // nothing, one that changed is written.
     [Test]
-    public void CreatedItem_FirstSaveWrites() {
+    public void CreatedItem_SaveWritesWhenItChanged() {
         Item item = test.Store(TestGameSession.Metadata(50000335), 2);
         SetStoredAmount(item.Uid, 77);
         using GameStorage.Request db = test.Storage.Context();
         Assert.That(db.SaveItems(test.CharacterId, item), Is.True);
-        Assert.That(Stored(item.Uid)?.Amount, Is.EqualTo(2));
+        Assert.That(Stored(item.Uid)?.Amount, Is.EqualTo(77), "unchanged");
+        item.Amount = 3;
+        Assert.That(db.SaveItems(test.CharacterId, item), Is.True);
+        Assert.That(Stored(item.Uid)?.Amount, Is.EqualTo(3), "changed");
     }
 
     // A load in a transaction reads the transaction's own writes, which a rollback takes back: nothing is seeded, so

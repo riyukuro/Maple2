@@ -204,11 +204,119 @@ public class ItemRowWriteTests {
         Item item = test.Store(TestGameSession.Metadata(Stackable), 10);
         using (GameStorage.Request db = test.Storage.Context()) {
             db.BeginTransaction();
+            item.Amount = 9;
             Assume.That(db.SaveItems(test.CharacterId, item), Is.True);
             db.Rollback();
         }
         SetAmount(item.Uid, 77);
         Assert.That(Save(test.CharacterId, [item]), Is.True);
+        Assert.That(Amount(item.Uid), Is.EqualTo(9));
+    }
+
+    // A new row holds the item as its object has it: the next save of the unchanged item does not write it again. One
+    // that changed is written.
+    [Test]
+    public void CreatedItem_IsNotWrittenAgain() {
+        Item item = test.Store(TestGameSession.Metadata(Stackable), 10);
+        SetAmount(item.Uid, 77);
+        Assert.That(Save(test.CharacterId, [item]), Is.True);
+        Assert.That(Amount(item.Uid), Is.EqualTo(77));
+        item.Amount = 9;
+        Assert.That(Save(test.CharacterId, [item]), Is.True);
+        Assert.That(Amount(item.Uid), Is.EqualTo(9));
+    }
+
+    [Test]
+    public void CreatedItems_AreNotWrittenAgain() {
+        ItemMetadata metadata = TestGameSession.Metadata(Stackable);
+        test.Register(metadata);
+        Item[] items;
+        using (GameStorage.Request db = test.Storage.Context()) {
+            items = db.CreateItems(test.CharacterId, new Item(metadata, amount: 2), new Item(metadata, amount: 3))!.ToArray();
+        }
+        Assume.That(items, Has.Length.EqualTo(2));
+        SetAmount(items[0].Uid, 77);
+        SetAmount(items[1].Uid, 78);
+        Assert.That(Save(test.CharacterId, items), Is.True);
+        Assert.That(items.Select(item => Amount(item.Uid)), Is.EqualTo(new int?[] { 77, 78 }));
+    }
+
+    // A part dropped off a stack: the split writes its row for owner 0, so its landing (a save for owner 0) writes
+    // nothing. The player who picks it up gets it written.
+    [Test]
+    public void SplitOffPiece_IsWrittenOnceUntilItIsPickedUp() {
+        Item piece = Split(0);
+        SetAmount(piece.Uid, 77);
+        Assert.That(Save(0, [piece]), Is.True);
+        Assert.That(Amount(piece.Uid), Is.EqualTo(77), "the landing");
+        Assert.That(Save(test.CharacterId, [piece]), Is.True);
+        Assert.Multiple(() => {
+            Assert.That(Amount(piece.Uid), Is.EqualTo(3));
+            Assert.That(Owner(piece.Uid), Is.EqualTo(test.CharacterId));
+        });
+    }
+
+    // The owner of a new row is known from the start: one that has another owner since is not taken back.
+    [Test]
+    public void SplitOffPiece_OfAnotherOwnerSince_IsNotTaken() {
+        Item piece = Split(0);
+        using (var context = new Ms2Context(test.Options)) {
+            context.Item.Single(row => row.Id == piece.Uid).OwnerId = 4711;
+            context.SaveChanges();
+        }
+        Assert.That(Save(test.CharacterId, [piece]), Is.False);
+        Assert.That(Owner(piece.Uid), Is.EqualTo(4711));
+    }
+
+    // A row created in a transaction is known only once that is committed.
+    [TestCase(true, 77)]
+    [TestCase(false, 10)]
+    public void CreatedInATransaction_IsKnownAtTheCommit(bool commit, int expected) {
+        ItemMetadata metadata = TestGameSession.Metadata(Stackable);
+        test.Register(metadata);
+        Item item;
+        using (GameStorage.Request db = test.Storage.Context()) {
+            db.BeginTransaction();
+            item = db.CreateItem(test.CharacterId, new Item(metadata, amount: 10))!;
+            if (commit) {
+                Assume.That(db.Commit(), Is.True);
+            } else {
+                db.Rollback(); // the in-memory store keeps the row, as a commit does whose answer was lost
+            }
+        }
+        SetAmount(item.Uid, 77);
+        Assert.That(Save(test.CharacterId, [item]), Is.True);
+        Assert.That(Amount(item.Uid), Is.EqualTo(expected));
+    }
+
+    // Created and saved with other values in one transaction: which write was the last is not worked out, so the next
+    // save writes the row.
+    [Test]
+    public void CreatedAndSavedInOneTransaction_IsWritten() {
+        ItemMetadata metadata = TestGameSession.Metadata(Stackable);
+        test.Register(metadata);
+        Item item;
+        using (GameStorage.Request db = test.Storage.Context()) {
+            db.BeginTransaction();
+            item = db.CreateItem(test.CharacterId, new Item(metadata, amount: 10))!;
+            item.Amount = 6;
+            Assume.That(db.SaveItems(test.CharacterId, item), Is.True);
+            Assume.That(db.Commit(), Is.True);
+        }
+        Assume.That(Amount(item.Uid), Is.EqualTo(6));
+        item.Amount = 10;
+        Assert.That(Save(test.CharacterId, [item]), Is.True);
         Assert.That(Amount(item.Uid), Is.EqualTo(10));
+    }
+
+    private Item Split(long ownerId) {
+        Item stack = test.Store(TestGameSession.Metadata(Stackable), 10);
+        using GameStorage.Request db = test.Storage.Context();
+        return db.SplitItem(ownerId, stack, 3) ?? throw new System.InvalidOperationException("not split");
+    }
+
+    private long? Owner(long uid) {
+        using var context = new Ms2Context(test.Options);
+        return context.Item.AsNoTracking().SingleOrDefault(row => row.Id == uid)?.OwnerId;
     }
 }
