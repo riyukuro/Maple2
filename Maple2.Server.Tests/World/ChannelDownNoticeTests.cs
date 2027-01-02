@@ -206,7 +206,8 @@ public class ChannelDownNoticeTests {
         });
     }
 
-    // A channel that comes up is told the string boards and then the notice banner: a failed board leaves it up.
+    // A channel that comes up is told the string boards, the rates and then the notice banner: a failed one leaves it up, and the
+    // next is still told.
     [Test]
     public void AFailedStringBoardReplay_LeavesTheChannelUp() {
         channels.InjectDependencies(world, (PlayerInfoLookup) typeof(WorldServer).GetField("playerInfoLookup", Any)!.GetValue(world)!);
@@ -214,7 +215,7 @@ public class ChannelDownNoticeTests {
         var entries = (System.Collections.IDictionary) typeof(ChannelClientLookup).GetField("channels", Any)!.GetValue(channels)!;
         MethodInfo active = typeof(ChannelClientLookup).GetMethod("Active", Any)!;
         Assert.DoesNotThrow(() => active.Invoke(channels, [entries[1]]));
-        Assert.That(down.Calls, Is.EqualTo(new[] { "AddStringBoard" }));
+        Assert.That(down.Calls, Is.EqualTo(new[] { "AddStringBoard", "RatesState" }));
     }
 
     private object Entry(int id) => ((System.Collections.IDictionary) typeof(ChannelClientLookup).GetField("channels", Any)!.GetValue(channels)!)[id]!;
