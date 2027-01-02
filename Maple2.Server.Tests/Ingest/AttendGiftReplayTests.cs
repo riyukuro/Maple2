@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
 using Maple2.File.Ingest.Helpers;
+using Maple2.File.Ingest.Mapper;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
@@ -264,5 +265,17 @@ public class AttendGiftReplayTests {
         GameEventMetadata movedRow = AttendGiftReplay.Shift(row, moved.StartTime - picked!.StartTime);
         Assert.That(movedRow.StartTime, Is.EqualTo(new DateTime(2030, 6, 16, 7, 0, 0)));
         Assert.That(movedRow.EndTime, Is.EqualTo(moved.EndTime));
+    }
+
+    // The rank that decides whether the client can show a gift. The global client's item data names a rank for no item, and
+    // its gifts show the rank sent: there an item without one counts, or no event with rewards would ever run.
+    [TestCase(false, 3, false, 3)]
+    [TestCase(false, 0, false, 0)]
+    [TestCase(false, 3, true, 3)]
+    [TestCase(false, 0, true, 1)]
+    [TestCase(true, 3, false, 0)]
+    [TestCase(true, 0, true, 0)]
+    public void GiftRank_IsWhatTheClientShowsAGiftBy(bool notInPlayedClient, int rank, bool gms2, int expected) {
+        Assert.That(new ItemFacts(notInPlayedClient, rank, null, null).GiftRankFor(gms2), Is.EqualTo(expected));
     }
 }

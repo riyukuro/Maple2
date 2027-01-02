@@ -1502,11 +1502,9 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
             results.Add(id, metadata);
         }
 
-        // The rank the client's item data gives an item id (0: not there, or no rank); the played client's
-        // item data when MS2_PLAYED_CLIENT_XML names it.
-        int ClientRank(int itemId) =>
-            ItemMapper.ItemFactsById.TryGetValue(itemId, out ItemFacts item) && !item.NotInPlayedClient
-                ? item.Rank : 0;
+        // The rank the client has for an item id as a gift (0: it can not show it); the played client's item data when
+        // MS2_PLAYED_CLIENT_XML names it.
+        int ClientRank(int itemId) => ItemMapper.ItemFactsById.TryGetValue(itemId, out ItemFacts item) ? item.GiftRank : 0;
         // The quests of the played client's quest table (PlayedClientQuests); without a played client every
         // quest of the data counts as known. Read only for a replay.
         HashSet<int>? playedQuests = null;

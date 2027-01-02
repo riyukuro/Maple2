@@ -14,6 +14,7 @@ using Maple2.File.Parser.Tools;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
 using Maple2.PacketLib.Tools;
+using Maple2.Tools;
 using Maple2.Tools.Extensions;
 
 namespace Maple2.Server.Tests.Ingest;
@@ -21,8 +22,8 @@ namespace Maple2.Server.Tests.Ingest;
 // Every badge (item type 7) the ingest maps sends the gem data id the client creates its gem with (CItemGem::vfunc_4,
 // commonfiles/itemgem.cpp:1004-1014): with a played client (MS2_PLAYED_CLIENT_XML) the <property param1> of its own item
 // data (CItemData::GetParam1, itemdata.cpp:517), else the data pack's <gem property>; the item id when neither names one.
-// A fishing rod badge's gem looks its rod up by it (CGemFishing::GetDataId, itemgem.cpp:784). Needs MS2_DATA_FOLDER
-// (the data pack's folder, with Xml.m2d): the test calls Assert.Ignore without it, so CI runs none of it.
+// A fishing rod badge's gem looks its rod up by it (CGemFishing::GetDataId, itemgem.cpp:784). The Korean
+// client reads the id as an int, the global one as a string. Needs MS2_DATA_FOLDER (the data pack's folder, with Xml.m2d): the test calls Assert.Ignore without it, so CI runs none of it.
 [NonParallelizable]
 public class BadgeGemIdIngestDataTests {
     [Test]
@@ -51,6 +52,7 @@ public class BadgeGemIdIngestDataTests {
             // The ids each source names, read straight from the xml: the played client's badge rows' param1 (every
             // nonzero value any environment gives), else the pack's <gem property>.
             var expected = new Dictionary<int, HashSet<int>>();
+            var notNumbers = new List<string>();
             if (played != null) {
                 foreach (PackFileEntry file in played.Files.Where(file => PlayedClientItems.IsItemFile(file.Name))) {
                     foreach (XmlElement item in played.GetXmlDocument(file).DocumentElement?.SelectNodes("item")?.OfType<XmlElement>() ?? []) {
@@ -66,8 +68,11 @@ public class BadgeGemIdIngestDataTests {
                 foreach (PackFileEntry file in reader.Files.Where(file => file.Name.StartsWith("item/7", StringComparison.OrdinalIgnoreCase))) {
                     if (!int.TryParse(Path.GetFileNameWithoutExtension(file.Name), out int id)) continue;
                     foreach (XmlElement gem in reader.GetXmlDocument(file).DocumentElement?.SelectNodes("environment/gem")?.OfType<XmlElement>() ?? []) {
-                        if (int.TryParse(gem.GetAttribute("property"), out int gemId) && gemId != 0) {
-                            (expected.TryGetValue(id, out HashSet<int>? ids) ? ids : expected[id] = []).Add(gemId);
+                        string property = gem.GetAttribute("property");
+                        if (int.TryParse(property, out int gemId)) {
+                            if (gemId != 0) (expected.TryGetValue(id, out HashSet<int>? ids) ? ids : expected[id] = []).Add(gemId);
+                        } else if (property.Length > 0) {
+                            notNumbers.Add($"{id}: {property}");
                         }
                     }
                 }
@@ -84,14 +89,13 @@ public class BadgeGemIdIngestDataTests {
                 // without a gem data id has its own id; nothing else of the item may change.
                 var badge = new ItemBadge(item.Id);
                 byte[] sentItem = Write(item), plain = Write(item with { Property = item.Property with { GemId = null } });
-                byte[] block = [1, (byte) badge.Type, .. BitConverter.GetBytes(item.Id)];
-                int at = plain.AsSpan().IndexOf(block);
-                if (at < 0 || sentItem.Length != plain.Length || !sentItem.AsSpan(0, at + 2).SequenceEqual(plain.AsSpan(0, at + 2))
-                    || !sentItem.AsSpan(at + 6).SequenceEqual(plain.AsSpan(at + 6))) {
+                byte[] plainId = GemId(item.Id);
+                int at = plain.AsSpan().IndexOf((byte[]) [1, (byte) badge.Type, .. plainId]) + 2;
+                if (at < 2 || !sentItem.AsSpan().StartsWith(plain.AsSpan(0, at)) || !TryReadGemId(sentItem, at, out int sent)
+                    || !sentItem.AsSpan(at + GemId(sent).Length).SequenceEqual(plain.AsSpan(at + plainId.Length))) {
                     wrong.Add($"{item.Id}: the item's bytes differ outside its gem id");
                     continue;
                 }
-                int sent = BitConverter.ToInt32(sentItem, at + 2);
                 HashSet<int>? ids = expected.GetValueOrDefault(item.Id);
                 if (ids is { Count: 1 }) {
                     named++;
@@ -107,6 +111,7 @@ public class BadgeGemIdIngestDataTests {
                 + string.Join("; ", changed.Select(kind => $"{kind.Key}: {kind.Value.Count} ({string.Join(", ", kind.Value.Take(8))})")));
             Assert.Multiple(() => {
                 Assert.That(badges, Is.Not.Empty);
+                Assert.That(notNumbers, Is.Empty, "a gem id that is no number is not imported");
                 if (played != null && locale == "KR") {
                     // The rod badge of the gacha shop: its gem is fishing rod 32000028.
                     Assert.That(badges.SingleOrDefault(item => item.Id == 70700001)?.Property.GemId, Is.EqualTo(32000028));
@@ -116,6 +121,23 @@ public class BadgeGemIdIngestDataTests {
         } finally {
             FeatureLocaleFilter.Features = features;
             played?.Dispose();
+        }
+
+        static byte[] GemId(int id) {
+            var writer = new ByteWriter();
+            if (ClientVersion.IsGms2) {
+                writer.WriteUnicodeString(id.ToString());
+            } else {
+                writer.WriteInt(id);
+            }
+            return writer.ToArray();
+        }
+
+        static bool TryReadGemId(byte[] item, int at, out int id) {
+            var reader = new ByteReader(item, at);
+            if (ClientVersion.IsGms2) return int.TryParse(reader.ReadUnicodeString(), out id);
+            id = reader.ReadInt();
+            return true;
         }
 
         static byte[] Write(ItemMetadata metadata) {

@@ -152,7 +152,7 @@ public static class AttendGiftReplay {
     // The client reads an AttendGift reward as an ItemGift, whose rank is the item data's rank, not the one sent
     // (ItemGift::vfunc_o18_1, commonfiles/itemgift.cpp:32, GetItemRank of the item id), and it asserts when that
     // is 0: the item is not in its item data or its property element has no rank. clientRank gives that rank for
-    // an item id. KR AttendGift rows list items the KR item data does not have (99000056's four), so such an
+    // an item id (ItemFacts.GiftRank; the global client shows the rank sent, so there only a missing item has none). KR AttendGift rows list items the KR item data does not have (99000056's four), so such an
     // event cannot be shown. A LongTermAttendGift reward is a plain ItemEntity shown with the rank sent, so an
     // unknown item there does not assert, but it has no icon or name; such a calendar is passed over too (an empty
     // slot, item 0, is not an item). The same holds for a StampEvent's reward rows and complete reward, for a
