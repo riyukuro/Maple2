@@ -24,6 +24,9 @@ public sealed class ServerData {
     // What the client reads at most.
     private const int MaxList = 8 << 20, MaxName = 100, MaxAddress = 500, MaxFiles = 20_000, MaxFile = 64 << 20;
     private const long MaxAll = 1L << 30;
+    // And of whole archives (the list's "archives").
+    private const int MaxArchives = 1000, MaxIndex = 32 << 20;
+    private const long MaxData = 16L << 30, MaxArchivesAll = 64L << 30;
 
     // The pack of this process, null for none. Set at the start only.
     public static ServerData? Current { get; internal set; }
@@ -33,7 +36,7 @@ public sealed class ServerData {
     public string Name { get; private init; } = "";
     public string Address { get; private init; } = "";
     public bool Needed { get; private init; }
-    // Of all files, each counted once.
+    // Of all files and whole archives, each counted once.
     public long Size { get; private init; }
 
     // For the web server: the list's bytes, and the files it names with their sizes.
@@ -110,13 +113,31 @@ public sealed class ServerData {
             }
             long all = 0; // as the client counts, a file named twice counts twice
             foreach (JsonElement file in rows.EnumerateArray()) {
+                Add(file, MaxFile, MaxAll);
+            }
+            if (root.TryGetProperty("archives", out JsonElement archives)) {
+                if (archives.GetArrayLength() > MaxArchives) {
+                    throw new FormatException($"it has {archives.GetArrayLength()} whole archives, the client takes at most {MaxArchives}");
+                }
+                all = 0;
+                foreach (JsonElement archive in archives.EnumerateArray()) {
+                    if (archive.TryGetProperty("file", out JsonElement loose)) {
+                        Add(loose, MaxData, MaxArchivesAll);
+                        continue;
+                    }
+                    Add(archive.GetProperty("data"), MaxData, MaxArchivesAll);
+                    Add(archive.GetProperty("index"), MaxIndex, MaxArchivesAll);
+                }
+            }
+
+            void Add(JsonElement file, long most, long mostInAll) {
                 string hash = file.GetProperty("sha256").GetString() ?? "";
                 long size = file.GetProperty("size").GetInt64();
                 if (hash.Length != HashSize * 2 || !hash.All(char.IsAsciiHexDigitLower) || size < 1 || files.GetValueOrDefault(hash, size) != size) {
                     throw new FormatException($"file {hash} of {size} bytes: no hash in small letters, no size, or the same file with two sizes");
                 }
-                if (size > MaxFile || (all += size) > MaxAll) {
-                    throw new FormatException($"file {hash} of {size} bytes: the client takes at most {MaxFile} bytes a file and {MaxAll} in all");
+                if (size > most || (all += size) > mostInAll) {
+                    throw new FormatException($"file {hash} of {size} bytes: the client takes at most {most} bytes a file and {mostInAll} in all");
                 }
                 files[hash] = size;
                 if (served && (new FileInfo(Path.Combine(folder, "files", hash)) is var there) && (!there.Exists || there.Length != size)) {
