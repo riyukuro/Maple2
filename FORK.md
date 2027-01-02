@@ -80,8 +80,9 @@ The ingest (`Maple2.File.Ingest`) fills the metadata database from the folder `M
 - **Names**, comma separated, in any case: `items`, `npcs` (or `monsters`), `maps`, `skills`, `effects`, `quests`, `achievements` (or `trophies`), `scripts`, `triggers`, `pets`, `rides` (or `mounts`), `animations`, `tables` (the client's own tables), and `shops`, `drops`, `events` or `server-tables`, which are all one table of the database, `server-table`. Each table can also be named as the database has it. An unknown name stops the ingest with the list, and nothing is changed.
 - **What else is taken along.** Every run notes which files each table was made from, and a part run compares them. A table that is not named but reads a file that is another now is taken along, with a line that says why, for example `Taken along: quest (...)`. So a name too few does no harm. The last lines say what was read, what was written and what was left alone.
 - **Everything is read once** when the program itself, a setting of the ingest or the set of packs is another than at the last run; a line says which. This is so after every update of the server.
-- **Once a day `server-table` comes along** (about half a minute): some of its rows are counted from the day of the ingest.
+- **Once a day `server-table` comes along** (7 to 20 seconds): some of its rows are counted from the day of the ingest.
 - **All or nothing.** The tables are written together at the end of one transaction. A part run that stops or is interrupted leaves the database as it was.
+- **How long it takes:** a part run for one changed item took 34 seconds with the global data and 39 to 70 with the Korean on a busy machine, where a full ingest takes seven to ten minutes. A part run that reads only small tables needs under 1 GB of memory; a full one, or one that reads `map-data`, needs 10 to 16 GB.
 - **It needs a full ingest first**, made by this version: on an empty or older database it stops and says so. It does not go together with `--drop-data`, and it leaves the game database alone (a full ingest migrates it).
 - **Restart the servers afterwards.** They read the metadata once and keep it.
 
