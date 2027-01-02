@@ -193,6 +193,34 @@ public class RateRewardsTests : TriggerTestBase {
         });
     }
 
+    // The smallest gains at the lowest rate: one is left of each, the boss's assist bonus too.
+    [Test]
+    public void ASmallExp_IsNeverLostToALowRate() {
+        Play();
+        test.SetServerTable(new MonsterExpTable(new Dictionary<int, MonsterExpMetadata> { [50] = new(5, 5, 5, 5, 5) }));
+        Set(new RateSet(RateSet.MIN, 100, 100, 100));
+
+        Assert.Multiple(() => {
+            Assert.That(Kill(Common).Exp, Is.EqualTo("1"));
+            Assert.That(Kill(Custom).Exp, Is.EqualTo("123"));
+            Assert.That(Kill(FieldBoss).Exp, Is.EqualTo("1 1"));
+        });
+    }
+
+    // Whole percents of a hundred: as a factor in floating point 29 of them came to 28.
+    [Test]
+    public void AKillsExp_IsTheWholePercent() {
+        Play();
+        test.SetServerTable(new MonsterExpTable(new Dictionary<int, MonsterExpMetadata> { [50] = new(100, 100, 100, 100, 100) }));
+
+        Assert.Multiple(() => {
+            foreach (int percent in new[] { 29, 57, 58, 113, 115 }) {
+                Set(new RateSet(percent, 100, 100, 100));
+                Assert.That(Kill(Common).Exp, Is.EqualTo($"{percent}"));
+            }
+        });
+    }
+
     [Test]
     public void TheQuestsExp_RaisesItAlone() {
         Play();

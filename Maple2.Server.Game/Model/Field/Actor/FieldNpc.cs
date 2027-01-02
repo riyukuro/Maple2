@@ -1876,13 +1876,13 @@ public class FieldNpc : Actor<Npc> {
         long killExp = Value.Metadata.Basic.CustomExp;
         if (killExp == -1) {
             killExp = player.Session.Exp.MobExp(Value.Metadata.Basic.Level, Value.Metadata.Basic.Class);
-            player.Session.Exp.AddMobExp(Value.Metadata.Basic.Level, Value.Metadata.Basic.Class, modifier: RateSet.Apply(Math.Max(0d, 1d + expRate), serverRate), npcObjectId: ObjectId);
+            player.Session.Exp.AddMobExp(Value.Metadata.Basic.Level, Value.Metadata.Basic.Class, modifier: Math.Max(0d, 1d + expRate), npcObjectId: ObjectId, serverRate: serverRate);
         } else {
             player.Session.Exp.AddCustomKillExp(RateSet.Apply(KillRate.Apply(killExp, expRate), serverRate), ObjectId, Value.Metadata.Basic.Class);
         }
 
         if (BossKillRules.FieldBoss(Value.Metadata.Basic.Class)) {
-            player.Session.Exp.AddFieldBossBonusExp(RateSet.Apply(killExp, serverRate), ObjectId);
+            player.Session.Exp.AddFieldBossBonusExp(killExp, ObjectId, serverRate);
         }
     }
 

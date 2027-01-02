@@ -31,9 +31,6 @@ public readonly record struct RateSet(int KillExp, int QuestExp, int Meso, int D
 
     public static int Apply(int amount, int percent) => (int) Math.Min(int.MaxValue, Apply((long) amount, percent));
 
-    /// <summary>A factor at a rate; at 100 the factor, to the last bit.</summary>
-    public static double Apply(double factor, int percent) => percent == ONE ? factor : factor * percent / ONE;
-
     /// <summary>
     /// What a monster's box gives at a drop rate: it is rolled once for each whole time and once more by the chance of the rest.
     /// Its mesos have a rate of their own, so those of one roll count, whatever the drop rate. At 100 it is one roll and nothing else.

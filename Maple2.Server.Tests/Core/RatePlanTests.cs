@@ -24,9 +24,6 @@ public class RatePlanTests {
         foreach (int amount in new[] { int.MinValue, -1, 0, 1, int.MaxValue }) {
             Assert.That(RateSet.Apply(amount, 100), Is.EqualTo(amount));
         }
-        foreach (double factor in new[] { 0d, 1d + 40 / 1000.0, 0.1 + 0.2 }) {
-            Assert.That(BitConverter.DoubleToInt64Bits(RateSet.Apply(factor, 100)), Is.EqualTo(BitConverter.DoubleToInt64Bits(factor)));
-        }
     }
 
     [TestCase(100L, 250, 250L)]
@@ -43,7 +40,6 @@ public class RatePlanTests {
     public void AnIntAmount_DoesNotRunOver() {
         Assert.That(RateSet.Apply(int.MaxValue, 300), Is.EqualTo(int.MaxValue));
         Assert.That(RateSet.Apply(7, 200), Is.EqualTo(14));
-        Assert.That(RateSet.Apply(1.04, 200), Is.EqualTo(2.08).Within(1e-12));
     }
 
     // "m" is mesos, the others items.
