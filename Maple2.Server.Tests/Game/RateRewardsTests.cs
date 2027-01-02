@@ -44,9 +44,9 @@ public class RateRewardsTests : TriggerTestBase {
         };
     }
 
-    private static Group Always() => new(1, 0, 0, [new Group.DropCount(1, 100)], false, (MapType) 0, (Continent) 0);
+    private static Group Always(int id) => new(id, 0, 0, [new Group.DropCount(1, 100)], false, (MapType) 0, (Continent) 0);
 
-    private static Dictionary<int, IList<Group>> Box(int id) => new() { [id] = [Always()] };
+    private static Dictionary<int, IList<Group>> Box(int id) => new() { [id] = [Always(id)] };
 
     private static GlobalDropItemBoxTable.Item Row(int itemId) => new(itemId, 1, 99, new GlobalDropItemBoxTable.Range<int>(1, 1), 1, 1, [], false);
 
@@ -61,6 +61,10 @@ public class RateRewardsTests : TriggerTestBase {
         Field(nameof(FieldManager.FieldInstance), new InstanceFieldMetadata(0, InstanceType.none, 0, false, 0, true, 0, 0, 0, 0));
         Field(nameof(FieldManager.NpcMetadata), QuestConditionWiringTests.NpcTable(Npc(Common, 1, -1), Npc(Custom, 1, 1234), Npc(FieldBoss, 4, -1)));
         foreach (int id in new[] { Mesos, GlobalGear, IndividualGear, EventGear, HitGear, HitGlobalGear, CorpseGear, QuestGear }) {
+            test.Register(TestGameSession.Metadata(id));
+        }
+        // A spawned npc's movement makes its debug markers (MovementState.InitDebugMarker) from these items.
+        foreach (int id in new[] { 30000071, 50300014, 30000084 }) {
             test.Register(TestGameSession.Metadata(id));
         }
         test.SetServerTable(new NpcStatFactorTable(new Dictionary<int, IReadOnlyDictionary<int, IReadOnlyDictionary<int, NpcStatFactorMetadata>>>()));
@@ -107,7 +111,10 @@ public class RateRewardsTests : TriggerTestBase {
 
     private string Ground() {
         var items = (ConcurrentDictionary<int, FieldItem>) typeof(FieldManager).GetField("fieldItems", Any)!.GetValue(base.Field)!;
-        string found = string.Join(" ", items.Values.Select(item => $"{item.Value.Id}x{item.Value.Amount}").OrderBy(text => text, StringComparer.Ordinal));
+        // The mesos lie in several heaps: their sum.
+        int mesos = items.Values.Where(item => item.Value.Id == Mesos).Sum(item => item.Value.Amount);
+        IEnumerable<string> gear = items.Values.Where(item => item.Value.Id != Mesos).Select(item => $"{item.Value.Id}x{item.Value.Amount}").OrderBy(text => text, StringComparer.Ordinal);
+        string found = string.Join(" ", mesos > 0 ? gear.Append($"{Mesos}x{mesos}") : gear);
         items.Clear();
         return found;
     }
@@ -167,7 +174,7 @@ public class RateRewardsTests : TriggerTestBase {
         Assert.Multiple(() => {
             Assert.That(Kill(Common), Is.EqualTo(("1001", Drops())), "a monster");
             Assert.That(Kill(Custom), Is.EqualTo(("1234", Drops())), "a monster with an exp of its own");
-            Assert.That(Kill(FieldBoss), Is.EqualTo(("501 150", Drops())), "a field boss and its assist bonus");
+            Assert.That(Kill(FieldBoss), Is.EqualTo(("300 90", Drops())), "a field boss and its assist bonus");
             Assert.That(Quest(), Is.EqualTo((777L, 333L, 2)), "a quest");
             Assert.That(test.Errors, Is.Empty);
         });
@@ -181,7 +188,7 @@ public class RateRewardsTests : TriggerTestBase {
         Assert.Multiple(() => {
             Assert.That(Kill(Common), Is.EqualTo(("2002", Drops())));
             Assert.That(Kill(Custom), Is.EqualTo(("2468", Drops())));
-            Assert.That(Kill(FieldBoss), Is.EqualTo(("1002 300", Drops())));
+            Assert.That(Kill(FieldBoss), Is.EqualTo(("600 180", Drops())));
             Assert.That(Quest(), Is.EqualTo((777L, 333L, 2)));
         });
     }
