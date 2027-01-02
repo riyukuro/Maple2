@@ -73,6 +73,7 @@ public class PasswordWorkTests {
         var line = new List<Task<bool>>();
         while (work.TryRun(() => hold.Wait(TimeSpan.FromMinutes(1))) is { } check) {
             line.Add(check);
+            Assert.That(line, Has.Count.LessThan(100), "the line has an end");
         }
         hold.Set();
         Assert.That(line, Has.Count.EqualTo(4));
@@ -153,6 +154,7 @@ public class PasswordWorkTests {
             int taken = 0;
             while (work.TryRun(() => hold.Wait(TimeSpan.FromMinutes(1)), address) is { } check) {
                 line.Add(check);
+                Assert.That(line, Has.Count.LessThan(100), "the line has an end");
                 taken++;
             }
             return taken;

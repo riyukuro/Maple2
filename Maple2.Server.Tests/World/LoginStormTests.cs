@@ -80,8 +80,14 @@ public class LoginStormTests {
     // Every place taken, every slot by a check that goes on until LetGo.
     private void FillTheLine() {
         while (Passwords.TryRun(() => hold.Wait(TimeSpan.FromMinutes(1))) is { } check) {
-            line.Add(check);
+            AddToLine(check);
         }
+    }
+
+    // A line without an end is a failed test, not a full memory.
+    private void AddToLine(Task<bool> check) {
+        line.Add(check);
+        Assert.That(line, Has.Count.LessThan(Passwords.Slots * 100), "the line has an end");
     }
 
     private void LetGo() {
@@ -249,7 +255,7 @@ public class LoginStormTests {
             line.Add(Passwords.TryRun(() => hold.Wait(TimeSpan.FromMinutes(1)), perAddress > 0 ? Address : "")!);
         }
         while (Passwords.TryRun(() => true, perAddress > 0 ? Address : "") is { } check) {
-            line.Add(check);
+            AddToLine(check);
         }
         Task<LoginResponse> here = service.Login(Request("known"), null!);
         Task<LoginResponse> elsewhere = service.Login(Request("known", address: "198.51.100.1"), null!);
