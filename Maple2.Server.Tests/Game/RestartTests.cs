@@ -212,6 +212,26 @@ public class RestartTests {
         Assert.That(test.TakeSent().Select(Convert.ToHexString), Has.Some.StartsWith("007E0E02"));
     }
 
+    // The World says it again to a channel it lost and found while the server is down: the staff who got in stay, until
+    // the channel is to stop.
+    [Test]
+    public void DownNowSaidAgain_SendsNobodyAway_ButAStopDoes() {
+        Play(agreed: true);
+        RestartState state = State(0, now: true);
+        typeof(GameServer).GetField("restart", Any)!.SetValue(server, state);
+        server.SetRestart(state.Clone());
+        Assert.That(SpinWait.SpinUntil(() => session.Closed, 300), Is.False);
+        Assert.That(test.TakeSent(), Is.Empty);
+
+        bool stopped = false;
+        server.StopProcess = () => stopped = true;
+        state = state.Clone();
+        state.Stop = true;
+        server.SetRestart(state);
+        Assert.That(SentAway(), Is.True);
+        Assert.That(SpinWait.SpinUntil(() => stopped, 15_000), Is.True);
+    }
+
     // The owner stops the process a little early: our client still learns that this is the restart.
     [TestCase(5, 1)]
     [TestCase(30, 0)]

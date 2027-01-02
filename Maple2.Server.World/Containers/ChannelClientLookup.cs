@@ -454,12 +454,10 @@ public class ChannelClientLookup : IEnumerable<(int, ChannelClient)> {
             }
         }
         // The planned restart; also that there is none any more, for a channel that ran on while the World started again.
-        if (worldServer.RestartReplay() is { } restart) {
-            try {
-                channel.Client.Admin(new AdminRequest { RestartState = restart });
-            } catch (RpcException ex) {
-                logger.Warning(ex, "Channel {Channel}: restart replay failed", channel.Id);
-            }
+        try {
+            channel.Client.Admin(new AdminRequest { RestartState = worldServer.RestartReplay() });
+        } catch (RpcException ex) {
+            logger.Warning(ex, "Channel {Channel}: restart replay failed", channel.Id);
         }
     }
 

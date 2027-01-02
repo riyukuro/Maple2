@@ -10,6 +10,7 @@ using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Network;
 using Maple2.Server.Global.Service;
 using Maple2.Server.World;
+using Maple2.Server.World.Login;
 using Maple2.Server.World.Restart;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -58,7 +59,9 @@ public class ReturnLoginTests {
         client = new Returner();
         using (var before = new RestartPlans(new RestartStore(storage), clock)) {
             plan = before.Set(Ten, Ten, "Update").Plan.Id;
-            client.Take(before, plan, accountId);
+            using (GameStorage.Request db = storage.Context()) {
+                client.Take(before, plan, accountId, db.GetPasswordHash(accountId));
+            }
             clock.Advance(Ten);
         }
         WorldStarts();
@@ -87,10 +90,10 @@ public class ReturnLoginTests {
         return id;
     }
 
-    private LoginResponse Login(ReturnLogin login) => service.Login(new LoginRequest {
+    private LoginResponse Login(ReturnLogin login, string address = "127.0.0.1") => service.Login(new LoginRequest {
         Return = login,
         MachineId = machineId.ToString(),
-        ClientIp = "127.0.0.1",
+        ClientIp = address,
     }, null!).Result;
 
     private LoginResponse Login(int purpose = 2) => Login(client.Login(plan, purpose));
@@ -123,6 +126,25 @@ public class ReturnLoginTests {
         Assert.That((response.Code, response.Message), Is.EqualTo((Code.Restricted, "cheating")));
     }
 
+    // Somebody had the account, and its owner (or the staff) gave it a new password while the server was down.
+    [Test]
+    public void AChangedPassword_Holds() {
+        using (var context = new Ms2Context(options)) {
+            context.Account.Find(accountId)!.Password = GameStorage.Request.HashPassword("another");
+            context.SaveChanges();
+        }
+        Assert.That(Login().Code, Is.EqualTo(Code.ErrorPassport));
+    }
+
+    [Test]
+    public void ADeletedAccount_Holds() {
+        using (var context = new Ms2Context(options)) {
+            context.Account.Remove(context.Account.Find(accountId)!);
+            context.SaveChanges();
+        }
+        Assert.That(Login().Code, Is.EqualTo(Code.ErrorPassport));
+    }
+
     [Test]
     public void ABannedMachine_Holds() {
         long other = Account("other", AdminPermissions.None);
@@ -152,6 +174,48 @@ public class ReturnLoginTests {
         Assert.That(Login().Code, Is.EqualTo(Code.Ok));
     }
 
+    // The player came back with the password, or with the web login's ticket: the note is nobody's any more.
+    [TestCase(true)]
+    [TestCase(false)]
+    public void ALoginWithoutTheNote_EndsIt(bool ticket) {
+        var tickets = new LoginTickets();
+        service = new GlobalService(storage, gate, tickets, new LoginTryLimiter(), restarts: plans);
+        LoginResponse Other(string password) => service.Login(new LoginRequest {
+            Username = "player",
+            Password = password,
+            Ticket = ticket && password == "secret" ? tickets.Issue(accountId) : "",
+            MachineId = machineId.ToString(),
+            ClientIp = "127.0.0.1",
+        }, null!).Result;
+
+        Assert.That(Other("wrong").Code, Is.EqualTo(Code.ErrorPassword));
+        gate.Maintenance = "checking";
+        Assert.That(Other("secret").Code, Is.EqualTo(Code.Maintenance));
+        gate.Maintenance = null;
+        Assert.That(Rows(), Is.EqualTo(1));
+        Assert.That(Login(1).Code, Is.EqualTo(Code.Ok), "nobody was in yet");
+
+        Assert.That(Other("secret").Code, Is.EqualTo(Code.Ok));
+        Assert.That(Login().Code, Is.EqualTo(Code.ErrorPassport));
+    }
+
+    // A World that starts once more in the middle of the return has no row: whatever was used stays used.
+    [Test]
+    public void TheRow_GoesWithTheFirstLogin_NotWithARefusedOne() {
+        gate.Online = Target.ChannelCapacity;
+        Assert.That(Login().Code, Is.EqualTo(Code.FullServer));
+        Assert.That(Rows(), Is.EqualTo(1));
+        gate.Online = 0;
+        Assert.That(Login().Code, Is.EqualTo(Code.Ok));
+        Assert.That(Rows(), Is.Zero);
+        Assert.That(Login().Code, Is.EqualTo(Code.Ok), "this World still takes it");
+
+        plans.Dispose();
+        WorldStarts();
+        Assert.That(Prove().Code, Is.EqualTo(Proof.Unknown));
+        Assert.That(Login().Code, Is.EqualTo(Code.ErrorPassport));
+    }
+
     [Test]
     public void ANote_TakesAFewEntriesOnly() {
         for (int i = 0; i < RestartPlans.MAX_ENTRIES; i++) {
@@ -176,6 +240,50 @@ public class ReturnLoginTests {
         Assert.That(Login(thief.Login(plan, 2)).Code, Is.EqualTo(Code.ErrorPassport));
         client.Note = thief.Note;
         Assert.That(Login().Code, Is.EqualTo(Code.ErrorPassport));
+    }
+
+    // Bad notes of one address: after as many as it has wrong passwords, none is looked at there for a while.
+    [Test]
+    public void BadNotes_AreCountedByAddress() {
+        service = new GlobalService(storage, gate, tries: new LoginTryLimiter(3, 60, 5, TimeSpan.FromMinutes(5), () => 0), restarts: plans);
+        ReturnLogin bad = client.Login(plan, 2);
+        bad.Signature = ByteString.CopyFrom(new byte[64]);
+        for (int i = 0; i < 4; i++) {
+            Assert.That(Login(bad).Code, Is.EqualTo(Code.ErrorPassport));
+        }
+        Assert.That(Login(1).Code, Is.EqualTo(Code.Ok), "under the limit");
+        Assert.That(Login(bad).Code, Is.EqualTo(Code.ErrorPassport));
+        Assert.That(Login(1).Code, Is.EqualTo(Code.ErrorPassport), "over it");
+        Assert.That(Login(client.Login(plan, 1), "203.0.113.7").Code, Is.EqualTo(Code.Ok), "another address");
+    }
+
+    // A group behind one router, more of them than the limit, both logins of each at once; some are refused first
+    // because the server is not open.
+    [Test]
+    public void AGroupBehindOneAddress_ComesBackAtOnce() {
+        const int players = 12;
+        plans.Cancel();
+        byte[] id = plans.Set(Ten, Ten, "Again").Plan.Id;
+        var group = new (Returner Client, long Account)[players];
+        for (int i = 0; i < players; i++) {
+            long account = Account($"friend{i}", AdminPermissions.None);
+            using GameStorage.Request db = storage.Context();
+            group[i] = (new Returner().Take(plans, id, account, db.GetPasswordHash(account)), account);
+        }
+        clock.Advance(Ten);
+        plans.Dispose();
+        plans = new RestartPlans(new RestartStore(storage), clock);
+        service = new GlobalService(storage, gate, tries: new LoginTryLimiter(3, 60, 5, TimeSpan.FromMinutes(5), () => 0), restarts: plans);
+
+        gate.Maintenance = "checking";
+        Assert.That(group.Select(one => Login(one.Client.Login(id, 1)).Code), Is.All.EqualTo(Code.Maintenance));
+        gate.Maintenance = null;
+        foreach (int purpose in new[] { 1, 2 }) {
+            Assert.That(group.Select(one => Login(one.Client.Login(id, purpose)).AccountId), Is.EqualTo(group.Select(one => one.Account)));
+        }
+        foreach ((Returner one, _) in group) {
+            one.Dispose();
+        }
     }
 
     // The note comes before the name and the password of the same request, so neither is tried.

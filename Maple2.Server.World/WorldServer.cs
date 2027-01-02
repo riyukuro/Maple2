@@ -75,6 +75,7 @@ public partial class WorldServer : ILoginGate {
         this.questMetadata = questMetadata;
         this.restarts = restarts;
         restarts.Due += RestartNow;
+        restarts.Over += RestartOver;
         scheduler = new EventQueue(logger);
         scheduler.Start();
         memoryStringBoards = [];
@@ -231,6 +232,7 @@ public partial class WorldServer : ILoginGate {
 
     public void Stop() {
         restarts.Due -= RestartNow;
+        restarts.Over -= RestartOver;
         tokenSource.Cancel();
         thread.Join();
         heartbeatThread.Join();

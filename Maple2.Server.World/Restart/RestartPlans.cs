@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Security.Cryptography;
 using Maple2.Server.Core.Network;
 using Maple2.Server.Global.Service;
@@ -19,11 +20,13 @@ public sealed record RestartPlan(byte[] Id, DateTimeOffset Due, TimeSpan Down, s
 /// The planned restart (the GM restart command): one at a time, kept by the World. At its time the World closes the
 /// login and the channels send their players away; whoever had a note of the plan comes back with it after the
 /// restart (ReturnProof, the MS2Godot client's docs/planned-restarts.md). Of a plan one server-info row is stored,
-/// for as long as its notes are good: its id, the public key its notes are checked with, the key the server proves
-/// itself with, and when it ends. Without a restart command nothing is stored, made or timed.
+/// until the first login after the restart: its id, the public key its notes are checked with, the key the server
+/// proves itself with, and when it ends. From that login on only this World's memory takes the notes: what it counts
+/// of them no other start could know. Without a restart command nothing is stored, made or timed.
 /// </summary>
 public sealed class RestartPlans : IDisposable {
-    /// <summary>How long after the time the server was expected back the notes of a plan are still taken.</summary>
+    /// <summary>How long after the time the server was expected back the notes of a plan are still taken, and after the
+    /// World's start, whichever ends first: a World that is up long before that time does not leave them good for hours.</summary>
     public static readonly TimeSpan Late = TimeSpan.FromHours(1);
     /// <summary>The character lists one note opens, and its logins of both kinds: a connection lost on the way in may
     /// come back, and a full server may be asked again.</summary>
@@ -36,23 +39,27 @@ public sealed class RestartPlans : IDisposable {
     private const string KEY = "Return-";
     private const byte ENTRY = 2;
 
-    private sealed class Keys(byte[] id, ECDsa? noteKey, byte[] notePublic, ECDsa serverKey) : IDisposable {
+    private sealed class Keys(byte[] id, ECDsa? noteKey, byte[] notePublic, byte[] serverPrivate) : IDisposable {
         public readonly byte[] Id = id;
         // The half that makes notes: never stored, so a plan of before this start gives none.
         public readonly ECDsa? NoteKey = noteKey;
         public readonly byte[] NotePublic = notePublic;
-        public readonly ECDsa ServerKey = serverKey;
-        public readonly byte[] ServerPublic = ReturnProof.PublicKey(serverKey);
+        // As bytes: a key object is not for several threads, and the proofs are signed outside the lock.
+        public readonly byte[] ServerPrivate = serverPrivate;
+        public readonly byte[] ServerPublic = PublicOf(serverPrivate);
         public DateTimeOffset Expiry;
-        // From here on its notes are taken: its time, or at once for a plan of before this start (the restart was).
-        public DateTimeOffset Good;
         public readonly Dictionary<string, (int Logins, int Entries)> Used = new();
+        // The accounts that logged in themselves since the restart.
+        public readonly HashSet<long> Ended = [];
+        public bool RowGone;
 
-        public string Row => KEY + Convert.ToHexString([.. Id, .. NotePublic, .. ReturnProof.PrivateKey(ServerKey)]);
+        public string Row => KEY + Convert.ToHexString([.. Id, .. NotePublic, .. ServerPrivate]);
 
-        public void Dispose() {
-            NoteKey?.Dispose();
-            ServerKey.Dispose();
+        public void Dispose() => NoteKey?.Dispose();
+
+        private static byte[] PublicOf(byte[] serverPrivate) {
+            using ECDsa key = ReturnProof.FromPrivate(serverPrivate);
+            return ReturnProof.PublicKey(key);
         }
     }
 
@@ -68,24 +75,29 @@ public sealed class RestartPlans : IDisposable {
 
     /// <summary>The plan's time has come: the login is closed already. Called outside the lock.</summary>
     public event Action<RestartPlan>? Due;
+    /// <summary>The announced plan ended by itself, an hour after the server was expected back: nobody restarted it,
+    /// and the login is open again. Called outside the lock.</summary>
+    public event Action? Over;
 
     public RestartPlans(IRestartStore store, TimeProvider? clock = null) {
         this.store = store;
         this.clock = clock ?? TimeProvider.System;
+        (string Key, DateTime Expiry)[] rows = [];
         try {
-            foreach ((string row, DateTime expiry) in store.Load().ToArray()) {
-                Keys? plan = Read(row);
-                if (plan == null || expiry <= Now.UtcDateTime) {
-                    plan?.Dispose();
-                    store.Delete(row);
-                    continue;
-                }
-                plan.Expiry = new DateTimeOffset(DateTime.SpecifyKind(expiry, DateTimeKind.Utc));
-                plan.Good = DateTimeOffset.MinValue;
-                plans[Convert.ToHexString(plan.Id)] = plan;
-            }
+            rows = store.Load().ToArray();
         } catch (Exception ex) {
-            logger.Error(ex, "The notes of the last restart cannot be read: its players log in themselves");
+            logger.Error("The notes of the last restart cannot be read ({Error}): its players log in themselves", Kind(ex));
+        }
+        foreach ((string row, DateTime expiry) in rows) {
+            Keys? plan = Read(row);
+            if (plan == null || expiry <= Now.UtcDateTime) {
+                plan?.Dispose();
+                Delete(row);
+                continue;
+            }
+            var end = new DateTimeOffset(DateTime.SpecifyKind(expiry, DateTimeKind.Utc));
+            plan.Expiry = end < Now + Late ? end : Now + Late;
+            plans[Convert.ToHexString(plan.Id)] = plan;
         }
         lock (mutex) {
             Arm();
@@ -104,7 +116,7 @@ public sealed class RestartPlans : IDisposable {
     }
 
     /// <summary>Whether there is a plan, or one of before this start whose notes are still good.</summary>
-    public bool Any {
+    internal bool Any {
         get {
             lock (mutex) {
                 return plans.Count > 0;
@@ -148,19 +160,19 @@ public sealed class RestartPlans : IDisposable {
                 keys = plans[Convert.ToHexString(current.Id)];
             } else {
                 ECDsa noteKey = ReturnProof.NewKey();
-                keys = new Keys(RandomNumberGenerator.GetBytes(ReturnProof.PLAN_SIZE), noteKey, ReturnProof.PublicKey(noteKey), ReturnProof.NewKey());
+                using ECDsa serverKey = ReturnProof.NewKey();
+                keys = new Keys(RandomNumberGenerator.GetBytes(ReturnProof.PLAN_SIZE), noteKey, ReturnProof.PublicKey(noteKey), ReturnProof.PrivateKey(serverKey));
                 plans[Convert.ToHexString(keys.Id)] = keys;
             }
             current = new RestartPlan(keys.Id, Now + until, down, reason);
             closed = false;
-            keys.Good = current.Due;
             keys.Expiry = current.Due + down + Late;
             bool stored = true;
             try {
                 store.Store(keys.Row, keys.Expiry.UtcDateTime);
             } catch (Exception ex) {
                 stored = false;
-                logger.Error(ex, "The restart's row is not stored");
+                logger.Error("The restart's row is not stored ({Error})", Kind(ex));
             }
             Arm();
             return (current, stored);
@@ -186,21 +198,31 @@ public sealed class RestartPlans : IDisposable {
     }
 
     /// <summary>The note of an account for the announced restart, and the server's public key; null when there is no
-    /// such plan, the server is down already, or the key is none.</summary>
-    public (byte[] Note, byte[] ServerKey)? Note(ReadOnlySpan<byte> planId, long accountId, ReadOnlySpan<byte> clientKey) {
+    /// such plan, the server is down already, or the key is none. passwordHash reads what is stored with the account; it
+    /// is called outside the lock.</summary>
+    public (byte[] Note, byte[] ServerKey)? Note(ReadOnlySpan<byte> planId, long accountId, ReadOnlySpan<byte> clientKey, Func<long, string?> passwordHash) {
         using (ECDsa? key = ReturnProof.FromPublic(clientKey)) {
             if (key == null || accountId == 0) {
                 return null;
             }
         }
         lock (mutex) {
-            if (current == null || closed || !planId.SequenceEqual(current.Id)) {
+            if (!Announced(planId)) {
                 return null;
             }
-            Keys keys = plans[Convert.ToHexString(current.Id)];
-            return (ReturnProof.Note(keys.NoteKey!, keys.Id, accountId, clientKey), keys.ServerPublic);
+        }
+        string? password = passwordHash(accountId);
+        lock (mutex) {
+            if (!Announced(planId)) {
+                return null;
+            }
+            Keys keys = plans[Convert.ToHexString(planId)];
+            return (ReturnProof.Note(keys.NoteKey!, keys.Id, accountId, clientKey, password), keys.ServerPublic);
         }
     }
+
+    // In the lock.
+    private bool Announced(ReadOnlySpan<byte> planId) => current != null && !closed && planId.SequenceEqual(current.Id);
 
     /// <summary>The server's proof for a login connection.</summary>
     public ReturnProveResponse Prove(ReadOnlySpan<byte> planId, ReadOnlySpan<byte> clientNonce, ReadOnlySpan<byte> serverNonce) {
@@ -208,53 +230,80 @@ public sealed class RestartPlans : IDisposable {
         if (planId.Length != ReturnProof.PLAN_SIZE || clientNonce.Length != ReturnProof.NONCE_SIZE || serverNonce.Length != ReturnProof.NONCE_SIZE) {
             return unknown;
         }
+        Keys? keys;
         lock (mutex) {
-            if (!plans.TryGetValue(Convert.ToHexString(planId), out Keys? keys) || Now >= keys.Expiry) {
+            if (!plans.TryGetValue(Convert.ToHexString(planId), out keys) || Now >= keys.Expiry) {
                 return unknown;
             }
             if (!Taken(keys)) {
                 return new ReturnProveResponse { Code = ReturnProveResponse.Types.Code.Wait };
             }
-            return new ReturnProveResponse {
-                Code = ReturnProveResponse.Types.Code.Ok,
-                Signature = Google.Protobuf.ByteString.CopyFrom(ReturnProof.SignServer(keys.ServerKey, planId, clientNonce, serverNonce)),
-                ServerKey = Google.Protobuf.ByteString.CopyFrom(keys.ServerPublic),
-            };
         }
+        using ECDsa serverKey = ReturnProof.FromPrivate(keys.ServerPrivate);
+        return new ReturnProveResponse {
+            Code = ReturnProveResponse.Types.Code.Ok,
+            Signature = Google.Protobuf.ByteString.CopyFrom(ReturnProof.SignServer(serverKey, planId, clientNonce, serverNonce)),
+            ServerKey = Google.Protobuf.ByteString.CopyFrom(keys.ServerPublic),
+        };
     }
 
-    /// <summary>The account of a login with a note, when the note is of a plan whose notes are taken, the connection's
-    /// proof was made with the note's key, and the note has logins left. The login is counted; GiveBack takes that
-    /// back when it was refused for another reason (maintenance, a full server).</summary>
-    public bool TryUse(ReturnLogin login, out long accountId, out string use) {
+    /// <summary>The account of a login with a note, when the note is of a plan whose notes are taken, the account still
+    /// has the password it had then, the connection's proof was made with the note's key, and the note has logins left.
+    /// The login is counted; GiveBack takes that back when it was refused for another reason (maintenance, a full
+    /// server). What costs nothing is asked first; passwordHash and the signatures come after it and outside the lock,
+    /// and only the count is taken in it.</summary>
+    public bool TryUse(ReturnLogin login, Func<long, string?> passwordHash, out long accountId, out string use) {
         accountId = 0;
         use = string.Empty;
-        ReadOnlySpan<byte> note = login.Note.Span;
         ReadOnlySpan<byte> clientNonce = login.ClientNonce.Span, serverNonce = login.ServerNonce.Span;
-        if (note.Length != ReturnProof.NOTE_SIZE || clientNonce.Length != ReturnProof.NONCE_SIZE || serverNonce.Length != ReturnProof.NONCE_SIZE
-            || login.Purpose is not (1 or ENTRY)) {
+        if (!ReturnProof.TryRead(login.Note.Span, out byte[] planId, out long account, out byte[] clientKey)
+            || clientNonce.Length != ReturnProof.NONCE_SIZE || serverNonce.Length != ReturnProof.NONCE_SIZE || login.Purpose is not (1 or ENTRY)) {
             return false;
         }
-        ReadOnlySpan<byte> planId = note.Slice(1, ReturnProof.PLAN_SIZE);
-        string id = Convert.ToHexString(planId);
+        string id = Convert.ToHexString(planId), client = Convert.ToHexString(clientKey);
+        bool entry = login.Purpose == ENTRY;
+        Keys? keys;
         lock (mutex) {
-            if (!plans.TryGetValue(id, out Keys? keys) || Now >= keys.Expiry || !Taken(keys)) {
+            keys = Usable(id, client, account, entry);
+        }
+        if (keys == null
+            || !ReturnProof.IsClient(clientKey, (byte) login.Purpose, planId, clientNonce, serverNonce, keys.ServerPublic, login.Signature.Span)
+            || !ReturnProof.IsNote(keys.NotePublic, login.Note.Span, passwordHash(account))) {
+            return false;
+        }
+        lock (mutex) {
+            // Asked again: others were served in between, maybe with this very note.
+            if (Usable(id, client, account, entry) != keys) {
                 return false;
             }
-            using ECDsa? noteKey = ReturnProof.FromPublic(keys.NotePublic);
-            if (noteKey == null || !ReturnProof.TryRead(noteKey, planId, note, out long account, out byte[] clientKey)
-                || !ReturnProof.IsClient(clientKey, (byte) login.Purpose, planId, clientNonce, serverNonce, keys.ServerPublic, login.Signature.Span)) {
-                return false;
-            }
-            string client = Convert.ToHexString(clientKey);
             (int logins, int entries) = keys.Used.GetValueOrDefault(client);
-            if (logins >= MAX_LOGINS || (login.Purpose == ENTRY && entries >= MAX_ENTRIES)) {
-                return false;
+            keys.Used[client] = (logins + 1, entries + (entry ? 1 : 0));
+        }
+        accountId = account;
+        use = $"{id}.{client}.{login.Purpose}";
+        return true;
+    }
+
+    // In the lock: the plan, when its notes are taken now and the note of this key has a login of the kind left.
+    private Keys? Usable(string id, string client, long accountId, bool entry) {
+        if (!plans.TryGetValue(id, out Keys? keys) || Now >= keys.Expiry || !Taken(keys) || keys.Ended.Contains(accountId)) {
+            return null;
+        }
+        (int logins, int entries) = keys.Used.GetValueOrDefault(client);
+        return logins >= MAX_LOGINS || (entry && entries >= MAX_ENTRIES) ? null : keys;
+    }
+
+    /// <summary>An account is in. With its password (note false) its notes of the restarts before end: whoever still
+    /// holds one is not the player who just came. The first login of all ends the plan's row, so that no later start of
+    /// the World takes a note again that this one counted or ended.</summary>
+    public void LoggedIn(long accountId, bool note) {
+        lock (mutex) {
+            foreach (Keys keys in plans.Values.Where(Taken)) {
+                if (!note) {
+                    keys.Ended.Add(accountId);
+                }
+                keys.RowGone = keys.RowGone || Delete(keys.Row);
             }
-            keys.Used[client] = (logins + 1, entries + (login.Purpose == ENTRY ? 1 : 0));
-            accountId = account;
-            use = $"{id}.{client}.{login.Purpose}";
-            return true;
         }
     }
 
@@ -267,8 +316,15 @@ public sealed class RestartPlans : IDisposable {
         }
     }
 
-    // Not before its time, and not while the server is still down for it.
-    private bool Taken(Keys keys) => Now >= keys.Good && !(closed && ReferenceEquals(keys.Id, current!.Id));
+    // Not before its time, and not while the server is still down for it: until then it is the announced one.
+    private bool Taken(Keys keys) => !ReferenceEquals(keys.Id, current?.Id);
+
+    // What went wrong with the store, without the error's own text: a database may name the row in it, and the row holds
+    // the key the server proves itself with.
+    private static string Kind(Exception ex) {
+        Exception cause = ex.GetBaseException();
+        return cause is DbException { SqlState: { Length: > 0 } state } ? $"{cause.GetType().Name} {state}" : cause.GetType().Name;
+    }
 
     private static Keys? Read(string row) {
         const int size = ReturnProof.PLAN_SIZE + ReturnProof.KEY_SIZE + ReturnProof.PRIVATE_SIZE;
@@ -277,7 +333,7 @@ public sealed class RestartPlans : IDisposable {
         }
         try {
             byte[] bytes = Convert.FromHexString(row.AsSpan(KEY.Length));
-            return new Keys(bytes[..ReturnProof.PLAN_SIZE], null, bytes[ReturnProof.PLAN_SIZE..^ReturnProof.PRIVATE_SIZE], ReturnProof.FromPrivate(bytes.AsSpan(size - ReturnProof.PRIVATE_SIZE)));
+            return new Keys(bytes[..ReturnProof.PLAN_SIZE], null, bytes[ReturnProof.PLAN_SIZE..^ReturnProof.PRIVATE_SIZE], bytes[^ReturnProof.PRIVATE_SIZE..]);
         } catch (Exception ex) when (ex is FormatException or CryptographicException) {
             return null;
         }
@@ -288,12 +344,20 @@ public sealed class RestartPlans : IDisposable {
         if (!plans.Remove(id, out Keys? keys)) {
             return;
         }
-        try {
-            store.Delete(keys.Row);
-        } catch (Exception ex) {
-            logger.Error(ex, "The row of an ended restart is not deleted; the next start does it");
+        if (!keys.RowGone) {
+            Delete(keys.Row);
         }
         keys.Dispose();
+    }
+
+    private bool Delete(string row) {
+        try {
+            store.Delete(row);
+            return true;
+        } catch (Exception ex) {
+            logger.Error("The row of an ended restart is not deleted ({Error}); the next login or a later start does it", Kind(ex));
+            return false;
+        }
     }
 
     // In the lock: one timer, for whatever comes next, and none without a plan.
@@ -315,6 +379,7 @@ public sealed class RestartPlans : IDisposable {
 
     private void Tick() {
         RestartPlan? due = null;
+        bool over = false;
         lock (mutex) {
             if (disposed) {
                 return;
@@ -328,6 +393,7 @@ public sealed class RestartPlans : IDisposable {
                 if (current != null && id == Convert.ToHexString(current.Id)) {
                     current = null;
                     closed = false;
+                    over = true;
                 }
                 Drop(id);
             }
@@ -338,6 +404,13 @@ public sealed class RestartPlans : IDisposable {
                 Due?.Invoke(due);
             } catch (Exception ex) {
                 logger.Error(ex, "The restart at its time");
+            }
+        }
+        if (over) {
+            try {
+                Over?.Invoke();
+            } catch (Exception ex) {
+                logger.Error(ex, "The restart that ended by itself");
             }
         }
     }

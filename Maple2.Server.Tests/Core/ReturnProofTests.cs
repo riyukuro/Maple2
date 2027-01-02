@@ -27,11 +27,13 @@ public class ReturnProofTests {
         using ECDsa noteKey = ReturnProof.NewKey(), client = ReturnProof.NewKey();
         byte[] key = ReturnProof.PublicKey(client);
 
-        byte[] note = ReturnProof.Note(noteKey, Plan, 0x0102030405060708, key);
+        byte[] note = ReturnProof.Note(noteKey, Plan, 0x0102030405060708, key, "hash");
 
         Assert.That(note, Has.Length.EqualTo(153));
-        Assert.That(ReturnProof.TryRead(noteKey, Plan, note, out long account, out byte[] read), Is.True);
+        Assert.That(ReturnProof.TryRead(note, out byte[] plan, out long account, out byte[] read), Is.True);
         Assert.Multiple(() => {
+            Assert.That(ReturnProof.IsNote(ReturnProof.PublicKey(noteKey), note, "hash"), Is.True);
+            Assert.That(plan, Is.EqualTo(Plan));
             Assert.That(account, Is.EqualTo(0x0102030405060708));
             Assert.That(read, Is.EqualTo(key));
             Assert.That(Convert.ToHexString(note.AsSpan(0, 25)), Is.EqualTo("01" + "0102030405060708090A0B0C0D0E0F10" + "0807060504030201"));
@@ -41,24 +43,36 @@ public class ReturnProofTests {
     [Test]
     public void AChangedNote_IsNone([Values(0, 1, 17, 25, 88, 89, 152)] int at) {
         using ECDsa noteKey = ReturnProof.NewKey(), client = ReturnProof.NewKey();
-        byte[] note = ReturnProof.Note(noteKey, Plan, 7, ReturnProof.PublicKey(client));
+        byte[] note = ReturnProof.Note(noteKey, Plan, 7, ReturnProof.PublicKey(client), "hash");
 
-        Assert.That(ReturnProof.TryRead(noteKey, Plan, Flip(note, at), out long account, out _), Is.False);
-        Assert.That(account, Is.Zero);
+        Assert.That(ReturnProof.IsNote(ReturnProof.PublicKey(noteKey), Flip(note, at), "hash"), Is.False);
     }
 
     [Test]
-    public void ANoteOfAnotherKeyPlanOrSize_IsNone() {
+    public void ANoteOfAnotherKeyPasswordOrSize_IsNone() {
         using ECDsa noteKey = ReturnProof.NewKey(), other = ReturnProof.NewKey(), client = ReturnProof.NewKey();
-        byte[] note = ReturnProof.Note(noteKey, Plan, 7, ReturnProof.PublicKey(client));
+        byte[] note = ReturnProof.Note(noteKey, Plan, 7, ReturnProof.PublicKey(client), "hash");
 
         Assert.Multiple(() => {
-            Assert.That(ReturnProof.TryRead(other, Plan, note, out _, out _), Is.False);
-            Assert.That(ReturnProof.TryRead(noteKey, Flip(Plan, 3), note, out _, out _), Is.False);
-            Assert.That(ReturnProof.TryRead(noteKey, Plan, note.AsSpan(0, 152), out _, out _), Is.False);
-            Assert.That(ReturnProof.TryRead(noteKey, Plan, [.. note, 0], out _, out _), Is.False);
-            Assert.That(ReturnProof.TryRead(noteKey, Plan, [], out _, out _), Is.False);
+            Assert.That(ReturnProof.IsNote(ReturnProof.PublicKey(other), note, "hash"), Is.False);
+            Assert.That(ReturnProof.IsNote(ReturnProof.PublicKey(noteKey), note, "another"), Is.False);
+            Assert.That(ReturnProof.IsNote(ReturnProof.PublicKey(noteKey), note, null), Is.False);
+            foreach (byte[] wrong in new[] { note[..152], [.. note, 0], [] }) {
+                Assert.That(ReturnProof.IsNote(ReturnProof.PublicKey(noteKey), wrong, "hash"), Is.False);
+                Assert.That(ReturnProof.TryRead(wrong, out _, out _, out _), Is.False);
+            }
+            Assert.That(ReturnProof.TryRead([2, .. note[1..]], out _, out _, out _), Is.False, "a later version");
         });
+    }
+
+    // An account without a password is not one with an empty one.
+    [Test]
+    public void ANoteOfAnAccountWithoutAPassword_IsGoodWhileItHasNone() {
+        using ECDsa noteKey = ReturnProof.NewKey(), client = ReturnProof.NewKey();
+        byte[] note = ReturnProof.Note(noteKey, Plan, 7, ReturnProof.PublicKey(client), null);
+
+        Assert.That(ReturnProof.IsNote(ReturnProof.PublicKey(noteKey), note, null), Is.True);
+        Assert.That(ReturnProof.IsNote(ReturnProof.PublicKey(noteKey), note, ""), Is.False);
     }
 
     [Test]
@@ -119,6 +133,24 @@ public class ReturnProofTests {
             Assert.That(ReturnProof.FromPublic(Flip(ReturnProof.PublicKey(key), 63)), Is.Null);
             Assert.That(ReturnProof.FromPublic(new byte[63]), Is.Null);
             Assert.That(ReturnProof.FromPublic([]), Is.Null);
+        });
+    }
+
+    // The packet log and the local test capture show the length alone of the two packets with a note, whole and cut off.
+    [Test]
+    public void TheLogs_DoNotShowANote() {
+        byte[] key = Enumerable.Repeat((byte) 0x11, 64).ToArray(), note = Enumerable.Repeat((byte) 0x22, 153).ToArray();
+        byte[] sent = ExtensionPacket.RestartNote(Plan, key, note).ToArray();
+        byte[] received = [0x00, 0x7E, 0x0E, 0x02, .. note, .. key];
+        byte[] cut = received[..40];
+        byte[] ask = [0x00, 0x7E, 0x0E, 0x01, 0xAB], ended = ExtensionPacket.RestartEnded().ToArray();
+        Assert.Multiple(() => {
+            Assert.That(Session.SendText(sent, sent.Length), Is.EqualTo($"{sent.Length} bytes (a return note: not shown)"));
+            Assert.That(Session.RecvText(received), Is.EqualTo($"{received.Length} bytes (a return note: not shown)"));
+            Assert.That(Session.TstText(0x7E00, received), Is.EqualTo($"0x7E00\t{received.Length}\t(a return note: not shown)"));
+            Assert.That(Session.RecvText(cut), Is.EqualTo("40 bytes (a return note: not shown)"));
+            Assert.That(Session.RecvText(ask), Is.EqualTo("00 7E 0E 01 AB"));
+            Assert.That(Session.SendText(ended, ended.Length), Is.EqualTo("00 7E 0E 01"));
         });
     }
 

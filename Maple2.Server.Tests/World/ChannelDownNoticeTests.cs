@@ -215,7 +215,8 @@ public class ChannelDownNoticeTests {
         var entries = (System.Collections.IDictionary) typeof(ChannelClientLookup).GetField("channels", Any)!.GetValue(channels)!;
         MethodInfo active = typeof(ChannelClientLookup).GetMethod("Active", Any)!;
         Assert.DoesNotThrow(() => active.Invoke(channels, [entries[1]]));
-        Assert.That(down.Calls, Is.EqualTo(new[] { "AddStringBoard", "RatesState" }));
+        // The rates and the planned restart come after the boards, and are still told.
+        Assert.That(down.Calls, Is.EqualTo(new[] { "AddStringBoard", "RatesState", "RestartState" }));
     }
 
     private object Entry(int id) => ((System.Collections.IDictionary) typeof(ChannelClientLookup).GetField("channels", Any)!.GetValue(channels)!)[id]!;

@@ -99,7 +99,7 @@ public partial class GlobalService : Global.GlobalBase {
         }
 
         using GameStorage.Request admit = gameStorage.Context();
-        return Admit(admit, check.Account, machineId, clientIp);
+        return LoggedIn(Admit(admit, check.Account, machineId, clientIp));
     }
 
     // What CheckPassword found: the account (Created: this login made it), or none with the refusal to answer (null: a
@@ -207,7 +207,7 @@ public partial class GlobalService : Global.GlobalBase {
         if (tickets == null || !tickets.TryConsume(request.Ticket, out long accountId)) {
             return refused;
         }
-        return KnownLogin(request, accountId);
+        return LoggedIn(KnownLogin(request, accountId));
     }
 
     // A login whose account is proven already (a ticket, a note): the bans, then what every login goes through.

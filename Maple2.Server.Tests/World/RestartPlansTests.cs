@@ -3,10 +3,14 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Threading;
+using System.Threading.Tasks;
 using Google.Protobuf;
 using Maple2.Server.Core.Network;
 using Maple2.Server.Global.Service;
 using Maple2.Server.World.Restart;
+using Serilog;
+using Serilog.Core;
+using Serilog.Events;
 
 namespace Maple2.Server.Tests.World;
 
@@ -26,7 +30,7 @@ internal sealed class HandClock : TimeProvider {
         }
 
         public void Dispose() => clock.timers.Remove(this);
-        public System.Threading.Tasks.ValueTask DisposeAsync() {
+        public ValueTask DisposeAsync() {
             Dispose();
             return default;
         }
@@ -68,13 +72,16 @@ internal sealed class HandStore : IRestartStore {
     public void Store(string key, DateTime expiry) {
         Calls++;
         if (Fails) {
-            throw new InvalidOperationException("no database");
+            throw new InvalidOperationException($"no database for {key}");
         }
         Rows[key] = expiry;
     }
 
     public void Delete(string key) {
         Calls++;
+        if (Fails) {
+            throw new InvalidOperationException($"no database for {key}");
+        }
         Rows.Remove(key);
     }
 }
@@ -86,8 +93,8 @@ internal sealed class Returner : IDisposable {
     public byte[] ServerKey = [];
     public byte[] PublicKey => ReturnProof.PublicKey(Key);
 
-    public Returner Take(RestartPlans plans, byte[] planId, long account) {
-        (Note, ServerKey) = plans.Note(planId, account, PublicKey)!.Value;
+    public Returner Take(RestartPlans plans, byte[] planId, long account, string? password = "hash") {
+        (Note, ServerKey) = plans.Note(planId, account, PublicKey, _ => password)!.Value;
         return this;
     }
 
@@ -145,7 +152,8 @@ public class RestartPlansTests {
     }
 
     private ReturnProveResponse.Types.Code Prove(byte[] plan) => plans.Prove(plan, new byte[32], new byte[32]).Code;
-    private bool Use(ReturnLogin login) => plans.TryUse(login, out _, out _);
+    private static string? Hash(long accountId) => "hash";
+    private bool Use(ReturnLogin login) => plans.TryUse(login, Hash, out _, out _);
 
     // An owner who never uses the command: no row, no timer, no key, nothing to tell a channel.
     [Test]
@@ -212,8 +220,8 @@ public class RestartPlansTests {
 
         byte[] mine = RandomNumberGenerator.GetBytes(32), theirs = RandomNumberGenerator.GetBytes(32);
         ReturnProveResponse proof = plans.Prove(plan, mine, theirs);
-        bool list = plans.TryUse(client.Login(plan, 1), out long first, out _);
-        bool characters = plans.TryUse(client.Login(plan, 2), out long second, out _);
+        bool list = plans.TryUse(client.Login(plan, 1), Hash, out long first, out _);
+        bool characters = plans.TryUse(client.Login(plan, 2), Hash, out long second, out _);
 
         Assert.Multiple(() => {
             Assert.That(proof.Code, Is.EqualTo(ReturnProveResponse.Types.Code.Ok));
@@ -244,15 +252,15 @@ public class RestartPlansTests {
     public void NoNotes_OnceTheServerIsDown_ForAnotherPlan_OrWithoutAKeyOrAccount() {
         byte[] plan = plans.Set(Ten, Ten, "Update").Plan.Id;
         Assert.Multiple(() => {
-            Assert.That(plans.Note(new byte[16], Account, client.PublicKey), Is.Null);
-            Assert.That(plans.Note(plan, 0, client.PublicKey), Is.Null);
-            Assert.That(plans.Note(plan, Account, new byte[64]), Is.Null);
-            Assert.That(plans.Note(plan, Account, client.PublicKey), Is.Not.Null);
+            Assert.That(plans.Note(new byte[16], Account, client.PublicKey, Hash), Is.Null);
+            Assert.That(plans.Note(plan, 0, client.PublicKey, Hash), Is.Null);
+            Assert.That(plans.Note(plan, Account, new byte[64], Hash), Is.Null);
+            Assert.That(plans.Note(plan, Account, client.PublicKey, Hash), Is.Not.Null);
         });
         clock.Advance(Ten);
-        Assert.That(plans.Note(plan, Account, client.PublicKey), Is.Null);
+        Assert.That(plans.Note(plan, Account, client.PublicKey, Hash), Is.Null);
         Restart();
-        Assert.That(plans.Note(plan, Account, client.PublicKey), Is.Null, "the half that makes notes is not stored");
+        Assert.That(plans.Note(plan, Account, client.PublicKey, Hash), Is.Null, "the half that makes notes is not stored");
     }
 
     // The row holds no key that makes a note: with all of it, a note of one's own is refused.
@@ -264,7 +272,7 @@ public class RestartPlansTests {
         Restart();
 
         using ECDsa stolen = ReturnProof.FromPrivate(row.AsSpan(row.Length - 32));
-        client.Note = ReturnProof.Note(stolen, plan, Account, client.PublicKey);
+        client.Note = ReturnProof.Note(stolen, plan, Account, client.PublicKey, "hash");
         client.ServerKey = ReturnProof.PublicKey(stolen);
 
         Assert.That(row, Has.Length.EqualTo(112));
@@ -330,7 +338,7 @@ public class RestartPlansTests {
             Assert.That(Use(client.Login(plan, 2)), Is.True);
         }
         for (int i = 0; i < 50; i++) {
-            Assert.That(plans.TryUse(client.Login(plan, 2), out _, out string use), Is.True, "a full server asked again");
+            Assert.That(plans.TryUse(client.Login(plan, 2), Hash, out _, out string use), Is.True, "a full server asked again");
             plans.GiveBack(use);
         }
         Assert.That(Use(client.Login(plan, 2)), Is.True);
@@ -340,6 +348,156 @@ public class RestartPlansTests {
         }
         Assert.That(Use(client.Login(plan, 1)), Is.False, "a twenty-first login");
         Assert.That(Use(second.Login(plan, 2)), Is.True, "another player's note");
+    }
+
+    // The note stands for the password the account had when it was made.
+    [Test]
+    public void AChangedPassword_EndsTheNote() {
+        byte[] plan = plans.Set(Ten, Ten, "Update").Plan.Id;
+        client.Take(plans, plan, Account);
+        clock.Advance(Ten);
+        Restart();
+
+        Assert.That(plans.TryUse(client.Login(plan, 2), _ => "changed", out _, out _), Is.False);
+        Assert.That(plans.TryUse(client.Login(plan, 2), _ => null, out _, out _), Is.False);
+        Assert.That(Use(client.Login(plan, 2)), Is.True);
+    }
+
+    // What costs nothing is asked first: the database is not read for a note that is refused anyway.
+    [Test]
+    public void APasswordIsRead_OnlyForALoginThatMayBeGood() {
+        int reads = 0;
+        string? Read(long accountId) {
+            reads++;
+            return "hash";
+        }
+        bool Try(ReturnLogin login) => plans.TryUse(login, Read, out _, out _);
+
+        byte[] plan = plans.Set(Ten, Ten, "Update").Plan.Id;
+        client.Take(plans, plan, Account);
+        Assert.That(Try(client.Login(plan, 2)), Is.False, "before the restart");
+        clock.Advance(Ten);
+        Restart();
+        ReturnLogin other = client.Login(plan, 2), unsigned = client.Login(plan, 2);
+        byte[] changed = client.Note.ToArray();
+        changed[5] ^= 1;
+        other.Note = ByteString.CopyFrom(changed);
+        unsigned.Signature = ByteString.CopyFrom(new byte[64]);
+        Assert.That(Try(other), Is.False, "another plan");
+        Assert.That(Try(unsigned), Is.False, "not the note's own client");
+        for (int i = 0; i < RestartPlans.MAX_ENTRIES; i++) {
+            Assert.That(Use(client.Login(plan, 2)), Is.True);
+        }
+        Assert.That(Try(client.Login(plan, 2)), Is.False, "used up");
+        Assert.That(reads, Is.Zero);
+    }
+
+    // While a login reads its password the others go on, also one with the same note: together they get no more entries.
+    [Test]
+    public void LoginsAtTheSameMoment_DoNotWaitForEachOther_AndShareTheEntries() {
+        byte[] plan = plans.Set(Ten, Ten, "Update").Plan.Id;
+        client.Take(plans, plan, Account);
+        clock.Advance(Ten);
+        Restart();
+
+        int inside = 0;
+        string? Read(long accountId) {
+            // On another thread: a lock held here would keep it out.
+            Assert.That(Task.Run(() => plans.Any).Wait(TimeSpan.FromSeconds(30)), Is.True);
+            if (++inside <= RestartPlans.MAX_ENTRIES) {
+                Assert.That(Use(client.Login(plan, 2)), Is.True);
+            }
+            return "hash";
+        }
+
+        Assert.That(plans.TryUse(client.Login(plan, 2), Read, out _, out _), Is.True, "two of three");
+        Assert.That(plans.TryUse(client.Login(plan, 2), Read, out _, out _), Is.False, "the last one went to the other");
+        Assert.That(inside, Is.EqualTo(2));
+    }
+
+    // The player who logged in with the password is there; who still holds a note of that account is somebody else.
+    [Test]
+    public void ALoginWithThePassword_EndsTheAccountsNotes_AndNoOthers() {
+        byte[] plan = plans.Set(Ten, Ten, "Update").Plan.Id;
+        client.Take(plans, plan, Account);
+        using Returner other = new Returner().Take(plans, plan, Account + 1);
+        clock.Advance(Ten);
+        Restart();
+
+        Assert.That(Use(client.Login(plan, 1)), Is.True);
+        plans.LoggedIn(Account, note: true);
+        Assert.That(Use(client.Login(plan, 2)), Is.True, "its own login with the note ends nothing");
+        plans.LoggedIn(Account, note: false);
+
+        Assert.That(Use(client.Login(plan, 2)), Is.False);
+        Assert.That(Use(client.Login(plan, 1)), Is.False);
+        Assert.That(Use(other.Login(plan, 2)), Is.True);
+    }
+
+    // Also when it comes between a note's look and its count.
+    [Test]
+    public void ALoginWithThePassword_AtTheSameMoment_EndsTheNote() {
+        byte[] plan = plans.Set(Ten, Ten, "Update").Plan.Id;
+        client.Take(plans, plan, Account);
+        clock.Advance(Ten);
+        Restart();
+
+        bool used = plans.TryUse(client.Login(plan, 2), _ => {
+            plans.LoggedIn(Account, note: false);
+            return "hash";
+        }, out _, out _);
+
+        Assert.That(used, Is.False);
+    }
+
+    // The staff that log in while the plan is announced, or the server down for it, end no note and no row.
+    [Test]
+    public void ALoginBeforeTheRestart_EndsNothing() {
+        byte[] plan = plans.Set(Ten, Ten, "Update").Plan.Id;
+        client.Take(plans, plan, Account);
+        plans.LoggedIn(Account, note: false);
+        clock.Advance(Ten);
+        plans.LoggedIn(Account, note: false);
+        Assert.That(store.Rows, Has.Count.EqualTo(1));
+        Restart();
+        Assert.That(Use(client.Login(plan, 2)), Is.True);
+    }
+
+    // What this start counted another could not know: the row goes with the first login, the notes go on in memory.
+    [Test]
+    public void TheFirstLogin_EndsTheRow_AndNoLaterStartTakesTheNotes() {
+        byte[] plan = plans.Set(Ten, Ten, "Update").Plan.Id;
+        client.Take(plans, plan, Account);
+        using Returner other = new Returner().Take(plans, plan, Account + 1);
+        clock.Advance(Ten);
+        Restart();
+        Restart();
+        Assert.That(store.Rows, Has.Count.EqualTo(1), "nobody came yet");
+
+        Assert.That(Use(client.Login(plan, 2)), Is.True);
+        plans.LoggedIn(Account, note: true);
+        Assert.That(store.Rows, Is.Empty);
+        int calls = store.Calls;
+        plans.LoggedIn(Account + 2, note: false);
+        Assert.That(store.Calls, Is.EqualTo(calls), "once");
+        Assert.That(Use(other.Login(plan, 2)), Is.True);
+
+        Restart();
+        Assert.That(Prove(plan), Is.EqualTo(ReturnProveResponse.Types.Code.Unknown));
+        Assert.That(Use(client.Login(plan, 2)), Is.False);
+    }
+
+    [Test]
+    public void ARowThatIsNotDeleted_IsTriedAgainAtTheNextLogin() {
+        plans.Set(Ten, Ten, "Update");
+        clock.Advance(Ten);
+        Restart();
+        store.Fails = true;
+        plans.LoggedIn(Account, note: true);
+        store.Fails = false;
+        Assert.That(store.Rows, Has.Count.EqualTo(1));
+        plans.LoggedIn(Account, note: true);
+        Assert.That(store.Rows, Is.Empty);
     }
 
     [Test]
@@ -419,9 +577,9 @@ public class RestartPlansTests {
     public void AnHourPastTheExpectedTime_TheNotesEnd_AndTheRowGoes() {
         byte[] plan = plans.Set(Ten, Ten, "Update").Plan.Id;
         client.Take(plans, plan, Account);
-        clock.Advance(Ten);
+        clock.Advance(Ten + Ten);
         Restart();
-        clock.Advance(Ten + RestartPlans.Late - TimeSpan.FromSeconds(1));
+        clock.Advance(RestartPlans.Late - TimeSpan.FromSeconds(1));
         Assert.That(Use(client.Login(plan, 2)), Is.True);
 
         clock.Advance(TimeSpan.FromSeconds(1));
@@ -431,6 +589,26 @@ public class RestartPlansTests {
             Assert.That(Prove(plan), Is.EqualTo(ReturnProveResponse.Types.Code.Unknown));
             Assert.That(store.Rows, Is.Empty);
             Assert.That(clock.Running, Is.Zero);
+            Assert.That(plans.Any, Is.False);
+        });
+    }
+
+    // The longest plan there is, and a World that stops (a crash, an early restart) and is up again at once: its notes
+    // are good for an hour from there, not until the plan's own end a day and a half later.
+    [Test]
+    public void AWorldThatIsUpEarly_TakesTheNotesForAnHour() {
+        byte[] plan = plans.Set(TimeSpan.FromMinutes(RestartPlans.MAX_MINUTES), TimeSpan.FromMinutes(RestartPlans.MAX_DOWN_MINUTES), "Update").Plan.Id;
+        client.Take(plans, plan, Account);
+        Restart();
+        clock.Advance(RestartPlans.Late - TimeSpan.FromSeconds(1));
+        Assert.That(Use(client.Login(plan, 2)), Is.True);
+
+        clock.Advance(TimeSpan.FromSeconds(1));
+
+        Assert.Multiple(() => {
+            Assert.That(Use(client.Login(plan, 2)), Is.False);
+            Assert.That(Prove(plan), Is.EqualTo(ReturnProveResponse.Types.Code.Unknown));
+            Assert.That(store.Rows, Is.Empty);
             Assert.That(plans.Any, Is.False);
         });
     }
@@ -463,6 +641,23 @@ public class RestartPlansTests {
         Assert.That(plans.Any, Is.False);
     }
 
+    // An old row that cannot be deleted does not cost the players of this restart their notes.
+    [Test]
+    public void AnOldRowThatStays_LeavesTheOthers() {
+        byte[] plan = plans.Set(Ten, Ten, "Update").Plan.Id;
+        client.Take(plans, plan, Account);
+        clock.Advance(Ten);
+        (string good, DateTime end) = store.Rows.Single();
+        store.Rows.Clear();
+        store.Rows["Return-00"] = DateTime.MaxValue;
+        store.Rows[good] = end;
+        store.Fails = true;
+
+        Restart();
+
+        Assert.That(Use(client.Login(plan, 2)), Is.True);
+    }
+
     [Test]
     public void AStoreThatFails_LeavesTheRestart() {
         store.Fails = true;
@@ -471,5 +666,33 @@ public class RestartPlansTests {
 
         Assert.That(stored, Is.False);
         Assert.That(due.Single().Id, Is.EqualTo(plan.Id));
+    }
+
+    private sealed class Lines(List<string> lines) : ILogEventSink {
+        public void Emit(LogEvent logEvent) => lines.Add($"{logEvent.RenderMessage()} {logEvent.Exception}");
+    }
+
+    // The row holds the key the server proves itself with, and a database may name the row in its error.
+    [Test]
+    [NonParallelizable] // Log.Logger is process wide
+    public void AStoreThatFails_LeavesNoRowInTheLog() {
+        List<string> lines = [];
+        ILogger before = Log.Logger;
+        Log.Logger = new LoggerConfiguration().MinimumLevel.Verbose().WriteTo.Sink(new Lines(lines)).CreateLogger();
+        try {
+            Restart();
+            plans.Set(Ten, Ten, "Update");
+            string row = store.Rows.Keys.Single();
+            store.Fails = true;
+            plans.Set(Ten, Ten, "Moved");
+            plans.Cancel();
+            store.Rows[row] = DateTime.MinValue;
+            Restart();
+        } finally {
+            Log.Logger = before;
+        }
+
+        Assert.That(lines, Has.Count.EqualTo(3).And.All.Contain(nameof(InvalidOperationException)));
+        Assert.That(lines, Has.None.Contain("Return-"));
     }
 }
