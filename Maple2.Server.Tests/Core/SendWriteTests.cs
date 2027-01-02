@@ -150,6 +150,42 @@ public class SendWriteTests {
         Assert.That(link.Sizes(), Has.Length.EqualTo(20));
     }
 
+    // One array for all of a field's players: each connection encrypts it on its own and none of them alters it.
+    [Test]
+    public void ASharedPacket_ReachesEachSession_Unaltered() {
+        using var first = new Link();
+        using var second = new Link();
+        for (int i = 0; i < 50; i++) {
+            byte[] shared = Packet(i, 40 + i);
+            byte[] before = shared.ToArray();
+            first.Session.SendShared(shared);
+            second.Session.SendShared(shared);
+            Assert.That(first.Next(), Is.EqualTo(before));
+            Assert.That(second.Next(), Is.EqualTo(before));
+            Assert.That(shared, Is.EqualTo(before));
+            Assert.That(first.Session.GetLastSentPacket(SendOp.UserSync), Is.SameAs(shared));
+        }
+    }
+
+    [Test]
+    public void ACallersBuffer_MayBeUsedAgain_WhileItsPacketWaits() {
+        using var link = new Link();
+        byte[] buffer = Packet(0, 40);
+        link.Stream.Open.Reset();
+        link.Session.Send(buffer);
+        Assert.That(link.Stream.Held.Wait(10000), Is.True);
+        for (int i = 1; i < 20; i++) {
+            BinaryPrimitives.WriteInt32LittleEndian(buffer.AsSpan(2), i);
+            link.Session.Send(buffer);
+        }
+        Array.Fill(buffer, (byte) 0xFF);
+        link.Stream.Open.Set();
+        for (int i = 0; i < 20; i++) {
+            Assert.That(link.Next(), Is.EqualTo(Packet(i, 40)));
+        }
+        Assert.That(link.Session.GetLastSentPacket(SendOp.UserSync), Is.EqualTo(Packet(19, 40)));
+    }
+
     // The last packet tells the player why the session ends: it still arrives behind what waited before it.
     [TestCase(false)]
     [TestCase(true)]

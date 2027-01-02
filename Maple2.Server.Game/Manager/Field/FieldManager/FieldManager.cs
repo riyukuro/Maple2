@@ -1770,9 +1770,10 @@ public partial class FieldManager : IField {
             return;
         }
 
+        byte[]? shared = null;
         foreach (FieldPlayer fieldPlayer in Players.Values) {
             if (fieldPlayer.Session == sender) continue;
-            fieldPlayer.Session.Send(packet);
+            fieldPlayer.Session.SendShared(shared ??= packet.ToArray());
         }
     }
 
@@ -1782,9 +1783,10 @@ public partial class FieldManager : IField {
             return;
         }
 
+        byte[]? shared = null;
         foreach (FieldPlayer fieldPlayer in Players.Values) {
             if (fieldPlayer.Session == sender || !fieldPlayer.Session.Extensions.Has(extension)) continue;
-            fieldPlayer.Session.Send(packet);
+            fieldPlayer.Session.SendShared(shared ??= packet.ToArray());
         }
     }
 
@@ -1793,14 +1795,16 @@ public partial class FieldManager : IField {
             return;
         }
 
+        byte[]? control = null;
+        byte[]? talk = null;
         foreach (FieldPlayer fieldPlayer in Players.Values) {
             NpcScriptManager? npcScript = fieldPlayer.Session.NpcScript;
             if (npcScript is not null && npcScript.Npc is not null && npcScript.Npc.Value.Id == npc.Value.Id && npc.Value.Metadata.LookAtTarget.UseTalkMotion) {
-                fieldPlayer.Session.Send(NpcControlPacket.Talk(npc));
+                fieldPlayer.Session.SendShared(talk ??= NpcControlPacket.Talk(npc).ToArray());
                 continue;
             }
 
-            fieldPlayer.Session.Send(NpcControlPacket.Control(npc));
+            fieldPlayer.Session.SendShared(control ??= NpcControlPacket.Control(npc).ToArray());
         }
     }
 
