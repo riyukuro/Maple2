@@ -415,6 +415,91 @@ public class RestartPlansTests {
         Assert.That(inside, Is.EqualTo(2));
     }
 
+    // The player who logged in with the password is there; who still holds a note of that account is somebody else.
+    [Test]
+    public void ALoginWithThePassword_EndsTheAccountsNotes_AndNoOthers() {
+        byte[] plan = plans.Set(Ten, Ten, "Update").Plan.Id;
+        client.Take(plans, plan, Account);
+        using Returner other = new Returner().Take(plans, plan, Account + 1);
+        clock.Advance(Ten);
+        Restart();
+
+        Assert.That(Use(client.Login(plan, 1)), Is.True);
+        plans.LoggedIn(Account, note: true);
+        Assert.That(Use(client.Login(plan, 2)), Is.True, "its own login with the note ends nothing");
+        plans.LoggedIn(Account, note: false);
+
+        Assert.That(Use(client.Login(plan, 2)), Is.False);
+        Assert.That(Use(client.Login(plan, 1)), Is.False);
+        Assert.That(Use(other.Login(plan, 2)), Is.True);
+    }
+
+    // Also when it comes between a note's look and its count.
+    [Test]
+    public void ALoginWithThePassword_AtTheSameMoment_EndsTheNote() {
+        byte[] plan = plans.Set(Ten, Ten, "Update").Plan.Id;
+        client.Take(plans, plan, Account);
+        clock.Advance(Ten);
+        Restart();
+
+        bool used = plans.TryUse(client.Login(plan, 2), _ => {
+            plans.LoggedIn(Account, note: false);
+            return "hash";
+        }, out _, out _);
+
+        Assert.That(used, Is.False);
+    }
+
+    // The staff that log in while the plan is announced, or the server down for it, end no note and no row.
+    [Test]
+    public void ALoginBeforeTheRestart_EndsNothing() {
+        byte[] plan = plans.Set(Ten, Ten, "Update").Plan.Id;
+        client.Take(plans, plan, Account);
+        plans.LoggedIn(Account, note: false);
+        clock.Advance(Ten);
+        plans.LoggedIn(Account, note: false);
+        Assert.That(store.Rows, Has.Count.EqualTo(1));
+        Restart();
+        Assert.That(Use(client.Login(plan, 2)), Is.True);
+    }
+
+    // What this start counted another could not know: the row goes with the first login, the notes go on in memory.
+    [Test]
+    public void TheFirstLogin_EndsTheRow_AndNoLaterStartTakesTheNotes() {
+        byte[] plan = plans.Set(Ten, Ten, "Update").Plan.Id;
+        client.Take(plans, plan, Account);
+        using Returner other = new Returner().Take(plans, plan, Account + 1);
+        clock.Advance(Ten);
+        Restart();
+        Restart();
+        Assert.That(store.Rows, Has.Count.EqualTo(1), "nobody came yet");
+
+        Assert.That(Use(client.Login(plan, 2)), Is.True);
+        plans.LoggedIn(Account, note: true);
+        Assert.That(store.Rows, Is.Empty);
+        int calls = store.Calls;
+        plans.LoggedIn(Account + 2, note: false);
+        Assert.That(store.Calls, Is.EqualTo(calls), "once");
+        Assert.That(Use(other.Login(plan, 2)), Is.True);
+
+        Restart();
+        Assert.That(Prove(plan), Is.EqualTo(ReturnProveResponse.Types.Code.Unknown));
+        Assert.That(Use(client.Login(plan, 2)), Is.False);
+    }
+
+    [Test]
+    public void ARowThatIsNotDeleted_IsTriedAgainAtTheNextLogin() {
+        plans.Set(Ten, Ten, "Update");
+        clock.Advance(Ten);
+        Restart();
+        store.Fails = true;
+        plans.LoggedIn(Account, note: true);
+        store.Fails = false;
+        Assert.That(store.Rows, Has.Count.EqualTo(1));
+        plans.LoggedIn(Account, note: true);
+        Assert.That(store.Rows, Is.Empty);
+    }
+
     [Test]
     public void AMovedRestart_KeepsItsNotes() {
         byte[] plan = plans.Set(Ten, Ten, "Update").Plan.Id;
@@ -554,6 +639,23 @@ public class RestartPlansTests {
 
         Assert.That(store.Rows, Is.Empty);
         Assert.That(plans.Any, Is.False);
+    }
+
+    // An old row that cannot be deleted does not cost the players of this restart their notes.
+    [Test]
+    public void AnOldRowThatStays_LeavesTheOthers() {
+        byte[] plan = plans.Set(Ten, Ten, "Update").Plan.Id;
+        client.Take(plans, plan, Account);
+        clock.Advance(Ten);
+        (string good, DateTime end) = store.Rows.Single();
+        store.Rows.Clear();
+        store.Rows["Return-00"] = DateTime.MaxValue;
+        store.Rows[good] = end;
+        store.Fails = true;
+
+        Restart();
+
+        Assert.That(Use(client.Login(plan, 2)), Is.True);
     }
 
     [Test]

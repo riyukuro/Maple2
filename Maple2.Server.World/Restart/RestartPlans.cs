@@ -20,8 +20,9 @@ public sealed record RestartPlan(byte[] Id, DateTimeOffset Due, TimeSpan Down, s
 /// The planned restart (the GM restart command): one at a time, kept by the World. At its time the World closes the
 /// login and the channels send their players away; whoever had a note of the plan comes back with it after the
 /// restart (ReturnProof, the MS2Godot client's docs/planned-restarts.md). Of a plan one server-info row is stored,
-/// for as long as its notes are good: its id, the public key its notes are checked with, the key the server proves
-/// itself with, and when it ends. Without a restart command nothing is stored, made or timed.
+/// until the first login after the restart: its id, the public key its notes are checked with, the key the server
+/// proves itself with, and when it ends. From that login on only this World's memory takes the notes: what it counts
+/// of them no other start could know. Without a restart command nothing is stored, made or timed.
 /// </summary>
 public sealed class RestartPlans : IDisposable {
     /// <summary>How long after the time the server was expected back the notes of a plan are still taken, and after the
@@ -48,6 +49,9 @@ public sealed class RestartPlans : IDisposable {
         public readonly byte[] ServerPublic = PublicOf(serverPrivate);
         public DateTimeOffset Expiry;
         public readonly Dictionary<string, (int Logins, int Entries)> Used = new();
+        // The accounts that logged in themselves since the restart.
+        public readonly HashSet<long> Ended = [];
+        public bool RowGone;
 
         public string Row => KEY + Convert.ToHexString([.. Id, .. NotePublic, .. ServerPrivate]);
 
@@ -75,20 +79,22 @@ public sealed class RestartPlans : IDisposable {
     public RestartPlans(IRestartStore store, TimeProvider? clock = null) {
         this.store = store;
         this.clock = clock ?? TimeProvider.System;
+        (string Key, DateTime Expiry)[] rows = [];
         try {
-            foreach ((string row, DateTime expiry) in store.Load().ToArray()) {
-                Keys? plan = Read(row);
-                if (plan == null || expiry <= Now.UtcDateTime) {
-                    plan?.Dispose();
-                    store.Delete(row);
-                    continue;
-                }
-                var end = new DateTimeOffset(DateTime.SpecifyKind(expiry, DateTimeKind.Utc));
-                plan.Expiry = end < Now + Late ? end : Now + Late;
-                plans[Convert.ToHexString(plan.Id)] = plan;
-            }
+            rows = store.Load().ToArray();
         } catch (Exception ex) {
             logger.Error("The notes of the last restart cannot be read ({Error}): its players log in themselves", Kind(ex));
+        }
+        foreach ((string row, DateTime expiry) in rows) {
+            Keys? plan = Read(row);
+            if (plan == null || expiry <= Now.UtcDateTime) {
+                plan?.Dispose();
+                Delete(row);
+                continue;
+            }
+            var end = new DateTimeOffset(DateTime.SpecifyKind(expiry, DateTimeKind.Utc));
+            plan.Expiry = end < Now + Late ? end : Now + Late;
+            plans[Convert.ToHexString(plan.Id)] = plan;
         }
         lock (mutex) {
             Arm();
@@ -255,7 +261,7 @@ public sealed class RestartPlans : IDisposable {
         bool entry = login.Purpose == ENTRY;
         Keys? keys;
         lock (mutex) {
-            keys = Usable(id, client, entry);
+            keys = Usable(id, client, account, entry);
         }
         if (keys == null
             || !ReturnProof.IsClient(clientKey, (byte) login.Purpose, planId, clientNonce, serverNonce, keys.ServerPublic, login.Signature.Span)
@@ -264,7 +270,7 @@ public sealed class RestartPlans : IDisposable {
         }
         lock (mutex) {
             // Asked again: others were served in between, maybe with this very note.
-            if (Usable(id, client, entry) != keys) {
+            if (Usable(id, client, account, entry) != keys) {
                 return false;
             }
             (int logins, int entries) = keys.Used.GetValueOrDefault(client);
@@ -276,12 +282,26 @@ public sealed class RestartPlans : IDisposable {
     }
 
     // In the lock: the plan, when its notes are taken now and the note of this key has a login of the kind left.
-    private Keys? Usable(string id, string client, bool entry) {
-        if (!plans.TryGetValue(id, out Keys? keys) || Now >= keys.Expiry || !Taken(keys)) {
+    private Keys? Usable(string id, string client, long accountId, bool entry) {
+        if (!plans.TryGetValue(id, out Keys? keys) || Now >= keys.Expiry || !Taken(keys) || keys.Ended.Contains(accountId)) {
             return null;
         }
         (int logins, int entries) = keys.Used.GetValueOrDefault(client);
         return logins >= MAX_LOGINS || (entry && entries >= MAX_ENTRIES) ? null : keys;
+    }
+
+    /// <summary>An account is in. With its password (note false) its notes of the restarts before end: whoever still
+    /// holds one is not the player who just came. The first login of all ends the plan's row, so that no later start of
+    /// the World takes a note again that this one counted or ended.</summary>
+    public void LoggedIn(long accountId, bool note) {
+        lock (mutex) {
+            foreach (Keys keys in plans.Values.Where(Taken)) {
+                if (!note) {
+                    keys.Ended.Add(accountId);
+                }
+                keys.RowGone = keys.RowGone || Delete(keys.Row);
+            }
+        }
     }
 
     public void GiveBack(string use) {
@@ -321,12 +341,20 @@ public sealed class RestartPlans : IDisposable {
         if (!plans.Remove(id, out Keys? keys)) {
             return;
         }
-        try {
-            store.Delete(keys.Row);
-        } catch (Exception ex) {
-            logger.Error("The row of an ended restart is not deleted ({Error}); the first start after its end does it", Kind(ex));
+        if (!keys.RowGone) {
+            Delete(keys.Row);
         }
         keys.Dispose();
+    }
+
+    private bool Delete(string row) {
+        try {
+            store.Delete(row);
+            return true;
+        } catch (Exception ex) {
+            logger.Error("The row of an ended restart is not deleted ({Error}); the next login or a later start does it", Kind(ex));
+            return false;
+        }
     }
 
     // In the lock: one timer, for whatever comes next, and none without a plan.

@@ -33,8 +33,18 @@ public partial class GlobalService {
             return refused;
         }
         LoginResponse response = KnownLogin(request, accountId);
-        if (response.Code != LoginResponse.Types.Code.Ok) {
+        if (response.Code == LoginResponse.Types.Code.Ok) {
+            restarts.LoggedIn(accountId, note: true);
+        } else {
             restarts.GiveBack(use);
+        }
+        return response;
+    }
+
+    // The answer to a login with the password or a ticket.
+    private LoginResponse LoggedIn(LoginResponse response) {
+        if (response.Code == LoginResponse.Types.Code.Ok) {
+            restarts?.LoggedIn(response.AccountId, note: false);
         }
         return response;
     }

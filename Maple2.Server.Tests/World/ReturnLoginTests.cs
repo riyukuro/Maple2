@@ -174,6 +174,48 @@ public class ReturnLoginTests {
         Assert.That(Login().Code, Is.EqualTo(Code.Ok));
     }
 
+    // The player came back with the password, or with the web login's ticket: the note is nobody's any more.
+    [TestCase(true)]
+    [TestCase(false)]
+    public void ALoginWithoutTheNote_EndsIt(bool ticket) {
+        var tickets = new LoginTickets();
+        service = new GlobalService(storage, gate, tickets, new LoginTryLimiter(), restarts: plans);
+        LoginResponse Other(string password) => service.Login(new LoginRequest {
+            Username = "player",
+            Password = password,
+            Ticket = ticket && password == "secret" ? tickets.Issue(accountId) : "",
+            MachineId = machineId.ToString(),
+            ClientIp = "127.0.0.1",
+        }, null!).Result;
+
+        Assert.That(Other("wrong").Code, Is.EqualTo(Code.ErrorPassword));
+        gate.Maintenance = "checking";
+        Assert.That(Other("secret").Code, Is.EqualTo(Code.Maintenance));
+        gate.Maintenance = null;
+        Assert.That(Rows(), Is.EqualTo(1));
+        Assert.That(Login(1).Code, Is.EqualTo(Code.Ok), "nobody was in yet");
+
+        Assert.That(Other("secret").Code, Is.EqualTo(Code.Ok));
+        Assert.That(Login().Code, Is.EqualTo(Code.ErrorPassport));
+    }
+
+    // A World that starts once more in the middle of the return has no row: whatever was used stays used.
+    [Test]
+    public void TheRow_GoesWithTheFirstLogin_NotWithARefusedOne() {
+        gate.Online = Target.ChannelCapacity;
+        Assert.That(Login().Code, Is.EqualTo(Code.FullServer));
+        Assert.That(Rows(), Is.EqualTo(1));
+        gate.Online = 0;
+        Assert.That(Login().Code, Is.EqualTo(Code.Ok));
+        Assert.That(Rows(), Is.Zero);
+        Assert.That(Login().Code, Is.EqualTo(Code.Ok), "this World still takes it");
+
+        plans.Dispose();
+        WorldStarts();
+        Assert.That(Prove().Code, Is.EqualTo(Proof.Unknown));
+        Assert.That(Login().Code, Is.EqualTo(Code.ErrorPassport));
+    }
+
     [Test]
     public void ANote_TakesAFewEntriesOnly() {
         for (int i = 0; i < RestartPlans.MAX_ENTRIES; i++) {
