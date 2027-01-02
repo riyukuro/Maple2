@@ -60,6 +60,8 @@ public sealed class LoginTryLimiter {
         this.nowMs = nowMs;
     }
 
+    public bool CountsAddresses => perAddress > 0;
+
     // Counts a try; false (and not counted) when it is over a limit. A try that started ends with Succeeded for a right
     // password, with Cancel when nothing was checked, and stays counted otherwise.
     public bool TryStart(string id, string address) {
