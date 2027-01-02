@@ -10,6 +10,7 @@ using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Network;
 using Maple2.Server.Global.Service;
 using Maple2.Server.World;
+using Maple2.Server.World.Login;
 using Maple2.Server.World.Restart;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -89,10 +90,10 @@ public class ReturnLoginTests {
         return id;
     }
 
-    private LoginResponse Login(ReturnLogin login) => service.Login(new LoginRequest {
+    private LoginResponse Login(ReturnLogin login, string address = "127.0.0.1") => service.Login(new LoginRequest {
         Return = login,
         MachineId = machineId.ToString(),
-        ClientIp = "127.0.0.1",
+        ClientIp = address,
     }, null!).Result;
 
     private LoginResponse Login(int purpose = 2) => Login(client.Login(plan, purpose));
@@ -197,6 +198,50 @@ public class ReturnLoginTests {
         Assert.That(Login(thief.Login(plan, 2)).Code, Is.EqualTo(Code.ErrorPassport));
         client.Note = thief.Note;
         Assert.That(Login().Code, Is.EqualTo(Code.ErrorPassport));
+    }
+
+    // Bad notes of one address: after as many as it has wrong passwords, none is looked at there for a while.
+    [Test]
+    public void BadNotes_AreCountedByAddress() {
+        service = new GlobalService(storage, gate, tries: new LoginTryLimiter(3, 60, 5, TimeSpan.FromMinutes(5), () => 0), restarts: plans);
+        ReturnLogin bad = client.Login(plan, 2);
+        bad.Signature = ByteString.CopyFrom(new byte[64]);
+        for (int i = 0; i < 4; i++) {
+            Assert.That(Login(bad).Code, Is.EqualTo(Code.ErrorPassport));
+        }
+        Assert.That(Login(1).Code, Is.EqualTo(Code.Ok), "under the limit");
+        Assert.That(Login(bad).Code, Is.EqualTo(Code.ErrorPassport));
+        Assert.That(Login(1).Code, Is.EqualTo(Code.ErrorPassport), "over it");
+        Assert.That(Login(client.Login(plan, 1), "203.0.113.7").Code, Is.EqualTo(Code.Ok), "another address");
+    }
+
+    // A group behind one router, more of them than the limit, both logins of each at once; some are refused first
+    // because the server is not open.
+    [Test]
+    public void AGroupBehindOneAddress_ComesBackAtOnce() {
+        const int players = 12;
+        plans.Cancel();
+        byte[] id = plans.Set(Ten, Ten, "Again").Plan.Id;
+        var group = new (Returner Client, long Account)[players];
+        for (int i = 0; i < players; i++) {
+            long account = Account($"friend{i}", AdminPermissions.None);
+            using GameStorage.Request db = storage.Context();
+            group[i] = (new Returner().Take(plans, id, account, db.GetPasswordHash(account)), account);
+        }
+        clock.Advance(Ten);
+        plans.Dispose();
+        plans = new RestartPlans(new RestartStore(storage), clock);
+        service = new GlobalService(storage, gate, tries: new LoginTryLimiter(3, 60, 5, TimeSpan.FromMinutes(5), () => 0), restarts: plans);
+
+        gate.Maintenance = "checking";
+        Assert.That(group.Select(one => Login(one.Client.Login(id, 1)).Code), Is.All.EqualTo(Code.Maintenance));
+        gate.Maintenance = null;
+        foreach (int purpose in new[] { 1, 2 }) {
+            Assert.That(group.Select(one => Login(one.Client.Login(id, purpose)).AccountId), Is.EqualTo(group.Select(one => one.Account)));
+        }
+        foreach ((Returner one, _) in group) {
+            one.Dispose();
+        }
     }
 
     // The note comes before the name and the password of the same request, so neither is tried.

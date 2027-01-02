@@ -1,5 +1,6 @@
 using Grpc.Core;
 using Maple2.Database.Storage;
+using Maple2.Server.Core.Helpers;
 
 // ReSharper disable once CheckNamespace
 namespace Maple2.Server.Global.Service;
@@ -22,8 +23,14 @@ public partial class GlobalService {
     }
 
     private LoginResponse ReturnLogin(LoginRequest request) {
-        if (restarts == null || !restarts.TryUse(request.Return, PasswordHash, out long accountId, out string use)) {
-            return new LoginResponse { Code = LoginResponse.Types.Code.ErrorPassport };
+        var refused = new LoginResponse { Code = LoginResponse.Types.Code.ErrorPassport };
+        string address = AddressKey.Of(request.ClientIp);
+        if (restarts == null || tries?.MayReturn(address) == false) {
+            return refused;
+        }
+        if (!restarts.TryUse(request.Return, PasswordHash, out long accountId, out string use)) {
+            tries?.ReturnRefused(address);
+            return refused;
         }
         LoginResponse response = KnownLogin(request, accountId);
         if (response.Code != LoginResponse.Types.Code.Ok) {
