@@ -346,6 +346,7 @@ public class SendWriteTests {
     public void TheLastPacketOfAnUpdate_ArrivesBeforeTheEnd(bool reset) {
         SendHold.LimitMs = NEVER;
         using var link = new Link();
+        link.Settle(); // a sender that still starts would look at the queue without a wake
         SendHold.Begin();
         link.Session.Send(Packet(0, 40));
         link.Session.Send(Packet(1, 40));

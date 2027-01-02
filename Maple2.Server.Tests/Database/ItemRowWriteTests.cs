@@ -309,6 +309,26 @@ public class ItemRowWriteTests {
         Assert.That(Amount(item.Uid), Is.EqualTo(10));
     }
 
+    // Another save writes the new row before its creator keeps the values: the row no longer has them, so the next save
+    // of the created item writes it.
+    [Test]
+    public void CreatedItem_WrittenByAnotherBeforeItIsKept_IsWritten() {
+        ItemMetadata metadata = TestGameSession.Metadata(Stackable);
+        test.Register(metadata);
+        Item item;
+        using (GameStorage.Request db = test.Storage.Context()) {
+            var context = (Ms2Context) typeof(GameStorage.Request).GetField("Context", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(db)!;
+            context.SavedChanges += (_, _) => {
+                long uid = context.ChangeTracker.Entries<Maple2.Database.Model.Item>().Single().Entity.Id;
+                Assume.That(Save(test.CharacterId, [new Item(metadata, amount: 6) { Uid = uid }]), Is.True);
+            };
+            item = db.CreateItem(test.CharacterId, new Item(metadata, amount: 10))!;
+        }
+        Assume.That(Amount(item.Uid), Is.EqualTo(6));
+        Assert.That(Save(test.CharacterId, [item]), Is.True);
+        Assert.That(Amount(item.Uid), Is.EqualTo(10));
+    }
+
     private Item Split(long ownerId) {
         Item stack = test.Store(TestGameSession.Metadata(Stackable), 10);
         using GameStorage.Request db = test.Storage.Context();

@@ -302,6 +302,36 @@ public class SessionResumeTests {
 
     private static int[] Range(int first, int last) => Enumerable.Range(first, last - first + 1).ToArray();
 
+    // A field's update holds its packets (SendHold) while the connection is lost and the client comes back on another one:
+    // what it sent before the loss, in between and after the resume arrives once and in order.
+    [Test]
+    public void ALossAndAResumeInsideAnUpdate_LoseNothingAndRepeatNothing() {
+        using var client = new Client();
+        using HeldSession session = Login(client);
+        int limit = SendHold.LimitMs;
+        SendHold.LimitMs = 600_000; // only the update's end, or another thread's packet, sends
+        CoreSession? by = null;
+        try {
+            SendHold.Begin();
+            Send(session, 1, 2, 3);
+            Hold(client, session);
+            Send(session, 4, 5);
+            var network = new Thread(() => by = Reconnect(client, session)) { IsBackground = true };
+            network.Start();
+            Assert.That(network.Join(Wait), Is.True, "the resume does not wait for the update");
+            Send(session, 6, 7);
+            SendHold.End();
+            Until(() => client.Got().Length >= 7, () => $"all came: {string.Join(" ", client.Got())}; {Inside(session)}");
+            Send(session, 8);
+            Until(() => client.Got().Length >= 8, "the connection goes on");
+            Assert.That(client.Got(), Is.EqualTo(Range(1, 8)));
+        } finally {
+            SendHold.End();
+            SendHold.LimitMs = limit;
+            by?.Dispose();
+        }
+    }
+
     // A packet the global client lacks never reaches it, so it may not count as sent: the client's number would be
     // another one from then on, and the session could not be resumed.
     [Test]
