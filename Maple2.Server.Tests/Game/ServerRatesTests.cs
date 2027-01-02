@@ -297,12 +297,11 @@ public class ServerRatesTests {
     [Test]
     public void ARequestThatMayNotBe_IsDropped() {
         var wanted = new RateSet(200, 200, 200, 200);
-        Play(agreed: true);
         foreach (AdminPermissions permissions in Enum.GetValues<AdminPermissions>().Where(right => !right.HasFlag(AdminPermissions.Admin))) {
-            session.Player.AdminPermissions = permissions;
+            Play(agreed: true, permissions);
             new ExtensionHandler().Handle(session, Request(1, wanted));
+            Nothing($"with the right {permissions}");
         }
-        Nothing("without the right");
 
         Play(agreed: true, AdminPermissions.Admin);
         new ExtensionHandler().Handle(session, Request(1, wanted, cut: 1));
@@ -318,6 +317,47 @@ public class ServerRatesTests {
             Assert.That(test.World.AdminRequests, Is.Empty, why);
             Assert.That(test.TakeSent(), Is.Empty, why);
         }
+    }
+
+    // The right is looked at each time: taken away in the game it is gone at the next request.
+    [Test]
+    public void ARightThatWasTaken_IsGoneAtOnce() {
+        Play(agreed: true, AdminPermissions.Admin);
+        int asked = 0;
+        Answer(_ => {
+            asked++;
+            return new AdminResponse { Message = "Done." };
+        });
+        new ExtensionHandler().Handle(session, Request(1, new RateSet(200, 0, 0, 0)));
+        session.Player.AdminPermissions = AdminPermissions.None;
+        new ExtensionHandler().Handle(session, Request(1, new RateSet(300, 0, 0, 0)));
+
+        Assert.That(asked, Is.EqualTo(1));
+        Assert.That(test.TakeSent(), Has.Count.EqualTo(1));
+    }
+
+    // Each request is a call to the World, or a line in the log: a client that sends them without an end gets few of either.
+    [TestCase(AdminPermissions.Admin)]
+    [TestCase(AdminPermissions.None)]
+    public void RequestsWithoutAnEnd_AreDropped(AdminPermissions permissions) {
+        Play(agreed: true, permissions);
+        int asked = 0;
+        Answer(_ => {
+            asked++;
+            return new AdminResponse { Message = "Done." };
+        });
+        for (int i = 0; i < 1000; i++) {
+            new ExtensionHandler().Handle(session, Request(1, new RateSet(200, 0, 0, 0)));
+        }
+        Assert.That(asked, permissions == AdminPermissions.None ? Is.Zero : Is.InRange(5, 100));
+
+        // Those without the right counted too.
+        asked = 0;
+        session.Player.AdminPermissions = AdminPermissions.Admin;
+        for (int i = 0; i < 5; i++) {
+            new ExtensionHandler().Handle(session, Request(1, new RateSet(200, 0, 0, 0)));
+        }
+        Assert.That(asked, Is.LessThan(5));
     }
     #endregion
 

@@ -13,6 +13,10 @@ namespace Maple2.Server.Game.Util;
 internal static class ServerRatesRequest {
     // The command, the kind, the action, four rates and two times.
     public const int SIZE = 1 + 1 + 1 + 4 * 4 + 2 * 8;
+    // A session's requests: this many at once, then one more each REFILL_MS. Over it a request is dropped, before the
+    // right is looked at: each one is a call to the World, or a line in the log.
+    public const int BURST = 10;
+    public const long REFILL_MS = 1000;
 
     private static readonly ILogger Logger = Log.Logger.ForContext(typeof(ServerRatesRequest));
 
@@ -21,7 +25,7 @@ internal static class ServerRatesRequest {
             return;
         }
         packet.Read<ExtensionCommand>();
-        if (packet.ReadByte() != 0) {
+        if (packet.ReadByte() != 0 || !session.TakesRatesRequest(Environment.TickCount64)) {
             return;
         }
         if (!GameServer.MayChangeRates(session)) {
