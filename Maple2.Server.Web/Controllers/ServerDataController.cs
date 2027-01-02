@@ -7,7 +7,8 @@ namespace Maple2.Server.Web.Controllers;
 
 // The files of this server's data pack for clients with the ServerData extension, with DATA_PACK_WEB=true: GET
 // /server-data/list.json and /server-data/files/<sha256>. Only what the list names, and 404 for all else. The list is the one this
-// process started with; a file that is gone or has another size since then is a 404, and the client compares each hash itself.
+// process started with; a file that is gone or has another size since then is a 404, and the client compares each hash itself. A
+// request for a range is answered with that part, so that a client goes on with a large file after a broken line.
 [Route(ServerData.WebPath)]
 public class ServerDataController : ControllerBase {
     private const string AnyBytes = "application/octet-stream";
@@ -27,6 +28,6 @@ public class ServerDataController : ControllerBase {
             stream.Dispose();
             return Results.NotFound();
         }
-        return Results.File(stream, AnyBytes);
+        return Results.File(stream, AnyBytes, enableRangeProcessing: true);
     }
 }

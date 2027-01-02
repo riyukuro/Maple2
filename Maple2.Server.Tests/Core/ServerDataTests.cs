@@ -103,6 +103,32 @@ public class ServerDataTests {
         });
     }
 
+    private static string WithArchives(string rows) => ListText().Replace("\"assets\":[]", $"\"assets\":[],\"archives\":[{rows}]");
+    private static string Part(byte[] bytes, long? size = null) => $$"""{"size":{{size ?? bytes.Length}},"sha256":"{{Name(bytes)}}"}""";
+
+    // The client compares the offer's size with the list's: without these it would take the list for a larger one than was offered.
+    [Test]
+    public void WholeArchives_CountInTheOffer_AndAreGivenOut() {
+        byte[] third = Encoding.ASCII.GetBytes("a whole archive"), index = Encoding.ASCII.GetBytes("its index"), sound = Encoding.ASCII.GetBytes("a sound bank");
+        Build(WithArchives($$"""{"path":"Resource/Image","data":{{Part(third)}},"index":{{Part(index)}},"optional":true},{"path":"Sound/a.fsb","file":{{Part(sound)}}},{"path":"Xml","data":{{Part(First)}},"index":{{Part(index)}}}"""));
+        foreach (byte[] file in new[] { third, index }) {
+            File.WriteAllBytes(Path.Combine(folder, "files", Name(file)), file);
+        }
+        Assert.That(ServerData.Read(folder, null, "true", Web, false, out string? problem), Is.Null);
+        Assert.That(problem, Does.Contain(Name(sound)), "missing in the folder");
+        File.WriteAllBytes(Path.Combine(folder, "files", Name(sound)), sound);
+
+        ServerData data = ServerData.Read(folder, null, "true", Web, false, out problem)!;
+        Assert.That(problem, Is.Null);
+        Assert.That(data.Size, Is.EqualTo(First.Length + Second.Length + third.Length + index.Length + sound.Length), "each once");
+        ServerData.Current = data;
+        var web = new ServerDataController();
+        foreach (byte[] file in new[] { third, index, sound }) {
+            Assert.That(Body(web.Get(Name(file))), Is.EqualTo(file));
+        }
+        Assert.That(((FileStreamHttpResult) web.Get(Name(sound))).EnableRangeProcessing, Is.True, "a client goes on after a broken line");
+    }
+
     [Test]
     public void TheWebServersAddress_IsTaken_WhenItGivesThePackOut() {
         Assert.Multiple(() => {
@@ -151,6 +177,9 @@ public class ServerDataTests {
         yield return new TestCaseData(ListText(files: FileRow(First).Replace(Name(First), "../../list.json"))).SetArgDisplayNames("a path as hash");
         yield return new TestCaseData(ListText(files: FileRow(First).Replace(Name(First), Name(First).ToUpperInvariant()))).SetArgDisplayNames("capitals");
         yield return new TestCaseData(ListText(files: FileRow(First, long.MaxValue) + "," + FileRow(Second, long.MaxValue))).SetArgDisplayNames("sizes past the end");
+        yield return new TestCaseData(WithArchives("1")).SetArgDisplayNames("an archive that is a number");
+        yield return new TestCaseData(WithArchives($$"""{"path":"Xml","data":{{Part(First)}}}""")).SetArgDisplayNames("an archive without its index");
+        yield return new TestCaseData(WithArchives($$"""{"path":"Xml","data":{{Part(First, 3)}},"index":{{Part(Second)}}}""")).SetArgDisplayNames("an archive with two sizes");
         yield return new TestCaseData(ListText().Replace("\"needed\":true", "\"needed\":1")).SetArgDisplayNames("needed is a number");
     }
 
@@ -158,6 +187,12 @@ public class ServerDataTests {
     private static IEnumerable<TestCaseData> TooMuch() {
         const int most = 64 << 20;
         static string Rows(int count, long size) => string.Join(',', Enumerable.Range(0, count).Select(i => $$"""{"path":"Model/{{i}}.nif","size":{{size}},"sha256":"{{i:x64}}"}"""));
+        static string Archives(int count, long data, long index) => "],\"archives\":[" + string.Join(',', Enumerable.Range(0, count).Select(i =>
+            $$$"""{"path":"Resource/{{{i}}}","data":{"size":{{{data}}},"sha256":"{{{2 * i:x64}}}"},"index":{"size":{{{index}}},"sha256":"{{{2 * i + 1:x64}}}"}}"""));
+        yield return new TestCaseData(Archives(1000, 1, 1), Archives(1001, 1, 1)).SetArgDisplayNames("whole archives");
+        yield return new TestCaseData(Archives(1, 16L << 30, 1), Archives(1, (16L << 30) + 1, 1)).SetArgDisplayNames("one archive");
+        yield return new TestCaseData(Archives(1, 1, 32 << 20), Archives(1, 1, (32 << 20) + 1)).SetArgDisplayNames("one index");
+        yield return new TestCaseData(Archives(3, 16L << 30, 1), Archives(4, 16L << 30, 1)).SetArgDisplayNames("all archives");
         yield return new TestCaseData(Rows(20_000, 1), Rows(20_001, 1)).SetArgDisplayNames("files");
         yield return new TestCaseData(Rows(1, most), Rows(1, most + 1)).SetArgDisplayNames("one file");
         yield return new TestCaseData(Rows(16, most), Rows(16, most) + "," + Rows(1, most)).SetArgDisplayNames("all files, one of them named twice");
