@@ -16,6 +16,7 @@ using Maple2.Model.Validators;
 using Maple2.Server.Game.PacketHandlers;
 using Maple2.Server.Game.Packets;
 using Maple2.Server.Tests.Game;
+using Maple2.Tools;
 using M2dXmlGenerator;
 using NUnit.Framework;
 
@@ -108,8 +109,9 @@ public class DefaultMapleopolyBoardTests {
         (15, 40100050, 2000), (20, 20001752, 10), (25, 20303226, 1), (30, 20303212, 5), (35, 20303226, 1),
         (40, 40100050, 3000), (45, 40100051, 200), (50, 20303227, 2)];
 
-    // The game event table of a real data pack; `items` are in the client's item data at rank 1.
-    private static GameEventTable IngestTable(out string locale, params int[] items) {
+    // The game event table of a real data pack. The client's item data has the `items` that are held, with the rank the item
+    // ingest gives them (1, and none for the global client, whose data pack names no rank), and lacks the others.
+    private static GameEventTable IngestTable(out string locale, params (int Id, bool Held)[] items) {
         locale = string.Empty;
         string? root = Environment.GetEnvironmentVariable("MS2_DATA_FOLDER");
         if (string.IsNullOrEmpty(root)
@@ -127,20 +129,32 @@ public class DefaultMapleopolyBoardTests {
         FeatureLevels.Apply();
 
         // The item ingest runs before this one and holds the client's items.
-        List<int> added = items.Where(item => ItemMapper.ItemFactsById.TryAdd(item, ItemFacts.Of(ClientItem(item)))).ToList();
+        Dictionary<int, ItemFacts> facts = ItemMapper.ItemFactsById;
+        (int Item, ItemFacts? Before)[] before = items.Select(item => (item.Id, facts.TryGetValue(item.Id, out ItemFacts fact) ? fact : (ItemFacts?) null)).ToArray();
+        foreach ((int id, bool held) in items) {
+            if (held) {
+                facts[id] = ItemFacts.Of(ClientItem(id));
+            } else {
+                facts.Remove(id);
+            }
+        }
         var mapper = new ServerTableMapper(serverReader, clientReader, playedReader);
         try {
             return (GameEventTable) typeof(ServerTableMapper).GetMethod("ParseGameEventTable", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(mapper, null)!;
         } finally {
-            foreach (int item in added) {
-                ItemMapper.ItemFactsById.Remove(item);
+            foreach ((int item, ItemFacts? fact) in before) {
+                if (fact is { } known) {
+                    facts[item] = known;
+                } else {
+                    facts.Remove(item);
+                }
             }
         }
     }
 
     private static ItemMetadata ClientItem(int id) {
         ItemMetadata item = TestGameSession.Metadata(id);
-        return item with { Property = item.Property with { Rank = 1 } };
+        return item with { Property = item.Property with { Rank = ClientVersion.IsGms2 ? 0 : 1 } };
     }
 
     // Real data-pack ingest: the table has a running board, and on KR it is 270005 with the retail packet's rewards.
@@ -247,7 +261,7 @@ public class DefaultMapleopolyBoardTests {
     // each further 20 minutes of play. Skips when MS2_DATA_FOLDER is not set.
     [Test]
     public void Ingest_TheBoardsTicketComesWithIt() {
-        GameEventTable table = IngestTable(out string locale, items: [Ticket]);
+        GameEventTable table = IngestTable(out string locale, items: (Ticket, true));
         if (locale is not ("KR" or "NA")) {
             Assert.Ignore($"{locale} runs another board");
         }
@@ -268,6 +282,17 @@ public class DefaultMapleopolyBoardTests {
                 (0, 1200, 200926011, new RewardItem(Ticket, 1, 2)),
             }));
             Assert.That(table.BoardCompanions?.ContainsKey(board.Id) ?? false, Is.False);
+        });
+    }
+
+    // The same data without the ticket in the client's item data: the board runs, and nothing gives a ticket the client
+    // can not show. Skips when MS2_DATA_FOLDER is not set.
+    [Test]
+    public void Ingest_NoTicketTheClientLacks() {
+        GameEventTable table = IngestTable(out _, items: (Ticket, false));
+        Assert.Multiple(() => {
+            Assert.That(table.Entries.Values.Count(gameEvent => gameEvent.Type == GameEventType.BlueMarble), Is.EqualTo(1));
+            Assert.That(table.Entries.Keys, Has.None.EqualTo(LoginMail).And.None.EqualTo(PlayTime));
         });
     }
 }
