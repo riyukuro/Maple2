@@ -15,6 +15,7 @@ using Maple2.Server.Channel.Service;
 using Maple2.Server.Tests.Game;
 using Maple2.Server.World;
 using Maple2.Server.World.Containers;
+using Maple2.Server.World.Restart;
 using Maple2.Server.World.Service;
 using Serilog;
 using ChannelClient = Maple2.Server.Channel.Service.Channel.ChannelClient;
@@ -102,6 +103,7 @@ public class ChannelDownNoticeTests {
         Set(world, "channelClients", channels);
         Set(world, "memoryStringBoards", new ConcurrentDictionary<int, string>());
         Set(world, "noticeMutex", new object());
+        Set(world, "restarts", new RestartPlans(new HandStore()));
         Set(world, "logger", logger);
 
         service = (WorldService) RuntimeHelpers.GetUninitializedObject(typeof(WorldService));
@@ -204,7 +206,8 @@ public class ChannelDownNoticeTests {
         });
     }
 
-    // A channel that comes up is told the string boards and then the notice banner: a failed board leaves it up.
+    // A channel that comes up is told the string boards, the rates and then the notice banner: a failed one leaves it up, and the
+    // next is still told.
     [Test]
     public void AFailedStringBoardReplay_LeavesTheChannelUp() {
         channels.InjectDependencies(world, (PlayerInfoLookup) typeof(WorldServer).GetField("playerInfoLookup", Any)!.GetValue(world)!);
@@ -212,7 +215,8 @@ public class ChannelDownNoticeTests {
         var entries = (System.Collections.IDictionary) typeof(ChannelClientLookup).GetField("channels", Any)!.GetValue(channels)!;
         MethodInfo active = typeof(ChannelClientLookup).GetMethod("Active", Any)!;
         Assert.DoesNotThrow(() => active.Invoke(channels, [entries[1]]));
-        Assert.That(down.Calls, Is.EqualTo(new[] { "AddStringBoard" }));
+        // The rates and the planned restart come after the boards, and are still told.
+        Assert.That(down.Calls, Is.EqualTo(new[] { "AddStringBoard", "RatesState", "RestartState" }));
     }
 
     private object Entry(int id) => ((System.Collections.IDictionary) typeof(ChannelClientLookup).GetField("channels", Any)!.GetValue(channels)!)[id]!;

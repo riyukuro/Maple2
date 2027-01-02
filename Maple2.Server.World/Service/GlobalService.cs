@@ -10,6 +10,7 @@ using Maple2.Server.Core.Helpers;
 using Maple2.Server.Core.Packets;
 using Maple2.Server.World;
 using Maple2.Server.World.Login;
+using Maple2.Server.World.Restart;
 using Microsoft.EntityFrameworkCore;
 using Serilog;
 using ILogger = Serilog.ILogger;
@@ -26,6 +27,8 @@ public partial class GlobalService : Global.GlobalBase {
     // given or taken, and password logins have no limit.
     private readonly LoginTickets? tickets;
     private readonly LoginTryLimiter? tries;
+    // The notes of a planned restart; without it none is taken.
+    private readonly RestartPlans? restarts;
 
     private readonly ILogger logger = Log.Logger.ForContext<GlobalService>();
     private static readonly object createLock = new();
@@ -34,11 +37,12 @@ public partial class GlobalService : Global.GlobalBase {
 
     // One constructor only: gRPC builds the service with ActivatorUtilities.CreateFactory, which refuses a type with
     // two constructors it could call (every login failed with that). The gate comes from the container (WorldServer).
-    public GlobalService(GameStorage gameStorage, ILoginGate? gate = null, LoginTickets? tickets = null, LoginTryLimiter? tries = null) {
+    public GlobalService(GameStorage gameStorage, ILoginGate? gate = null, LoginTickets? tickets = null, LoginTryLimiter? tries = null, RestartPlans? restarts = null) {
         this.gameStorage = gameStorage;
         this.gate = gate;
         this.tickets = tickets;
         this.tries = tries;
+        this.restarts = restarts;
     }
 
     // A ban's times are stored in UTC (CreateBan); the database gives them back with no kind.
@@ -47,6 +51,9 @@ public partial class GlobalService : Global.GlobalBase {
     public override async Task<LoginResponse> Login(LoginRequest request, ServerCallContext context) {
         if (request.Ticket.Length > 0) {
             return TicketLogin(request);
+        }
+        if (request.Return != null) {
+            return ReturnLogin(request);
         }
         // A test server (TestAccounts) also takes an empty id or password.
         if (!TestAccounts.Enabled && string.IsNullOrWhiteSpace(request.Username)) {
@@ -92,7 +99,7 @@ public partial class GlobalService : Global.GlobalBase {
         }
 
         using GameStorage.Request admit = gameStorage.Context();
-        return Admit(admit, check.Account, machineId, clientIp);
+        return LoggedIn(Admit(admit, check.Account, machineId, clientIp));
     }
 
     // What CheckPassword found: the account (Created: this login made it), or none with the refusal to answer (null: a
@@ -200,6 +207,11 @@ public partial class GlobalService : Global.GlobalBase {
         if (tickets == null || !tickets.TryConsume(request.Ticket, out long accountId)) {
             return refused;
         }
+        return LoggedIn(KnownLogin(request, accountId));
+    }
+
+    // A login whose account is proven already (a ticket, a note): the bans, then what every login goes through.
+    private LoginResponse KnownLogin(LoginRequest request, long accountId) {
         var machineId = new Guid(request.MachineId);
         using GameStorage.Request db = gameStorage.Context();
         (bool IsBanned, Ban? Ban) hwStatus = db.GetBanStatus(null, request.ClientIp, machineId);
@@ -213,7 +225,7 @@ public partial class GlobalService : Global.GlobalBase {
             };
         }
         Account? account = db.GetAccount(accountId);
-        return account == null ? refused : Admit(db, account, machineId, request.ClientIp);
+        return account == null ? new LoginResponse { Code = LoginResponse.Types.Code.ErrorPassport } : Admit(db, account, machineId, request.ClientIp);
     }
 
     // The web login (an HTTPS endpoint of the web server): the password is checked as Login checks it, under the same

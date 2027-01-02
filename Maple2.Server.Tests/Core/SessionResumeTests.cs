@@ -664,13 +664,14 @@ public class SessionResumeTests {
         session.WhenRequest = _ => { lock (field) { } };
         long took;
         lock (field) {
+            // The close first, as it is when the handler runs: a packet before it would wait for this thread in its handler.
             var sender = new Thread(() => {
+                SpinWait.SpinUntil(() => session.Closing, Wait);
                 for (int i = 1; i < 40; i++) {
                     Thread.Sleep(10);
                     client.Send(i);
                 }
             });
-            // The close first, as it is when the handler runs.
             var watch = System.Diagnostics.Stopwatch.StartNew();
             sender.Start();
             session.CutAfterSend();

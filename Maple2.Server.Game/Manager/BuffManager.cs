@@ -960,7 +960,44 @@ public class BuffManager : IUpdatable {
             player.Session.Config.GiveBackRecharge(remove.SkillId, remove.Count);
         }
     }
+
+    // An event's skills give effects whose own events run inside it. In the game's data no such chain is longer than a few
+    // steps. A server pack's effect can set itself off again, which would end in a stack overflow and with it the server,
+    // or double at each step: past these limits the rest of the chain is left out. Chosen here.
+    internal const int MaxEventDepth = 64;
+    internal const int MaxChainedEvents = 2000;
+    [ThreadStatic] private static int eventDepth;
+    [ThreadStatic] private static int chainedEvents;
+    private static long endedChainTick = long.MinValue;
+
     public void TriggerEvent(IActor caster, IActor owner, IActor target, EventConditionType type, int skillId = 0, int buffId = 0) {
+        if (eventDepth == 0) {
+            chainedEvents = 0;
+        }
+        if (eventDepth >= MaxEventDepth || ++chainedEvents > MaxChainedEvents) {
+            NoteEndedChain(type, skillId, buffId);
+            return;
+        }
+        eventDepth++;
+        try {
+            RunEvent(owner, target, type, skillId, buffId);
+        } finally {
+            eventDepth--;
+        }
+    }
+
+    // One line in 10 s: such a chain can come back with every hit.
+    private void NoteEndedChain(EventConditionType type, int skillId, int buffId) {
+        long now = Environment.TickCount64;
+        long last = Interlocked.Read(ref endedChainTick);
+        if (last != long.MinValue && now - last < 10_000 || Interlocked.CompareExchange(ref endedChainTick, now, last) != last) {
+            return;
+        }
+        logger.Warning("A chain of effects on {ObjectId} that sets itself off was ended at {Type} of {Id}: see the event skills of that effect",
+            Actor.ObjectId, type, buffId != 0 ? buffId : skillId);
+    }
+
+    private void RunEvent(IActor owner, IActor target, EventConditionType type, int skillId, int buffId) {
         foreach (Buff buff in EnumerateBuffs()) {
             if (!buff.Enabled) {
                 continue;

@@ -31,11 +31,11 @@ internal static class MappedRows {
             return mapper.Results.ToList();
         })).Value;
 
-        // NpcMapper also fills NpcMapper.NpcMetadataById (MapEntityMapper reads it) with each row it gives, in order;
+        // NpcMapper also fills NpcMapper.NpcIds (MapEntityMapper reads it) with each row it gives, in order;
         // rows taken from the cache do the same, so the table holds what a new mapper would have left in it.
         if (rows is List<NpcMetadata> npcs) {
             foreach (NpcMetadata npc in npcs) {
-                NpcMapper.NpcMetadataById[npc.Id] = npc;
+                NpcMapper.NpcIds.Add(npc.Id);
             }
         }
         // a read-only view: the shared list cannot be added to or cut by a caller (the rows themselves are records)

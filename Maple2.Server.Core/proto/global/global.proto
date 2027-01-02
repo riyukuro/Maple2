@@ -11,6 +11,8 @@ service Global {
   rpc IssueTicket(TicketRequest) returns (TicketResponse);
   // Makes an account (the Register extension): never a login, and no word about an account that is there.
   rpc Register(RegisterRequest) returns (RegisterResponse);
+  // The server's proof to a client that comes back after a planned restart (the ServerRestart extension).
+  rpc ReturnProve(ReturnProveRequest) returns (ReturnProveResponse);
 }
 
 message LoginRequest {
@@ -20,6 +22,37 @@ message LoginRequest {
   string client_ip = 4;
   // A login ticket from IssueTicket in place of username and password: consumed by this login.
   string ticket = 5;
+  // The note of a planned restart in place of username and password.
+  ReturnLogin return = 6;
+}
+
+message ReturnLogin {
+  bytes note = 1;
+  // The login's own command: 1 the server list, 2 the characters.
+  int32 purpose = 2;
+  bytes client_nonce = 3;
+  bytes server_nonce = 4;
+  bytes signature = 5;
+}
+
+message ReturnProveRequest {
+  bytes plan_id = 1;
+  bytes client_nonce = 2;
+  bytes server_nonce = 3;
+}
+
+message ReturnProveResponse {
+  enum Code {
+    OK = 0;
+    // The server is not open yet: the client asks again later.
+    WAIT = 1;
+    // No such plan, or its time is over: the player logs in.
+    UNKNOWN = 2;
+  }
+
+  Code code = 1;
+  bytes signature = 2;
+  bytes server_key = 3;
 }
 
 message TicketRequest {

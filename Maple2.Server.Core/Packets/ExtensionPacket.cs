@@ -2,6 +2,7 @@ using System.Text;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Network;
+using Maple2.Server.Core.Rates;
 using Maple2.Server.Global.Service;
 using Maple2.Server.World.Service;
 
@@ -33,6 +34,13 @@ public enum ExtensionCommand : byte {
     // it has loaded. Server: i32 map id, "this map stays": from the server the player leaves right before GameToGame,
     // from the one it comes to right before RequestFieldEnter.
     SeamlessChannel = 7,
+    // On a game connection with ServerRates; every rate is an i32 in percent. Server: byte 0 (the rates, at the entry and
+    // at each change), 1 (the same, and open the window) or 2 (bool done, unicode string, the answer to a request), then
+    // in each: byte 1 when this player may change them, the four lasting rates (monster exp, quest exp, mesos, drops),
+    // bool an event, with one its four rates, i64 the server's clock, i64 its start, i64 its end (Unix seconds; 0
+    // without one), the four rates of now. Client: byte 0, byte action (0 none, 1 lasting, 2 event, 3 no event, 4 no
+    // event and all 1x), four rates (0 as it is), i64 start (0 now), i64 end.
+    ServerRates = 15,
     // Server only, on a game connection with PacketCompression: one or more whole packets, compressed
     // (Network/PacketCompressor.cs).
     Compressed = 9,
@@ -51,7 +59,15 @@ public enum ExtensionCommand : byte {
     // language and the parts it draws, 1 a menu entry chosen, 2 a button pressed, 3 a window closed, 4 a window asked
     // for again.
     ServerWindows = 12,
+    // Both ways, a kind byte first. Client to server (ServerBlockRequest): 0 the client's hello, once a connection and
+    // before its key, 6 a button pressed, 7 what the player sees. Server to client (ServerBlockPacket): 1 a panel or the
+    // filling of a place, 2 its values, 3 it goes, 4 marks, 5 a word.
+    ServerBlocks = 13,
 
+    // Planned restarts, a kind byte first (the MS2Godot client's docs/planned-restarts.md). Game server: 0 the plan,
+    // 1 no plan any more, 2 down now, 3 the note. Game client: 0 its key. Login server: 4 its proof, 5 not now or
+    // never. Login client: 1 asks for the proof, 2 the note with its own proof.
+    ServerRestart = 14,
     // On a login connection with ServerInfo. Client: byte 0, it asks for the info; byte 1, for the picture; each is answered
     // once per connection. Server: byte 0, u8 version 1, u16 count, then per field u8 id, u16 length, its bytes (a reader
     // skips an id it does not know): 1 i32 players online, 2 i32 the most, 3 the text, 4 the Discord address, 5 the website
@@ -80,8 +96,9 @@ public static class ExtensionPacket {
         return pWriter;
     }
 
-    // players: how many are online, null when that is not known.
-    public static ByteWriter ServerInfo(ServerInfo info, int? players) {
+    // players: how many are online, null when that is not known. rates: those of now, null at 1x; left: the seconds their event
+    // still runs, null when they last.
+    public static ByteWriter ServerInfo(ServerInfo info, int? players, RateSet? rates = null, int? left = null) {
         var fields = new List<(byte Id, byte[] Bytes)>();
         if (info.ShowsPlayers && players != null) {
             fields.Add((1, BitConverter.GetBytes(players.Value)));
@@ -96,6 +113,12 @@ public static class ExtensionPacket {
         }
         if (info.Picture.Length > 0) {
             fields.Add((6, [.. info.PictureHash, .. BitConverter.GetBytes(info.Picture.Length)]));
+        }
+        if (info.ShowsRates && rates is { } now) {
+            fields.Add((7, [.. BitConverter.GetBytes(now.KillExp), .. BitConverter.GetBytes(now.QuestExp), .. BitConverter.GetBytes(now.Meso), .. BitConverter.GetBytes(now.Drop)]));
+            if (left != null) {
+                fields.Add((8, BitConverter.GetBytes(left.Value)));
+            }
         }
 
         var pWriter = Packet.Of(SendOp.Extension, 7 + fields.Sum(field => 3 + field.Bytes.Length));
@@ -165,6 +188,53 @@ public static class ExtensionPacket {
         pWriter.WriteInt(rawSize);
         pWriter.WriteInt(deflated.Length);
         pWriter.WriteBytes(deflated);
+        return pWriter;
+    }
+
+    private static ByteWriter Restart(int size, byte kind) {
+        var pWriter = Packet.Of(SendOp.Extension, 2 + size);
+        pWriter.Write<ExtensionCommand>(ExtensionCommand.ServerRestart);
+        pWriter.WriteByte(kind);
+        return pWriter;
+    }
+
+    // The time left and not the time of day: the client's clock may be wrong.
+    public static ByteWriter RestartPlan(RestartState plan, long millisecondsLeft) {
+        ByteWriter pWriter = Restart(ReturnProof.PLAN_SIZE + 14 + plan.Reason.Length * 2, 0);
+        pWriter.WriteBytes(plan.PlanId.ToByteArray());
+        pWriter.WriteInt((int) Math.Min(int.MaxValue, millisecondsLeft));
+        pWriter.WriteInt(plan.DownSeconds);
+        pWriter.WriteInt(plan.SpreadSeconds);
+        pWriter.WriteUnicodeString(plan.Reason);
+        return pWriter;
+    }
+
+    public static ByteWriter RestartEnded() => Restart(0, 1);
+
+    public static ByteWriter RestartDown(RestartState plan) {
+        ByteWriter pWriter = Restart(ReturnProof.PLAN_SIZE + 8, 2);
+        pWriter.WriteBytes(plan.PlanId.ToByteArray());
+        pWriter.WriteInt(plan.DownSeconds);
+        pWriter.WriteInt(plan.SpreadSeconds);
+        return pWriter;
+    }
+
+    public static ByteWriter RestartNote(ReadOnlySpan<byte> planId, ReadOnlySpan<byte> serverKey, ReadOnlySpan<byte> note) {
+        ByteWriter pWriter = Restart(ReturnProof.PLAN_SIZE + ReturnProof.KEY_SIZE + ReturnProof.NOTE_SIZE, 3);
+        pWriter.WriteBytes([.. planId, .. serverKey, .. note]);
+        return pWriter;
+    }
+
+    public static ByteWriter ReturnProven(ReadOnlySpan<byte> serverNonce, ReadOnlySpan<byte> signature) {
+        ByteWriter pWriter = Restart(ReturnProof.NONCE_SIZE + ReturnProof.SIGNATURE_SIZE, 4);
+        pWriter.WriteBytes([.. serverNonce, .. signature]);
+        return pWriter;
+    }
+
+    // Never: this server knows no such restart (any more), and the player logs in. Else the client asks again later.
+    public static ByteWriter ReturnNotNow(bool never) {
+        ByteWriter pWriter = Restart(1, 5);
+        pWriter.WriteBool(never);
         return pWriter;
     }
 

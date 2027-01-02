@@ -11,6 +11,10 @@ public partial class WorldService {
             case AdminRequest.RequestOneofCase.ShutdownNotice:
             case AdminRequest.RequestOneofCase.BanWord:
                 return Task.FromResult(Alert(request));
+            case AdminRequest.RequestOneofCase.Rates:
+                return Task.FromResult(worldServer.Rates(request.RequesterId, request.Rates));
+            case AdminRequest.RequestOneofCase.BalanceReload:
+                return Task.FromResult(worldServer.ReloadBalance(request.RequesterId));
             case AdminRequest.RequestOneofCase.AddStringBoard:
                 return Task.FromResult(AddStringBoard(request.AddStringBoard));
             case AdminRequest.RequestOneofCase.RemoveStringBoard:
@@ -21,6 +25,8 @@ public partial class WorldService {
                 return Task.FromResult(Notice(request));
             case AdminRequest.RequestOneofCase.Maintenance:
                 return Task.FromResult(Maintenance(request.Maintenance));
+            case AdminRequest.RequestOneofCase.Restart:
+                return Task.FromResult(worldServer.Restart(request.RequesterId, request.Restart));
             default:
                 return Task.FromResult(new AdminResponse());
         }

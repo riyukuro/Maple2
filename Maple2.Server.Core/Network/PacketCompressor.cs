@@ -41,9 +41,9 @@ public sealed class PacketCompressor : IDisposable {
             return false;
         }
         return (SendOp) BinaryPrimitives.ReadUInt16LittleEndian(packet) switch {
-            // The tokens of a move and of the web pages; the resume's context and keys.
+            // The tokens of a move and of the web pages; the resume's context and keys; the note for a restart.
             SendOp.LoginToGame or SendOp.GameToGame or SendOp.GameToLogin or SendOp.NewsNotification or SendOp.Reconnect => false,
-            SendOp.Extension => packet.Length < 3 || packet[2] != (byte) ExtensionCommand.SessionResume,
+            SendOp.Extension => packet.Length < 3 || (ExtensionCommand) packet[2] is not (ExtensionCommand.SessionResume or ExtensionCommand.ServerRestart),
             _ => true,
         };
     }

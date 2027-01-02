@@ -68,14 +68,20 @@ public class MigrationTracker {
 
     private readonly TimeSpan lifetime;
     private readonly TimeSpan arrivalLifetime;
+    private readonly TimeSpan loadLifetime;
     private readonly ConcurrentDictionary<long, (int Channel, int To, DateTime At)> leaving = new();
     // Who was let in on which channel (the token was used) and is not in that channel's list of sessions for sure yet.
-    private readonly ConcurrentDictionary<long, (int Channel, DateTime At)> arriving = new();
+    private readonly ConcurrentDictionary<long, Arrival> arriving = new();
 
-    // lifetime: of a move (the token's); arrival: of a login on the target that is not listed yet, the same if unset.
-    public MigrationTracker(TimeSpan lifetime, TimeSpan? arrival = null) {
+    // A session that was let in on Channel and still loads there: the record does not name it yet.
+    public readonly record struct Arrival(long AccountId, long CharacterId, int Channel, DateTime At);
+
+    // lifetime: of a move (the token's); arrival: of a login on the target that is not listed yet, the same if unset;
+    // load: how long a listed session may load until its record is written, as long as arrival if unset.
+    public MigrationTracker(TimeSpan lifetime, TimeSpan? arrival = null, TimeSpan? load = null) {
         this.lifetime = lifetime;
         arrivalLifetime = arrival ?? lifetime;
+        loadLifetime = load ?? arrivalLifetime;
     }
 
     // A move inside one channel (toChannel == fromChannel) is not noted: the player's session stays on that
@@ -97,28 +103,93 @@ public class MigrationTracker {
 
     // The token of a move to `channel` was used. Until the channel has the answer and lists the session, no channel
     // knows of it: a kick finds nobody, and yet somebody is about to play.
-    public void Arrive(long characterId, int channel, DateTime now) {
-        arriving[characterId] = (channel, now);
+    public Arrival Arrive(long characterId, int channel, DateTime now, long accountId = 0) {
+        return arriving[characterId] = new Arrival(accountId, characterId, channel, now);
     }
 
     // The login on `channel` was written, so its session is listed there. Another channel's write (the session that
     // left, a logout) says nothing about the arrival.
     public void Arrived(long characterId, int channel) {
-        if (arriving.TryGetValue(characterId, out (int Channel, DateTime At) entry) && entry.Channel == channel) {
-            arriving.TryRemove(new KeyValuePair<long, (int Channel, DateTime At)>(characterId, entry));
+        if (arriving.TryGetValue(characterId, out Arrival entry) && entry.Channel == channel) {
+            EndArrival(entry);
         }
     }
 
-    public bool IsArriving(long characterId, DateTime now) {
-        if (!arriving.TryGetValue(characterId, out (int Channel, DateTime At) entry)) {
-            return false;
-        }
-        if (now < entry.At || now - entry.At >= arrivalLifetime) {
-            arriving.TryRemove(new KeyValuePair<long, (int Channel, DateTime At)>(characterId, entry));
-            return false;
-        }
-        return true;
+    // This arrival is over (its session was ended, or its channel never had one). A later one of the character stays.
+    public void EndArrival(Arrival arrival) {
+        arriving.TryRemove(new KeyValuePair<long, Arrival>(arrival.CharacterId, arrival));
     }
+
+    // It may not be listed on its channel yet.
+    public bool IsArriving(long characterId, DateTime now) => ArrivalOf(characterId, now) is { } entry && now - entry.At < arrivalLifetime;
+
+    public Arrival? ArrivalOf(long characterId, DateTime now) {
+        if (!arriving.TryGetValue(characterId, out Arrival entry)) {
+            return null;
+        }
+        if (now < entry.At || now - entry.At >= loadLifetime) {
+            EndArrival(entry);
+            return null;
+        }
+        return entry;
+    }
+
+    // The latest arrival of any character of the account.
+    public Arrival? ArrivalOfAccount(long accountId, DateTime now) {
+        Arrival? latest = null;
+        foreach (Arrival entry in ArrivalsOfAccount(accountId, now)) {
+            if (latest == null || entry.At > latest.Value.At) {
+                latest = entry;
+            }
+        }
+        return latest;
+    }
+
+    // The arrivals of all characters of the account: one can wait for the end of another.
+    public List<Arrival> ArrivalsOfAccount(long accountId, DateTime now) {
+        var found = new List<Arrival>();
+        if (accountId == 0) {
+            return found;
+        }
+        foreach ((long characterId, Arrival entry) in arriving) {
+            if (entry.AccountId == accountId && ArrivalOf(characterId, now) is { } live) {
+                found.Add(live);
+            }
+        }
+        return found;
+    }
+
+    // Longer than a session's close takes. A call that never comes back holds up the account's entries no longer.
+    private static readonly TimeSpan EndingLifetime = TimeSpan.FromMinutes(5);
+
+    // The ends of an account's sessions that an entry asked for and that still run.
+    private readonly ConcurrentDictionary<long, Task> ending = new();
+
+    /// <summary>
+    /// Adds an end to the account's: the returned task is over when this one and all earlier ones are. Not for two
+    /// callers of one account at a time.
+    /// </summary>
+    public Task Ends(long accountId, Task end) {
+        Task all = Task.WhenAny(Task.WhenAll(ending.GetValueOrDefault(accountId, Task.CompletedTask), end), Task.Delay(EndingLifetime));
+        ending[accountId] = all;
+        all.ContinueWith(_ => ending.TryRemove(new KeyValuePair<long, Task>(accountId, all)), TaskScheduler.Default);
+        return all;
+    }
+
+    public bool IsEnding(long accountId) => ending.ContainsKey(accountId);
+
+    // The entry of each account that waits for the end of an earlier session and has no answer yet: no channel knows
+    // it, so nothing can end it there.
+    private readonly ConcurrentDictionary<long, object> waiting = new();
+
+    /// <summary>An entry of the account starts to wait. One that waited before it is refused.</summary>
+    public object BeginWait(long accountId) => waiting[accountId] = new object();
+
+    /// <summary>The entry has waited. False: it was refused meanwhile and must not be let in.</summary>
+    public bool EndWait(long accountId, object wait) => waiting.TryRemove(new KeyValuePair<long, object>(accountId, wait));
+
+    /// <summary>A later login or entry of the account came, or its session was ended: an entry that still waits is refused.</summary>
+    public void RefuseWaiting(long accountId) => waiting.TryRemove(accountId, out _);
 
     // True while the player is on the way out of `channel`. An entry of another channel says nothing: the
     // player has arrived and the record names the new channel.

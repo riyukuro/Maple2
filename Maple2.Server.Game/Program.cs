@@ -56,6 +56,11 @@ if (DatabaseSettings.Problem() is { } databaseProblem) {
     Console.Error.WriteLine(databaseProblem);
     Environment.Exit(1);
 }
+// The same for an internal port that other machines reach without a secret (GRPC_SECRET), before any port is open.
+if (GrpcSecret.Problem() is { } secretProblem) {
+    Console.Error.WriteLine(secretProblem);
+    Environment.Exit(1);
+}
 // The same for a database of the other client.
 if ((GameDbModule.OtherClient() ?? DataDbModule.OtherClient()) is { } otherClient) {
     Console.Error.WriteLine(otherClient);
@@ -209,6 +214,7 @@ builder.Services.AddSingleton<WorldLink>(provider => {
     var server = provider.GetRequiredService<GameServer>();
     var world = provider.GetRequiredService<WorldClient>();
     var lifetime = provider.GetRequiredService<IHostApplicationLifetime>();
+    server.StopProcess = lifetime.StopApplication;
     return new WorldLink(response.GameChannel, () => {
         AddChannelResponse again = world.AddChannel(new AddChannelRequest {
             GameIp = Target.GameIp.ToString(),

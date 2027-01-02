@@ -166,8 +166,9 @@ public sealed class ServerData {
         this.files = files;
     }
 
-    // The client refuses an offer whose name has characters that hide, break the line or turn the writing direction.
-    private static bool Shows(string text) => !text.EnumerateRunes().Any(rune => rune.Value == 0xFFFD || Rune.GetUnicodeCategory(rune)
+    /// <summary>The client refuses a text of the server owner (this name, a restart's reason) with characters that hide, break the line
+    /// or turn the writing direction.</summary>
+    public static bool Shows(string text) => !text.EnumerateRunes().Any(rune => rune.Value == 0xFFFD || Rune.GetUnicodeCategory(rune)
         is UnicodeCategory.Control or UnicodeCategory.Format or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator
         or UnicodeCategory.Surrogate or UnicodeCategory.PrivateUse or UnicodeCategory.OtherNotAssigned);
 }

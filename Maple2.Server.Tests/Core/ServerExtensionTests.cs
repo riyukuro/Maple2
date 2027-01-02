@@ -121,7 +121,7 @@ public class ServerExtensionTests {
         byte[] load = ExtensionPackets(test.TakeSent()).Single();
         var reader = new ByteReader(load, 2);
         Assert.Multiple(() => {
-            Assert.That(session.Extensions, Is.EqualTo(bits == ulong.MaxValue ? LoginOffer : ExtensionSet.Implemented));
+            Assert.That(session.Extensions, Is.EqualTo(bits == ulong.MaxValue ? LoginOffer : ExtensionSet.Of(ServerExtension.ChannelLoad)));
             Assert.That(reader.Read<ExtensionCommand>(), Is.EqualTo(ExtensionCommand.ChannelLoad));
             Assert.That(reader.Read<ushort>(), Is.EqualTo(1));
             Assert.That(reader.ReadShort(), Is.EqualTo(1));
@@ -239,10 +239,12 @@ public class ServerExtensionTests {
         Assert.Multiple(() => {
             Assert.That(game.ExtensionsOffered, Is.EqualTo(ExtensionSet.Of(
                 ServerExtension.ChannelLoad, ServerExtension.RemoteMotion, ServerExtension.SessionResume, ServerExtension.PacketCompression,
-                ServerExtension.SeamlessChannel, ServerExtension.BalanceTables, ServerExtension.DesignLabScript)));
+                ServerExtension.SeamlessChannel, ServerExtension.BalanceTables, ServerExtension.DesignLabScript, ServerExtension.ServerRestart,
+                ServerExtension.ServerRates)));
             Assert.That(login.ExtensionsOffered.Has(ServerExtension.RemoteMotion), Is.False);
             Assert.That(login.ExtensionsOffered.Has(ServerExtension.PacketCompression), Is.False);
             Assert.That(login.ExtensionsOffered.Has(ServerExtension.SessionResume), Is.False);
+            Assert.That(login.ExtensionsOffered.Has(ServerExtension.ServerRates), Is.False);
         });
         login.Dispose();
     }

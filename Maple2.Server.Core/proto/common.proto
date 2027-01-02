@@ -452,12 +452,43 @@ message CharacterInfoResponse {
   bytes packet = 1;
 }
 
+// The four rates of the server, in percent (100 = the amounts of the tables). In a request 0 = as it is.
+message RateNumbers {
+  int32 kill_exp = 1;
+  int32 quest_exp = 2;
+  int32 meso = 3;
+  int32 drop = 4;
+}
+
+// The server's rates, kept by the World (ServerRates): the lasting ones, and the event that stands in for them from
+// start until end (Unix seconds), when one is planned.
+message RatesState {
+  RateNumbers always = 1;
+  RateNumbers event = 2;
+  int64 start = 3;
+  int64 end = 4;
+  // The World's clock when it sent this (Unix milliseconds): the event starts and ends by it on every channel.
+  int64 now = 5;
+}
+
 message AdminRequest {
   message Alert {
     string message = 1;
     int32 duration = 2;
     int32 flags = 3;
   }
+
+  // The rates of the server (rates command, the client's window). action: 0 status only, 1 the lasting rates,
+  // 2 an event from start (0: now) until end, 3 no event, 4 no event and every rate 1x. The answer carries them.
+  message Rates {
+    int32 action = 1;
+    RateNumbers numbers = 2;
+    int64 start = 3;
+    int64 end = 4;
+  }
+
+  // Read the balance tables (BalanceRows) again from the database (balance command), on the World and on each channel.
+  message BalanceReload {}
 
   message AddStringBoard {
     string message = 1;
@@ -510,9 +541,21 @@ message AdminRequest {
     string message = 2;
   }
 
+  // The planned restart (RestartPlans, kept by the world server). action: 0 take it back, 1 announce or move it, 2 status
+  // only. The answer carries the plan.
+  message Restart {
+    int32 action = 1;
+    int32 minutes = 2;
+    int32 down_minutes = 3;
+    string reason = 4;
+  }
+
   int64 requester_id = 1;
   oneof request {
     Alert alert = 2;
+    Rates rates = 13;
+    // To the channels: the rates as they now are.
+    RatesState rates_state = 14;
     AddStringBoard add_string_board = 3;
     RemoveStringBoard remove_string_board = 4;
     ListStringBoard list_string_board = 5;
@@ -521,17 +564,41 @@ message AdminRequest {
     Notice notice = 8;
     BanWord ban_word = 9;
     Maintenance maintenance = 10;
+    Restart restart = 11;
+    // From the world server to its channels.
+    RestartState restart_state = 12;
+    BalanceReload balance_reload = 15;
   }
+}
+
+// The planned restart as it stands; without a plan id there is none (any more).
+message RestartState {
+  bytes plan_id = 1;
+  // Unix milliseconds.
+  int64 due = 2;
+  // How long the server is expected to be down.
+  int32 down_seconds = 3;
+  string reason = 4;
+  // Its time has come: the players go now.
+  bool now = 5;
+  // With now: the process ends once they have gone (RESTART_STOPS_SERVER).
+  bool stop = 6;
+  // Over how long the clients spread their return.
+  int32 spread_seconds = 7;
 }
 
 message AdminResponse {
   int32 error = 1;
   string message = 2;
+  // The server's rates after a Rates request.
+  RatesState rates = 7;
   // The notice config after a Notice request.
   bool notice_banner = 3;
   bool notice_login = 4;
   // The maintenance text after a Maintenance request (empty: none).
   string maintenance = 5;
+  // The plan after a Restart request.
+  RestartState restart = 6;
 }
 
 message DisconnectRequest {

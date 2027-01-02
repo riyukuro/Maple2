@@ -13,6 +13,7 @@ using Maple2.Server.Global.Service;
 using Maple2.Server.Login.Service;
 using Maple2.Server.World;
 using Maple2.Server.World.Containers;
+using Maple2.Server.World.Rates;
 using Maple2.Server.World.Service;
 using Maple2.Tools;
 using Microsoft.AspNetCore.Builder;
@@ -24,6 +25,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Maple2.Server.World.Login;
+using Maple2.Server.World.Restart;
 using MySqlConnector;
 using Serilog;
 
@@ -45,6 +47,11 @@ if (ClientVersion.Problem() is { } versionError) {
 // The same for a missing database setting, or one name for both databases.
 if (DatabaseSettings.Problem() is { } databaseProblem) {
     Console.Error.WriteLine(databaseProblem);
+    Environment.Exit(1);
+}
+// The same for an internal port that other machines reach without a secret (GRPC_SECRET), before any port is open.
+if (GrpcSecret.Problem() is { } secretProblem) {
+    Console.Error.WriteLine(secretProblem);
     Environment.Exit(1);
 }
 // The same for a metadata database that was filled for the other client. Its game database is looked at below.
@@ -119,11 +126,17 @@ builder.Host.ConfigureContainer<ContainerBuilder>(autofac => {
         .SingleInstance();
     autofac.RegisterType<WorldChampionLookup>()
         .SingleInstance();
+    // The rates of the server (the GM rates command).
+    autofac.Register(context => new ServerRates(new RatesStore(context.Resolve<GameStorage>())))
+        .SingleInstance();
 
     // The web login's tickets and failed tries (GlobalService.IssueTicket and the ticket login).
     autofac.Register(_ => new LoginTickets())
         .SingleInstance();
     autofac.Register(_ => new LoginTryLimiter())
+        .SingleInstance();
+    // The planned restart (the GM restart command) and the notes players come back with.
+    autofac.Register(context => new RestartPlans(new RestartStore(context.Resolve<GameStorage>())))
         .SingleInstance();
 
     // Register WorldServer and inject dependencies
@@ -135,6 +148,8 @@ builder.Host.ConfigureContainer<ContainerBuilder>(autofac => {
             var playerInfoLookup = e.Context.Resolve<PlayerInfoLookup>();
             var partyLookup = e.Context.Resolve<PartyLookup>();
             channelLookup.InjectDependencies(e.Instance, playerInfoLookup);
+            e.Instance.UseRates(e.Context.Resolve<ServerRates>());
+            e.Instance.UseTables(e.Context.Resolve<TableMetadataStorage>());
         })
         .SingleInstance();
 });
@@ -196,7 +211,7 @@ worldLock.Watch(() => {
     app.Lifetime.StopApplication();
 });
 
-app.Services.GetService<WorldServer>();
+app.Services.GetRequiredService<WorldServer>().StopProcess = app.Lifetime.StopApplication;
 app.UseRouting();
 app.MapGet("/", () => "Communication with gRPC endpoints must be made through a gRPC client.");
 app.MapGrpcService<WorldService>();

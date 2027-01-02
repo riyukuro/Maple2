@@ -3,6 +3,7 @@ using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
 using Maple2.Model.Validators;
+using Maple2.Server.Core.Rates;
 using Maple2.Server.Game.LuaFunctions;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Packets;
@@ -289,14 +290,15 @@ public sealed class ExperienceManager {
 
     // The exp of a kill: the monster exp table's column for the npc's class (elite, boss, dungeon elite or boss, else
     // common) at its level; a level the table lacks falls back to the exp base table 2, its common column. The
-    // modifier is a double: in float, 225 at +4% came to 233, not 234.
-    public void AddMobExp(int moblevel, int npcClass = 1, double modifier = 1d, long additionalExp = 0, int npcObjectId = 0) {
+    // modifier is a double: in float, 225 at +4% came to 233, not 234. The server's rate (RateSet) is a percent of the whole
+    // exp that comes out, which it never takes to 0.
+    public void AddMobExp(int moblevel, int npcClass = 1, double modifier = 1d, long additionalExp = 0, int npcObjectId = 0, int serverRate = RateSet.ONE) {
         long expValue = MobExp(moblevel, npcClass);
         if (expValue <= 0) {
             return;
         }
 
-        AddExp((long) (expValue * modifier) + additionalExp, ExpType.monster.Message(), kill: true, npcObjectId,
+        AddExp(RateSet.Apply((long) (expValue * modifier), serverRate) + additionalExp, ExpType.monster.Message(), kill: true, npcObjectId,
             prestigeRate: KillPrestigeRate(npcClass));
     }
 
@@ -313,8 +315,8 @@ public sealed class ExperienceManager {
     }
 
     // The field boss bonus (BossKillRules), sent after the kill exp with the boss's object id.
-    public long AddFieldBossBonusExp(long killExp, int npcObjectId) {
-        return AddExp(BossKillRules.FieldBossBonus(killExp), ExpMessageCode.s_msg_take_assist_bonus_exp, kill: false, npcObjectId);
+    public long AddFieldBossBonusExp(long killExp, int npcObjectId, int serverRate = RateSet.ONE) {
+        return AddExp(RateSet.Apply(BossKillRules.FieldBossBonus(killExp), serverRate), ExpMessageCode.s_msg_take_assist_bonus_exp, kill: false, npcObjectId);
     }
 
     // The level and exp after the exp is spent on levels: each level whose next exp the exp covers is taken, up to

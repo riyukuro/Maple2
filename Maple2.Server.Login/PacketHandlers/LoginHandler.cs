@@ -47,7 +47,16 @@ public class LoginHandler : PacketHandler<LoginSession> {
         Guid machineId = request.MachineId;
 
         LoginRequest login;
-        if (request.Ticket != null) {
+        if (session.Return is { Note.Length: > 0 } back) {
+            // After a planned restart. What the form says is not looked at; the note is never logged.
+            Logger.Debug("Logging in with a restart's note");
+            back.Purpose = request.Type;
+            login = new LoginRequest {
+                Return = back,
+                ClientIp = session.ExtractIp(),
+                MachineId = machineId.ToString(),
+            };
+        } else if (request.Ticket != null) {
             // A ticket from the web login (never logged: it is a credential until it is used).
             Logger.Debug("Logging in with a ticket");
             login = new LoginRequest {

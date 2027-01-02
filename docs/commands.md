@@ -16,7 +16,7 @@
   - [Find](#permission-find): [`/find`](#find)
   - [PlayerCommands](#permission-playercommands): [`/player`](#player)
   - [GameMaster](#permission-gamemaster): [`/buff`](#buff), [`/insignia`](#insignia), [`/kill`](#kill), [`/pcbang`](#pcbang), [`/pvpintro`](#pvpintro), [`/title`](#title)
-  - [Admin](#permission-admin): [`/disconnect`](#disconnect), [`/maintenance`](#maintenance), [`/perm`](#perm), [`/shutdown`](#shutdown)
+  - [Admin](#permission-admin): [`/balance`](#balance), [`/disconnect`](#disconnect), [`/maintenance`](#maintenance), [`/perm`](#perm), [`/rates`](#rates), [`/restart`](#restart), [`/shutdown`](#shutdown)
 - [Client GM command lines](#client-gm-command-lines)
   - [Warp](#client-gm-lines-warp): [`/addfield`](#addfield), [`/movefield`](#movefield)
   - [GameMaster](#client-gm-lines-gamemaster): [`/clearinven`](#clearinven), [`/manufacturingmastery`](#manufacturingmastery), [`/petevolutionpoint`](#petevolutionpoint), [`/recalluser`](#recalluser), [`/toggledeathpower`](#toggledeathpower), [`/toggleinvisiblefromnpc`](#toggleinvisiblefromnpc)
@@ -1749,6 +1749,18 @@ Usage: `/title <titleId>`
 
 Needs the `Admin` permission (every flag).
 
+#### `/balance`
+
+The server's tables of prices, costs and limits.
+
+Usage: `/balance <command>`
+
+##### `/balance reload`
+
+Read them again from the database, on every channel.
+
+Usage: `/balance reload`
+
 #### `/disconnect`
 
 Disconnect players
@@ -1830,6 +1842,82 @@ Usage: `/perm view <player>`
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
 | `player` | text | yes | Player Name. |
+
+#### `/rates`
+
+The server's rates of experience, mesos and drops.
+
+Usage: `/rates [command]`
+
+##### `/rates event`
+
+Rates from a start to an end; what is not named is the lasting rate.
+
+Usage: `/rates event [command] [options]`
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `--all`, `-a` | text |  | Every rate, as 2, 1.5 or 1.5x. |
+| `--kill`, `-k` | text |  | Experience of monsters. |
+| `--quest`, `-q` | text |  | Experience of quests. |
+| `--meso`, `-m` | text |  | Mesos of monsters and quests. |
+| `--drop`, `-d` | text |  | Items of monsters. |
+| `--start`, `-s` | text |  | When it starts: "yyyy-MM-dd HH:mm" or HH:mm. Without it, now. |
+| `--end`, `-e` | text |  | When it ends: "yyyy-MM-dd HH:mm" or HH:mm. |
+| `--hours` | double |  | How many hours it lasts, in the place of an end. |
+
+###### `/rates event off`
+
+End the event, or take a planned one back.
+
+Usage: `/rates event off`
+
+##### `/rates off`
+
+Every rate 1x, and no event.
+
+Usage: `/rates off`
+
+##### `/rates set`
+
+Lasting rates; what is not named stays as it is.
+
+Usage: `/rates set [options]`
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `--all`, `-a` | text |  | Every rate, as 2, 1.5 or 1.5x. |
+| `--kill`, `-k` | text |  | Experience of monsters. |
+| `--quest`, `-q` | text |  | Experience of quests. |
+| `--meso`, `-m` | text |  | Mesos of monsters and quests. |
+| `--drop`, `-d` | text |  | Items of monsters. |
+
+#### `/restart`
+
+Announce a server restart in &lt;minutes&gt;; given again, move it.
+
+Usage: `/restart [command] <minutes> [reason...] [options]`
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `minutes` | int | yes | Minutes until the players are sent away. |
+| `reason` | text list (one or more) | no | What the players read. |
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `--down`, `-d` | int | `10` | Minutes the server is expected to be down. |
+
+##### `/restart cancel`
+
+Take the announced restart back; once the server is down for it, open the login again.
+
+Usage: `/restart cancel`
+
+##### `/restart status`
+
+The announced restart.
+
+Usage: `/restart status`
 
 #### `/shutdown`
 

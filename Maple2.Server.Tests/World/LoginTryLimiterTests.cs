@@ -98,6 +98,28 @@ public class LoginTryLimiterTests {
         Assert.That(Enumerable.Range(0, 200).All(_ => tries.TryNewAccount(Home)), Is.True);
     }
 
+    // Notes and passwords do not use up each other's tries.
+    [Test]
+    public void RefusedNotes_CountPerAddress_ApartFromThePasswords() {
+        LoginTryLimiter tries = Limiter(perAddress: 3);
+        for (int i = 0; i < 3; i++) {
+            Assert.That(tries.MayReturn(Home), Is.True);
+            tries.ReturnRefused(Home);
+        }
+        Assert.That(tries.MayReturn(Home), Is.False);
+        Assert.That(tries.MayReturn(Away), Is.True);
+        Assert.That(tries.TryStart("id", Home), Is.True);
+
+        now += (long) TimeSpan.FromMinutes(5).TotalMilliseconds;
+        Assert.That(tries.MayReturn(Home), Is.True);
+
+        LoginTryLimiter none = Limiter(perAddress: 0);
+        for (int i = 0; i < 200; i++) {
+            none.ReturnRefused(Home);
+        }
+        Assert.That(none.MayReturn(Home), Is.True);
+    }
+
     // Wrong passwords from everywhere stop the id for a new address, not for the one its player logged in from.
     [Test]
     public void TriesFromElsewhere_DoNotKeepThePlayerOut() {

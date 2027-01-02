@@ -1,9 +1,6 @@
-﻿using System.Diagnostics;
-using System.Globalization;
+﻿using System.Globalization;
 using M2dXmlGenerator;
 using Maple2.Database.Context;
-using Maple2.Database.Extensions;
-using Maple2.Database.Model.Metadata;
 using Maple2.File.Ingest;
 using Maple2.File.Ingest.Helpers;
 using Maple2.File.Ingest.Mapper;
@@ -66,6 +63,16 @@ if (args.Length > 0 && args[0] == SetupCheck.CommandName) {
     Environment.Exit(SetupCheck.Run(args[1..], Console.Out));
 }
 
+// Optional: only some of the tables (ImportTables, ImportRun).
+IReadOnlySet<string>? only = ImportTables.Read(args, out string? onlyProblem);
+if (onlyProblem == null && only != null && dropData) {
+    onlyProblem = $"{ImportTables.Option} and --drop-data exclude each other: an empty database needs every table";
+}
+if (onlyProblem != null) {
+    Console.Error.WriteLine(onlyProblem);
+    Environment.Exit(1);
+}
+
 string? languageEnv = Environment.GetEnvironmentVariable("LANGUAGE");
 if (languageEnv == null) {
     throw new ArgumentException("LANGUAGE environment variable was not set");
@@ -93,6 +100,30 @@ if (!FeatureLevels.TryReadEnv(Environment.GetEnvironmentVariable(FeatureLevels.E
 // Before any pack is read: the ingest drops DATA_DB_NAME when its layout changed, so it may never be the game database,
 // by its name or by what is in it. Nor may it hold the data of the other client, unless it is to be dropped.
 if (!SetupCheck.MayIngest(Console.Error, dropData)) {
+    Environment.Exit(1);
+}
+
+// Held until the process ends; before anything reads what the database holds.
+using ImportLock? importLock = ImportLock.Take(DatabaseSettings.ServerConnection(), DatabaseSettings.Name(DatabaseSettings.DataVariable)!, out string? lockProblem);
+if (importLock == null) {
+    Console.Error.WriteLine(lockProblem);
+    Environment.Exit(1);
+}
+
+string dataDbConnection = DatabaseSettings.Connection(DatabaseSettings.DataVariable);
+
+DbContextOptions options = new DbContextOptionsBuilder()
+    .UseMySql(dataDbConnection, ServerVersion.AutoDetect(dataDbConnection),
+        // Emptying a big table (map-entity: over 260,000 rows) takes longer than the usual 30 seconds on a busy machine.
+        mySql => mySql.CommandTimeout(600)).Options;
+
+Console.WriteLine("Connecting to metadata database...");
+using var metadataContext = new MetadataContext(options);
+
+bool schemaChanged = SchemaVersionManager.ShouldRecreateDatabase(metadataContext);
+if (only != null && schemaChanged) {
+    Console.Error.WriteLine($"{ImportTables.Option} needs a database a full import of this version has filled, and {metadataContext.Database.GetDbConnection().Database} is none. " +
+                            "Nothing was changed; run the import once without it.");
     Environment.Exit(1);
 }
 
@@ -131,6 +162,10 @@ if (ClientVersion.IsGms2 && DataPack.KoreanClientProblem(playedXmlPath!) is { } 
 IReadOnlyList<string> playedOverlayDirs = PlayedClientOverlay.Dirs(Environment.GetEnvironmentVariable(PlayedClientOverlay.Option));
 if (playedOverlayDirs.Count > 0 && playedXmlPath == null) {
     throw new ArgumentException($"{PlayedClientOverlay.Option} is set without MS2_PLAYED_CLIENT_XML: the overlay goes over the played client's pack");
+}
+if (PackLanguages.Problem(xmlPath, playedXmlPath, PlayedClientOverlay.Files(playedOverlayDirs).Keys, language) is { } languageProblem) {
+    Console.Error.WriteLine(languageProblem + " Nothing was changed.");
+    Environment.Exit(1);
 }
 // Optional: the Resource/Exported.m2d of the client that is played; the map entities, map data and navmesh are read
 // from its xblocks instead of the data folder's (PlayedXBlocks).
@@ -187,14 +222,37 @@ if (serverDataDir != null) {
     throw new FileNotFoundException($"Could not find Server.m2d file at path: {serverPath}\n" + DataPack.Hint);
 }
 
-// The migrations of the game database (GAME_DB_NAME) run in the World server's project.
-DotnetTool.EnsureEf();
-Console.WriteLine("Migrating game database...");
-if (DotnetTool.Run(Path.Combine(Paths.SOLUTION_DIR, "Maple2.Server.World"), "ef", "database", "update") != 0) {
-    throw new Exception("Failed to migrate game database.");
+// The skills that a server pack changes, checked before a database is touched.
+var skillProblems = new List<string>();
+PackSkills? packSkills = PackSkills.Read(xmlPath, playedXmlPath, PlayedClientOverlay.Files(playedOverlayDirs).Keys.ToArray(), locale, env,
+    Environment.GetEnvironmentVariable, skillProblems);
+if (skillProblems.Count > 0) {
+    Console.Error.WriteLine("The changed skills cannot be imported, nothing was changed:\n  " + string.Join("\n  ", skillProblems));
+    Environment.Exit(1);
+}
+if (packSkills != null) {
+    Console.WriteLine(packSkills);
+}
+// The items it changes in the data folder: with a played client their values go before that client's.
+var itemProblems = new List<string>();
+PackItemChanges? packItems = playedXmlPath == null ? null : PackItemChanges.Read(xmlPath, Environment.GetEnvironmentVariable, itemProblems);
+if (itemProblems.Count > 0) {
+    Console.Error.WriteLine("The changed items cannot be imported, nothing was changed:\n  " + string.Join("\n  ", itemProblems));
+    Environment.Exit(1);
 }
 
-Console.WriteLine("Game Migration complete!");
+// The migrations of the game database (GAME_DB_NAME) run in the World server's project.
+if (only == null) {
+    DotnetTool.EnsureEf();
+    Console.WriteLine("Migrating game database...");
+    if (DotnetTool.Run(Path.Combine(Paths.SOLUTION_DIR, "Maple2.Server.World"), "ef", "database", "update") != 0) {
+        throw new Exception("Failed to migrate game database.");
+    }
+
+    Console.WriteLine("Game Migration complete!");
+} else {
+    Console.WriteLine($"{ImportTables.Option}: the game database is left alone; a full import, or the World server's project, migrates it.");
+}
 
 Maple2.File.Ingest.Helpers.ScratchFolder? playedMerged = null;
 if (playedXmlPath != null && playedOverlayDirs.Count > 0) {
@@ -219,25 +277,27 @@ if (playedReader != null) {
     playedMerged?.ReadBy(playedReader);
 }
 
-string dataDbConnection = DatabaseSettings.Connection(DatabaseSettings.DataVariable);
-
-DbContextOptions options = new DbContextOptionsBuilder()
-    .UseMySql(dataDbConnection, ServerVersion.AutoDetect(dataDbConnection),
-        // Emptying a big table (map-entity: over 260,000 rows) takes longer than the usual 30 seconds on a busy machine.
-        mySql => mySql.CommandTimeout(600)).Options;
-
-Console.WriteLine("Connecting to metadata database...");
-using var metadataContext = new MetadataContext(options);
-
-bool schemaChanged = SchemaVersionManager.ShouldRecreateDatabase(metadataContext);
+// What each table is made from (PackReads): watched from the first read on.
+using var reads = new PackReads();
+reads.Watch(xmlReader, "Xml", xmlPath);
+if (playedReader != null) {
+    reads.Watch(playedReader, "Played", playedXmlPath!);
+}
+reads.Watch(serverReader, "Server", serverPath);
+reads.Watch(exportedReader, "Exported", PlayedXBlocks.ExportedPath(exportedPath, playedExportedPath));
+if (serverOverlay.Root != null) {
+    reads.WatchFolder(ServerOverlay.ReadsLabel, serverOverlay.Root);
+}
 
 if (dropData || schemaChanged) {
     Console.WriteLine("Dropping metadata database...");
     metadataContext.Database.EnsureDeleted();
     metadataContext.ChangeTracker.Clear();
 }
-Console.WriteLine("Ensuring metadata database is created...");
-metadataContext.Database.EnsureCreated();
+if (only == null) {
+    Console.WriteLine("Ensuring metadata database is created...");
+    metadataContext.Database.EnsureCreated();
+}
 using (var packetConnection = new MySqlConnection(dataDbConnection)) {
     packetConnection.Open();
     if (PacketSize.Raise(packetConnection) is { } packetWarning) {
@@ -245,9 +305,11 @@ using (var packetConnection = new MySqlConnection(dataDbConnection)) {
     }
 }
 
-// Store schema version after creation
-SchemaVersionManager.StoreSchemaVersion(metadataContext);
-MetadataClientVersion.Store(metadataContext, ClientVersion.Number);
+if (only == null) {
+    // Store schema version after creation
+    SchemaVersionManager.StoreSchemaVersion(metadataContext);
+    MetadataClientVersion.Store(metadataContext, ClientVersion.Number);
+}
 
 Console.WriteLine("Starting data ingestion...");
 
@@ -280,130 +342,146 @@ if (playedReader != null && PackTables.PlayedLocaleWarning(PackTables.RegionFold
 
 List<PrefixedM2dReader> modelReaders = DataPack.Models.Select(model => new PrefixedM2dReader(model.Prefix, Path.Combine(ms2Root, model.Pack))).ToList();
 
-UpdateDatabase(metadataContext, new TriggerMapper(xmlReader, playedReader));
-
-HashSet<int> globalDropBoxes = new Maple2.File.Parser.ServerTableParser(serverReader).ParseGlobalDropItemBox().Select(entry => entry.Id).ToHashSet();
-UpdateDatabase(metadataContext, new ItemMapper(xmlReader, language, false, playedReader, globalDropBoxes, serverReader));
-// The locale's shops, for the NPCs whose pack shop is in no shop table (PlayedNpcShops.Select).
-HashSet<int> shopIds = NpcMapper.ShopIds(serverReader);
-Maple2.File.Ingest.Helpers.RebuiltNpcAi? rebuiltNpcAi = Maple2.File.Ingest.Helpers.RebuiltNpcAi.Create(rebuiltTables, xmlReader, language, playedReader);
-UpdateDatabase(metadataContext, new NpcMapper(xmlReader, language, playedReader, shopIds, serverReader, rebuiltNpcAi));
-
-var serverTableMapper = new ServerTableMapper(serverReader, xmlReader, playedReader, originalDropTable, replayAttendGift, exportedReader, serverOverlay, replayEvents, language, rebuiltTables);
-UpdateDatabase(metadataContext, serverTableMapper);
-UpdateDatabase(metadataContext, new AiMapper(serverReader, rebuiltNpcAi));
-
-UpdateDatabase(metadataContext, new AdditionalEffectMapper(xmlReader, playedReader));
-UpdateDatabase(metadataContext, new AnimationMapper(xmlReader, modelReaders.Single(reader => reader.PathPrefix == "/model/npc/")));
-UpdateDatabase(metadataContext, new PetMapper(xmlReader, playedReader));
-var mapMapper = new MapMapper(xmlReader, language, playedReader);
-UpdateDatabase(metadataContext, mapMapper);
-UpdateDatabase(metadataContext, new UgcMapMapper(xmlReader));
-UpdateDatabase(metadataContext, new ExportedUgcMapMapper(xmlReader));
-UpdateDatabase(metadataContext, new RideMapper(xmlReader, playedReader));
-UpdateDatabase(metadataContext, new ScriptMapper(xmlReader, language, playedReader));
-UpdateDatabase(metadataContext, new SkillMapper(xmlReader, language, playedReader));
-UpdateDatabase(metadataContext, new TableMapper(xmlReader, language, playedReader, serverReader, locale));
-UpdateDatabase(metadataContext, new AchievementMapper(xmlReader, playedReader));
-UpdateDatabase(metadataContext, new FunctionCubeMapper(xmlReader, playedReader));
-UpdateDatabase(metadataContext, new BanWordMapper(xmlReader));
-
-NifParserHelper.ParseNif(modelReaders);
-
-UpdateDatabase(metadataContext, new NifMapper());
-UpdateDatabase(metadataContext, new NxsMeshMapper());
-
-var index = new FlatTypeIndex(exportedReader);
+foreach ((PrefixedM2dReader reader, (string prefix, string pack)) in modelReaders.Zip(DataPack.Models.Select(model => (model.Prefix, model.Pack)))) {
+    reads.Watch(reader, "Model" + prefix.TrimEnd('/'), Path.Combine(ms2Root, pack), byExtension: true);
+}
+// The data folder's own xblocks, compared with the played client's (PlayedXBlocks.Diff).
+using M2dReader? packExportedReader = playedExportedPath == null || PlayedClientOverlay.SameFile(playedExportedPath, exportedPath) ? null : new M2dReader(exportedPath);
+if (packExportedReader != null) {
+    reads.Watch(packExportedReader, "DataExported", exportedPath);
+}
 // Optional: the maps the ingest goes on without when their xblock cannot be read (XBlockErrors).
 IReadOnlySet<string> skippedMaps = XBlockErrors.Names(Environment.GetEnvironmentVariable(XBlockErrors.Option));
 
-var xBlockParser = new XBlockParser(exportedReader, index).StopWhenUnreadable(skippedMaps);
-if (playedExportedPath != null && !PlayedClientOverlay.SameFile(playedExportedPath, exportedPath)) {
-    // What the played client's xblocks change against the data folder's, per entity kind (PlayedXBlocks.Diff).
-    using var packExportedReader = new M2dReader(exportedPath);
-    var packXBlockParser = new XBlockParser(packExportedReader, new FlatTypeIndex(packExportedReader)).StopWhenUnreadable(skippedMaps);
-    Maple2.File.Ingest.Helpers.PlayedXBlocks.Census census = Maple2.File.Ingest.Helpers.PlayedXBlocks.Diff(
-        packExportedReader, packXBlockParser, exportedReader, xBlockParser, mapMapper.Results.Select(map => map.XBlock));
-    Maple2.File.Ingest.Helpers.PlayedXBlocks.Report(census);
-    if (census.PackOnly > 0) {
-        // A map xblock only the data pack has would lose its entities and navmesh; the played pack is not the one the maps name.
-        throw new InvalidOperationException($"{Maple2.File.Ingest.Helpers.PlayedXBlocks.Option}: {census.PackOnly} map xblocks are only in the data pack; the played pack does not match the played field table");
+// From here on every pack is read inside a step: what a mapper takes, and what several share (PackReads.Once), is then
+// known as that table's source.
+bool hadMaps = metadataContext.MapMetadata.Any();
+using var run = new ImportRun(metadataContext, reads, () => ImportSettings.Of(reads, language, locale, ClientVersion.Number), only,
+    AttendGiftReplay.IngestNow(), Console.Out);
+AppDomain.CurrentDomain.UnhandledException += (_, _) => {
+    if (run.Stopped() is { } stopped) {
+        Console.WriteLine();
+        Console.WriteLine(stopped.ColorRed());
     }
+};
+var facts = new ImportFacts(metadataContext, playedReader != null, packSkills, packItems);
+
+run.Step(() => new TriggerMapper(xmlReader, playedReader));
+run.Step(() => new ItemMapper(xmlReader, language, false, playedReader, GlobalDropBoxes(), serverReader) { PackChanges = packItems }, facts.PackItems);
+if (run.Ran("item")) {
+    facts.Item.Made();
+    facts.ItemSkill.Made();
+}
+if (rebuiltTables.Has(RebuiltTables.NpcAi) || rebuiltTables.Has(RebuiltTables.NpcAiNamed)) {
+    run.Tie("npc", "ai");
+}
+run.Step(() => new NpcMapper(xmlReader, language, playedReader, ShopIds(), serverReader, NpcAi()));
+if (run.Ran("npc")) {
+    facts.Npc.Made();
 }
 
-MapEntityMapper? mapEntityMapper = new MapEntityMapper(metadataContext, xBlockParser, serverReader);
-UpdateDatabase(metadataContext, mapEntityMapper);
+run.Step(() => new ServerTableMapper(serverReader, xmlReader, playedReader, originalDropTable, replayAttendGift, exportedReader, serverOverlay, replayEvents, language, rebuiltTables),
+    facts.Item);
+run.Step(() => new AiMapper(serverReader, NpcAi()));
 
+run.Step(() => new AdditionalEffectMapper(xmlReader, playedReader));
+run.Step(() => new AnimationMapper(xmlReader, modelReaders.Single(reader => reader.PathPrefix == "/model/npc/")));
+run.Step(() => new PetMapper(xmlReader, playedReader));
+run.Step(() => new MapMapper(xmlReader, language, playedReader));
+run.Step(() => new UgcMapMapper(xmlReader));
+run.Step(() => new ExportedUgcMapMapper(xmlReader));
+run.Step(() => new RideMapper(xmlReader, playedReader));
+run.Step(() => new ScriptMapper(xmlReader, language, playedReader));
+run.Step(() => new SkillMapper(xmlReader, language, playedReader, packSkills), facts.ItemSkill, facts.PackSkills);
+run.Step(() => new TableMapper(xmlReader, language, playedReader, serverReader, locale));
+run.Step(() => new AchievementMapper(xmlReader, playedReader));
+run.Step(() => new FunctionCubeMapper(xmlReader, playedReader));
+run.Step(() => new BanWordMapper(xmlReader));
+
+run.Step(() => {
+    ReadNifs();
+    return new NifMapper();
+});
+run.Step(() => {
+    ReadNifs();
+    return new NxsMeshMapper();
+});
+
+run.Step(() => {
+    ReadNifs();
+    XBlockParser parser = XBlocks(exportedReader);
+    if (packExportedReader != null) {
+        // What the played client's xblocks change against the data folder's, per entity kind (PlayedXBlocks.Diff).
+        PlayedXBlocks.Census census = PlayedXBlocks.Diff(packExportedReader, XBlocks(packExportedReader), exportedReader, parser,
+            metadataContext.MapMetadata.AsNoTracking().OrderBy(map => map.Id).Select(map => map.XBlock).ToList());
+        PlayedXBlocks.Report(census);
+        if (census.PackOnly > 0) {
+            // A map xblock only the data pack has would lose its entities and navmesh; the played pack is not the one the maps name.
+            throw new InvalidOperationException($"{PlayedXBlocks.Option}: {census.PackOnly} map xblocks are only in the data pack; the played pack does not match the played field table");
+        }
+    }
+    return new MapEntityMapper(metadataContext, parser, serverReader);
+}, facts.Npc, facts.MapXBlock);
+
+if (run.Ran("map") || run.Ran("map-entity") || run.Ran("server-table")) {
+    // A SpawnNpc game event whose region spawn its field lacks puts no npc there (EventNpcRegions); listed, not changed.
+    List<string> eventNpcGaps = facts.EventNpcGaps();
+    if (eventNpcGaps.Count > 0) {
+        Console.WriteLine($"Warning: {eventNpcGaps.Count} SpawnNpc game events name a region spawn their field lacks; their npc never stands there:".ColorYellow());
+        foreach (string gap in eventNpcGaps) {
+            Console.WriteLine("  " + gap);
+        }
+    }
+}
 // Quests come after the map entities: with MS2_PLAYED_CLIENT_XML set, a quest whose npc stands only on maps the played
 // client lacks, or whose script moves the player to one, is left out (PlayedClientQuestGuard).
-QuestMapper.PlayedClientGuard? questGuard = playedReader == null ? null
-    : QuestMapper.PlayedClientGuard.From(mapMapper.Results.Select(map => (map.Id, map.XBlock, map.Property.NotInPlayedClient)), mapEntityMapper.Results, serverTableMapper.Results);
-// A SpawnNpc game event whose region spawn its field lacks puts no npc there (EventNpcRegions); listed, not changed.
-List<string> eventNpcGaps = EventNpcRegions.Missing(mapMapper.Results.Select(map => (map.Id, map.XBlock)), mapEntityMapper.Results, serverTableMapper.Results);
-if (eventNpcGaps.Count > 0) {
-    Console.WriteLine($"Warning: {eventNpcGaps.Count} SpawnNpc game events name a region spawn their field lacks; their npc never stands there:".ColorYellow());
-    foreach (string gap in eventNpcGaps) {
-        Console.WriteLine("  " + gap);
+run.Step(() => new QuestMapper(xmlReader, language, playedReader, facts.Guard), facts.QuestGuard == null ? [] : [facts.QuestGuard]);
+// The entities are many; nothing after this reads them.
+facts.Forget();
+
+MapDataMapper? mapDataMapper = null;
+run.Step(() => {
+    ReadNifs();
+    return mapDataMapper = new MapDataMapper(metadataContext, XBlocks(exportedReader));
+}, facts.MapXBlock);
+mapDataMapper?.ReportStats();
+
+run.Finish();
+
+if (!runNavmesh && (run.Ran("map-entity") || run.Ran("map-data"))) {
+    // The models are read already: both steps need them.
+    var input = new Lazy<NavmeshInput>(() => new NavmeshInput(exportedReader));
+    foreach (string line in OldNavmeshes.Notice(metadataContext.MapMetadata.Select(map => map.XBlock).ToHashSet(), xBlock => input.Value.IsCurrent(xBlock),
+                 hadMaps && (run.Changed("map-entity") || run.Changed("map-data")))) {
+        Console.WriteLine(line.ColorYellow());
     }
 }
-// The entities are many; nothing after this reads them from the mapper.
-mapEntityMapper = null;
-UpdateDatabase(metadataContext, new QuestMapper(xmlReader, language, playedReader, questGuard));
-
-var mapDataMapper = new MapDataMapper(metadataContext, xBlockParser);
-
-UpdateDatabase(metadataContext, mapDataMapper);
-
-mapDataMapper.ReportStats();
-
 if (runNavmesh || missingNavmesh) {
+    Console.WriteLine("The database is done. The navmeshes come now; if this is stopped, run the ingest again with the same navmesh option, and it goes on with the maps that are left.");
+    ReadNifs();
     // Only the PhysX props of the nifs are read from here on.
     NifParserHelper.KeepPhysXPropsOnly();
-    _ = new NavMeshMapper(metadataContext, exportedReader, xBlockParser, missingOnly: !runNavmesh);
+    _ = new NavMeshMapper(metadataContext, exportedReader, XBlocks(exportedReader), missingOnly: !runNavmesh);
 }
 
 Console.WriteLine("Done!".ColorGreen());
 
-void UpdateDatabase<T>(DbContext context, TypeMapper<T> mapper) where T : class {
-    string? tableName = context.GetTableName<T>();
-    Debug.Assert(!string.IsNullOrEmpty(tableName), $"Invalid table name: {tableName}");
+HashSet<int> GlobalDropBoxes() => PackReads.Once(serverReader, "global-drop-boxes",
+    () => new Maple2.File.Parser.ServerTableParser(serverReader).ParseGlobalDropItemBox().Select(entry => entry.Id).ToHashSet());
 
-    Console.Write($"Processing {tableName}... ");
-    uint crc32C = mapper.Process();
-    Console.Write($"Finished in {mapper.ElapsedMilliseconds}ms");
-    Console.WriteLine();
+// The locale's shops, for the NPCs whose pack shop is in no shop table (PlayedNpcShops.Select).
+HashSet<int> ShopIds() => PackReads.Once(serverReader, "shop-ids", () => NpcMapper.ShopIds(serverReader));
 
-    var checksum = context.Find<TableChecksum>(tableName);
-    if (checksum != null) {
-        if (checksum.Crc32C == crc32C) {
-            Console.WriteLine($"Table {tableName} is up-to-date".ColorGreen());
-            return;
-        }
+RebuiltNpcAi? NpcAi() => PackReads.Once(xmlReader, "rebuilt-npc-ai", () => RebuiltNpcAi.Create(rebuiltTables, xmlReader, language, playedReader));
 
-        checksum.Crc32C = crc32C;
-        Console.WriteLine($"Table {tableName} outdated".ColorRed());
-        int result = context.Database.ExecuteSqlRaw(@$"DELETE FROM `{tableName}`");
-        Console.WriteLine($"Removed table {tableName} rows: {result}");
-    }
+void ReadNifs() => PackReads.Once(modelReaders, "nif", () => {
+    NifParserHelper.ParseNif(modelReaders);
+    return true;
+});
 
-    Stopwatch stopwatch = Stopwatch.StartNew();
-    // Write entries to table
-    foreach (T result in mapper.Results) {
-        context.Add(result);
-    }
-
-    // Write checksum to table
-    if (checksum == null) {
-        context.Add(new TableChecksum {
-            TableName = tableName,
-            Crc32C = crc32C,
-        });
-    } else {
-        context.Update(checksum);
-    }
-
-    context.SaveChanges();
-
-    stopwatch.Stop();
-    Console.WriteLine($"Wrote {mapper.Results.Count} entries to {tableName} in {stopwatch.ElapsedMilliseconds}ms");
+XBlockParser XBlocks(M2dReader reader) {
+    // The parser reads a type or a block when it is asked for, and keeps it: the next table would not show as a reader.
+    PackReads.Note(reader, "flat");
+    PackReads.Note(reader, "xblock");
+    return PackReads.Once(reader, "xblocks", () => new XBlockParser(reader, new FlatTypeIndex(reader)).StopWhenUnreadable(skippedMaps));
 }

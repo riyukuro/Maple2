@@ -1,4 +1,5 @@
 ﻿using Maple2.File.IO;
+using Maple2.File.Ingest.Helpers;
 using Maple2.File.Parser;
 using Maple2.File.Parser.Xml.Map;
 using Maple2.File.Parser.Tools;
@@ -310,6 +311,7 @@ public class MapMapper : TypeMapper<MapMetadata> {
     // the rule AdditionalEffectMapper applies). 90001209, the entrance buff of the DarkTear maps 2000537 to 2000545,
     // is one: the pack's folder ends at 90001208.
     private bool HasEffect(int id) {
+        PackReads.NoteNames(xmlReader, "additionaleffect");
         packEffects ??= xmlReader.Files.Select(file => file.Name)
             .Where(name => name.StartsWith("additionaleffect/", StringComparison.OrdinalIgnoreCase) && name.EndsWith(".xml", StringComparison.OrdinalIgnoreCase))
             .Select(name => int.TryParse(name["additionaleffect/".Length..^".xml".Length], out int effectId) ? effectId : 0)

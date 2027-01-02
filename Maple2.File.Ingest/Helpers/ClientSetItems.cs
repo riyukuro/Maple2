@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using System.Xml;
 using System.Xml.Linq;
 using M2dXmlGenerator;
@@ -31,27 +30,21 @@ public static class ClientSetItems {
     public sealed record Counts(int Sets, int SetsWithParts, int Parts, int Stats, int Specials, int Effects, int Unmapped,
         IReadOnlyDictionary<string, int> Unread, string? StoppedAt);
 
-    // The reads of each played pack, by language, locale and feature levels (the row pick's; the levels are replaced,
-    // not changed in place, so the dictionary itself is the key): TableMapper and ItemMapper take the one table.
-    private static readonly ConditionalWeakTable<M2dReader, Dictionary<(string, string, object), (SetItemTable?, Counts?)>> Reads = new();
-
     // The played client's table, null without a played client or without its set, stat or special ability table (the
-    // data pack's table is then read as before). Read once per played pack, language, locale and feature levels.
+    // data pack's table is then read as before). Read once per played pack, language, locale and feature levels (the
+    // levels are replaced, not changed in place, so the dictionary itself is in the key): TableMapper and ItemMapper
+    // take the one table.
     public static SetItemTable? Read(M2dReader? played, string language, out Counts? counts) {
         counts = null;
         if (played == null) {
             return null;
         }
-        Dictionary<(string, string, object), (SetItemTable?, Counts?)> reads = Reads.GetOrCreateValue(played);
-        (string, string, object) key = (language, FeatureLocaleFilter.Locale, FeatureLocaleFilter.Features);
-        lock (reads) {
-            if (!reads.TryGetValue(key, out (SetItemTable? Table, Counts? Counts) read)) {
-                read.Table = ReadPlayed(played, language, out read.Counts);
-                reads[key] = read;
-            }
-            counts = read.Counts;
-            return read.Table;
-        }
+        (string, string, string, object) key = (nameof(ClientSetItems), language, FeatureLocaleFilter.Locale, FeatureLocaleFilter.Features);
+        (SetItemTable? table, counts) = PackReads.Once(played, key, () => {
+            SetItemTable? read = ReadPlayed(played, language, out Counts? readCounts);
+            return (read, readCounts);
+        });
+        return table;
     }
 
     private static SetItemTable? ReadPlayed(M2dReader played, string language, out Counts? counts) {

@@ -40,6 +40,33 @@ public partial class GameStorage {
             return model.LastModified;
         }
 
+        // The planned restarts whose notes are still good (RestartPlans): the row's key says everything, LastModified is
+        // when it ends (UTC). Without a restart command there is none.
+        private const string RETURN_KEY = "Return-";
+
+        public IList<(string Key, DateTime Expiry)> GetReturnPlans() {
+            return Context.ServerInfo.AsNoTracking().Where(row => row.Key.StartsWith(RETURN_KEY)).ToList()
+                .Select(row => (row.Key, row.LastModified)).ToList();
+        }
+
+        public void StoreReturnPlan(string key, DateTime expiry) {
+            ServerInfo? row = Context.ServerInfo.Find(key);
+            if (row == null) {
+                Context.ServerInfo.Add(new ServerInfo { Key = key, LastModified = expiry });
+            } else {
+                row.LastModified = expiry;
+            }
+            Context.SaveChanges();
+        }
+
+        public void DeleteReturnPlan(string key) {
+            if (Context.ServerInfo.Find(key) is not { } row) {
+                return;
+            }
+            Context.ServerInfo.Remove(row);
+            Context.SaveChanges();
+        }
+
         private static readonly string[] ResetKeys = ["DailyReset", "WeeklyReset", "MonthlyReset"];
         private static readonly TimeSpan ResetPoll = TimeSpan.FromMilliseconds(100);
 

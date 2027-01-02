@@ -1452,6 +1452,8 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
     private GameEventTable ParseGameEventTable() {
         var results = new Dictionary<int, GameEventMetadata>();
         DateTime now = AttendGiftReplay.IngestNow();
+        // The rows follow the day (the replays and the default board start on it).
+        PackReads.NoteTime(now.Date);
         var ended = new List<GameEventMetadata>();
         foreach ((int id, GameEvent data) in overlay.GameEvents(ServerRegionTables.GameEvents(xmlReader, parser, FeatureLocaleFilter.Locale))) {
             if (!Enum.TryParse(data.eventType, out GameEventType eventType)) {
@@ -1488,6 +1490,9 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
                 continue;
             }
 
+            // The rows differ from the day the event ends, and no reader of `now` asks for more than an event's times.
+            PackReads.NoteTime(metadata.StartTime);
+            PackReads.NoteTime(endTime);
             // Only add events that are not expired. An ended NpcShopShowItem row stays: the items it names are hidden
             // while none of their rows runs (an ended row is never active, so nothing else reads it).
             if (endTime < now && eventType != GameEventType.NpcShopShowItem) {
@@ -1500,8 +1505,8 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
         // The rank the client's item data gives an item id (0: not there, or no rank); the played client's
         // item data when MS2_PLAYED_CLIENT_XML names it.
         int ClientRank(int itemId) =>
-            ItemMapper.ItemMetadataById.TryGetValue(itemId, out ItemMetadata? item) && !item.Property.NotInPlayedClient
-                ? item.Property.Rank ?? 0 : 0;
+            ItemMapper.ItemFactsById.TryGetValue(itemId, out ItemFacts item) && !item.NotInPlayedClient
+                ? item.Rank : 0;
         // The quests of the played client's quest table (PlayedClientQuests); without a played client every
         // quest of the data counts as known. Read only for a replay.
         HashSet<int>? playedQuests = null;
@@ -1561,6 +1566,9 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
         List<GameEventMetadata> seasons = DefaultMentoringSeason.Rows(results.Values.Concat(ended), now,
             FeatureLocaleFilter.FeatureEnabled(DefaultMentoringSeason.Feature), results.Keys.ToHashSet());
         foreach (GameEventMetadata season in seasons) {
+            // The next season comes into the horizon, and an ended one goes.
+            PackReads.NoteTime(season.EndTime);
+            PackReads.NoteTime(season.EndTime - DefaultMentoringSeason.Horizon);
             results.Add(season.Id, season);
         }
         if (seasons.Count > 0) {
@@ -2336,7 +2344,7 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
                 return EventXmlReader.DungeonBonus(value1);
             case GameEventType.BurningLevelup:
                 return EventXmlReader.BurningLevelup(value1, value2, value3, value4,
-                    itemId => EventXmlReader.JumpingTargetLevel(ItemMapper.ItemMetadataById.GetValueOrDefault(itemId)));
+                    itemId => ItemMapper.ItemFactsById.GetValueOrDefault(itemId).JumpingTargetLevel);
             case GameEventType.QuestAdditionalReward:
                 return EventXmlReader.QuestAdditionalReward(value1, value2, value3);
             case GameEventType.CollectItemGroup:
@@ -3047,8 +3055,8 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
         foreach ((int shopId, ShopGame data) in parser.ParseShopGame()) {
             var shopResults = new Dictionary<int, ShopItemMetadata>();
             foreach (ShopGame.Item item in data.item) {
-                // Check if item exists in ItemMetadataById
-                if (!ItemMapper.ItemMetadataById.TryGetValue(item.id, out ItemMetadata? itemMeta)) {
+                // Check if the item exists
+                if (!ItemMapper.ItemFactsById.ContainsKey(item.id)) {
                     noMetadata.Add($"{item.id} in shop {shopId}");
                     continue;
                 }
@@ -3996,6 +4004,8 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
     // "_" of xblock model names dropped) -> ObjectSearchIndex of its props.
     private Dictionary<string, List<int>> HideAndSeekProps(int mapId) {
         var props = new Dictionary<string, List<int>>();
+        PackReads.NoteNames(clientReader, "map");
+        PackReads.NoteNames(exportedReader, "xblock");
         Maple2.File.IO.Crypto.Common.PackFileEntry? mapEntry = clientReader?.Files.FirstOrDefault(file =>
             file.Name.Equals($"map/{mapId:D8}.xml", StringComparison.OrdinalIgnoreCase));
         if (mapEntry == null || exportedReader == null) return props;
@@ -4064,6 +4074,8 @@ public class ServerTableMapper : TypeMapper<ServerTableMetadata> {
     // (xblock/<name>_*.xblock, by name), each as its event spawn points.
     private List<List<BirthdaySpawnPoint>> BirthdaySpawnPoints(int mapId) {
         var result = new List<List<BirthdaySpawnPoint>>();
+        PackReads.NoteNames(clientReader, "map");
+        PackReads.NoteNames(exportedReader, "xblock");
         Maple2.File.IO.Crypto.Common.PackFileEntry? mapEntry = clientReader?.Files.FirstOrDefault(file =>
             file.Name.Equals($"map/{mapId:D8}.xml", StringComparison.OrdinalIgnoreCase));
         if (mapEntry == null || exportedReader == null) return result;

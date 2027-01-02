@@ -1,7 +1,9 @@
-﻿using Google.Protobuf.WellKnownTypes;
+﻿using System.Diagnostics;
+using Google.Protobuf.WellKnownTypes;
 using Grpc.Core;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
+using Maple2.Server.Core.Helpers;
 using ChannelClient = Maple2.Server.Channel.Service.Channel.ChannelClient;
 using Enum = System.Enum;
 
@@ -25,11 +27,20 @@ public partial class WorldService {
             throw new RpcException(new Status(StatusCode.InvalidArgument, $"AccountId not specified"));
         }
 
-        if (!playerLookup.TryGetByAccountId(request.AccountId, out PlayerInfo? info)) {
-            return Task.FromResult(new PlayerInfoResponse());
+        // Read before the record: a session that ends its load meanwhile is in the record by then.
+        MigrationTracker.Arrival? entering = worldServer?.Migrations.ArrivalOfAccount(request.AccountId, DateTime.UtcNow);
+        if (playerLookup.TryGetByAccountId(request.AccountId, out PlayerInfo? info)) {
+            return Task.FromResult(PlayerInfoResponse(info));
         }
 
-        return Task.FromResult(PlayerInfoResponse(info));
+        // A session that still loads: its record is written after the load. It is in the game all the same, else a
+        // login or a character select of the account goes on next to it and both play.
+        if (entering is { } arrival && playerLookup.TryGet(arrival.CharacterId, out info)) {
+            PlayerInfoResponse response = PlayerInfoResponse(info);
+            response.Channel = arrival.Channel;
+            return Task.FromResult(response);
+        }
+        return Task.FromResult(new PlayerInfoResponse());
     }
 
     public override Task<PlayerUpdateResponse> UpdatePlayer(PlayerUpdateRequest request, ServerCallContext context) {
@@ -50,7 +61,6 @@ public partial class WorldService {
         // A written channel ends the channel change of that player: the login on the new channel or a logout.
         if (request.HasChannel) {
             worldServer.Migrations.End(request.CharacterId);
-            worldServer.Migrations.Arrived(request.CharacterId, request.Channel);
             // A logout (channel -1, written only when the session ends without a move) leaves the rank duel queue.
             if (request.Channel < 0) {
                 pvpLookup.Remove(request.CharacterId);
@@ -65,6 +75,10 @@ public partial class WorldService {
         // TODO: How should we handle failed updated?
         if (!logout) {
             playerLookup.Update(request);
+            // After the record: whoever asks in between finds the session in one of the two.
+            if (request.HasChannel) {
+                worldServer.Migrations.Arrived(request.CharacterId, request.Channel);
+            }
         }
         return Task.FromResult(new PlayerUpdateResponse());
     }
@@ -146,10 +160,21 @@ public partial class WorldService {
             });
         }
 
+        // Before the record: a session that ends its load meanwhile is in the record by then.
+        DateTime now = DateTime.UtcNow;
+        MigrationTracker? arrivals = worldServer?.Migrations;
+        MigrationTracker.Arrival? entering = arrivals?.ArrivalOfAccount(request.AccountId, now) ?? arrivals?.ArrivalOf(request.CharacterId, now);
         // A ban names the account: the player may be on another of its characters than the one named.
         PlayerInfo? info = null;
         if ((request.AccountId <= 0 || !playerLookup.TryGetByAccountId(request.AccountId, out info))
             && (!playerLookup.TryGet(request.CharacterId, out info) || info is { Online: false })) {
+            if (entering is { } arrival && playerLookup.TryGet(arrival.CharacterId, out info)) {
+                if (!request.Force && AdminLevel.IsGm(info.AccountAdminPermissions)) {
+                    throw new RpcException(new Status(StatusCode.PermissionDenied, $"Cannot disconnect player with admin permissions: {info.CharacterId}"));
+                }
+                worldServer!.Migrations.RefuseWaiting(info.AccountId);
+                return Task.FromResult(EndArrival(arrival, info));
+            }
             logger.Error("Unable to find player info for character: {CharacterId}", request.CharacterId);
             throw new RpcException(new Status(StatusCode.NotFound, $"Unable to find: {request.CharacterId}"));
         }
@@ -157,7 +182,12 @@ public partial class WorldService {
         if (!request.Force && AdminLevel.IsGm(info.AccountAdminPermissions)) {
             throw new RpcException(new Status(StatusCode.PermissionDenied, $"Cannot disconnect player with admin permissions: {info.CharacterId}"));
         }
+        worldServer.Migrations.RefuseWaiting(info.AccountId);
+        return Task.FromResult(EndOnline(info));
+    }
 
+    // Ends the session of a player whose record names a channel.
+    private DisconnectResponse EndOnline(PlayerInfo info) {
         int channel = info.Channel;
         // A player on the way to another channel: the session there can be loaded and play while the record still
         // names this channel (its login writes the new channel only after the load). Read before the record is set
@@ -165,9 +195,9 @@ public partial class WorldService {
         int target = worldServer.Migrations.TargetOf(info.CharacterId, channel, DateTime.UtcNow);
         // Read before the channels are asked: an arrival that ends after this is listed on its channel by then.
         bool arriving = worldServer.Migrations.IsArriving(info.CharacterId, DateTime.UtcNow);
-        if (!channelClients.TryGetClient(channel, out channelClient)) {
+        if (!channelClients.TryGetClient(channel, out ChannelClient? channelClient)) {
             logger.Error("No registry for channel: {Channel}", channel);
-            return Task.FromResult(new DisconnectResponse());
+            return new DisconnectResponse();
         }
 
         // The session that arrived on the target is ended, else it plays on next to a login that ended "the account's
@@ -206,7 +236,80 @@ public partial class WorldService {
 
         logger.Information("Disconnect of character {CharacterId}: held {Held}", info.CharacterId, disconnectResponse.Held);
         worldServer.SetOfflineIfOn(info, channel);
-        return Task.FromResult(disconnectResponse);
+        return disconnectResponse;
+    }
+
+    // How long a channel is asked for a session it was told to let in. It lists the session as soon as it has the
+    // World's answer, before the load.
+    internal static TimeSpan ArrivalListedWait { get; set; } = TimeSpan.FromSeconds(2); // tests shorten it
+    private static readonly TimeSpan ArrivalAskGap = TimeSpan.FromMilliseconds(50);
+
+    // Ends a session that was let in and still loads: the channel answers after the load and the session's last save.
+    // Nobody was playing (Held) when the channel never lists it: the entry failed on the way.
+    private DisconnectResponse EndArrival(MigrationTracker.Arrival arrival, PlayerInfo info) {
+        var answer = new DisconnectResponse();
+        if (channelClients.TryGetClient(arrival.Channel, out ChannelClient? client)) {
+            long start = Stopwatch.GetTimestamp();
+            while (true) {
+                try {
+                    answer = client.Disconnect(new DisconnectRequest { CharacterId = arrival.CharacterId });
+                } catch (RpcException ex) {
+                    logger.Error(ex, "Disconnect: {CharacterId}, entering on channel {Channel}, not disconnected", arrival.CharacterId, arrival.Channel);
+                    // The session can still be there. An account is kept out for that only so long.
+                    if (worldServer.Migrations.IsArriving(arrival.CharacterId, DateTime.UtcNow)) {
+                        return new DisconnectResponse { Success = true };
+                    }
+                    break;
+                }
+                if (answer.Success || Stopwatch.GetElapsedTime(start) >= ArrivalListedWait) {
+                    break;
+                }
+                Thread.Sleep(ArrivalAskGap);
+            }
+        }
+
+        worldServer.Migrations.EndArrival(arrival);
+        worldServer.SetOfflineIfOn(info, arrival.Channel);
+        logger.Information("Disconnect of character {CharacterId}, entering on channel {Channel}: found {Found}", arrival.CharacterId,
+            arrival.Channel, answer.Success);
+        return answer.Success ? answer : new DisconnectResponse { Success = true, Held = true };
+    }
+
+    // How long the entry of a character select waits for the end of an earlier session: below the deadline of the
+    // channel's MigrateIn call (30 s).
+    internal static TimeSpan EarlierEntryWait { get; set; } = TimeSpan.FromSeconds(20); // tests shorten it
+
+    // A character select ended the account's session before its token was made. What entered since then (another client
+    // of the account, with a token used in between) is ended here, before this entry loads the account: the session in
+    // the game, every one that still loads, and those whose end an entry before this one still waits for. Their saves
+    // are then part of what this entry loads. An earlier session that takes longer stores nothing any more once this
+    // one has claimed the account (ClaimSession). Called in the issue lock, which it does not wait in. Null: nobody.
+    private Task? EndEarlierEntries(long accountId) {
+        // The arrivals first: a session that ends its load meanwhile is in the record by then.
+        List<Action> ends = [];
+        foreach (MigrationTracker.Arrival arrival in worldServer.Migrations.ArrivalsOfAccount(accountId, DateTime.UtcNow)) {
+            ends.Add(() => {
+                if (playerLookup.TryGet(arrival.CharacterId, out PlayerInfo? info)) {
+                    EndArrival(arrival, info);
+                }
+            });
+        }
+        if (playerLookup.TryGetByAccountId(accountId, out PlayerInfo? online)) {
+            ends.Add(() => EndOnline(online));
+        }
+        if (ends.Count == 0 && !worldServer.Migrations.IsEnding(accountId)) {
+            return null;
+        }
+
+        logger.Information("Entry of account {AccountId}: ending {Count} earlier sessions", accountId, ends.Count);
+        return worldServer.Migrations.Ends(accountId, Task.WhenAll(ends.Select(end => Task.Run(() => {
+            try {
+                end();
+            } catch (Exception ex) {
+                // Also what is no RpcException: the client of a channel that was removed meanwhile.
+                logger.Warning(ex, "Entry of account {AccountId}: an earlier session was not ended", accountId);
+            }
+        }))));
     }
 
     // Ends the character's session on every channel but the two that were asked. Nobody was playing (Held) when no

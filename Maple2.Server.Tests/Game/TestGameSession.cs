@@ -17,6 +17,7 @@ using Maple2.Model.Metadata;
 using Maple2.Model.Validators;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Game;
 using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Manager.Items;
@@ -642,6 +643,43 @@ public sealed class TestGameSession {
         return session;
     }
 
+    // The session's server (its events set up by Start), with the session playing on it.
+    public GameServer Serve() {
+        var server = (GameServer) typeof(GameSession).GetField("server", Any)!.GetValue(Session)!;
+        var sessions = new ConcurrentDictionary<long, GameSession>();
+        sessions[Session.CharacterId] = Session;
+        typeof(GameServer).GetField("sessions", Any)!.SetValue(server, sessions);
+        typeof(GameServer).GetField("mutex", Any)!.SetValue(server, new object());
+        typeof(GameServer).GetField("connectingSessions", Any)!.SetValue(server, new HashSet<GameSession>());
+        typeof(Maple2.Server.Core.Network.Server<GameSession>).GetField("Logger", Any)!.SetValue(server, Log.Logger);
+        return server;
+    }
+
+    // A session that plays: its Dispose runs whole (the last save included).
+    public GameServer Play() {
+        GameServer server = Serve();
+        Session.GroupChats = new ConcurrentDictionary<int, GroupChatManager>();
+        Session.Clubs = new ConcurrentDictionary<long, ClubManager>();
+        typeof(GameSession).GetField(nameof(GameSession.ItemLockStaging), Any)!.SetValue(Session, new long[18]);
+        typeof(GameSession).GetField(nameof(GameSession.DismantleStaging), Any)!.SetValue(Session, new (long Uid, int Amount)[100]);
+        typeof(GameSession).GetField(nameof(GameSession.Scheduler), Any)!.SetValue(Session, new Maple2.Tools.Scheduler.EventQueue(Log.Logger));
+        // No party: its disband at logout sends nothing.
+        Session.Party = (PartyManager) RuntimeHelpers.GetUninitializedObject(typeof(PartyManager));
+        typeof(GameSession).GetField("gameDisposeState", Any)!.SetValue(Session, 0);
+        typeof(GameSession).GetField("preMigrationSaved", Any)!.SetValue(Session, false);
+        Session.State = SessionState.Connected;
+        return server;
+    }
+
+    // A second connection that enters the game: it names its account and character, and nothing is loaded yet.
+    public static GameSession Entering(long accountId, long characterId) {
+        var entering = (GameSession) RuntimeHelpers.GetUninitializedObject(typeof(GameSession));
+        GC.SuppressFinalize(entering); // Never built: its Dispose must not run on the finalizer thread.
+        Set(entering, nameof(GameSession.AccountId), accountId);
+        Set(entering, nameof(GameSession.CharacterId), characterId);
+        return entering;
+    }
+
     // A config whose save runs (Start's is a bare one, whose save throws), so a full save of the session stores.
     public void SavingConfig(GameSession session) {
         SetTable(new JobTable(new Dictionary<JobCode, JobTable.Entry> {
@@ -978,6 +1016,15 @@ public sealed class TestGameSession {
                 throw MigrateInFault;
             }
             return MigrateInAnswer ?? throw new RpcException(new Status(StatusCode.NotFound, "no MigrateInAnswer set"));
+        }
+
+        // The World's answer to a client's key for a planned restart; the requests.
+        public Func<ReturnNoteRequest, ReturnNoteResponse>? NoteAnswer;
+        public readonly List<ReturnNoteRequest> NoteRequests = [];
+
+        public override AsyncUnaryCall<ReturnNoteResponse> ReturnNoteAsync(ReturnNoteRequest request, CallOptions options) {
+            NoteRequests.Add(request);
+            return Unwaited(() => NoteAnswer == null ? throw new RpcException(new Status(StatusCode.Unavailable, "no world")) : NoteAnswer(request));
         }
 
         // The answer to a PlayerWarp (where a player stands); none set is a refusal. PlayerWarpRelay, when set,

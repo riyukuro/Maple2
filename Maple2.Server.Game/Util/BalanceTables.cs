@@ -57,20 +57,6 @@ public sealed class BalanceTables {
         Deflated = output.ToArray();
     }
 
-    /// <summary>The tables the set is made from.</summary>
-    public sealed record Sources(
-        ConstantsTable Constants,
-        ExpTable Exp,
-        PetExpTable PetExp,
-        PetEvolutionTable PetEvolution,
-        GemstoneUpgradeTable Gemstone,
-        LapenshardUpgradeTable Lapenshard,
-        MasteryRecipeTable Recipes,
-        AutoActionTable AutoActions,
-        PremiumClubTable PremiumClub,
-        DungeonRoomTable Dungeons,
-        GuildTable Guild);
-
     private static readonly ConditionalWeakTable<TableMetadataStorage, Lazy<BalanceTables?>> Shared = [];
 
     /// <summary>The server's set, made on the first call. Null when it could not be made (logged once): the clients then
@@ -78,9 +64,9 @@ public sealed class BalanceTables {
     public static BalanceTables? Of(TableMetadataStorage tables, ServerTableMetadataStorage serverTables) {
         return Shared.GetValue(tables, key => new Lazy<BalanceTables?>(() => {
             try {
-                return new BalanceTables(Raw(new Sources(serverTables.ConstantsTable, key.ExpTable, key.PetExpTable, key.PetEvolutionTable,
+                return Of(new BalanceRows(serverTables.ConstantsTable, key.ExpTable, key.PetExpTable, key.PetEvolutionTable,
                     key.GemstoneUpgradeTable, key.LapenshardUpgradeTable, key.MasteryRecipeTable, key.AutoActionTable, key.PremiumClubTable,
-                    key.DungeonRoomTable, key.GuildTable)));
+                    key.DungeonRoomTable, key.GuildTable));
             } catch (Exception ex) {
                 Log.Logger.Error(ex, "The balance tables for the clients could not be made; clients show their own numbers");
                 return null;
@@ -88,7 +74,10 @@ public sealed class BalanceTables {
         })).Value;
     }
 
-    public static BalanceTables Of(Sources sources) => new(Raw(sources));
+    public static BalanceTables Of(BalanceRows sources) => new(Raw(sources));
+
+    /// <summary>The set of rows just read takes the place of the server's (after BalanceRows.Use).</summary>
+    public static void Use(TableMetadataStorage tables, BalanceTables set) => Shared.AddOrUpdate(tables, new Lazy<BalanceTables?>(set));
 
     // The constants both sides read, by the client's key. Keys that are no balance numbers (distances, effects, maps, skills)
     // are left out, and so are the two of the character delete, which the client reads before it has a game connection.
@@ -149,7 +138,7 @@ public sealed class BalanceTables {
         yield return ("count/" + MESO_UNIT, units.ToString(CultureInfo.InvariantCulture));
     }
 
-    private static byte[] Raw(Sources sources) {
+    private static byte[] Raw(BalanceRows sources) {
         var writer = new SetWriter();
         writer.Byte(Version);
 
@@ -183,7 +172,7 @@ public sealed class BalanceTables {
         return writer.ToArray();
     }
 
-    internal static IEnumerable<(Section Id, List<(long Key, long[] Fields)> Rows)> Sections(Sources sources) {
+    internal static IEnumerable<(Section Id, List<(long Key, long[] Fields)> Rows)> Sections(BalanceRows sources) {
         // level: experience to the next level
         yield return (Section.NextExp, sources.Exp.NextExp.Select(entry => ((long) entry.Key, new[] { entry.Value })).ToList());
         // level: experience per rarity from 1

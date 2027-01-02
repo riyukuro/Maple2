@@ -19,6 +19,13 @@ public partial class ChannelService {
         switch (request.RequestCase) {
             case AdminRequest.RequestOneofCase.Alert:
                 return Task.FromResult(Alert(request.Alert, request.RequesterId));
+            case AdminRequest.RequestOneofCase.RatesState:
+                server.SetRates(request.RatesState);
+                return Task.FromResult(new AdminResponse());
+            case AdminRequest.RequestOneofCase.BalanceReload:
+                return Task.FromResult(server.ReloadBalance(tableMetadata, serverTableMetadata) is { } problem
+                    ? new AdminResponse { Error = 1, Message = problem }
+                    : new AdminResponse());
             case AdminRequest.RequestOneofCase.AddStringBoard:
                 return Task.FromResult(AddStringBoard(request.AddStringBoard));
             case AdminRequest.RequestOneofCase.RemoveStringBoard:
@@ -31,6 +38,9 @@ public partial class ChannelService {
                 return Task.FromResult(Notice(request.Notice));
             case AdminRequest.RequestOneofCase.BanWord:
                 return Task.FromResult(BanWord());
+            case AdminRequest.RequestOneofCase.RestartState:
+                server.SetRestart(request.RestartState);
+                return Task.FromResult(new AdminResponse());
             default:
                 return Task.FromResult(new AdminResponse());
         }

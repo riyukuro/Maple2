@@ -46,7 +46,7 @@ public class PacketHandlerScanTests {
     public void OnlyTheHandlersOthersQueueAreLeftOut() {
         Assert.Multiple(() => {
             Assert.That(Concrete<GameSession>(GameAssembly).Where(type => !PacketHandlerScan.Serves<GameSession>(type)).Select(type => type.Name),
-                Is.EquivalentTo(new[] { "AwaitedPacket", "RemoteMotionHandler", "ServerWindowHandler" }));
+                Is.EquivalentTo(new[] { "AwaitedPacket", "RemoteMotionHandler", "ServerBlockHandler", "ServerWindowHandler" }));
             Assert.That(Concrete<LoginSession>(LoginAssembly).Where(type => !PacketHandlerScan.Serves<LoginSession>(type)), Is.Empty);
         });
     }

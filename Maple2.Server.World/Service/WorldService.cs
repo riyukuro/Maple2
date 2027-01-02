@@ -76,6 +76,9 @@ public partial class WorldService : World.WorldBase {
         response.Online = OnlineOn(playerChannels, channels);
         response.Players = EveryoneOnline(playerChannels);
         response.ChannelOnline.AddRange(OnlinePerChannel(playerChannels, response.Channels));
+        if (!worldServer.RatesAreOne) {
+            response.Rates = worldServer.RatesReplay();
+        }
         return Task.FromResult(response);
     }
 

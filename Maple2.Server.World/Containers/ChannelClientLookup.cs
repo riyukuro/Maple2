@@ -435,6 +435,11 @@ public class ChannelClientLookup : IEnumerable<(int, ChannelClient)> {
         } catch (RpcException ex) {
             logger.Warning(ex, "Channel {Channel}: string board replay failed", channel.Id);
         }
+        try {
+            channel.Client.Admin(new AdminRequest { RatesState = worldServer.RatesReplay() });
+        } catch (RpcException ex) {
+            logger.Warning(ex, "Channel {Channel}: rates replay failed", channel.Id);
+        }
         // The notice banner, when on (a new channel starts with it off). A failed replay leaves the channel up.
         if (worldServer.NoticeConfig().banner) {
             try {
@@ -447,6 +452,12 @@ public class ChannelClientLookup : IEnumerable<(int, ChannelClient)> {
             } catch (RpcException ex) {
                 logger.Warning(ex, "Channel {Channel}: notice banner replay failed", channel.Id);
             }
+        }
+        // The planned restart; also that there is none any more, for a channel that ran on while the World started again.
+        try {
+            channel.Client.Admin(new AdminRequest { RestartState = worldServer.RestartReplay() });
+        } catch (RpcException ex) {
+            logger.Warning(ex, "Channel {Channel}: restart replay failed", channel.Id);
         }
     }
 

@@ -298,6 +298,8 @@ public abstract partial class Session : IDisposable {
     public virtual bool AcceptsPacket(RecvOp op) => true;
     // True for such an op that the client sends then by the rules: it is dropped without a line in the log.
     public virtual bool ExpectsEarly(RecvOp op) => false;
+    // A packet of such an op that the session does take, and has taken when this returns true.
+    public virtual bool TakesEarly(RecvOp op, IByteReader reader) => false;
     private static readonly IReadOnlySet<RecvOp> NoOps = new HashSet<RecvOp>();
 
     // Held by PacketRouter around each handler it runs on the receive thread. A game session's move save takes it to
@@ -398,6 +400,9 @@ public abstract partial class Session : IDisposable {
     public void Send(params byte[] packet) => SendInternal(packet, packet.Length);
 
     public void Send(ByteWriter packet) => SendInternal(packet.Buffer, packet.Length);
+
+    // A packet that goes to many sessions: all of them queue this one array, so nobody may write to it any more.
+    public void SendShared(byte[] packet) => SendInternal(packet, packet.Length, packet);
 
     public override string ToString() => $"{GetType().Name} from {name}";
 
@@ -611,7 +616,8 @@ public abstract partial class Session : IDisposable {
     // Called with each packet the client sent, decrypted (op code first), before it is handled; on the receiving thread.
     protected virtual void OnReceived(byte[] packet, int length) { }
 
-    private void SendInternal(byte[] packet, int length) {
+    // kept: the packet in an array nobody writes to, null for a caller who may use its buffer again.
+    private void SendInternal(byte[] packet, int length, byte[]? kept = null) {
         if (disposed || disconnecting == 1 || served != null) return;
         // Here and not where the number is changed: a packet that is counted for a resumed connection must arrive.
         if (ClientVersion.IsGms2 && !WireNumbers.HasGms2(packet.AsSpan(0, length), out string lacked)) {
@@ -624,17 +630,15 @@ public abstract partial class Session : IDisposable {
 #if DEBUG
         LogSend(packet, length);
 #endif
-        // Track last sent packet by opcode
+        // One copy for the queue and the last packet of its op code: the worker only reads it (it encrypts into a buffer
+        // of its own).
+        kept ??= packet.AsSpan(0, length).ToArray();
         if (length >= 2) {
-            var op = (SendOp) (packet[1] << 8 | packet[0]);
-            // Store a copy to avoid mutation issues
-            lastSentPackets[op] = packet.Take(length).ToArray();
+            lastSentPackets[(SendOp) (packet[1] << 8 | packet[0])] = kept;
         }
 
         // Queue the raw packet for background processing
-        // Make a copy since the caller may reuse the buffer
-        byte[] packetCopy = packet.Take(length).ToArray();
-        if (!(window is { } sent ? SendNumbered(sent, packetCopy) : Enqueue(packetCopy))) return;
+        if (!(window is { } sent ? SendNumbered(sent, kept) : Enqueue(kept))) return;
         OnSent(packet, length);
     }
 
@@ -826,9 +830,11 @@ public abstract partial class Session : IDisposable {
     }
 
     // What the packet log shows of a sent packet: its bytes, but only the length of the design upload address, which
-    // holds the account's upload token.
+    // holds the account's upload token, and of the note a player comes back with after a planned restart.
     public static string SendText(byte[] packet, int length) =>
-        UgcPacket.IsEndpoint(packet.AsSpan(0, length)) ? $"{length} bytes (an upload address: not shown)" : packet.ToHexString(length, ' ');
+        UgcPacket.IsEndpoint(packet.AsSpan(0, length)) ? $"{length} bytes (an upload address: not shown)"
+        : IsNote(packet.AsSpan(0, length), 3) ? $"{length} bytes (a return note: not shown)"
+        : packet.ToHexString(length, ' ');
 
     private void LogRecv(byte[] packet) {
         short op = (short) (packet[1] << 8 | packet[0]);
@@ -849,17 +855,24 @@ public abstract partial class Session : IDisposable {
     }
 
     // What the packet log shows of a received packet: its bytes, but only the length of a login (it holds the password
-    // or the ticket), of a request for an account (the password) and of a reconnect request (it names the account, the character and the machine).
+    // or the ticket), of a request for an account (the password), of a return note and of a reconnect request (it names
+    // the account, the character and the machine).
     public static string RecvText(byte[] packet) {
         return (RecvOp) (short) (packet[1] << 8 | packet[0]) switch {
             RecvOp.ResponseLogin => $"{packet.Length} bytes (a login: not shown)",
             RecvOp.Extension when IsRegister(packet) => $"{packet.Length} bytes (a new account: not shown)",
+            RecvOp.Extension when IsNote(packet, 2) => $"{packet.Length} bytes (a return note: not shown)",
             RecvOp.Reconnect => $"{packet.Length} bytes (a reconnect: not shown)",
             _ => packet.ToHexString(packet.Length, ' '),
         };
     }
 
     private static bool IsRegister(ReadOnlySpan<byte> packet) => packet.Length > 2 && packet[2] == (byte) ExtensionCommand.Register;
+
+    // The planned restart's command that carries a note: kind 3 from the server, kind 2 from the client.
+    private static bool IsNote(ReadOnlySpan<byte> packet, byte kind) =>
+        packet.Length > 3 && (RecvOp) (short) (packet[1] << 8 | packet[0]) == RecvOp.Extension
+        && packet[2] == (byte) ExtensionCommand.ServerRestart && packet[3] == kind;
 
     // LOCAL TEST HOOK: TST_PKT_DIR set -> append each client-sent packet to <dir>/pkt.<CharacterId>.log as "op<TAB>len<TAB>hex"
     public static void TstAppend(long characterId, string line) {
@@ -871,12 +884,13 @@ public abstract partial class Session : IDisposable {
         TstAppend(CharacterId, TstText(op, packet));
     }
 
-    // The TST_PKT_DIR line of a received packet: a login, a request for an account or a reconnect shows its length
-    // only, as in the packet log (RecvText).
+    // The TST_PKT_DIR line of a received packet: a login, a request for an account, a return note or a reconnect shows
+    // its length only, as in the packet log (RecvText).
     public static string TstText(short op, ReadOnlySpan<byte> packet) =>
         (RecvOp) op switch {
             RecvOp.ResponseLogin => $"0x{op:X4}\t{packet.Length}\t(a login: not shown)",
             RecvOp.Extension when IsRegister(packet) => $"0x{op:X4}\t{packet.Length}\t(a new account: not shown)",
+            RecvOp.Extension when IsNote(packet, 2) => $"0x{op:X4}\t{packet.Length}\t(a return note: not shown)",
             RecvOp.Reconnect => $"0x{op:X4}\t{packet.Length}\t(a reconnect: not shown)",
             _ => $"0x{op:X4}\t{packet.Length}\t{Convert.ToHexString(packet)}",
         };

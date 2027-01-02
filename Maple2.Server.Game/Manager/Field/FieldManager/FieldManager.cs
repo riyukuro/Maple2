@@ -641,6 +641,7 @@ public partial class FieldManager : IField {
             List<(FieldPacketHandler handler, GameSession session, ByteReader reader)>? held = null;
             HashSet<GameSession>? waiting = null;
             long update = Interlocked.Increment(ref packetUpdates);
+            watch?.Mark("packets");
             foreach ((FieldPacketHandler handler, GameSession session, ByteReader reader) packet in batch) {
                 // Its save is being written or the map it moves to is being made: what the player asks next waits for
                 // the end, in order, so the field's thread never waits for either itself. And past its share of this
@@ -674,6 +675,7 @@ public partial class FieldManager : IField {
                     }
                 } finally {
                     PacketDone(packet.session, packet.reader);
+                    watch?.Mark(packet.handler.GetType().Name);
                 }
             }
 
@@ -690,6 +692,9 @@ public partial class FieldManager : IField {
     private void UpdateLoop() {
         // The World calls this thread makes get the field's short deadline (WorldCallDeadline).
         WorldCallDeadline.MarkFieldThread();
+        watch = FieldUpdateWatch.Create();
+        // In a dump, a debugger or top -H each field's thread says whose it is.
+        Thread.CurrentThread.Name = $"Field {MapId}";
         while (!cancel.IsCancellationRequested) {
             if (!(DebugRenderer?.IsActive ?? false)) {
                 RunUpdate();
@@ -701,12 +706,15 @@ public partial class FieldManager : IField {
     }
 
     private DropLogLimiter? updateErrorLog;
+    // Only the loop has one, and only with its setting (FieldUpdateWatch).
+    private FieldUpdateWatch? watch;
 
     // One update of the loop. A throw (a trigger, the field's own steps) is logged and the loop goes on: uncaught, it
     // ended the field's thread and, as an unhandled exception on a thread of its own, the whole channel process. An
     // entity's own throw is caught per entity (UpdateEach). The log is limited (a thrower that fails every tick
     // logs its first lines, then one line a minute with the count).
     internal void RunUpdate() {
+        watch?.Begin();
         try {
             Update();
         } catch (Exception ex) {
@@ -714,6 +722,9 @@ public partial class FieldManager : IField {
             if (limiter.ShouldLog(DateTime.UtcNow, out int count)) {
                 (logger ?? Log.Logger).Error(ex, "Field update failed MapId={MapId} RoomId={RoomId} ({Count} since the last line)", MapId, RoomId, count);
             }
+        }
+        if (watch?.End() is { } slow) {
+            (logger ?? Log.Logger).Warning("Slow field update MapId={MapId} RoomId={RoomId} Players={Players}: {What}", MapId, RoomId, Players.Count, slow);
         }
     }
 
@@ -808,21 +819,27 @@ public partial class FieldManager : IField {
 
     public void Update() {
         RunFieldActions();
+        watch?.Mark("actions");
         ProcessPackets();
+        watch?.Mark("packets");
 
         if (Players.IsEmpty) {
             return;
         }
 
         Scheduler.InvokeAll();
+        watch?.Mark("scheduler");
 
         FieldTick = Environment.TickCount64;
         FieldTrigger.UpdateAll(fieldTriggers.Values, FieldTick);
+        watch?.Mark("triggers");
 
         UpdateEach(Players.Values);
+        watch?.Mark("players");
         UpdateEach(Npcs.Values);
         UpdateEach(Mobs.Values);
         UpdateEach(Pets.Values);
+        watch?.Mark("npcs");
         UpdateEach(fieldBreakables.Values);
         UpdateEach(fieldLiftables.Values);
         UpdateEach(fieldInteracts.Values);
@@ -853,6 +870,7 @@ public partial class FieldManager : IField {
         DesignLabGuests?.Update();
         DesignLab?.Update();
         (Widgets.GetValueOrDefault("RainbowMonster") as RainbowMonsterWidget)?.Update(FieldTick);
+        watch?.Mark("objects");
     }
 
     private DropLogLimiter? entityErrorLog;
@@ -1770,9 +1788,10 @@ public partial class FieldManager : IField {
             return;
         }
 
+        byte[]? shared = null;
         foreach (FieldPlayer fieldPlayer in Players.Values) {
             if (fieldPlayer.Session == sender) continue;
-            fieldPlayer.Session.Send(packet);
+            fieldPlayer.Session.SendShared(shared ??= packet.ToArray());
         }
     }
 
@@ -1782,9 +1801,10 @@ public partial class FieldManager : IField {
             return;
         }
 
+        byte[]? shared = null;
         foreach (FieldPlayer fieldPlayer in Players.Values) {
             if (fieldPlayer.Session == sender || !fieldPlayer.Session.Extensions.Has(extension)) continue;
-            fieldPlayer.Session.Send(packet);
+            fieldPlayer.Session.SendShared(shared ??= packet.ToArray());
         }
     }
 
@@ -1793,14 +1813,16 @@ public partial class FieldManager : IField {
             return;
         }
 
+        byte[]? control = null;
+        byte[]? talk = null;
         foreach (FieldPlayer fieldPlayer in Players.Values) {
             NpcScriptManager? npcScript = fieldPlayer.Session.NpcScript;
             if (npcScript is not null && npcScript.Npc is not null && npcScript.Npc.Value.Id == npc.Value.Id && npc.Value.Metadata.LookAtTarget.UseTalkMotion) {
-                fieldPlayer.Session.Send(NpcControlPacket.Talk(npc));
+                fieldPlayer.Session.SendShared(talk ??= NpcControlPacket.Talk(npc).ToArray());
                 continue;
             }
 
-            fieldPlayer.Session.Send(NpcControlPacket.Control(npc));
+            fieldPlayer.Session.SendShared(control ??= NpcControlPacket.Control(npc).ToArray());
         }
     }
 
