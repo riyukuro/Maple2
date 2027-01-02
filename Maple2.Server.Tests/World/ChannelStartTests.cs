@@ -14,6 +14,7 @@ using Maple2.Server.Core.Helpers;
 using Maple2.Server.Core.Network;
 using Maple2.Server.World;
 using Maple2.Server.World.Containers;
+using Maple2.Server.World.Restart;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -300,10 +301,11 @@ public class ChannelStartTests {
         Set(players, "cache", new ConcurrentDictionary<long, PlayerInfo>());
         Set(players, "channels", lookup);
         Set(players, "logger", new LoggerConfiguration().CreateLogger());
-        // A channel that becomes active is sent the string boards and the notice banner state.
+        // A channel that becomes active is sent the string boards, the notice banner state and the planned restart.
         var world = (WorldServer) RuntimeHelpers.GetUninitializedObject(typeof(WorldServer));
         Set(world, "memoryStringBoards", new ConcurrentDictionary<int, string>());
         Set(world, "noticeMutex", new object());
+        Set(world, "restarts", new RestartPlans(new HandStore()));
         lookup.InjectDependencies(world, players);
         return lookup;
     }
