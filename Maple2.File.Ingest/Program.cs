@@ -103,6 +103,13 @@ if (!SetupCheck.MayIngest(Console.Error, dropData)) {
     Environment.Exit(1);
 }
 
+// Held until the process ends; before anything reads what the database holds.
+using ImportLock? importLock = ImportLock.Take(DatabaseSettings.ServerConnection(), DatabaseSettings.Name(DatabaseSettings.DataVariable)!, out string? lockProblem);
+if (importLock == null) {
+    Console.Error.WriteLine(lockProblem);
+    Environment.Exit(1);
+}
+
 string dataDbConnection = DatabaseSettings.Connection(DatabaseSettings.DataVariable);
 
 DbContextOptions options = new DbContextOptionsBuilder()

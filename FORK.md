@@ -82,11 +82,12 @@ The ingest (`Maple2.File.Ingest`) fills the metadata database from the folder `M
 - **Everything is read once** when the program itself, a setting of the ingest or the set of packs is another than at the last run; a line says which. This is so after every update of the server.
 - **Once a day `server-table` comes along** (7 to 20 seconds): some of its rows are counted from the day of the ingest.
 - **All or nothing.** The tables are written together at the end of one transaction. A part run that stops or is interrupted leaves the database as it was.
+- **One import at a time.** An import, full or part, holds its database until it ends. A second one for the same database stops at its start with `Another import is writing to the database ...` and changes nothing (`ImportLock`). Two at once used to write over each other's tables.
 - **How long it takes:** a part run for one changed item took 34 seconds with the global data and 39 to 70 with the Korean on a busy machine, where a full ingest takes seven to ten minutes. A part run that reads only small tables needs under 1 GB of memory; a full one, or one that reads `map-data`, needs 10 to 16 GB.
 - **It needs a full ingest first**, made by this version: on an empty or older database it stops and says so. It does not go together with `--drop-data`, and it leaves the game database alone (a full ingest migrates it).
 - **Restart the servers afterwards.** They read the metadata once and keep it.
 
-Tested: `PartImportTests`, and full and part ingests of changed data compared table by table.
+Tested: `PartImportTests`, `ImportLockTests` (with `MS2_TEST_GAME_DB`), and full and part ingests of changed data compared table by table.
 
 ### Tables read from the client's data (Ms2.Formats)
 
