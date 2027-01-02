@@ -354,6 +354,12 @@ IReadOnlySet<string> skippedMaps = XBlockErrors.Names(Environment.GetEnvironment
 bool hadMaps = metadataContext.MapMetadata.Any();
 using var run = new ImportRun(metadataContext, reads, () => ImportSettings.Of(reads, language, locale, ClientVersion.Number), only,
     AttendGiftReplay.IngestNow(), Console.Out);
+AppDomain.CurrentDomain.UnhandledException += (_, _) => {
+    if (run.Stopped() is { } stopped) {
+        Console.WriteLine();
+        Console.WriteLine(stopped.ColorRed());
+    }
+};
 var facts = new ImportFacts(metadataContext, playedReader != null, packSkills, packItems);
 
 run.Step(() => new TriggerMapper(xmlReader, playedReader));

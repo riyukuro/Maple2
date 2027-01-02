@@ -58,6 +58,8 @@ public sealed class ImportRun : IDisposable {
     private readonly List<string> kept = [];
     private readonly IDbContextTransaction? whole;
     private readonly string? everything;
+    private bool storing;
+    private bool ended;
 
     // `only` null: all tables.
     public ImportRun(DbContext context, PackReads reads, Func<IEnumerable<(string Name, uint Value)>> settings, IReadOnlySet<string>? only, DateTime now, TextWriter log) {
@@ -220,7 +222,9 @@ public sealed class ImportRun : IDisposable {
     public void Finish() {
         // Asked again: a pack file read between two tables is in them, and the next part import then says what it misses.
         WriteSources(SettingsGroup, settings());
+        storing = true;
         whole?.Commit();
+        ended = true;
         context.ChangeTracker.Clear();
         if (only != null) {
             log.WriteLine($"Read: {string.Join(", ", ran)}. Written: {(changed.Count == 0 ? "none, the rows are the same" : string.Join(", ", ran.Where(changed.Contains)))}.");
@@ -232,6 +236,19 @@ public sealed class ImportRun : IDisposable {
             // A server reads a row when it first needs it, and keeps it.
             log.WriteLine("Restart the servers if they run: until then they work with old and new rows side by side.".ColorYellow());
         }
+    }
+
+    // What the owner has in the database when an error stops the import here; null once it is through.
+    public string? Stopped() {
+        if (ended) {
+            return null;
+        }
+        if (whole == null) {
+            return "The import was stopped: some tables can be new and the others as before. Run it again before the servers use the database.";
+        }
+        // The answer to the commit can be lost after the database has done it.
+        return storing ? "The import was stopped while the database stored it: all of it is there, or nothing. Run it again."
+            : "The import was stopped: nothing was changed, the database is as it was before.";
     }
 
     public void Dispose() => whole?.Dispose();

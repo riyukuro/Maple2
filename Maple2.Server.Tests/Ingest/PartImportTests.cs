@@ -215,6 +215,16 @@ public class PartImportTests {
         return log.ToString();
     }
 
+    // What an import says when it is stopped after its first table, and after its end.
+    private static (string? Stopped, string? Ended) Stop(MetadataContext context, Packs packs, string? only) {
+        context.ChangeTracker.Clear();
+        using var run = new ImportRun(context, packs.Reads, () => [("setting", 1)], only?.Split(',').ToHashSet(), Noon, TextWriter.Null);
+        run.Step(() => new Words(packs, "table/words.xml"));
+        string? stopped = run.Stopped();
+        run.Finish();
+        return (stopped, run.Stopped());
+    }
+
     private static string Rows(MetadataContext context) => $"{context.BanWordMetadata.AsNoTracking().SingleOrDefault()?.Value} {context.TriggerMetadata.AsNoTracking().SingleOrDefault()?.Xml}";
 
     private static string Checksums(MetadataContext context) =>
@@ -259,6 +269,19 @@ public class PartImportTests {
         (string rows, string checksums) = (Rows(context), Checksums(context));
         Assert.That(Import(context, both, "ban-word,trigger", stop: new IOException("the disk is gone")), Is.Null);
         Assert.That((Rows(context), Checksums(context)), Is.EqualTo((rows, checksums)));
+    });
+
+    // The error alone does not say whether the database can still be used.
+    [Test]
+    public void AStoppedImport_SaysWhatTheDatabaseIs() => WithDatabase(context => {
+        using Packs packs = Pack("<a />", "<a />");
+        (string? full, string? afterFull) = Stop(context, packs, null);
+        (string? part, string? afterPart) = Stop(context, packs, "ban-word");
+        Assert.Multiple(() => {
+            Assert.That(full, Does.Contain("some tables can be new").And.Contain("Run it again"));
+            Assert.That(part, Does.Contain("nothing was changed"));
+            Assert.That((afterFull, afterPart), Is.EqualTo(((string?) null, (string?) null)));
+        });
     });
 
     [Test]
