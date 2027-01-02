@@ -15,7 +15,8 @@ public partial class GlobalService {
     //
     // Whether the id is there is looked up last, so every refusal before it is the same for any id. Taken cannot be
     // hidden from a player who has to choose another id; it stays counted as a try, so the login's limits hold for whoever
-    // asks for one id after another, and a free id is not told without making its account.
+    // asks for one id after another, and a free id is not told without making its account. So a request without a place for
+    // its hash is refused before that, and one whose turn then comes too late stays counted as well.
     public override async Task<RegisterResponse> Register(RegisterRequest request, ServerCallContext context) {
         if (Target.Register == RegisterMode.Off) {
             return Answered(RegisterResponse.Types.Answer.Closed);
@@ -33,6 +34,9 @@ public partial class GlobalService {
         bool counts = false;
         bool reserved = false;
         try {
+            if (!passwords.HasPlace(Share(address))) {
+                return NoPlace();
+            }
             using (GameStorage.Request db = gameStorage.Context()) {
                 if (db.GetBanStatus(null, request.ClientIp, machineId) is { IsBanned: true, Ban: not null }) {
                     return Answered(RegisterResponse.Types.Answer.Closed);
@@ -47,16 +51,17 @@ public partial class GlobalService {
             }
             reserved = true;
 
+            bool taken;
             using (GameStorage.Request db = gameStorage.Context()) {
-                if (db.GetAccount(username) != null) {
-                    counts = true;
-                    return Answered(RegisterResponse.Types.Answer.Taken);
-                }
+                taken = db.GetAccount(username) != null;
             }
-            (counts, string? hash) = await Work(() => GameStorage.Request.HashPassword(request.Password), address, context);
+            counts = true;
+            if (taken) {
+                return Answered(RegisterResponse.Types.Answer.Taken);
+            }
+            (_, string? hash) = await Work(() => GameStorage.Request.HashPassword(request.Password), address, context);
             if (hash == null) {
-                LogBusy("A new account");
-                return Answered(RegisterResponse.Types.Answer.Limited);
+                return NoPlace();
             }
             if (CreateAccount(username, hash, machineId, out Account _) == null) {
                 return Answered(RegisterResponse.Types.Answer.Taken);
@@ -72,6 +77,11 @@ public partial class GlobalService {
                 tries?.CancelNewAccount(address);
             }
         }
+    }
+
+    private RegisterResponse NoPlace() {
+        LogBusy("A new account");
+        return Answered(RegisterResponse.Types.Answer.Limited);
     }
 
     private static RegisterResponse Answered(RegisterResponse.Types.Answer answer) => new() { Answer = answer };

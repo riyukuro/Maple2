@@ -113,7 +113,8 @@ public partial class GlobalService : Global.GlobalBase {
     // the time a password check takes: a wrong password, an unknown id that makes no account, a banned address with a
     // new id, and an address over its new accounts. A try over a limit gets that answer at once. The slow part runs in
     // PasswordWork, with no database connection, transaction or lock held; when that has no place or no time for it, the
-    // answer is a full server, for any id, and the try is not counted.
+    // answer is a full server, for any id, and the try is not counted. Whether there is a place is asked before the id is
+    // looked up, so neither the answer nor its time tells whether the id is there.
     // address: what the limits count by (AddressKey).
     private async Task<PasswordCheck> CheckPassword(string username, string password, string address, string clientIp, Guid machineId, ServerCallContext? context) {
         if (tries != null && !tries.TryStart(username, address)) {
@@ -123,6 +124,9 @@ public partial class GlobalService : Global.GlobalBase {
         bool worked = false;
         bool reserved = false;
         try {
+            if (!passwords.HasPlace(Share(address))) {
+                return Busy();
+            }
             Account? account;
             string? hash = null;
             bool register = false;
@@ -191,11 +195,13 @@ public partial class GlobalService : Global.GlobalBase {
         }
     }
 
-    // A hash or a check in PasswordWork; Done is false when it did not run. An address takes its share of the places only
-    // while the tries are counted by address: with that off (everyone comes from one address) there is no share.
+    // What an address's share of the places is counted by: only while the tries are counted by address too. With that off
+    // (everyone comes from one address) there is no share.
+    private string Share(string address) => tries is { CountsAddresses: true } ? address : "";
+
+    // A hash or a check in PasswordWork; Done is false when it did not run.
     private async Task<(bool Done, T? Result)> Work<T>(Func<T> work, string address, ServerCallContext? context) {
-        string share = tries is { CountsAddresses: true } ? address : "";
-        if (passwords.TryRun(work, share, context?.CancellationToken ?? default) is not { } working) {
+        if (passwords.TryRun(work, Share(address), context?.CancellationToken ?? default) is not { } working) {
             return (false, default);
         }
         try {

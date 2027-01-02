@@ -48,6 +48,12 @@ public class LoginStormTests {
         protected override Task WriteResponseHeadersAsyncCore(Grpc.Core.Metadata responseHeaders) => Task.CompletedTask;
     }
 
+    private sealed class Maintained : ILoginGate {
+        public string? Maintenance => "Update";
+        public (int Online, int Channels) Load() => (0, 1);
+        public bool AccountOnline(long accountId) => false;
+    }
+
     private readonly List<Task<bool>> line = [];
     private ManualResetEventSlim hold = null!;
     private DbContextOptions options = null!;
@@ -173,6 +179,40 @@ public class LoginStormTests {
         Assert.That(answers, Is.All.EqualTo(new LoginResponse { Code = Code.FullServer }.ToByteString()));
         Assert.That(service.Login(Request("known"), null!).Result.Code, Is.EqualTo(Code.Ok));
         Assert.That(service.Login(Request("nobody"), null!).Result.Code, Is.EqualTo(mode == RegisterMode.Login ? Code.Ok : Code.ErrorPassword));
+    }
+
+    // The refusal comes before the id is looked up: what would be answered by then (a new id's maintenance) is not, and the
+    // time of the answer tells no more than the answer.
+    [Test]
+    public void WithoutAPlace_TheIdIsNotLookedUp() {
+        Account("known");
+        var service = new GlobalService(storage, new Maintained(), new LoginTickets(), new LoginTryLimiter());
+        Assert.That(service.Login(Request("nobody"), null!).Result.Code, Is.Not.EqualTo(Code.FullServer), "with a place");
+        FillTheLine();
+
+        Assert.That(service.Login(Request("known"), null!).Result.Code, Is.EqualTo(Code.FullServer));
+        Assert.That(service.Login(Request("nobody"), null!).Result.Code, Is.EqualTo(Code.FullServer));
+    }
+
+    // A new account whose hash never got its turn has told that the id is free, so it stays counted as a try, as an id
+    // that is taken does.
+    [Test]
+    public void ANewAccountWhoseTurnNeverCame_StaysCounted() {
+        var service = new GlobalService(storage, null, new LoginTickets(), new LoginTryLimiter(1, 60, 1, TimeSpan.FromMinutes(5), () => 0, newAccounts: 1));
+        Task<RegisterResponse> Ask(ServerCallContext call) => service.Register(new RegisterRequest {
+            Id = "newcomer", Region = "KR", Password = "a good one", MachineId = Machine("newcomer").ToString(), ClientIp = Address,
+        }, call);
+        for (int i = 0; i < Passwords.Slots; i++) {
+            line.Add(Passwords.TryRun(() => hold.Wait(TimeSpan.FromMinutes(1)))!);
+        }
+        using var gone = new CancellationTokenSource();
+        Task<RegisterResponse> waits = Ask(new Call(gone.Token));
+        Assert.That(waits.IsCompleted, Is.False);
+        gone.Cancel();
+        Assert.That(waits.Result.Answer, Is.EqualTo(RegisterResponse.Types.Answer.Limited));
+        LetGo();
+
+        Assert.That(Ask(null!).Result.Answer, Is.EqualTo(RegisterResponse.Types.Answer.Limited), "the one try there is was used");
     }
 
     // The call ended while the login waited for its slot: neither a check nor an account comes of it, and no try.

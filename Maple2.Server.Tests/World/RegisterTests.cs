@@ -336,10 +336,12 @@ public class RegisterTests {
     }
 
     // With too many password checks waiting no account is made, and it costs the player neither a try nor a new account.
+    // An id that is there gets the same answer, so the answers do not tell which ids are free.
     [Test]
     public void ARequestPastTheWaitingChecks_IsLimited_AndIsNoTry() {
         var passwords = (PasswordWork) typeof(GlobalService).GetField("passwords", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
-        Limits(new LoginTryLimiter(3, 60, 2, TimeSpan.FromMinutes(5), () => 0, newAccounts: 1));
+        Limits(new LoginTryLimiter(3, 60, 2, TimeSpan.FromMinutes(5), () => 0, newAccounts: 2));
+        Register("known");
         using var free = new ManualResetEventSlim();
         var waiting = new List<Task<bool>>();
         try {
@@ -348,8 +350,9 @@ public class RegisterTests {
             }
             for (int i = 0; i < 4; i++) {
                 Assert.That(Register("player"), Is.EqualTo(Answer.Limited));
+                Assert.That(Register("known"), Is.EqualTo(Answer.Limited));
             }
-            Assert.That(Accounts(), Is.Zero);
+            Assert.That(Accounts(), Is.EqualTo(1));
         } finally {
             free.Set();
             Task.WaitAll(waiting.ToArray());

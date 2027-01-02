@@ -58,16 +58,25 @@ public sealed class PasswordWork {
 
     private int PlacesNow() => Slots * (int) Math.Clamp(budget.TotalMilliseconds / Math.Max(1, checkMs), 1, 1 + waitingPerSlot);
 
+    // Whether TryRun would take a check of the address now. Asked before anything is looked up, so a refusal tells nothing
+    // and costs nothing; the place may be gone by the time of the check.
+    public bool HasPlace(string address = "") {
+        lock (mutex) {
+            return HasPlaceNow(address);
+        }
+    }
+
+    private bool HasPlaceNow(string address) => byAddress.GetValueOrDefault(address) < PlacesNow() - pending;
+
     // The work's result, or null when there is no place for it. The task is cancelled when the work did not run: its turn
     // came too late, or its caller was gone. address: what the places are shared by (AddressKey), "" for no share.
     public Task<T>? TryRun<T>(Func<T> work, string address = "", CancellationToken gone = default) {
         lock (mutex) {
-            int own = byAddress.GetValueOrDefault(address);
-            if (own >= PlacesNow() - pending) {
+            if (!HasPlaceNow(address)) {
                 return null;
             }
             if (address.Length > 0) {
-                byAddress[address] = own + 1;
+                byAddress[address] = byAddress.GetValueOrDefault(address) + 1;
             }
             pending++;
         }
