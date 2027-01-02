@@ -44,6 +44,18 @@ public class CharacterSelectOnlineTests {
         }));
     }
 
+    // A login of the account whose connection was open by now ran beside this one (LoginEndsTokensTests).
+    [Test]
+    public void ASelect_IsNotedAsTheAccountsEntry() {
+        Assert.That(session.Server.EnteredGameSince(session, test.AccountId), Is.False);
+
+        Select();
+
+        Assert.That(session.Server.EnteredGameSince(session, test.AccountId), Is.True);
+        TestLoginSession.SetField(session, nameof(LoginSession.OpenedMs), Environment.TickCount64 + 1000);
+        Assert.That(session.Server.EnteredGameSince(session, test.AccountId), Is.False);
+    }
+
     [Test]
     public void TheAccountInGame_IsEndedBeforeTheMove() {
         long other = test.AddCharacter("Other");

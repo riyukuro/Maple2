@@ -88,6 +88,7 @@ public sealed class TestLoginSession {
         SetField(server, "mutex", new object());
         SetField(server, "connectingSessions", new HashSet<LoginSession>());
         SetField(server, "sessions", new Dictionary<long, LoginSession>());
+        SetField(server, "entered", new Dictionary<long, long>());
         SetField(server, "bannerCache", new List<SystemBanner>());
         SetField(server, "eventCache", Events);
 
@@ -178,11 +179,15 @@ public sealed class TestLoginSession {
         // The accounts whose move tokens a login ended, in order.
         public readonly List<long> EndedTokens = [];
 
+        // Runs at an EndTokens.
+        public Action? OnEndTokens;
+
         // Thrown by EndTokens after the request is recorded.
         public RpcException? EndTokensError;
 
         public override EndTokensResponse EndTokens(EndTokensRequest request, CallOptions options) {
             EndedTokens.Add(request.AccountId);
+            OnEndTokens?.Invoke();
             if (EndTokensError != null) {
                 throw EndTokensError;
             }
@@ -210,6 +215,8 @@ public sealed class TestLoginSession {
         public bool DisconnectSucceeds = true;
         // The Held of its answer: the ended session had no client any more.
         public bool DisconnectedHeld;
+        // The Ended of its answer: the session has closed and is saved.
+        public bool DisconnectedEnded = true;
         // Thrown by Disconnect after the request is recorded.
         public RpcException? DisconnectError;
 
@@ -234,7 +241,7 @@ public sealed class TestLoginSession {
             }
             OnDisconnect?.Invoke(request);
             Account = new PlayerInfoResponse { Channel = -1 };
-            return new DisconnectResponse { Success = DisconnectSucceeds, Held = DisconnectedHeld };
+            return new DisconnectResponse { Success = DisconnectSucceeds, Held = DisconnectedHeld, Ended = DisconnectSucceeds && DisconnectedEnded };
         }
 
         // The lock answers: an error text refuses the request; an exception is thrown instead of an answer.

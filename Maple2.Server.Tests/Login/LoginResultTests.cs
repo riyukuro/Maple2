@@ -178,10 +178,10 @@ public class LoginResultTests {
         });
     }
 
-    // The account has a character list open on another connection: that one is cut, this one told the account is in
-    // use (the client's kick text), and the list stays with nobody until the client logs in again.
+    // The account has a character list open on another connection: that one is cut, and this one gets the list. Before,
+    // it was told that the account is in use, and of two logins at the same moment neither was in.
     [Test]
-    public void AccountOnTheCharacterListElsewhere_ThatOneCut_AlreadyLogin() {
+    public void AccountOnTheCharacterListElsewhere_ThatOneCut_ThisOneGetsIn() {
         var other = new TestLoginSession();
         LoginSession existing = other.Start();
         TestLoginSession.SetField(existing, "name", "127.0.0.1:2");
@@ -191,9 +191,9 @@ public class LoginResultTests {
         Login(2);
 
         Assert.Multiple(() => {
-            Assert.That(SentHex(), Is.EqualTo(new[] {
-                Convert.ToHexString(LoginResultPacket.Error((byte) LoginResponse.Types.Code.AlreadyLogin, "", test.AccountId).ToArray()),
-            }));
+            List<SendOp> ops = test.TakeSentOps();
+            Assert.That(ops, Does.Contain(SendOp.CharacterList));
+            Assert.That(session.Server.GetSessions(), Is.EqualTo(new[] { session }));
             existing.Send(NoticePacket.Disconnect(new Maple2.Model.Game.InterfaceText("probe")));
             Assert.That(other.TakeSent(), Is.Empty, "the other connection is cut");
         });

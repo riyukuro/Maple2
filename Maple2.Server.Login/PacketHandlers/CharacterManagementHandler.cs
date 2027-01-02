@@ -191,6 +191,7 @@ public class CharacterManagementHandler : PacketHandler<LoginSession> {
                 session.CutAfterSend();
                 return;
             }
+            session.Server.EnteredGame(session.AccountId);
             session.Send(MigrationPacket.LoginToGame(endpoint, response.Token, character.MapId));
             session.Disconnect();
         } catch (RpcException ex) when (ex.StatusCode is StatusCode.Unavailable or StatusCode.DeadlineExceeded) {
