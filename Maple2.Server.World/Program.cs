@@ -49,6 +49,11 @@ if (DatabaseSettings.Problem() is { } databaseProblem) {
     Console.Error.WriteLine(databaseProblem);
     Environment.Exit(1);
 }
+// The same for an internal port that other machines reach without a secret (GRPC_SECRET), before any port is open.
+if (GrpcSecret.Problem() is { } secretProblem) {
+    Console.Error.WriteLine(secretProblem);
+    Environment.Exit(1);
+}
 // The same for a metadata database that was filled for the other client. Its game database is looked at below.
 if (DataDbModule.OtherClient() is { } otherClientData) {
     Console.Error.WriteLine(otherClientData);

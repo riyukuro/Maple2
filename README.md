@@ -82,6 +82,9 @@ After you pull an update:
 - **Migrations.** A commit that adds a migration needs `dotnet ef database update` in `Maple2.Server.World` (with
   docker compose: `docker compose --profile ingest run --rm file-ingest`). Until then the World server does not start and
   names the missing migrations; see [Database migrations](FORK.md#database-migrations).
+- **Servers on several machines.** With `GRPC_BIND_IP` set, or a `GRPC_*_IP` that names another machine, World, Login and Game
+  no longer start without a `GRPC_SECRET` of 16 characters or more. `openssl rand -hex 32` makes one; write the same line into the
+  `.env` of every machine before you start them. One machine, and `docker compose` as it comes, need nothing.
 
 ### It does not start, or I cannot enter
 
@@ -96,6 +99,7 @@ The windows of the servers and of the setup say why. Look for these words:
 | Game: `... maps have no navigation mesh in ...` | The server runs, but the named maps cannot be entered. `Maple2.File.Ingest --missing-navmesh` builds them and leaves the others as they are; then build again. |
 | Game: `Entry of character ... refused: no field for Map:...` | The map the character stands on cannot be opened, nor a town: see the three lines above. The player reads "This server cannot open the map of your character". |
 | Game: `Entry of account ... refused: ... token` | `expired token`: the client took more than two minutes to reach the Game server. `used token` or `ended token`: an older try of the client, or the account logged in again. `unknown token`: World was started again in between. `token of another account` or `of another machine`: not the client the entry was given to. The player reads in all of these that the entry time has passed, and logs in again. |
+| World, Login or Game: `The server does not start: its internal gRPC port would be open to other machines` | Whoever reaches that port controls the whole server. For servers on several machines, write `GRPC_SECRET=` and the output of `openssl rand -hex 32` into `.env`, the same on every machine. When all of them run on one machine, close the port: take `GRPC_BIND_IP` out of `.env` and set `GRPC_WORLD_IP`, `GRPC_LOGIN_IP` and `GRPC_GAME_IP` to `127.0.0.1`. With docker, the message is at the end of `docker compose logs world`; the container tries again, at last once a minute, and starts after `docker compose up -d` with the setting in place. |
 | The client finds no server, or loses it after the character select | The servers listen on 127.0.0.1 only; see the next paragraph for other machines. |
 
 The servers listen on loopback (127.0.0.1) only, unlike upstream. To serve other machines, set `MS2_BIND_IP`
@@ -212,8 +216,8 @@ Servers:
 | `NOTICE_BANNER`, `NOTICE_LOGIN` | World | off | `1` turns on the notice banner at field entry and the login notice at start. The GM command `noticedialog` changes them while the server runs. See "Notice config" in [Fixes so far](FORK.md#fixes-so-far-by-system). |
 | `MAIL_ORPHANED_DOLL_ITEMS` | World | off | `1` mails the items of fitting dolls whose cube is gone back to their owners at world start. Unset, they are only logged. |
 | `GAME_CHANNEL` | Game | unset | The channel id this Game server is started for (`0` with instanced content, else 1 and up). The World server gives it that id or none: while another Game server holds the id, it asks again for up to 150 s, then stops with exit code 3 (2 for a value that is not an id). Unset, the World server picks the id (the smallest free one). For several Game servers on one host started by a script. |
-| `GRPC_BIND_IP` | World, Login, Game | loopback | The address the internal gRPC ports listen on. Unset, `MS2_BIND_IP` does not open them, except in a container whose `GRPC_*_IP` peers are other hosts (`compose.yml`). Set it when World, Login and Game run on several hosts, to an address of their private network; then `GRPC_SECRET` must be set too. |
-| `GRPC_SECRET` | World, Login, Game, Web | unset | The same text on every server: World, Login and the Game servers then refuse an internal call without it. **Must be set** with `GRPC_BIND_IP`, and whenever the servers run on several hosts: an internal call needs no login, so whoever reaches a port without a secret can do all an admin can, the rates included. The servers warn of it at start. It is not encrypted on the way, so keep these ports on a private network. |
+| `GRPC_BIND_IP` | World, Login, Game | loopback | The address the internal gRPC ports listen on. Unset, `MS2_BIND_IP` does not open them, except in a container whose `GRPC_*_IP` peers are other hosts (`compose.yml`). Set it when World, Login and Game run on several hosts, to an address of their private network; without a `GRPC_SECRET` the servers then do not start. |
+| `GRPC_SECRET` | World, Login, Game, Web | unset | The same text on every server: World, Login and the Game servers then refuse an internal call without it. **Must be set** with `GRPC_BIND_IP`, and whenever the servers run on several hosts: an internal call needs no login, so whoever reaches a port without a secret can do all an admin can, the rates included. World, Login and Game do not start in these cases without one, nor with one shorter than 16 characters or a sample's text. `openssl rand -hex 32` makes one. It is not encrypted on the way, so keep these ports on a private network. |
 | `GRPC_LOGIN_PORT`, `GAME_PORT_BASE`, `GRPC_CHANNEL_PORT_BASE` | all | 21000, 20002, 21002 | Ports that upstream fixes in the code. |
 | `TST_CMD_FILE`, `TST_PKT_DIR` | Game; all | unset | **Test hooks. Never set them on a server others can reach.** `TST_CMD_FILE` runs chat commands from a file as the logged-in player. `TST_PKT_DIR` logs every packet the clients send, chat included. See [Two local changes](FORK.md#two-local-changes-a-server-operator-must-know). |
 
@@ -226,7 +230,8 @@ Servers:
 - Publish only the client ports: Login 20001, the Game channels from 20002, and Web. The database and the gRPC ports
   (21000 and up) are for the servers themselves; keep them behind the firewall. The gRPC ports listen on loopback, also with
   `MS2_BIND_IP` set. Only for servers on several hosts, set `GRPC_BIND_IP` to an address of their private network. You must
-  then set the same `GRPC_SECRET` on all of them: without it, whoever reaches one of these ports controls the server.
+  then set the same `GRPC_SECRET` on all of them (`openssl rand -hex 32` makes one): without it, whoever reaches one of these
+  ports controls the server, so the servers do not start.
 - Set `DB_PASSWORD` to your own password.
 - The login dialog of the original client sends the password unencrypted. With `WEB_HTTPS_PORT` and `LOGIN_TICKET_URL`, clients
   that know the ticket login send it over HTTPS; `PASSWORD_LOGIN=false` then refuses the dialog.

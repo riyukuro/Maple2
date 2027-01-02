@@ -32,28 +32,65 @@ public sealed class GrpcSecret : Interceptor {
         }
     }
 
-    // A line at start for each setting that leaves the internal calls open, or that no other host can reach.
+    public const int MinLength = 16;
+
+    private static string? Setting => Environment.GetEnvironmentVariable("GRPC_BIND_IP");
+
+    private static string?[] Peers => [
+        Environment.GetEnvironmentVariable("GRPC_WORLD_IP"), Environment.GetEnvironmentVariable("GRPC_LOGIN_IP"),
+        Environment.GetEnvironmentVariable("GRPC_GAME_IP"),
+    ];
+
+    // Why this server must not start, or null: other machines could reach its internal port, and no secret guards it.
+    public static string? Problem() => Problem(Target.GrpcBindAddress, Target.GrpcSecret, Setting, Peers);
+
+    // address = where the port would listen, setting = GRPC_BIND_IP, peers = the GRPC_*_IP settings.
+    public static string? Problem(IPAddress address, string secret, string? setting, params string?[] peers) {
+        // The containers of one compose network, whose peers are service names, may start: nothing outside reaches their port.
+        bool set = IPAddress.TryParse(setting?.Trim(), out _);
+        if (IPAddress.IsLoopback(address) || !(set || peers.Any(OtherMachine)) || Weakness(secret) is not { } weakness) {
+            return null;
+        }
+        // The secret itself is never written out.
+        bool away = peers.Any(OtherMachine);
+        string why = set ? "GRPC_BIND_IP is set" : "GRPC_WORLD_IP, GRPC_LOGIN_IP or GRPC_GAME_IP names another machine";
+        string[] close = [
+            .. set ? ["take GRPC_BIND_IP out of .env"] : Array.Empty<string>(),
+            .. away ? ["set GRPC_WORLD_IP, GRPC_LOGIN_IP and GRPC_GAME_IP in .env to 127.0.0.1"] : Array.Empty<string>(),
+        ];
+        return $"""
+            The server does not start: its internal gRPC port would be open to other machines (it listens on {address}, because {why}), and {weakness}. Whoever reaches that port controls the whole server.
+              To keep it open: write GRPC_SECRET=<a random text> into .env, the same on every machine. "openssl rand -hex 32" makes one; any random text of {MinLength} characters or more will do.
+              To close it, when World, Login and Game all run on this machine: {string.Join(" and ", close)}.
+            """;
+    }
+
+    // What makes a secret none at all, or null. A text that is long enough may still be a copied sample: the command that
+    // makes a secret, a comment behind the setting, a placeholder in brackets.
+    private static string? Weakness(string secret) {
+        if (secret.Length == 0) {
+            return "GRPC_SECRET is not set";
+        }
+        if (secret.Length < MinLength) {
+            return $"GRPC_SECRET is shorter than {MinLength} characters";
+        }
+        bool sample = secret[0] is '#' or '<' || secret.Contains("openssl rand", StringComparison.OrdinalIgnoreCase) || secret.Distinct().Count() < 4;
+        return sample ? "GRPC_SECRET is a sample's text and not a secret" : null;
+    }
+
+    // A line at start for each setting that is not used, or that no other host can reach.
     public static void WarnOfSettings() {
-        foreach (string warning in SettingWarnings(Target.GrpcBindAddress, Target.GrpcSecret, Environment.GetEnvironmentVariable("GRPC_BIND_IP"),
-                     Environment.GetEnvironmentVariable("GRPC_WORLD_IP"), Environment.GetEnvironmentVariable("GRPC_LOGIN_IP"),
-                     Environment.GetEnvironmentVariable("GRPC_GAME_IP"))) {
+        foreach (string warning in SettingWarnings(Target.GrpcBindAddress, Setting, Peers)) {
             Log.Warning("{Warning:l}", warning);
         }
     }
 
-    // address = where the port listens, setting = GRPC_BIND_IP, peers = the GRPC_*_IP settings.
-    public static IReadOnlyList<string> SettingWarnings(IPAddress address, string secret, string? setting, params string?[] peers) {
+    public static IReadOnlyList<string> SettingWarnings(IPAddress address, string? setting, params string?[] peers) {
         var warnings = new List<string>();
-        bool loopback = IPAddress.IsLoopback(address);
-        bool set = IPAddress.TryParse(setting?.Trim(), out _);
-        if (!set && !string.IsNullOrWhiteSpace(setting)) {
+        if (!IPAddress.TryParse(setting?.Trim(), out _) && !string.IsNullOrWhiteSpace(setting)) {
             warnings.Add($"GRPC_BIND_IP is not an IP address and is not used: the internal gRPC port listens on {address}");
         }
-        // The containers of one compose network, whose peers are service names, are not warned: nothing outside reaches their port.
-        if (!loopback && secret.Length == 0 && (set || peers.Any(OtherMachine))) {
-            warnings.Add($"The internal gRPC port listens on {address} without a GRPC_SECRET: whoever reaches it controls the server");
-        }
-        if (loopback && peers.Any(Target.OtherHost)) {
+        if (IPAddress.IsLoopback(address) && peers.Any(Target.OtherHost)) {
             warnings.Add($"The internal gRPC port listens on {address} only; servers on other hosts need GRPC_BIND_IP and GRPC_SECRET here");
         }
         return warnings;
