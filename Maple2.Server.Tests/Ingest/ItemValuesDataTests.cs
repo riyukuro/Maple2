@@ -13,6 +13,7 @@ using Maple2.File.IO;
 using Maple2.File.Parser.Tools;
 using Maple2.Model.Enum;
 using Maple2.Model.Metadata;
+using Maple2.Tools;
 using System.Text.Json;
 using DbGemstone = Maple2.Database.Model.ItemGemstone;
 using DbSocket = Maple2.Database.Model.ItemSocket;
@@ -23,8 +24,8 @@ namespace Maple2.Server.Tests.Ingest;
 // What the saved-item migration (ItemValuesPlan) does with the real item rows: the rows before the played client's
 // values were taken (ItemMapper.PlayedValues off) against the rows after. With the played client (KR) the rule changes
 // of the data and of bind-on-equip and bind-on-trade, the changed socket ids, the lowered slot maxes and the narrowed
-// job limits; without one (NA) the rows are the same, and only bind-on-equip and bind-on-trade copies change. Every
-// copy made at rarity 1-6 with the old rule's values is taken to the values the new rule makes. Needs MS2_DATA_FOLDER
+// job limits; without one (NA) the rows are the same, and only bind-on-equip and bind-on-trade copies change; for the
+// global client, whose own rule the server follows, only black-market-only copies below their trade rarity. Every copy made at rarity 1-6 with the old rule's values is taken to the values the new rule makes. Needs MS2_DATA_FOLDER
 // (with Xml.m2d), and MS2_PLAYED_CLIENT_XML for KR: the test calls Assert.Ignore without them, so CI runs none of it.
 [NonParallelizable]
 public class ItemValuesDataTests {
@@ -135,9 +136,19 @@ public class ItemValuesDataTests {
                     Assert.That(gained, Is.Empty);
                     // No played client: the rows are the same; the copies that change are the bind-on-equip and
                     // bind-on-trade ones, the tradable ones at or past their trade rarity and the untradeable ones
-                    // with trades in their data.
+                    // with trades in their data. The global client's rule (CItemTransfer::ComputeRule,
+                    // commonfiles/itemsocketsystemutil.cpp:3473) splits whatever can be traded below its trade rarity,
+                    // black-market-only items too; the old rule let those only be traded.
                     Assert.That(ruleChanged, Is.EqualTo(bindRule));
-                    Assert.That(ruleChanged.All(id => bindTypes.Contains(id) || now[id].Limit.TransferType is TransferType.Tradable or TransferType.Untradeable), Is.True);
+                    if (ClientVersion.IsGms2) {
+                        Assert.That(ruleChanged, Is.Not.Empty);
+                        Assert.That(ruleChanged.Select(id => now[id].Limit.TransferType), Is.All.EqualTo(TransferType.BlackMarketOnly));
+                        Assert.That(plan.Changes.Where(change => change.Item.Rarity >= now[change.Item.ItemId].Limit.TradeMaxRarity), Is.Empty);
+                        Assert.That(plan.Changes.Select(change => (ItemValuesPlan.OldTransferOf(old[change.Item.ItemId], change.Item.Rarity).Item1, change.NewFlag)),
+                            Is.All.EqualTo((TransferFlag.Trade, TransferFlag.Trade | TransferFlag.Split)));
+                    } else {
+                        Assert.That(ruleChanged.All(id => bindTypes.Contains(id) || now[id].Limit.TransferType is TransferType.Tradable or TransferType.Untradeable), Is.True);
+                    }
                     Assert.That(socketIds.Concat(slotMax).Concat(jobLimit), Is.Empty);
                     Assert.That(withSockets.Changes.Count, Is.EqualTo(plan.Changes.Count));
                 } else {
