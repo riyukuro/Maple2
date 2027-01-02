@@ -506,6 +506,8 @@ public class DisconnectChannelChangeTests {
 
         Task<MigrateInResponse> second = Task.Run(() => Enter(token));
         Assert.That(target.Asked.Wait(20000), Is.True);
+        // The channel can be asked before the entry is noted, and a disconnect by character finds nobody until then.
+        Assert.That(System.Threading.SpinWait.SpinUntil(() => worldServer.Migrations.ArrivalOf(character, DateTime.UtcNow)?.Channel == 3, 20000), Is.True);
         Assert.That(second.IsCompleted, Is.False);
         return second;
     }
