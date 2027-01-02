@@ -255,7 +255,11 @@ public partial class WorldService {
                     answer = client.Disconnect(new DisconnectRequest { CharacterId = arrival.CharacterId });
                 } catch (RpcException ex) {
                     logger.Error(ex, "Disconnect: {CharacterId}, entering on channel {Channel}, not disconnected", arrival.CharacterId, arrival.Channel);
-                    return new DisconnectResponse { Success = true }; // the session can still be there
+                    // The session can still be there. An account is kept out for that only so long.
+                    if (worldServer.Migrations.IsArriving(arrival.CharacterId, DateTime.UtcNow)) {
+                        return new DisconnectResponse { Success = true };
+                    }
+                    break;
                 }
                 if (answer.Success || Stopwatch.GetElapsedTime(start) >= ArrivalListedWait) {
                     break;

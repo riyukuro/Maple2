@@ -584,4 +584,31 @@ public class DisconnectChannelChangeTests {
 
         Assert.That(Enter(token).CharacterId, Is.EqualTo(Second));
     }
+
+    // A session can load for longer than its channel needs to list it: it waits for the close of an earlier one there.
+    // It is ended all the same. A channel that does not answer keeps the account out only as long as before.
+    [TestCase(false, false)]
+    [TestCase(true, true)]
+    public void ASessionThatLoadsForLong_IsStillEnded(bool unreachable, bool held) {
+        Set(worldServer, "<Migrations>k__BackingField", new Maple2.Server.Core.Helpers.MigrationTracker(WorldServer.MigrationLifetime, WorldServer.ArrivalLifetime, WorldServer.LoadLifetime));
+        players[CharacterId].Channel = -1;
+        worldServer.Migrations.Arrive(CharacterId, 2, DateTime.UtcNow - WorldServer.ArrivalLifetime - TimeSpan.FromSeconds(1), accountId: CharacterId);
+        target.HasSession = true;
+        target.Unreachable = unreachable;
+
+        Assert.That(AccountInfo().Channel, Is.EqualTo(2));
+        DisconnectResponse response = Disconnect();
+
+        Assert.Multiple(() => {
+            Assert.That((response.Success, response.Held), Is.EqualTo((true, held)));
+            Assert.That(target.Disconnects, Is.EqualTo(new[] { CharacterId }));
+            Assert.That(AccountInfo().CharacterId, Is.Zero);
+        });
+    }
+
+    // Longer than a channel waits for the close of an earlier session before it loads the next one.
+    [Test]
+    public void TheLoadLifetime_IsLongerThanTheLongestClose() {
+        Assert.That(WorldServer.LoadLifetime, Is.GreaterThan(Maple2.Server.Game.Service.ChannelService.CloseWait));
+    }
 }

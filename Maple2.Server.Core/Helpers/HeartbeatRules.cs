@@ -68,6 +68,7 @@ public class MigrationTracker {
 
     private readonly TimeSpan lifetime;
     private readonly TimeSpan arrivalLifetime;
+    private readonly TimeSpan loadLifetime;
     private readonly ConcurrentDictionary<long, (int Channel, int To, DateTime At)> leaving = new();
     // Who was let in on which channel (the token was used) and is not in that channel's list of sessions for sure yet.
     private readonly ConcurrentDictionary<long, Arrival> arriving = new();
@@ -75,10 +76,12 @@ public class MigrationTracker {
     // A session that was let in on Channel and still loads there: the record does not name it yet.
     public readonly record struct Arrival(long AccountId, long CharacterId, int Channel, DateTime At);
 
-    // lifetime: of a move (the token's); arrival: of a login on the target that is not listed yet, the same if unset.
-    public MigrationTracker(TimeSpan lifetime, TimeSpan? arrival = null) {
+    // lifetime: of a move (the token's); arrival: of a login on the target that is not listed yet, the same if unset;
+    // load: how long a listed session may load until its record is written, as long as arrival if unset.
+    public MigrationTracker(TimeSpan lifetime, TimeSpan? arrival = null, TimeSpan? load = null) {
         this.lifetime = lifetime;
         arrivalLifetime = arrival ?? lifetime;
+        loadLifetime = load ?? arrivalLifetime;
     }
 
     // A move inside one channel (toChannel == fromChannel) is not noted: the player's session stays on that
@@ -117,13 +120,14 @@ public class MigrationTracker {
         arriving.TryRemove(new KeyValuePair<long, Arrival>(arrival.CharacterId, arrival));
     }
 
-    public bool IsArriving(long characterId, DateTime now) => ArrivalOf(characterId, now) != null;
+    // It may not be listed on its channel yet.
+    public bool IsArriving(long characterId, DateTime now) => ArrivalOf(characterId, now) is { } entry && now - entry.At < arrivalLifetime;
 
     public Arrival? ArrivalOf(long characterId, DateTime now) {
         if (!arriving.TryGetValue(characterId, out Arrival entry)) {
             return null;
         }
-        if (now < entry.At || now - entry.At >= arrivalLifetime) {
+        if (now < entry.At || now - entry.At >= loadLifetime) {
             EndArrival(entry);
             return null;
         }

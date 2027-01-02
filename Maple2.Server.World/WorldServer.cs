@@ -189,7 +189,7 @@ public partial class WorldServer : ILoginGate {
     }
 
     // The channel changes under way, noted when the World server hands out the migration token.
-    public MigrationTracker Migrations { get; } = new(MigrationLifetime, ArrivalLifetime);
+    public MigrationTracker Migrations { get; } = new(MigrationLifetime, ArrivalLifetime, LoadLifetime);
 
     // How long a move's token can be used.
     public static readonly TimeSpan MigrationLifetime = MigrationTracker.TokenLifetime;
@@ -197,6 +197,10 @@ public partial class WorldServer : ILoginGate {
     // How long a session that was let in may take until its channel lists it (MigrationTracker.IsArriving). It does
     // not wait for the client's tries, so it stays as short as it was.
     public static readonly TimeSpan ArrivalLifetime = TimeSpan.FromSeconds(30);
+
+    // How long a session that was let in is known without a record: it loads only after the close of an earlier one on
+    // its channel (ChannelService.CloseWait, 250 s). Before, a login that came after 30 s of that found nobody.
+    public static readonly TimeSpan LoadLifetime = TimeSpan.FromMinutes(5);
 
     private bool MarksOffline(PlayerInfo playerInfo, int askedChannel) {
         return HeartbeatRules.MarksOffline(askedChannel, playerInfo.Channel,
