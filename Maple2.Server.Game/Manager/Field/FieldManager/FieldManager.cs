@@ -63,6 +63,7 @@ public partial class FieldManager : IField {
     public RideMetadataStorage RideMetadata { get; init; } = null!;
     public ItemStatsCalculator ItemStatsCalc { get; init; } = null!;
     public TriggerCache TriggerCache { get; init; } = null!;
+    public NpcReadAhead? ReadAhead { get; init; }
     public Factory FieldFactory { get; init; } = null!;
     public IGraphicsContext DebugGraphicsContext { get; init; } = null!;
     private ConstantsTable Constants => ServerTableMetadata.ConstantsTable;
@@ -455,6 +456,7 @@ public partial class FieldManager : IField {
             SpawnPortal(portal);
         }
 
+        ReadAhead?.Add(LaterNpcs());
         StartTriggers();
 
         foreach (MapMetadataSpawn spawn in Metadata.Spawns) {
@@ -535,6 +537,19 @@ public partial class FieldManager : IField {
         Scheduler.Start();
         thread.Start();
         DebugRenderer = DebugGraphicsContext.FieldAdded(this);
+    }
+
+    // The npcs that come while the field runs: a trigger's, a point's later ones, a cube's and this map's world bosses.
+    // Those of the region spawns are added where their rules pick them (AddMobSpawn).
+    internal IEnumerable<int> LaterNpcs() {
+        return Entities.EventNpcSpawns.Values.Concat(Entities.NpcSpawns)
+            .SelectMany(spawn => spawn is EventSpawnGroupNPC group
+                ? group.Groups.SelectMany(entry => entry.NpcIds)
+                : spawn.NpcList.Select(entry => entry.NpcId))
+            .Concat(Entities.ObjectWeapons.Values.Select(weapon => weapon.SpawnNpcId))
+            .Concat(ServerTableMetadata.TimeEventTable.WorldBoss.Values
+                .Where(boss => boss.TargetMapIds.Contains(MapId))
+                .SelectMany(boss => boss.NpcIds.Take(1)));
     }
 
     /// <summary>

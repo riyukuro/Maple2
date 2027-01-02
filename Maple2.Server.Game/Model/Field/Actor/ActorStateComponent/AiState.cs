@@ -57,10 +57,7 @@ public class AiState {
             return;
         }
 
-        if (aiPath == "AI_DefaultNew.xml") {
-            aiPath = Constant.DefaultAiPath;
-        }
-
+        aiPath = AiPathRules.Renamed(aiPath);
         string? resolved = AiPathRules.Resolve(aiPath, name => actor.Field.AiMetadata.TryGet(name, out _));
         if (resolved != null && resolved != aiPath && resolved == AiPathRules.NormalFolder(aiPath)) {
             Logger.Warning("{AiPath} could not be found for {ValueId}. using {Resolved}", aiPath, actor.Value.Id, resolved);
