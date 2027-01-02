@@ -267,6 +267,21 @@ public class ServerRatesTests {
         Assert.That(Rates(reader).KillExp, Is.EqualTo(300));
     }
 
+    // A line for each channel that was not told: the client takes one line of a fixed length, and drops any other answer.
+    [Test]
+    public void AnAnswerOfManyLines_IsOneLineTheClientTakes() {
+        Play(agreed: true, AdminPermissions.Admin);
+        Answer(_ => new AdminResponse { Message = string.Concat(Enumerable.Range(1, 20).Select(channel => $"Channel {channel} was not told.\n")) });
+        new ExtensionHandler().Handle(session, Request(1, new RateSet(200, 0, 0, 0)));
+
+        ByteReader reader = Read(test.TakeSent().Single(), 2);
+        Assert.That(reader.ReadBool(), Is.True);
+        string message = reader.ReadUnicodeString();
+        Assert.That(message, Does.StartWith("Channel 1 was not told. Channel 2 was not told."));
+        Assert.That(message.Any(char.IsControl), Is.False);
+        Assert.That(message, Has.Length.EqualTo(ServerRatesPacket.MAX_MESSAGE));
+    }
+
     [Test]
     public void AWorldThatIsAway_IsAnAnswerToo() {
         Play(agreed: true, AdminPermissions.Admin);

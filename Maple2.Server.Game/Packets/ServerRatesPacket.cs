@@ -11,10 +11,15 @@ public static class ServerRatesPacket {
 
     public static ByteWriter Open(RatePlan plan, DateTimeOffset now, bool mayChange) => Plan(Of(1), plan, now, mayChange);
 
+    // The client shows the message as one line and takes no more than this.
+    public const int MAX_MESSAGE = 300;
+
+    // The World says what went wrong in a line each: they go out as one.
     public static ByteWriter Answer(bool done, string message, RatePlan plan, DateTimeOffset now, bool mayChange) {
         ByteWriter pWriter = Of(2);
         pWriter.WriteBool(done);
-        pWriter.WriteUnicodeString(message);
+        message = message.TrimEnd().ReplaceLineEndings(" ");
+        pWriter.WriteUnicodeString(message.Length > MAX_MESSAGE ? message[..MAX_MESSAGE] : message);
         return Plan(pWriter, plan, now, mayChange);
     }
 
