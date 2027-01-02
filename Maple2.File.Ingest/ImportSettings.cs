@@ -25,6 +25,7 @@ public static class ImportSettings {
         yield return ("language", PackReads.Crc(language));
         yield return ("locale", PackReads.Crc(locale));
         yield return ("client-version", clientVersion);
+        yield return ("time-zone", Offsets(TimeZoneInfo.Local));
         foreach (string option in ByValue) {
             yield return (option, PackReads.Crc(Environment.GetEnvironmentVariable(option) ?? string.Empty));
         }
@@ -38,6 +39,17 @@ public static class ImportSettings {
         foreach (string bucket in reads.Loose.Buckets) {
             yield return (bucket, reads.Digest(bucket) ?? 0);
         }
+    }
+
+    // The packs write dates without a zone (an item's end, a sale, an event), and the import takes them as this machine's
+    // local time (DateTimeExtensions.ToEpochSeconds). In a container that is often UTC, on the machine around it not. The
+    // offsets are compared and not the name, which one zone has several of.
+    public static uint Offsets(TimeZoneInfo zone) {
+        var all = new StringBuilder();
+        for (var day = new DateTime(2000, 1, 1, 12, 0, 0, DateTimeKind.Unspecified); day.Year < 2040; day = day.AddDays(1)) {
+            all.Append((int) zone.GetUtcOffset(day).TotalMinutes).Append(' ');
+        }
+        return PackReads.Crc(all.ToString());
     }
 
     // The program's own files: another version may read the same packs in another way.

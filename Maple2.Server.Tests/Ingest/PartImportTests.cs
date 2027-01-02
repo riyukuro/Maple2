@@ -135,6 +135,21 @@ public class PartImportTests {
         Assert.That(ImportSettings.ByValue.Concat(ImportSettings.ByPresence).Concat(ImportSettings.NotCompared), Is.EquivalentTo(options));
     }
 
+    // Dates in the packs become the local time of the machine that imports: a part import in another zone would leave the
+    // other tables' dates hours off from its own.
+    [Test]
+    public void TheTimeZone_IsCompared() {
+        TimeZoneInfo summerTime = TimeZoneInfo.FindSystemTimeZoneById("America/Chicago");
+        TimeZoneInfo sameOffset = TimeZoneInfo.CreateCustomTimeZone("other", summerTime.BaseUtcOffset, null, null);
+        TimeZoneInfo utc = TimeZoneInfo.CreateCustomTimeZone("another name", TimeSpan.Zero, null, null);
+        Assert.Multiple(() => {
+            Assert.That(System.IO.File.ReadAllText(Path.Combine(IngestFolder, "ImportSettings.cs")), Does.Contain("Offsets(TimeZoneInfo.Local)"));
+            Assert.That(ImportSettings.Offsets(utc), Is.EqualTo(ImportSettings.Offsets(TimeZoneInfo.Utc)));
+            Assert.That(ImportSettings.Offsets(summerTime), Is.Not.EqualTo(ImportSettings.Offsets(TimeZoneInfo.Utc)));
+            Assert.That(ImportSettings.Offsets(summerTime), Is.Not.EqualTo(ImportSettings.Offsets(sameOffset)));
+        });
+    }
+
     // A file's name alone is a source too, and no read shows it: who looks for names has to say so (PackReads.NoteNames).
     [Test]
     public void AMapperThatLooksForNames_SaysSo() {
