@@ -145,7 +145,7 @@ public class PasswordWorkTests {
     }
 
     [Test]
-    public void OneAddress_GetsHalfOfThePlaces() {
+    public void AnAddress_GetsAPlaceOnlyWhileMoreAreFreeThanItHas() {
         var work = new PasswordWork(1, 7, TimeSpan.FromMinutes(1));
         using var hold = new ManualResetEventSlim();
         var line = new List<Task<bool>>();
@@ -158,10 +158,10 @@ public class PasswordWorkTests {
             return taken;
         }
 
-        int first = Fill("203.0.113.7"), second = Fill("198.51.100.1"), third = Fill("192.0.2.1");
+        int first = Fill("203.0.113.7"), second = Fill("198.51.100.1"), again = Fill("203.0.113.7"), newcomer = Fill("192.0.2.1");
         hold.Set();
         Assert.That(Task.WaitAll(line.ToArray(), TimeSpan.FromMinutes(1)), Is.True);
-        Assert.That((first, second, third), Is.EqualTo((4, 4, 0)));
+        Assert.That((first, second, again, newcomer), Is.EqualTo((4, 2, 0, 1)));
         Assert.That(work.TryRun(() => 5, "203.0.113.7")?.Result, Is.EqualTo(5), "the places come back");
     }
 }

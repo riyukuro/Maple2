@@ -13,7 +13,8 @@ namespace Maple2.Server.World.Login;
 // callers were gone, and nearly nobody got in. A check that is late all the same, or whose caller went away while it
 // waited, is cancelled before it starts.
 //
-// One address gets half of the places at most, so it cannot fill the line for everybody else.
+// An address gets a further place only while more are free than it has: one address alone ends at half of them, and the
+// last free ones go to those that have none. So neither one address nor a few can fill the line for everybody else.
 public sealed class PasswordWork {
     private const int WaitingPerSlot = 32;
     private const double FirstCheckMs = 500;
@@ -61,15 +62,11 @@ public sealed class PasswordWork {
     // came too late, or its caller was gone. address: what the places are shared by (AddressKey), "" for no share.
     public Task<T>? TryRun<T>(Func<T> work, string address = "", CancellationToken gone = default) {
         lock (mutex) {
-            int places = PlacesNow();
-            if (pending >= places) {
+            int own = byAddress.GetValueOrDefault(address);
+            if (own >= PlacesNow() - pending) {
                 return null;
             }
             if (address.Length > 0) {
-                int own = byAddress.GetValueOrDefault(address);
-                if (own >= Math.Max(1, places / 2)) {
-                    return null;
-                }
                 byAddress[address] = own + 1;
             }
             pending++;
