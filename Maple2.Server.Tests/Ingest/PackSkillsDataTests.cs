@@ -76,7 +76,7 @@ public class PackSkillsDataTests {
         using var reader = new M2dReader(root);
         Filter.Load(reader, locale, env);
         FeatureLevels.Apply();
-        Dictionary<int, StoredSkillMetadata> rows = MappedRows.Get("en", root, null, language => new SkillMapper(reader, language)).ToDictionary(row => row.Id);
+        Dictionary<int, StoredSkillMetadata> rows = Map(reader, null, null);
 
         // The first skill with damage that moves nobody, changed under its own id and written as a new skill.
         (string name, XmlDocument document, int id) = reader.Files.Where(file => file.Name.StartsWith("skill/", StringComparison.OrdinalIgnoreCase))
@@ -134,7 +134,7 @@ public class PackSkillsDataTests {
         var stock = Select(before);
         var changed = Select(after);
         Dictionary<(int, short), PlayedClientActionAdditionals.LevelUses> stockEffects = Effects(before);
-        Dictionary<int, StoredSkillMetadata> rows = MappedRows.Get("en", root, playedPath, language => new SkillMapper(reader, language, played)).ToDictionary(row => row.Id);
+        Dictionary<int, StoredSkillMetadata> rows = Map(reader, played, null);
 
         // The values the game has at each place, and the skills that have one there.
         var values = new Dictionary<string, HashSet<string>>();
@@ -232,7 +232,8 @@ public class PackSkillsDataTests {
         Assert.That(wrong, Is.Empty, $"{wrong.Count} wrong:\n{string.Join("\n", wrong.Take(80))}");
     }
 
-    private static Dictionary<int, StoredSkillMetadata> Map(M2dReader reader, M2dReader played, PackSkills? skills) {
+    // Not the rows of MappedRows: those may be from before a fixture mapped the items, which decide NoPlayerSource.
+    private static Dictionary<int, StoredSkillMetadata> Map(M2dReader reader, M2dReader? played, PackSkills? skills) {
         var mapper = new SkillMapper(reader, "en", played, skills);
         mapper.Process();
         return mapper.Results.ToDictionary(row => row.Id);
