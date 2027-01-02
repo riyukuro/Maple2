@@ -1,4 +1,5 @@
 ﻿using Maple2.File.IO;
+using Maple2.File.Ingest.Helpers;
 using Maple2.File.Parser;
 using Maple2.File.Parser.Xml.Object;
 using Maple2.Model.Enum;
@@ -19,6 +20,8 @@ public class FunctionCubeMapper : TypeMapper<FunctionCubeMetadata> {
         parser = new FunctionCubeParser(xmlReader);
         playedParser = playedReader == null ? null : new FunctionCubeParser(playedReader);
         if (playedReader != null) {
+            PackReads.NoteNames(xmlReader, "additionaleffect");
+            PackReads.NoteNames(playedReader, "additionaleffect");
             effectIds.UnionWith(EffectIds(xmlReader.Files.Select(file => file.Name)));
             playedEffectIds.UnionWith(EffectIds(playedReader.Files.Select(file => file.Name)));
             effectIds.UnionWith(playedEffectIds);

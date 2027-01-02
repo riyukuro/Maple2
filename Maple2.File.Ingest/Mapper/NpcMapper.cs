@@ -31,7 +31,7 @@ public class NpcMapper : TypeMapper<NpcMetadata> {
     // The fork's own npc AI instead of the server pack's (MS2_REBUILT_TABLES npcAi, npcAiNamed); null reads the pack's.
     private readonly RebuiltNpcAi? rebuiltAi;
 
-    public static Dictionary<int, NpcMetadata> NpcMetadataById { get; } = new();
+    public static HashSet<int> NpcIds { get; } = [];
 
     public NpcMapper(M2dReader xmlReader, string language, M2dReader? playedReader = null, IReadOnlySet<int>? shopIds = null,
                      M2dReader? serverReader = null, RebuiltNpcAi? rebuiltAi = null) {
@@ -163,7 +163,7 @@ public class NpcMapper : TypeMapper<NpcMetadata> {
 
     private IEnumerable<NpcMetadata> WithRebuiltAi(RebuiltNpcAi ai) {
         foreach (NpcMetadata npc in ai.Apply(MapNpcs().ToList())) {
-            NpcMetadataById[npc.Id] = npc;
+            NpcIds.Add(npc.Id);
             yield return npc;
         }
         Console.WriteLine($"npcs: AI built by the fork: {ai.Count.General} by the general rules ({ai.Count.NoSkill} with nothing to cast), "
@@ -201,6 +201,7 @@ public class NpcMapper : TypeMapper<NpcMetadata> {
         Func<string, bool>? aiExists = serverReader == null ? null
             : rebuiltAi is { Named: true } ? _ => true
             : path => serverReader.GetEntry($"AI/{path}") != null;
+        PackReads.NoteNames(serverReader, "ai");
         var playedFields = new PlayedNpcFields.Counts();
         int playedShopTaken = 0;
         int notInPlayed = 0, inPlayed = 0;
@@ -225,7 +226,7 @@ public class NpcMapper : TypeMapper<NpcMetadata> {
                     playedShopTaken++;
                 }
             }
-            NpcMetadataById[id] = metadata;
+            NpcIds.Add(id);
             yield return metadata;
         }
 
@@ -238,7 +239,7 @@ public class NpcMapper : TypeMapper<NpcMetadata> {
                 NpcData data = PlayedNpcData.Read(environment);
                 NpcMetadata metadata = Build(id, playedNames.GetValueOrDefault(id, string.Empty), data, false,
                     ParseRawFields(environment.OuterXml), playedStats.GetValueOrDefault(id));
-                NpcMetadataById[id] = metadata;
+                NpcIds.Add(id);
                 playedOnly++;
                 yield return metadata;
             }

@@ -17,6 +17,9 @@ public sealed class ServerOverlay {
 
     public static readonly ServerOverlay None = new(null);
 
+    // Its files as a source of the tables (PackReads).
+    public const string ReadsLabel = "Overlay";
+
     public string? Root { get; }
 
     public ServerOverlay(string? root) {
@@ -40,6 +43,7 @@ public sealed class ServerOverlay {
         if (Root == null) {
             return null;
         }
+        PackReads.NoteFolder(ReadsLabel);
         string file = Path.Combine(Root, packPath.Replace('/', Path.DirectorySeparatorChar));
         return System.IO.File.Exists(file) ? System.IO.File.ReadAllText(file) : null;
     }

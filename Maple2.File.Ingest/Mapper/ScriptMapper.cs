@@ -1,5 +1,6 @@
 ﻿using M2dXmlGenerator;
 using Maple2.File.IO;
+using Maple2.File.Ingest.Helpers;
 using Maple2.File.Parser;
 using Maple2.File.Parser.Xml.Script;
 using Maple2.Model.Enum;
@@ -158,6 +159,7 @@ public class ScriptMapper : TypeMapper<ScriptMetadata> {
     // commonfiles/talkscript.cpp:708; PlayedClientScripts): such a state is left out of a played script here.
     private IEnumerable<(int Id, ScriptMetadata Script)> NpcScripts() {
         M2dReader? played = playedReader;
+        PackReads.NoteNames(played, "script");
         bool hasPlayed = played != null && played.Files.Any(file => PlayedClientScripts.IsNpcFile(file.Name)
                                                                     && file.Name.EndsWith(PlayedNpcScriptFile, StringComparison.OrdinalIgnoreCase));
         int added = 0;
@@ -190,6 +192,7 @@ public class ScriptMapper : TypeMapper<ScriptMetadata> {
     // the pack has no script for: the quests only the played client has (QuestMapper.PlayedQuests) talk through them.
     private IEnumerable<(int Id, QuestScript Script)> QuestScripts() {
         M2dReader? played = playedReader;
+        PackReads.NoteNames(played, "script");
         bool hasPlayed = played != null && played.Files.Any(file => PlayedClientScripts.IsQuestFile(file.Name)
                                                                     && file.Name.EndsWith(PlayedQuestScriptFile, StringComparison.OrdinalIgnoreCase));
         int added = 0;

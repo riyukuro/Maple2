@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using System.Xml;
 using M2dXmlGenerator;
 using Maple2.File.IO;
@@ -12,12 +11,10 @@ namespace Maple2.File.Ingest.Helpers;
 // kept, only these. The index keeps the feature and locale filter of its first Of() call for that pack: the ingest
 // sets the filter before any mapper runs, and a test that changes it reads a new pack.
 public sealed class PlayedItemIndex {
-    private static readonly ConditionalWeakTable<M2dReader, PlayedItemIndex> Cache = new();
-
     public readonly HashSet<int> Ids = [];
     public readonly Dictionary<int, string> Functions = new();
 
-    public static PlayedItemIndex Of(M2dReader playedReader) => Cache.GetValue(playedReader, Read);
+    public static PlayedItemIndex Of(M2dReader playedReader) => PackReads.Once(playedReader, nameof(PlayedItemIndex), () => Read(playedReader));
 
     private static PlayedItemIndex Read(M2dReader playedReader) {
         Func<XmlElement, bool> available = node =>

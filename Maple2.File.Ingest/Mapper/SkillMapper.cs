@@ -75,6 +75,8 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
     private int clientArrowsTaken;
     private int arrowPointMismatches;
     private int pushPointMismatches;
+    // The skills a server pack changed in the played client, null without one.
+    private readonly PackSkills? packSkills;
     // The played client's skills and levels as its SkillData::Load takes them (PlayedClientSkills.SelectSkills), to add
     // the levels and skills the data pack lacks (PlayedClientSkills.BuildLevel); empty without a played client.
     private readonly Dictionary<int, (System.Xml.XmlElement Skill, List<(short Value, System.Xml.XmlElement Level)> Levels)> playedSkills = [];
@@ -96,7 +98,8 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
         return entry.Rows.Count > 0 && AdditionalEffectMapper.LeftOut(id, entry, abilities, finals, out _).Count == 0;
     }
 
-    public SkillMapper(M2dReader xmlReader, string language, M2dReader? playedReader = null) {
+    public SkillMapper(M2dReader xmlReader, string language, M2dReader? playedReader = null, PackSkills? packSkills = null) {
+        this.packSkills = packSkills;
         parser = new SkillParser(xmlReader, language);
         this.xmlReader = xmlReader;
         this.playedReader = playedReader;
@@ -176,7 +179,7 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
     protected override IEnumerable<StoredSkillMetadata> Map() {
         List<StoredSkillMetadata> skills = MapSkills().ToList();
         // The global client is the pack's own: its kinds stand on the skills already and no played client is needed.
-        if ((!ClientVersion.IsGms2 && (playedReader == null || played.Count == 0)) || ItemMapper.ItemMetadataById.Count == 0) {
+        if ((!ClientVersion.IsGms2 && (playedReader == null || played.Count == 0)) || ItemMapper.ItemFactsById.Count == 0) {
             return skills;
         }
         foreach ((int id, (System.Xml.XmlElement skill, _)) in playedSkills) {
@@ -226,7 +229,7 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
                 granted.UnionWith(setSkills);
             }
         }
-        foreach (ItemMetadata item in ItemMapper.ItemMetadataById.Values) {
+        foreach (ItemFacts item in ItemMapper.ItemFactsById.Values) {
             if (item.Skill is { } itemSkill) {
                 granted.Add(itemSkill.Id);
                 granted.Add(itemSkill.WeaponId);
@@ -402,6 +405,9 @@ public class SkillMapper : TypeMapper<StoredSkillMetadata> {
                 state = WithClientState(state, PlayedClientSkills.BuildState(id, playedBasic.Skill));
             } else if (playedSkills.Count > 0) {
                 packOnlySkills++;
+            }
+            if (packSkills != null && !packSkills.Lay(id, ref property, ref state, levels)) {
+                continue; // the server pack took it out of the played client
             }
 
             yield return new StoredSkillMetadata(
