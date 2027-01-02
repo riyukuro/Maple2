@@ -163,6 +163,10 @@ IReadOnlyList<string> playedOverlayDirs = PlayedClientOverlay.Dirs(Environment.G
 if (playedOverlayDirs.Count > 0 && playedXmlPath == null) {
     throw new ArgumentException($"{PlayedClientOverlay.Option} is set without MS2_PLAYED_CLIENT_XML: the overlay goes over the played client's pack");
 }
+if (PackLanguages.Problem(xmlPath, playedXmlPath, PlayedClientOverlay.Files(playedOverlayDirs).Keys, language) is { } languageProblem) {
+    Console.Error.WriteLine(languageProblem + " Nothing was changed.");
+    Environment.Exit(1);
+}
 // Optional: the Resource/Exported.m2d of the client that is played; the map entities, map data and navmesh are read
 // from its xblocks instead of the data folder's (PlayedXBlocks).
 string? playedExportedPath = Maple2.File.Ingest.Helpers.PlayedXBlocks.Path(Environment.GetEnvironmentVariable(Maple2.File.Ingest.Helpers.PlayedXBlocks.Option));

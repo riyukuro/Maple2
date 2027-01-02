@@ -160,6 +160,12 @@ public static class SetupCheck {
                 return Wrong;
             }
         }
+        IReadOnlyList<string> overlay = PlayedClientOverlay.Dirs(Environment.GetEnvironmentVariable(PlayedClientOverlay.Option));
+        string language = Environment.GetEnvironmentVariable(PackLanguages.Option) ?? "";
+        if (PackLanguages.Problem(Path.Combine(root, "Xml.m2d"), played, PlayedClientOverlay.Files(overlay).Keys, language.ToLower()) is { } languageProblem) {
+            log.WriteLine(languageProblem);
+            return Wrong;
+        }
         log.WriteLine($"The data folder has every file the ingest reads; region {locale}{(played == null ? "" : ", with the played client's Xml.m2d")}.");
         return Good;
     }
