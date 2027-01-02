@@ -70,7 +70,10 @@ public class MigrationTracker {
     private readonly TimeSpan arrivalLifetime;
     private readonly ConcurrentDictionary<long, (int Channel, int To, DateTime At)> leaving = new();
     // Who was let in on which channel (the token was used) and is not in that channel's list of sessions for sure yet.
-    private readonly ConcurrentDictionary<long, (int Channel, DateTime At)> arriving = new();
+    private readonly ConcurrentDictionary<long, Arrival> arriving = new();
+
+    // A session that was let in on Channel and still loads there: the record does not name it yet.
+    public readonly record struct Arrival(long AccountId, long CharacterId, int Channel, DateTime At);
 
     // lifetime: of a move (the token's); arrival: of a login on the target that is not listed yet, the same if unset.
     public MigrationTracker(TimeSpan lifetime, TimeSpan? arrival = null) {
@@ -97,27 +100,48 @@ public class MigrationTracker {
 
     // The token of a move to `channel` was used. Until the channel has the answer and lists the session, no channel
     // knows of it: a kick finds nobody, and yet somebody is about to play.
-    public void Arrive(long characterId, int channel, DateTime now) {
-        arriving[characterId] = (channel, now);
+    public void Arrive(long characterId, int channel, DateTime now, long accountId = 0) {
+        arriving[characterId] = new Arrival(accountId, characterId, channel, now);
     }
 
     // The login on `channel` was written, so its session is listed there. Another channel's write (the session that
     // left, a logout) says nothing about the arrival.
     public void Arrived(long characterId, int channel) {
-        if (arriving.TryGetValue(characterId, out (int Channel, DateTime At) entry) && entry.Channel == channel) {
-            arriving.TryRemove(new KeyValuePair<long, (int Channel, DateTime At)>(characterId, entry));
+        if (arriving.TryGetValue(characterId, out Arrival entry) && entry.Channel == channel) {
+            EndArrival(entry);
         }
     }
 
-    public bool IsArriving(long characterId, DateTime now) {
-        if (!arriving.TryGetValue(characterId, out (int Channel, DateTime At) entry)) {
-            return false;
+    // This arrival is over (its session was ended, or its channel never had one). A later one of the character stays.
+    public void EndArrival(Arrival arrival) {
+        arriving.TryRemove(new KeyValuePair<long, Arrival>(arrival.CharacterId, arrival));
+    }
+
+    public bool IsArriving(long characterId, DateTime now) => ArrivalOf(characterId, now) != null;
+
+    public Arrival? ArrivalOf(long characterId, DateTime now) {
+        if (!arriving.TryGetValue(characterId, out Arrival entry)) {
+            return null;
         }
         if (now < entry.At || now - entry.At >= arrivalLifetime) {
-            arriving.TryRemove(new KeyValuePair<long, (int Channel, DateTime At)>(characterId, entry));
-            return false;
+            EndArrival(entry);
+            return null;
         }
-        return true;
+        return entry;
+    }
+
+    // The latest arrival of any character of the account.
+    public Arrival? ArrivalOfAccount(long accountId, DateTime now) {
+        if (accountId == 0) {
+            return null;
+        }
+        Arrival? latest = null;
+        foreach ((long characterId, Arrival entry) in arriving) {
+            if (entry.AccountId == accountId && ArrivalOf(characterId, now) is { } live && (latest == null || live.At > latest.Value.At)) {
+                latest = live;
+            }
+        }
+        return latest;
     }
 
     // True while the player is on the way out of `channel`. An entry of another channel says nothing: the

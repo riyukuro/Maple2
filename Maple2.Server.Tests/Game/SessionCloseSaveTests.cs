@@ -8,7 +8,6 @@ using System.Threading;
 using System.Threading.Tasks;
 using Maple2.Model.Enum;
 using Maple2.Server.Game;
-using Maple2.Tools.Scheduler;
 using Maple2.Server.Game.Manager;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model;
@@ -55,32 +54,8 @@ public class SessionCloseSaveTests {
         GameSession.CloseWait = sessionCloseWait;
     }
 
-    // The test session's server (its events set up by TestGameSession), with the session playing on it.
-    private GameServer Server() {
-        var server = (GameServer) typeof(GameSession).GetField("server", Any)!.GetValue(session)!;
-        var sessions = new ConcurrentDictionary<long, GameSession>();
-        sessions[session.CharacterId] = session;
-        typeof(GameServer).GetField("sessions", Any)!.SetValue(server, sessions);
-        typeof(GameServer).GetField("mutex", Any)!.SetValue(server, new object());
-        typeof(GameServer).GetField("connectingSessions", Any)!.SetValue(server, new HashSet<GameSession>());
-        return server;
-    }
-
-    // A session that plays: its Dispose runs whole (the last save included).
-    private GameServer Playing() {
-        GameServer server = Server();
-        session.GroupChats = new ConcurrentDictionary<int, GroupChatManager>();
-        session.Clubs = new ConcurrentDictionary<long, ClubManager>();
-        typeof(GameSession).GetField(nameof(GameSession.ItemLockStaging), Any)!.SetValue(session, new long[18]);
-        typeof(GameSession).GetField(nameof(GameSession.DismantleStaging), Any)!.SetValue(session, new (long Uid, int Amount)[100]);
-        typeof(GameSession).GetField(nameof(GameSession.Scheduler), Any)!.SetValue(session, new EventQueue(Serilog.Log.Logger));
-        // No party: its disband at logout sends nothing.
-        session.Party = (PartyManager) RuntimeHelpers.GetUninitializedObject(typeof(PartyManager));
-        typeof(GameSession).GetField("gameDisposeState", Any)!.SetValue(session, 0);
-        typeof(GameSession).GetField("preMigrationSaved", Any)!.SetValue(session, false);
-        session.State = SessionState.Connected;
-        return server;
-    }
+    private GameServer Server() => test.Serve();
+    private GameServer Playing() => test.Play();
 
     private void ClosingElsewhere() {
         // Another thread closes the session (the client's own close): its Close has begun and its Dispose runs.
@@ -166,6 +141,61 @@ public class SessionCloseSaveTests {
         Assert.That(found, Is.SameAs(newer));
         var closing = (ConcurrentDictionary<long, GameSession>?) typeof(GameServer).GetField("closing", Any)!.GetValue(server);
         Assert.That(closing?.ContainsKey(session.CharacterId) ?? false, Is.False);
+    }
+
+    // The account enters again while its session plays here (two clients entered with tokens made before either was
+    // in the game): the session is ended the whole way, its last save included, before the new one loads anything.
+    // Before, the map took the new session in its place, both played, and each spent the same mesos and items.
+    [TestCase(false)]
+    [TestCase(true)]
+    public void TheAccountEntersAgain_ItsSessionIsEndedAndSavedFirst(bool sameCharacter) {
+        GameServer server = Playing();
+        test.SavingConfig(session);
+        session.Survival = new SurvivalManager(session);
+        session.Field = null;
+        session.Currency.Meso = 2000;
+        session.Currency.Meret = 20;
+        GameSession entering = TestGameSession.Entering(session.AccountId, sameCharacter ? session.CharacterId : session.CharacterId + 1);
+
+        server.OnConnected(entering);
+
+        Assert.Multiple(() => {
+            Assert.That(session.WaitDisposed(TimeSpan.Zero), Is.True);
+            Assert.That(session.DropsPackets, Is.True);
+            Assert.That(StoredWallets(), Is.EqualTo((2000L, 20L)));
+            Assert.That(server.GetSession(entering.CharacterId, out GameSession? found), Is.True);
+            Assert.That(found, Is.SameAs(entering));
+            Assert.That(server.GetSessionOrClosing(session.CharacterId, out GameSession? old) && old == session, Is.False);
+        });
+    }
+
+    // One that is already closing on another thread is waited for: its last save still runs.
+    [Test]
+    public void TheAccountEntersAgain_WaitsForASessionClosingElsewhere() {
+        GameServer server = Playing();
+        ClosingElsewhere();
+        server.OnDisconnected(session);
+
+        Task enter = Task.Run(() => server.OnConnected(TestGameSession.Entering(session.AccountId, session.CharacterId + 1)));
+
+        Assert.That(enter.Wait(300), Is.False, "entered while the last save still runs");
+        DisposeEnds();
+        Assert.That(enter.Wait(5000), Is.True);
+    }
+
+    // A session that left by a move stored everything before it, and another account's has nothing to do with it.
+    [TestCase(true)]
+    [TestCase(false)]
+    public void ASessionThatMoved_OrOfAnotherAccount_IsLeftAlone(bool moved) {
+        GameServer server = Playing();
+        if (moved) {
+            typeof(GameSession).GetField("preMigrationSaved", Any)!.SetValue(session, true);
+        }
+
+        server.OnConnected(TestGameSession.Entering(moved ? session.AccountId : session.AccountId + 1, session.CharacterId + 1));
+
+        Assert.That(session.WaitDisposed(TimeSpan.Zero), Is.False);
+        Assert.That(session.CloseBegun, Is.False);
     }
 
     private object InlineGate() {

@@ -120,10 +120,29 @@ public class GameServer : Server<GameSession> {
     private ChannelGameEvents<GameSession> GameEvents => gameEvents ??= new ChannelGameEvents<GameSession>(eventCache, DateTime.Now);
 
     public override void OnConnected(GameSession session) {
+        GameSession[] earlier;
         lock (mutex) {
             connectingSessions.Remove(session);
+            earlier = EarlierSessions(session);
+            sessions[session.CharacterId] = session;
         }
-        sessions[session.CharacterId] = session;
+        // Each ends the whole way, its last save included, before this one loads the account: one that played on next
+        // to it would spend the same mesos and items a second time. Outside the lock, which the close takes too.
+        foreach (GameSession other in earlier) {
+            Logger.Warning("The account of {Session} entered again: ending its session of character {CharacterId}", session, other.CharacterId);
+            other.Cut();
+            if (!other.WaitDisposed(Service.ChannelService.CloseWait)) {
+                Logger.Warning("The earlier session of character {CharacterId} did not end in {Wait}", other.CharacterId, Service.ChannelService.CloseWait);
+            }
+        }
+    }
+
+    // The account's sessions that play, load or close here. One that left by a move is not among them: it stored
+    // everything before the move, and its close runs next to the session that arrives.
+    private GameSession[] EarlierSessions(GameSession session) {
+        return sessions.Values.Concat(Closing.Values).Distinct()
+            .Where(other => other != session && other.AccountId == session.AccountId && !other.MigrationSaved && !other.WaitDisposed(TimeSpan.Zero))
+            .ToArray();
     }
 
     // The connection carries another session from now on (a resume): it never gets a character of its own.
