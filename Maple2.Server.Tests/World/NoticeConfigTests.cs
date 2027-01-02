@@ -9,6 +9,7 @@ using Grpc.Core;
 using Maple2.Model.Validators;
 using Maple2.Server.World;
 using Maple2.Server.World.Containers;
+using Maple2.Server.World.Restart;
 using Maple2.Server.World.Service;
 using Serilog;
 using ChannelClient = Maple2.Server.Channel.Service.Channel.ChannelClient;
@@ -47,6 +48,7 @@ public class NoticeConfigTests {
         var world = (WorldServer) RuntimeHelpers.GetUninitializedObject(typeof(WorldServer));
         GC.SuppressFinalize(world);
         typeof(WorldServer).GetField("noticeMutex", Any)!.SetValue(world, new object());
+        typeof(WorldServer).GetField("restarts", Any)!.SetValue(world, new RestartPlans(new HandStore()));
         typeof(WorldServer).GetField("memoryStringBoards", Any)!.SetValue(world, new ConcurrentDictionary<int, string>());
         return world;
     }

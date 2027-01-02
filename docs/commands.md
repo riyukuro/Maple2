@@ -16,7 +16,7 @@
   - [Find](#permission-find): [`/find`](#find)
   - [PlayerCommands](#permission-playercommands): [`/player`](#player)
   - [GameMaster](#permission-gamemaster): [`/buff`](#buff), [`/insignia`](#insignia), [`/kill`](#kill), [`/pcbang`](#pcbang), [`/pvpintro`](#pvpintro), [`/title`](#title)
-  - [Admin](#permission-admin): [`/disconnect`](#disconnect), [`/maintenance`](#maintenance), [`/perm`](#perm), [`/shutdown`](#shutdown)
+  - [Admin](#permission-admin): [`/disconnect`](#disconnect), [`/maintenance`](#maintenance), [`/perm`](#perm), [`/restart`](#restart), [`/shutdown`](#shutdown)
 - [Client GM command lines](#client-gm-command-lines)
   - [Warp](#client-gm-lines-warp): [`/addfield`](#addfield), [`/movefield`](#movefield)
   - [GameMaster](#client-gm-lines-gamemaster): [`/clearinven`](#clearinven), [`/manufacturingmastery`](#manufacturingmastery), [`/petevolutionpoint`](#petevolutionpoint), [`/recalluser`](#recalluser), [`/toggledeathpower`](#toggledeathpower), [`/toggleinvisiblefromnpc`](#toggleinvisiblefromnpc)
@@ -1830,6 +1830,33 @@ Usage: `/perm view <player>`
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
 | `player` | text | yes | Player Name. |
+
+#### `/restart`
+
+Announce a server restart in &lt;minutes&gt;; given again, move it.
+
+Usage: `/restart [command] <minutes> [reason...] [options]`
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `minutes` | int | yes | Minutes until the players are sent away. |
+| `reason` | text list (one or more) | no | What the players read. |
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `--down`, `-d` | int | `10` | Minutes the server is expected to be down. |
+
+##### `/restart cancel`
+
+Take the announced restart back; once the server is down for it, open the login again.
+
+Usage: `/restart cancel`
+
+##### `/restart status`
+
+The announced restart.
+
+Usage: `/restart status`
 
 #### `/shutdown`
 

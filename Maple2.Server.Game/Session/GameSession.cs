@@ -762,7 +762,7 @@ public sealed partial class GameSession : Core.Network.Session {
         // The term tags (KMS2 sends them a few packets after the adventurer protection state).
         LoadTermTags();
         // An announced shutdown, so the client's countdown notices reach those who enter after it (Chosen here).
-        if (ShutdownRules.SendAtEntry(Target.LOCALE, server.ShutdownTime, DateTimeOffset.UtcNow.ToUnixTimeSeconds())) {
+        if (server.TellsShutdownAtEntry(this, DateTimeOffset.UtcNow.ToUnixTimeSeconds())) {
             Send(ShutdownNoticePacket.Time(server.ShutdownTime));
         }
         Achievement.Load();
@@ -828,6 +828,7 @@ public sealed partial class GameSession : Core.Network.Session {
         SendBalanceHash();
         OfferWindows();
         entered = true;
+        server.RestartAtEntry(this);
         return true;
     }
 

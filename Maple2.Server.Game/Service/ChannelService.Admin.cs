@@ -31,6 +31,9 @@ public partial class ChannelService {
                 return Task.FromResult(Notice(request.Notice));
             case AdminRequest.RequestOneofCase.BanWord:
                 return Task.FromResult(BanWord());
+            case AdminRequest.RequestOneofCase.RestartState:
+                server.SetRestart(request.RestartState);
+                return Task.FromResult(new AdminResponse());
             default:
                 return Task.FromResult(new AdminResponse());
         }

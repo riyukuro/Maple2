@@ -10,6 +10,7 @@ using Maple2.Model.Validators;
 using Maple2.Server.Channel.Service;
 using Maple2.Server.Core.Helpers;
 using Maple2.Server.World.Containers;
+using Maple2.Server.World.Restart;
 using Maple2.Server.World.Service;
 using Maple2.Server.Core.Sync;
 using Maple2.Tools.Extensions;
@@ -21,7 +22,7 @@ using LoginClient = Maple2.Server.Login.Service.Login.LoginClient;
 
 namespace Maple2.Server.World;
 
-public class WorldServer : ILoginGate {
+public partial class WorldServer : ILoginGate {
     #region Autofac Autowired
     private readonly GameStorage gameStorage;
     private readonly ChannelClientLookup channelClients;
@@ -51,13 +52,14 @@ public class WorldServer : ILoginGate {
     // The maintenance text (LoginGateRules): set by the GM maintenance command, MAINTENANCE_MESSAGE turns it on at
     // start. Not stored: a world restart goes back to the environment's.
     private string? maintenance;
+    private readonly RestartPlans restarts;
     private static int _globalIdCounter;
 
     private readonly ILogger logger = Log.ForContext<WorldServer>();
 
     private readonly LoginClient login;
 
-    public WorldServer(GameStorage gameStorage, ChannelClientLookup channelClients, ServerTableMetadataStorage serverTableMetadata, GlobalPortalLookup globalPortalLookup, WorldBossLookup worldBossLookup, FieldWarLookup fieldWarLookup, PlayerInfoLookup playerInfoLookup, GuildLookup guildLookup, GuildVsGameLookup guildVsGameLookup, ClubLookup clubLookup, LoginClient login, ItemMetadataStorage itemMetadata, QuestMetadataStorage questMetadata) {
+    public WorldServer(GameStorage gameStorage, ChannelClientLookup channelClients, ServerTableMetadataStorage serverTableMetadata, GlobalPortalLookup globalPortalLookup, WorldBossLookup worldBossLookup, FieldWarLookup fieldWarLookup, PlayerInfoLookup playerInfoLookup, GuildLookup guildLookup, GuildVsGameLookup guildVsGameLookup, ClubLookup clubLookup, LoginClient login, ItemMetadataStorage itemMetadata, QuestMetadataStorage questMetadata, RestartPlans restarts) {
         this.gameStorage = gameStorage;
         this.channelClients = channelClients;
         this.serverTableMetadata = serverTableMetadata;
@@ -71,6 +73,9 @@ public class WorldServer : ILoginGate {
         this.login = login;
         this.itemMetadata = itemMetadata;
         this.questMetadata = questMetadata;
+        this.restarts = restarts;
+        restarts.Due += RestartNow;
+        restarts.Over += RestartOver;
         scheduler = new EventQueue(logger);
         scheduler.Start();
         memoryStringBoards = [];
@@ -226,6 +231,8 @@ public class WorldServer : ILoginGate {
     }
 
     public void Stop() {
+        restarts.Due -= RestartNow;
+        restarts.Over -= RestartOver;
         tokenSource.Cancel();
         thread.Join();
         heartbeatThread.Join();
@@ -780,6 +787,9 @@ public class WorldServer : ILoginGate {
     }
 
     public string? Maintenance => Volatile.Read(ref maintenance);
+
+    // The logins' gate is also shut while the server is down for a planned restart.
+    string? ILoginGate.Maintenance => Maintenance ?? restarts.ClosedText;
 
     // null ends the maintenance.
     public void SetMaintenance(string? message) {

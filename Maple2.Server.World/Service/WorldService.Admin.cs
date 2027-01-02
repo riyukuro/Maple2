@@ -21,6 +21,8 @@ public partial class WorldService {
                 return Task.FromResult(Notice(request));
             case AdminRequest.RequestOneofCase.Maintenance:
                 return Task.FromResult(Maintenance(request.Maintenance));
+            case AdminRequest.RequestOneofCase.Restart:
+                return Task.FromResult(worldServer.Restart(request.RequesterId, request.Restart));
             default:
                 return Task.FromResult(new AdminResponse());
         }

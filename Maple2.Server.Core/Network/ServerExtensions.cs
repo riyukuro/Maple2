@@ -57,6 +57,10 @@ public enum ServerExtension {
     // The client says first which of them it knows, and is sent nothing else.
     ServerBlocks = 14,
 
+    // Planned restarts (every connection). On a game connection extension command ServerRestart tells the plan (when, how
+    // long, why), its end and "down now", and gives the client a note for its account; on a login connection after the
+    // restart the client comes back with the note and the key it made for it instead of a password (ReturnProof).
+    ServerRestart = 15,
     // What the server tells a client's server list (login connections only, offered while SERVER_INFO names a file):
     // extension command ServerInfo gives its text, picture, addresses and players online to a client that asks. The list
     // asks on a connection of its own that never logs in.
@@ -68,7 +72,7 @@ public readonly record struct ExtensionSet(ulong Bits) {
     public static readonly ExtensionSet Empty = new(0);
 
     // The extensions every connection offers; a login or game session adds its own (Session.Offer).
-    public static readonly ExtensionSet Implemented = Of(ServerExtension.ChannelLoad);
+    public static readonly ExtensionSet Implemented = Of(ServerExtension.ChannelLoad, ServerExtension.ServerRestart);
 
     public bool IsEmpty => Bits == 0;
 

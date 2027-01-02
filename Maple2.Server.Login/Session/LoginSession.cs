@@ -17,6 +17,7 @@ using Maple2.Server.Core.Helpers;
 using Maple2.Server.Core.Network;
 using Maple2.Server.Core.PacketHandlers;
 using Maple2.Server.Core.Packets;
+using Maple2.Server.Global.Service;
 using Maple2.Server.World.Service;
 using static Maple2.Model.Error.CharacterCreateError;
 using WorldClient = Maple2.Server.World.Service.World.WorldClient;
@@ -50,6 +51,9 @@ public class LoginSession : Core.Network.Session {
 
     // The pack the client said it runs with (ExtensionCommand.ServerData); null until it did.
     public byte[]? DataLaid { get; set; }
+
+    // The return after a planned restart (ExtensionCommand.ServerRestart): this connection's two numbers, then the note.
+    public ReturnLogin? Return { get; set; }
 
     // True when this server's players need its data and a client that agreed on the extension runs without it, or with
     // another pack. Our client asks its player before it logs in, so this is for one that logs in all the same. A client without the

@@ -15,6 +15,7 @@ using Maple2.Server.Channel.Service;
 using Maple2.Server.Tests.Game;
 using Maple2.Server.World;
 using Maple2.Server.World.Containers;
+using Maple2.Server.World.Restart;
 using Maple2.Server.World.Service;
 using Serilog;
 using ChannelClient = Maple2.Server.Channel.Service.Channel.ChannelClient;
@@ -102,6 +103,7 @@ public class ChannelDownNoticeTests {
         Set(world, "channelClients", channels);
         Set(world, "memoryStringBoards", new ConcurrentDictionary<int, string>());
         Set(world, "noticeMutex", new object());
+        Set(world, "restarts", new RestartPlans(new HandStore()));
         Set(world, "logger", logger);
 
         service = (WorldService) RuntimeHelpers.GetUninitializedObject(typeof(WorldService));
@@ -212,7 +214,8 @@ public class ChannelDownNoticeTests {
         var entries = (System.Collections.IDictionary) typeof(ChannelClientLookup).GetField("channels", Any)!.GetValue(channels)!;
         MethodInfo active = typeof(ChannelClientLookup).GetMethod("Active", Any)!;
         Assert.DoesNotThrow(() => active.Invoke(channels, [entries[1]]));
-        Assert.That(down.Calls, Is.EqualTo(new[] { "AddStringBoard" }));
+        // The planned restart comes after the boards, and is still told.
+        Assert.That(down.Calls, Is.EqualTo(new[] { "AddStringBoard", "RestartState" }));
     }
 
     private object Entry(int id) => ((System.Collections.IDictionary) typeof(ChannelClientLookup).GetField("channels", Any)!.GetValue(channels)!)[id]!;

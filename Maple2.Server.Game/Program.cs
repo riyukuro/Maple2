@@ -209,6 +209,7 @@ builder.Services.AddSingleton<WorldLink>(provider => {
     var server = provider.GetRequiredService<GameServer>();
     var world = provider.GetRequiredService<WorldClient>();
     var lifetime = provider.GetRequiredService<IHostApplicationLifetime>();
+    server.StopProcess = lifetime.StopApplication;
     return new WorldLink(response.GameChannel, () => {
         AddChannelResponse again = world.AddChannel(new AddChannelRequest {
             GameIp = Target.GameIp.ToString(),
