@@ -271,4 +271,15 @@ public class PartImportTests {
         Assert.That(Import(context, b, "ban-word", fact: Length()), Does.Contain("Written: ban-word.").And.Not.Contain("Taken along"));
         Assert.That(Import(context, c, "ban-word", fact: Length()), Does.Contain("Taken along: trigger (what it takes from ban-word is not the same)"));
     });
+
+    // The skills of a server pack are found by a comparison, not by a mapper's reads.
+    [Test]
+    public void AFactThatIsNoTables_IsAlwaysCompared() => WithDatabase(context => {
+        using Packs packs = Pack("<a />", "<a />");
+        ImportFact Skills(uint digest) => new("pack-skills", [], () => digest);
+        Import(context, packs, null, fact: Skills(1));
+        Assert.That(Import(context, packs, "ban-word", fact: Skills(1)), Does.Not.Contain("Taken along"));
+        Assert.That(Import(context, packs, "ban-word", fact: Skills(2)), Does.Contain("Taken along: trigger (not the same as at its last import: @pack-skills)"));
+        Assert.That(Import(context, packs, "ban-word", fact: Skills(2)), Does.Not.Contain("Taken along"));
+    });
 }

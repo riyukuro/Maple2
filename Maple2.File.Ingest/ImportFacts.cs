@@ -22,6 +22,8 @@ public sealed class ImportFacts {
     public readonly ImportFact Item;
     // The skills the items give.
     public readonly ImportFact ItemSkill;
+    // What a server pack changed of the played client's skills: found by a comparison that no mapper's reads show.
+    public readonly ImportFact PackSkills;
     // The npcs that are there (spawn points).
     public readonly ImportFact Npc;
     // The xblocks of the maps.
@@ -30,13 +32,14 @@ public sealed class ImportFacts {
     public readonly ImportFact? QuestGuard;
     public QuestMapper.PlayedClientGuard? Guard { get; private set; }
 
-    public ImportFacts(MetadataContext context, bool playedClient) {
+    public ImportFacts(MetadataContext context, bool playedClient, PackSkills? packSkills) {
         this.context = context;
         bool itemsLoaded = false;
         Item = new ImportFact("item", ["item"], () => Lines(ItemMapper.ItemFactsById.OrderBy(item => item.Key)
             .Select(item => $"{item.Key} {item.Value.NotInPlayedClient} {item.Value.Rank} {item.Value.JumpingTargetLevel}")), LoadItems);
         ItemSkill = new ImportFact("item-skill", ["item"], () => Lines(ItemMapper.ItemFactsById.Values
             .Select(item => item.Skill is { } skill ? $"{skill.Id} {skill.WeaponId}" : "-").Distinct().Order(StringComparer.Ordinal)), LoadItems);
+        PackSkills = new ImportFact("pack-skills", [], () => packSkills == null ? 0 : Lines(packSkills.Laid()));
         Npc = new ImportFact("npc", ["npc"], () => Lines(NpcMapper.NpcIds.Order().Select(id => id.ToString())), () => {
             NpcMapper.NpcIds.Clear();
             NpcMapper.NpcIds.UnionWith(context.NpcMetadata.AsNoTracking().Select(npc => npc.Id));

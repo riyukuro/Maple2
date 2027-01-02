@@ -13,7 +13,7 @@ namespace Maple2.File.Ingest;
 // another one than at its last run.
 public sealed class ImportFact(string name, string[] from, Func<uint> digest, Action? load = null) {
     public string Name => "@" + name;
-    // The tables whose rows it is made of.
+    // The tables whose rows it is made of; none when it is made of something else, and is then always compared.
     public IReadOnlyList<string> From => from;
 
     private bool ready;
@@ -118,9 +118,9 @@ public sealed class ImportRun : IDisposable {
         if (tied.TryGetValue(table, out string[]? others) && others.FirstOrDefault(other => only.Contains(other) || OwnReason(other) != null) is { } with) {
             return $"it is made together with {with}";
         }
-        foreach (ImportFact fact in needs.Where(fact => fact.From.Any(changed.Contains))) {
+        foreach (ImportFact fact in needs.Where(fact => fact.From.Count == 0 || fact.From.Any(changed.Contains))) {
             if (!stored[table].TryGetValue(fact.Name, out uint old) || old != fact.Digest()) {
-                return $"what it takes from {string.Join(", ", fact.From.Where(changed.Contains))} is not the same";
+                return fact.From.Count == 0 ? $"not the same as at its last import: {fact.Name}" : $"what it takes from {string.Join(", ", fact.From.Where(changed.Contains))} is not the same";
             }
         }
         return null;

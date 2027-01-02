@@ -211,6 +211,18 @@ if (serverDataDir != null) {
     throw new FileNotFoundException($"Could not find Server.m2d file at path: {serverPath}\n" + DataPack.Hint);
 }
 
+// The skills that a server pack changes, checked before a database is touched.
+var skillProblems = new List<string>();
+PackSkills? packSkills = PackSkills.Read(xmlPath, playedXmlPath, PlayedClientOverlay.Files(playedOverlayDirs).Keys.ToArray(), locale, env,
+    Environment.GetEnvironmentVariable, skillProblems, Console.Out);
+if (skillProblems.Count > 0) {
+    Console.Error.WriteLine("The changed skills cannot be imported, nothing was changed:\n  " + string.Join("\n  ", skillProblems));
+    Environment.Exit(1);
+}
+if (packSkills != null) {
+    Console.WriteLine(packSkills);
+}
+
 // The migrations of the game database (GAME_DB_NAME) run in the World server's project.
 if (only == null) {
     DotnetTool.EnsureEf();
@@ -327,7 +339,7 @@ IReadOnlySet<string> skippedMaps = XBlockErrors.Names(Environment.GetEnvironment
 // known as that table's source.
 using var run = new ImportRun(metadataContext, reads, () => ImportSettings.Of(reads, language, locale, ClientVersion.Number), only,
     AttendGiftReplay.IngestNow(), Console.Out);
-var facts = new ImportFacts(metadataContext, playedReader != null);
+var facts = new ImportFacts(metadataContext, playedReader != null, packSkills);
 
 run.Step(() => new TriggerMapper(xmlReader, playedReader));
 run.Step(() => new ItemMapper(xmlReader, language, false, playedReader, GlobalDropBoxes(), serverReader));
@@ -355,7 +367,7 @@ run.Step(() => new UgcMapMapper(xmlReader));
 run.Step(() => new ExportedUgcMapMapper(xmlReader));
 run.Step(() => new RideMapper(xmlReader, playedReader));
 run.Step(() => new ScriptMapper(xmlReader, language, playedReader));
-run.Step(() => new SkillMapper(xmlReader, language, playedReader), facts.ItemSkill);
+run.Step(() => new SkillMapper(xmlReader, language, playedReader, packSkills), facts.ItemSkill, facts.PackSkills);
 run.Step(() => new TableMapper(xmlReader, language, playedReader, serverReader, locale));
 run.Step(() => new AchievementMapper(xmlReader, playedReader));
 run.Step(() => new FunctionCubeMapper(xmlReader, playedReader));
