@@ -53,12 +53,11 @@ public partial class GlobalService {
                     return Answered(RegisterResponse.Types.Answer.Taken);
                 }
             }
-            if (passwords.TryRun(() => GameStorage.Request.HashPassword(request.Password)) is not { } hashing) {
-                logger.Warning("A new account was refused: too many password checks are waiting");
+            (counts, string? hash) = await Work(() => GameStorage.Request.HashPassword(request.Password), address, context);
+            if (hash == null) {
+                LogBusy("A new account");
                 return Answered(RegisterResponse.Types.Answer.Limited);
             }
-            counts = true;
-            string hash = await hashing;
             if (CreateAccount(username, hash, machineId, out Account _) == null) {
                 return Answered(RegisterResponse.Types.Answer.Taken);
             }
