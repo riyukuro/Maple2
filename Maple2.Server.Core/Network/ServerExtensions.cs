@@ -52,6 +52,11 @@ public enum ServerExtension {
     // it; the description is data, never code.
     ServerWindows = 13,
 
+    // Blocks of a server with features of its own (game connections, offered while a feature uses them,
+    // ServerBlockFeatures): panels, fillings of a place in a game window, marks and words (extension command ServerBlocks).
+    // The client says first which of them it knows, and is sent nothing else.
+    ServerBlocks = 14,
+
     // What the server tells a client's server list (login connections only, offered while SERVER_INFO names a file):
     // extension command ServerInfo gives its text, picture, addresses and players online to a client that asks. The list
     // asks on a connection of its own that never logs in.

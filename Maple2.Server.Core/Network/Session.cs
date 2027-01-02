@@ -298,6 +298,8 @@ public abstract partial class Session : IDisposable {
     public virtual bool AcceptsPacket(RecvOp op) => true;
     // True for such an op that the client sends then by the rules: it is dropped without a line in the log.
     public virtual bool ExpectsEarly(RecvOp op) => false;
+    // A packet of such an op that the session does take, and has taken when this returns true.
+    public virtual bool TakesEarly(RecvOp op, IByteReader reader) => false;
     private static readonly IReadOnlySet<RecvOp> NoOps = new HashSet<RecvOp>();
 
     // Held by PacketRouter around each handler it runs on the receive thread. A game session's move save takes it to

@@ -8,7 +8,7 @@ namespace Maple2.Server.Core.Packets;
 // name is one of the few characters a name may have.
 public abstract record ServerWindowRequest {
     // The kind byte of the hello, which the server takes before the player is in the field.
-    public const byte HelloKind = 0;
+    public const byte HelloKind = 0, PressKind = 2;
     // The most bytes of a message, the command byte included: a press with its 20 values is under 1 KB.
     public const int MaxSize = 4096;
     public const int MaxParts = 64;
@@ -38,7 +38,7 @@ public abstract record ServerWindowRequest {
         ServerWindowRequest? request = kind switch {
             HelloKind => ReadHello(ref reader),
             1 => new Ask(reader.UInt(), reader.Name()),
-            2 => ReadPress(ref reader),
+            PressKind => ReadPress(ref reader),
             3 => new Closed(reader.UInt()),
             4 => new Again(reader.UInt()),
             _ => null,

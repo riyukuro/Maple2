@@ -30,6 +30,9 @@ public sealed class ServerWindowForm {
         return form;
     }
 
+    // A description that is not compared with a later one: "seconds" stay as they are, and may be anything.
+    public static ServerWindowForm Fixed(JsonObject described) => new((JsonObject) JsonNode.Parse(described.ToJsonString())!);
+
     // Throws FormatException when an address names two things, or nothing: the client does not take such a window.
     public void Check() {
         var names = new HashSet<string> { "foot", "window" };
@@ -99,6 +102,9 @@ public sealed class ServerWindowForm {
             }
         }
     }
+
+    // The kinds of part it is made of.
+    public IEnumerable<(string Kind, long Version)> Kinds() => AllParts().Select(part => (Text(part, "part"), part["v"] == null ? 1 : Whole(part["v"])));
 
     // Each number and choice by its part. Options: the choice's options, null for a number.
     public IEnumerable<(string Part, long Min, long Max, long Step, string? Options)> Values() {

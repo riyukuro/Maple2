@@ -275,7 +275,7 @@ public abstract partial class Session {
             // An answer (0) that comes late sets the client's clock back; the next request (2) is a second away.
             SendOp.ResponseTimeSync => packet.Length > 2 && packet[2] is (0 or 2),
             // The early copy of a movement whose UserSync or RideSync follows.
-            SendOp.Extension => packet.Length > 2 && packet[2] == (byte) ExtensionCommand.RemoteMotion,
+            SendOp.Extension => packet.Length > 2 && (packet[2] == (byte) ExtensionCommand.RemoteMotion || ServerBlockPacket.OfTheMoment(packet)),
             _ => false,
         };
     }
