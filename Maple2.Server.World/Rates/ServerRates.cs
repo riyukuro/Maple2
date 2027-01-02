@@ -46,7 +46,7 @@ public sealed class ServerRates : IDisposable {
                 plan = plan with { Event = null };
                 Keep();
             }
-            Arm();
+            Arm(Now);
         }
     }
 
@@ -129,7 +129,7 @@ public sealed class ServerRates : IDisposable {
         }
         plan = to;
         bool stored = Keep();
-        Arm();
+        Arm(Now);
         return (plan, null, stored);
     }
 
@@ -143,14 +143,14 @@ public sealed class ServerRates : IDisposable {
         }
     }
 
-    // The event's start, then its end.
-    private void Arm() {
+    // The event's start, then its end, as seen at one moment: a second look at the clock may find a start that the first
+    // one did not, and nobody would be told of it.
+    private void Arm(DateTimeOffset now) {
         timer?.Dispose();
         timer = null;
         if (disposed || plan.Event is not { } planned) {
             return;
         }
-        DateTimeOffset now = Now;
         TimeSpan wait = (now < planned.Start ? planned.Start : planned.End) - now;
         timer = clock.CreateTimer(_ => Tick(), null, wait < TimeSpan.Zero ? TimeSpan.Zero : wait > STEP ? STEP : wait, Timeout.InfiniteTimeSpan);
         running = now >= planned.Start;
@@ -160,26 +160,27 @@ public sealed class ServerRates : IDisposable {
     private bool running;
 
     private void Tick() {
-        RatePlan now;
+        RatePlan turned;
         bool started;
         lock (mutex) {
             if (disposed || plan.Event is not { } planned) {
                 return;
             }
-            bool ended = Now >= planned.End;
-            started = !running && !ended && Now >= planned.Start;
+            DateTimeOffset now = Now;
+            bool ended = now >= planned.End;
+            started = !running && !ended && now >= planned.Start;
             if (ended) {
                 plan = plan with { Event = null };
                 Keep();
             }
-            Arm();
+            Arm(now);
             if (!ended && !started) {
                 return;
             }
-            now = plan;
+            turned = plan;
         }
         try {
-            Turned?.Invoke(now, started);
+            Turned?.Invoke(turned, started);
         } catch (Exception ex) {
             logger.Error(ex, "The rates' event at its time");
         }

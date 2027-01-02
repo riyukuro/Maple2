@@ -39,7 +39,29 @@ public class ServerRatesTests {
         public int Made { get; private set; }
         public int Running => timers.Count(timer => timer.At != null);
 
-        public override DateTimeOffset GetUtcNow() => now;
+        // How far the clock moves at each look at it.
+        public TimeSpan Drift;
+
+        public override DateTimeOffset GetUtcNow() {
+            DateTimeOffset seen = now;
+            now += Drift;
+            return seen;
+        }
+
+        // The machine's clock is set: the timers go on with what they had left.
+        public void Jump(TimeSpan time) {
+            now += time;
+            foreach (HandTimer timer in timers) {
+                timer.At += time;
+            }
+        }
+
+        // Every timer runs now, before its time.
+        public void RunEarly() {
+            foreach (HandTimer timer in timers.ToArray()) {
+                timer.Run();
+            }
+        }
 
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) {
             var timer = new HandTimer(this, callback, state);
@@ -161,6 +183,24 @@ public class ServerRatesTests {
             Assert.That(store.Row, Is.EqualTo("150,100,100,100"));
             Assert.That(clock.Running, Is.Zero);
         });
+    }
+
+    // A timer runs up to a moment before its time, and the clock goes on while the tick is at work: whatever the two are,
+    // the start and the end are told once each.
+    [Test]
+    public void ATimerThatRunsEarly_LosesNoStart() {
+        for (int early = 0; early <= 12; early++) {
+            clock = new Clock();
+            store = new Store();
+            Start();
+            rates.SetEvent(Double, Seconds(0) + 10, Seconds(0) + 20);
+            clock.Jump(TimeSpan.FromSeconds(10) - TimeSpan.FromMilliseconds(early));
+            clock.Drift = TimeSpan.FromMilliseconds(1);
+            clock.RunEarly();
+            clock.Drift = TimeSpan.Zero;
+            clock.Advance(TimeSpan.FromSeconds(30));
+            Assert.That(turned.Select(turn => turn.Started), Is.EqualTo(new[] { true, false }), $"{early} ms early");
+        }
     }
 
     [Test]
