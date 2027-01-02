@@ -12,8 +12,9 @@ namespace Maple2.Server.World.Rates;
 /// </summary>
 public sealed class ServerRates : IDisposable {
     public static readonly TimeSpan FURTHEST = TimeSpan.FromDays(366);
-    // No timer runs longer; a start further away is waited for in steps.
-    private static readonly TimeSpan STEP = TimeSpan.FromDays(1);
+    // No timer runs longer: it counts the time that passes, not the clock, which may be set while an event is planned. A
+    // step that finds neither the start nor the end reads the clock and nothing else.
+    private static readonly TimeSpan STEP = TimeSpan.FromMinutes(1);
 
     private readonly object mutex = new();
     private readonly IRatesStore store;

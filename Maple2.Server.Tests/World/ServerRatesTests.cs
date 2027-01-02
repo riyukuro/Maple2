@@ -185,6 +185,30 @@ public class ServerRatesTests {
         });
     }
 
+    // The machine's clock was hours slow and is set right: the start and the end are told within a minute of their times.
+    [Test]
+    public void AClockThatIsSet_MovesTheStartAndTheEnd() {
+        rates.SetEvent(Double, Seconds(10), Seconds(20));
+        clock.Jump(TimeSpan.FromHours(12));
+        clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.That(turned.Select(turn => turn.Started), Is.EqualTo(new[] { true }));
+
+        clock.Jump(TimeSpan.FromHours(12));
+        clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.That(turned.Select(turn => turn.Started), Is.EqualTo(new[] { true, false }));
+        Assert.That((store.Row, clock.Running), Is.EqualTo(((string?) null, 0)));
+    }
+
+    // Set back behind a start that was told: the event is planned again, and its start is told again.
+    [Test]
+    public void AClockThatIsSetBack_StartsTheEventAgain() {
+        rates.SetEvent(Double, Seconds(1), Seconds(20));
+        clock.Advance(TimeSpan.FromHours(2));
+        clock.Jump(TimeSpan.FromHours(-3));
+        clock.Advance(TimeSpan.FromHours(3));
+        Assert.That(turned.Select(turn => turn.Started), Is.EqualTo(new[] { true, true }));
+    }
+
     // A timer runs up to a moment before its time, and the clock goes on while the tick is at work: whatever the two are,
     // the start and the end are told once each.
     [Test]
