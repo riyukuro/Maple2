@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Net;
 using System.Net.Sockets;
 using System.Threading.Tasks;
@@ -35,6 +36,32 @@ public class InternalGrpcTests {
     [TestCase(null, true, "0.0.0.0", null, ExpectedResult = "127.0.0.1")]
     public string BindAddress(string? setting, bool container, string bind, string? peer) {
         return Target.ParseGrpcBindAddress(setting, container, IPAddress.Parse(bind), null, peer, "127.0.0.1").ToString();
+    }
+
+    private const string Open = "without a GRPC_SECRET";
+    private const string Shut = "servers on other hosts need";
+    private const string Unread = "is not an IP address";
+
+    // A port other machines can reach without a secret is named in the log, once.
+    [TestCase("192.0.2.5", "", "192.0.2.5", "192.0.2.6", ExpectedResult = new[] { Open })]
+    [TestCase("0.0.0.0", "", "0.0.0.0", null, ExpectedResult = new[] { Open })]
+    [TestCase("::", "", "::", null, ExpectedResult = new[] { Open })]
+    [TestCase("192.0.2.5", "a secret", "192.0.2.5", "192.0.2.6", ExpectedResult = new string[0])]
+    // Containers on several machines: no GRPC_BIND_IP, and the port follows MS2_BIND_IP.
+    [TestCase("0.0.0.0", "", null, "192.0.2.6", ExpectedResult = new[] { Open })]
+    [TestCase("0.0.0.0", "", null, "world.example.com", ExpectedResult = new[] { Open })]
+    [TestCase("0.0.0.0", "", "nonsense", "192.0.2.6", ExpectedResult = new[] { Unread, Open })]
+    [TestCase("0.0.0.0", "a secret", null, "192.0.2.6", ExpectedResult = new string[0])]
+    // compose.yml as it is, and one machine.
+    [TestCase("0.0.0.0", "", null, "world", ExpectedResult = new string[0])]
+    [TestCase("127.0.0.1", "", null, null, ExpectedResult = new string[0])]
+    [TestCase("127.0.0.1", "", "127.0.0.1", "127.0.0.1", ExpectedResult = new string[0])]
+    // Peers elsewhere that cannot reach this one.
+    [TestCase("127.0.0.1", "", null, "192.0.2.6", ExpectedResult = new[] { Shut })]
+    [TestCase("127.0.0.1", "", "nonsense", null, ExpectedResult = new[] { Unread })]
+    public string[] StartWarnings(string address, string secret, string? setting, string? peer) {
+        return GrpcSecret.SettingWarnings(IPAddress.Parse(address), secret, setting, null, peer, "127.0.0.1")
+            .Select(line => new[] { Open, Shut, Unread }.Single(line.Contains)).ToArray();
     }
 
     [TestCase("one secret", "one secret", StatusCode.OK)]

@@ -32,19 +32,36 @@ public sealed class GrpcSecret : Interceptor {
         }
     }
 
-    // One line at start for settings that leave the internal calls open, or that no other host can reach.
+    // A line at start for each setting that leaves the internal calls open, or that no other host can reach.
     public static void WarnOfSettings() {
-        bool loopback = IPAddress.IsLoopback(Target.GrpcBindAddress);
-        string? setting = Environment.GetEnvironmentVariable("GRPC_BIND_IP");
-        if (!string.IsNullOrWhiteSpace(setting) && !IPAddress.TryParse(setting.Trim(), out _)) {
-            Log.Warning("GRPC_BIND_IP is not an IP address and is not used: the internal gRPC port listens on {Address}", Target.GrpcBindAddress);
-        } else if (!loopback && Target.GrpcSecret.Length == 0 && !string.IsNullOrWhiteSpace(setting)) {
-            Log.Warning("The internal gRPC port listens on {Address} without a GRPC_SECRET: whoever reaches it controls the server", Target.GrpcBindAddress);
+        foreach (string warning in SettingWarnings(Target.GrpcBindAddress, Target.GrpcSecret, Environment.GetEnvironmentVariable("GRPC_BIND_IP"),
+                     Environment.GetEnvironmentVariable("GRPC_WORLD_IP"), Environment.GetEnvironmentVariable("GRPC_LOGIN_IP"),
+                     Environment.GetEnvironmentVariable("GRPC_GAME_IP"))) {
+            Log.Warning("{Warning:l}", warning);
         }
-        string[] peers = ["GRPC_WORLD_IP", "GRPC_LOGIN_IP", "GRPC_GAME_IP"];
-        if (loopback && peers.Any(peer => Target.OtherHost(Environment.GetEnvironmentVariable(peer)))) {
-            Log.Warning("The internal gRPC port listens on {Address} only; servers on other hosts need GRPC_BIND_IP here", Target.GrpcBindAddress);
+    }
+
+    // address = where the port listens, setting = GRPC_BIND_IP, peers = the GRPC_*_IP settings.
+    public static IReadOnlyList<string> SettingWarnings(IPAddress address, string secret, string? setting, params string?[] peers) {
+        var warnings = new List<string>();
+        bool loopback = IPAddress.IsLoopback(address);
+        bool set = IPAddress.TryParse(setting?.Trim(), out _);
+        if (!set && !string.IsNullOrWhiteSpace(setting)) {
+            warnings.Add($"GRPC_BIND_IP is not an IP address and is not used: the internal gRPC port listens on {address}");
         }
+        // The containers of one compose network, whose peers are service names, are not warned: nothing outside reaches their port.
+        if (!loopback && secret.Length == 0 && (set || peers.Any(OtherMachine))) {
+            warnings.Add($"The internal gRPC port listens on {address} without a GRPC_SECRET: whoever reaches it controls the server");
+        }
+        if (loopback && peers.Any(Target.OtherHost)) {
+            warnings.Add($"The internal gRPC port listens on {address} only; servers on other hosts need GRPC_BIND_IP and GRPC_SECRET here");
+        }
+        return warnings;
+    }
+
+    // True for a peer named by an address or a full host name. A bare name is a service of the same compose network.
+    private static bool OtherMachine(string? peer) {
+        return Target.OtherHost(peer) && (IPAddress.TryParse(peer!.Trim(), out _) || peer.Contains('.'));
     }
 
     private void Require(ServerCallContext context) {
