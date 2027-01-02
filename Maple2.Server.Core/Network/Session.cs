@@ -826,9 +826,11 @@ public abstract partial class Session : IDisposable {
     }
 
     // What the packet log shows of a sent packet: its bytes, but only the length of the design upload address, which
-    // holds the account's upload token.
+    // holds the account's upload token, and of the note a player comes back with after a planned restart.
     public static string SendText(byte[] packet, int length) =>
-        UgcPacket.IsEndpoint(packet.AsSpan(0, length)) ? $"{length} bytes (an upload address: not shown)" : packet.ToHexString(length, ' ');
+        UgcPacket.IsEndpoint(packet.AsSpan(0, length)) ? $"{length} bytes (an upload address: not shown)"
+        : IsNote(packet.AsSpan(0, length), 3) ? $"{length} bytes (a return note: not shown)"
+        : packet.ToHexString(length, ' ');
 
     private void LogRecv(byte[] packet) {
         short op = (short) (packet[1] << 8 | packet[0]);
@@ -849,17 +851,24 @@ public abstract partial class Session : IDisposable {
     }
 
     // What the packet log shows of a received packet: its bytes, but only the length of a login (it holds the password
-    // or the ticket), of a request for an account (the password) and of a reconnect request (it names the account, the character and the machine).
+    // or the ticket), of a request for an account (the password), of a return note and of a reconnect request (it names
+    // the account, the character and the machine).
     public static string RecvText(byte[] packet) {
         return (RecvOp) (short) (packet[1] << 8 | packet[0]) switch {
             RecvOp.ResponseLogin => $"{packet.Length} bytes (a login: not shown)",
             RecvOp.Extension when IsRegister(packet) => $"{packet.Length} bytes (a new account: not shown)",
+            RecvOp.Extension when IsNote(packet, 2) => $"{packet.Length} bytes (a return note: not shown)",
             RecvOp.Reconnect => $"{packet.Length} bytes (a reconnect: not shown)",
             _ => packet.ToHexString(packet.Length, ' '),
         };
     }
 
     private static bool IsRegister(ReadOnlySpan<byte> packet) => packet.Length > 2 && packet[2] == (byte) ExtensionCommand.Register;
+
+    // The planned restart's command that carries a note: kind 3 from the server, kind 2 from the client.
+    private static bool IsNote(ReadOnlySpan<byte> packet, byte kind) =>
+        packet.Length > 3 && (RecvOp) (short) (packet[1] << 8 | packet[0]) == RecvOp.Extension
+        && packet[2] == (byte) ExtensionCommand.ServerRestart && packet[3] == kind;
 
     // LOCAL TEST HOOK: TST_PKT_DIR set -> append each client-sent packet to <dir>/pkt.<CharacterId>.log as "op<TAB>len<TAB>hex"
     public static void TstAppend(long characterId, string line) {
@@ -871,12 +880,13 @@ public abstract partial class Session : IDisposable {
         TstAppend(CharacterId, TstText(op, packet));
     }
 
-    // The TST_PKT_DIR line of a received packet: a login, a request for an account or a reconnect shows its length
-    // only, as in the packet log (RecvText).
+    // The TST_PKT_DIR line of a received packet: a login, a request for an account, a return note or a reconnect shows
+    // its length only, as in the packet log (RecvText).
     public static string TstText(short op, ReadOnlySpan<byte> packet) =>
         (RecvOp) op switch {
             RecvOp.ResponseLogin => $"0x{op:X4}\t{packet.Length}\t(a login: not shown)",
             RecvOp.Extension when IsRegister(packet) => $"0x{op:X4}\t{packet.Length}\t(a new account: not shown)",
+            RecvOp.Extension when IsNote(packet, 2) => $"0x{op:X4}\t{packet.Length}\t(a return note: not shown)",
             RecvOp.Reconnect => $"0x{op:X4}\t{packet.Length}\t(a reconnect: not shown)",
             _ => $"0x{op:X4}\t{packet.Length}\t{Convert.ToHexString(packet)}",
         };

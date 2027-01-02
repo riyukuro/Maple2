@@ -122,6 +122,24 @@ public class ReturnProofTests {
         });
     }
 
+    // The packet log and the local test capture show the length alone of the two packets with a note, whole and cut off.
+    [Test]
+    public void TheLogs_DoNotShowANote() {
+        byte[] key = Enumerable.Repeat((byte) 0x11, 64).ToArray(), note = Enumerable.Repeat((byte) 0x22, 153).ToArray();
+        byte[] sent = ExtensionPacket.RestartNote(Plan, key, note).ToArray();
+        byte[] received = [0x00, 0x7E, 0x0E, 0x02, .. note, .. key];
+        byte[] cut = received[..40];
+        byte[] ask = [0x00, 0x7E, 0x0E, 0x01, 0xAB], ended = ExtensionPacket.RestartEnded().ToArray();
+        Assert.Multiple(() => {
+            Assert.That(Session.SendText(sent, sent.Length), Is.EqualTo($"{sent.Length} bytes (a return note: not shown)"));
+            Assert.That(Session.RecvText(received), Is.EqualTo($"{received.Length} bytes (a return note: not shown)"));
+            Assert.That(Session.TstText(0x7E00, received), Is.EqualTo($"0x7E00\t{received.Length}\t(a return note: not shown)"));
+            Assert.That(Session.RecvText(cut), Is.EqualTo("40 bytes (a return note: not shown)"));
+            Assert.That(Session.RecvText(ask), Is.EqualTo("00 7E 0E 01 AB"));
+            Assert.That(Session.SendText(ended, ended.Length), Is.EqualTo("00 7E 0E 01"));
+        });
+    }
+
     [Test]
     public void ThePackets_ByTheByte() {
         var plan = new RestartState { PlanId = ByteString.CopyFrom(Plan), DownSeconds = 600, SpreadSeconds = 5, Reason = "Ab" };
