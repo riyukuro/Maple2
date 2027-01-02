@@ -75,6 +75,9 @@ public sealed class RestartPlans : IDisposable {
 
     /// <summary>The plan's time has come: the login is closed already. Called outside the lock.</summary>
     public event Action<RestartPlan>? Due;
+    /// <summary>The announced plan ended by itself, an hour after the server was expected back: nobody restarted it,
+    /// and the login is open again. Called outside the lock.</summary>
+    public event Action? Over;
 
     public RestartPlans(IRestartStore store, TimeProvider? clock = null) {
         this.store = store;
@@ -113,7 +116,7 @@ public sealed class RestartPlans : IDisposable {
     }
 
     /// <summary>Whether there is a plan, or one of before this start whose notes are still good.</summary>
-    public bool Any {
+    internal bool Any {
         get {
             lock (mutex) {
                 return plans.Count > 0;
@@ -376,6 +379,7 @@ public sealed class RestartPlans : IDisposable {
 
     private void Tick() {
         RestartPlan? due = null;
+        bool over = false;
         lock (mutex) {
             if (disposed) {
                 return;
@@ -389,6 +393,7 @@ public sealed class RestartPlans : IDisposable {
                 if (current != null && id == Convert.ToHexString(current.Id)) {
                     current = null;
                     closed = false;
+                    over = true;
                 }
                 Drop(id);
             }
@@ -399,6 +404,13 @@ public sealed class RestartPlans : IDisposable {
                 Due?.Invoke(due);
             } catch (Exception ex) {
                 logger.Error(ex, "The restart at its time");
+            }
+        }
+        if (over) {
+            try {
+                Over?.Invoke();
+            } catch (Exception ex) {
+                logger.Error(ex, "The restart that ended by itself");
             }
         }
     }

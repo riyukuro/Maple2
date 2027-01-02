@@ -46,13 +46,13 @@ public partial class WorldServer {
         }
     }
 
-    // What a channel that comes up is told; null when the World knows of no restart, before or after this start.
-    public RestartState? RestartReplay() {
-        RestartState state = State();
-        if (state.Now) {
-            return null;
-        }
-        return state.PlanId.Length > 0 || restarts.Any ? state : null;
+    // What a channel that comes up is told, also "none": one that was lost for a while may hold a restart that was
+    // moved, came or ended since. Never with Stop: a channel that is there again after its own stop would stop again.
+    public RestartState RestartReplay() => State();
+
+    private void RestartOver() {
+        logger.Information("The restart did not take place: the login is open again");
+        Tell(State());
     }
 
     private RestartState State() {

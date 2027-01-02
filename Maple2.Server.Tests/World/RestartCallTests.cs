@@ -82,6 +82,7 @@ public class RestartCallTests {
         typeof(WorldService).GetField("worldServer", Any)!.SetValue(service, world);
         typeof(WorldService).GetField("logger", Any)!.SetValue(service, logger);
         plans.Due += plan => typeof(WorldServer).GetMethod("RestartNow", Any)!.Invoke(world, [plan]);
+        plans.Over += () => typeof(WorldServer).GetMethod("RestartOver", Any)!.Invoke(world, []);
     }
 
     [TearDown]
@@ -169,17 +170,29 @@ public class RestartCallTests {
         Assert.That(((ILoginGate) world).Maintenance, Is.Null);
     }
 
-    // A channel that comes up: the plan while one is announced; nothing when the World never had one; "none any more"
-    // once it is past, for a channel that ran on while the World started again.
+    // A channel that comes up, or comes back: the restart as it is, also that its time came while the channel was lost,
+    // and "none", which a channel that knew of none does not pass on.
     [Test]
     public void AChannelThatComesUp_IsTold() {
-        Assert.That(world.RestartReplay(), Is.Null);
+        Assert.That(world.RestartReplay(), Is.EqualTo(new RestartState()));
         Call(1, 30, 10, "Update");
-        Assert.That(world.RestartReplay()!.Reason, Is.EqualTo("Update"));
+        Assert.That((world.RestartReplay().Reason, world.RestartReplay().Now), Is.EqualTo(("Update", false)));
         clock.Advance(TimeSpan.FromMinutes(30));
-        Assert.That(world.RestartReplay(), Is.Null, "a channel that starts while the server is down");
+        Assert.That((world.RestartReplay().Reason, world.RestartReplay().Now, world.RestartReplay().Stop), Is.EqualTo(("Update", true, false)));
         Call(0);
-        Assert.That(world.RestartReplay()!.PlanId, Is.Empty);
+        Assert.That(world.RestartReplay(), Is.EqualTo(new RestartState()));
+    }
+
+    // Nobody restarted the server: the login opens by itself, and the channels take players again.
+    [Test]
+    public void ARestartThatDoesNotCome_IsTakenBackOnEveryChannel() {
+        Call(1, 30, 10, "Update");
+        clock.Advance(TimeSpan.FromMinutes(40) + RestartPlans.Late);
+
+        Assert.That(((ILoginGate) world).Maintenance, Is.Null);
+        foreach (FakeChannel channel in channels) {
+            Assert.That(channel.States[^1], Is.EqualTo(new RestartState()));
+        }
     }
 
     [Test]

@@ -41,6 +41,10 @@ public partial class GameServer {
             if (restart == null && before == null) {
                 return;
             }
+            // Said again to a channel the World lost and found: the players are away already, and the staff stay.
+            if (before is { Now: true } && restart != null && !state.Stop && RestartRules.Same(before, restart)) {
+                return;
+            }
             if (before != null && ShutdownTime == RestartRules.Seconds(before)) {
                 ShutdownTime = 0;
             }
