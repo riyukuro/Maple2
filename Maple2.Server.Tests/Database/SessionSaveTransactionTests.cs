@@ -497,6 +497,7 @@ public class SessionSaveTransactionTests {
         }
         Assume.That(session.EntrySave(), Is.True);
         session.Currency.Meso = 4321;
+        session.Dungeon.Records[99000001].UnionClears += 1; // only a changed row is written
         RefuseAlways("UPDATE `dungeon-record`");
 
         Assert.That(session.EntrySave(), Is.False);
