@@ -117,7 +117,8 @@ public partial class GlobalService : Global.GlobalBase {
     // looked up, so neither the answer nor its time tells whether the id is there.
     // address: what the limits count by (AddressKey).
     private async Task<PasswordCheck> CheckPassword(string username, string password, string address, string clientIp, Guid machineId, ServerCallContext? context) {
-        if (tries != null && !tries.TryStart(username, address)) {
+        long triedAt = 0, reservedAt = 0;
+        if (tries != null && !tries.TryStart(username, address, out triedAt)) {
             return new PasswordCheck(null, Limited: true);
         }
         // The try stays counted once a hash was worked out for it, whatever comes after.
@@ -144,7 +145,7 @@ public partial class GlobalService : Global.GlobalBase {
                 if (Refused(0, false) is { } refusedNew) {
                     return new PasswordCheck(null, refusedNew);
                 }
-                register = reserved = tries == null || tries.TryNewAccount(address);
+                register = reserved = tries == null || tries.TryNewAccount(address, out reservedAt);
                 if (!register) {
                     logger.Warning("No new account: {Address} made as many as NEW_ACCOUNTS_PER_ADDRESS allows", address);
                 }
@@ -157,7 +158,7 @@ public partial class GlobalService : Global.GlobalBase {
                 Account? created = CreateAccount(username, made, machineId, out Account existing);
                 if (created != null) {
                     reserved = false;
-                    tries?.Succeeded(username, address);
+                    tries?.Succeeded(username, address, triedAt);
                     return new PasswordCheck(created, Created: true);
                 }
                 // Another login made the account first: its password decides.
@@ -183,14 +184,14 @@ public partial class GlobalService : Global.GlobalBase {
             if (!matches) {
                 return new PasswordCheck(null);
             }
-            tries?.Succeeded(username, address);
+            tries?.Succeeded(username, address, triedAt);
             return new PasswordCheck(account);
         } finally {
             if (!worked) {
-                tries?.Cancel(username, address);
+                tries?.Cancel(username, address, triedAt);
             }
             if (reserved) {
-                tries?.CancelNewAccount(address);
+                tries?.CancelNewAccount(address, reservedAt);
             }
         }
     }
@@ -268,7 +269,7 @@ public partial class GlobalService : Global.GlobalBase {
         string password = request.Password.Trim();
         if (string.IsNullOrWhiteSpace(username) || string.IsNullOrWhiteSpace(password) || ResponseLoginData.IsTicket(username)) {
             // Never an account: a failed try with nothing to check.
-            return new TicketResponse { Result = WrongPassword(), Limited = !tries.TryStart(username, request.ClientKey) };
+            return new TicketResponse { Result = WrongPassword(), Limited = !tries.TryStart(username, request.ClientKey, out _) };
         }
 
         // The machine id comes with the ticket login, which stores it as a password login does for a new account.

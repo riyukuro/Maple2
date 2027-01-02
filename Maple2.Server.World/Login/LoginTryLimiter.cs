@@ -6,8 +6,8 @@ namespace Maple2.Server.World.Login;
 
 // The tries of both logins (the login dialog's password and the web login's), counted in fixed windows per id from one
 // address, per id from all addresses and per address. A try counts when it starts, so many at once cannot pass a limit
-// together, and a right password takes it back. A try over a limit is refused without its password being checked until
-// that window ends.
+// together, and a right password takes it back, from the window it was counted in: the check may end seconds later. A
+// try over a limit is refused without its password being checked until that window ends.
 //
 // The tight limit is the id's from one address: tries from elsewhere cannot lock a player out with a few wrong
 // passwords, as one per-id count would let anyone who knows the id do. The id's count from all addresses is higher and
@@ -63,12 +63,12 @@ public sealed class LoginTryLimiter {
     public bool CountsAddresses => perAddress > 0;
 
     // Counts a try; false (and not counted) when it is over a limit. A try that started ends with Succeeded for a right
-    // password, with Cancel when nothing was checked, and stays counted otherwise.
-    public bool TryStart(string id, string address) {
+    // password, with Cancel when nothing was checked, and stays counted otherwise. at: what both take, its time.
+    public bool TryStart(string id, string address, out long at) {
         id = Short(id);
         string pair = PairKey(id, address);
         lock (windows) {
-            long now = nowMs();
+            long now = at = nowMs();
             if (Count(windows, pair, now, windowMs) >= perIdAddress
                 || (perAddress > 0 && Count(windows, AddressKey(address), now, windowMs) >= perAddress)
                 || (Count(windows, IdKey(id), now, windowMs) >= perId && Count(known, pair, now, (long) KnownFor.TotalMilliseconds) == 0)) {
@@ -81,26 +81,24 @@ public sealed class LoginTryLimiter {
         }
     }
 
-    public void Succeeded(string id, string address) {
+    public void Succeeded(string id, string address, long at) {
         id = Short(id);
         string pair = PairKey(id, address);
         lock (windows) {
-            long now = nowMs();
             windows.Remove(IdKey(id));
             windows.Remove(pair);
-            TakeBack(windows, AddressKey(address), now, windowMs);
+            TakeBack(windows, AddressKey(address), at);
             known.Remove(pair);
-            Add(known, pair, now, (long) KnownFor.TotalMilliseconds);
+            Add(known, pair, nowMs(), (long) KnownFor.TotalMilliseconds);
         }
     }
 
-    public void Cancel(string id, string address) {
+    public void Cancel(string id, string address, long at) {
         id = Short(id);
         lock (windows) {
-            long now = nowMs();
-            TakeBack(windows, PairKey(id, address), now, windowMs);
-            TakeBack(windows, IdKey(id), now, windowMs);
-            TakeBack(windows, AddressKey(address), now, windowMs);
+            TakeBack(windows, PairKey(id, address), at);
+            TakeBack(windows, IdKey(id), at);
+            TakeBack(windows, AddressKey(address), at);
         }
     }
 
@@ -125,12 +123,13 @@ public sealed class LoginTryLimiter {
     }
 
     // Counts a new account from the address; false (and not counted) when the address made its number of them already.
-    public bool TryNewAccount(string address) {
+    public bool TryNewAccount(string address, out long at) {
+        at = nowMs();
         if (newAccounts <= 0) {
             return true;
         }
         lock (windows) {
-            long now = nowMs();
+            long now = at = nowMs();
             if (Count(accounts, address, now, (long) NewAccountWindow.TotalMilliseconds) >= newAccounts) {
                 return false;
             }
@@ -140,9 +139,9 @@ public sealed class LoginTryLimiter {
     }
 
     // The account of TryNewAccount was not made.
-    public void CancelNewAccount(string address) {
+    public void CancelNewAccount(string address, long at) {
         lock (windows) {
-            TakeBack(accounts, address, nowMs(), (long) NewAccountWindow.TotalMilliseconds);
+            TakeBack(accounts, address, at);
         }
     }
 
@@ -169,9 +168,10 @@ public sealed class LoginTryLimiter {
         window.Count++;
     }
 
-    private static void TakeBack(Dictionary<string, Window> table, string key, long now, long length) {
-        if (Count(table, key, now, length) > 0) {
-            table[key].Count--;
+    // at: when it was counted. A window that began later does not hold it.
+    private static void TakeBack(Dictionary<string, Window> table, string key, long at) {
+        if (table.TryGetValue(key, out Window? window) && window.Start <= at && window.Count > 0) {
+            window.Count--;
         }
     }
 

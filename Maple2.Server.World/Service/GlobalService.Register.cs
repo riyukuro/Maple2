@@ -28,7 +28,8 @@ public partial class GlobalService {
         string address = AddressKey.Of(request.ClientIp);
         Guid.TryParse(request.MachineId, out Guid machineId);
 
-        if (tries != null && !tries.TryStart(username, address)) {
+        long triedAt = 0, reservedAt = 0;
+        if (tries != null && !tries.TryStart(username, address, out triedAt)) {
             return Answered(RegisterResponse.Types.Answer.Limited);
         }
         bool counts = false;
@@ -45,7 +46,7 @@ public partial class GlobalService {
             if (Refused(0, false) != null) {
                 return Answered(RegisterResponse.Types.Answer.Closed);
             }
-            if (tries != null && !tries.TryNewAccount(address)) {
+            if (tries != null && !tries.TryNewAccount(address, out reservedAt)) {
                 logger.Warning("No new account: {Address} made as many as NEW_ACCOUNTS_PER_ADDRESS allows", address);
                 return Answered(RegisterResponse.Types.Answer.Limited);
             }
@@ -67,14 +68,14 @@ public partial class GlobalService {
                 return Answered(RegisterResponse.Types.Answer.Taken);
             }
             reserved = false;
-            tries?.Succeeded(username, address);
+            tries?.Succeeded(username, address, triedAt);
             return Answered(RegisterResponse.Types.Answer.Made);
         } finally {
             if (!counts) {
-                tries?.Cancel(username, address);
+                tries?.Cancel(username, address, triedAt);
             }
             if (reserved) {
-                tries?.CancelNewAccount(address);
+                tries?.CancelNewAccount(address, reservedAt);
             }
         }
     }
