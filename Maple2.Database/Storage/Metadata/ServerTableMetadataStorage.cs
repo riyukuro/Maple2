@@ -5,7 +5,7 @@ using Maple2.Model.Metadata;
 
 namespace Maple2.Database.Storage;
 
-public class ServerTableMetadataStorage {
+public partial class ServerTableMetadataStorage {
     private readonly Lazy<InstanceFieldTable> instanceFieldTable;
     private readonly Lazy<ScriptConditionTable> scriptConditionTable;
     private readonly Lazy<ScriptFunctionTable> scriptFunctionTable;
@@ -29,7 +29,7 @@ public class ServerTableMetadataStorage {
     private readonly Lazy<CombineSpawnTable> combineSpawnTable;
     private readonly Lazy<EnchantOptionTable> enchantOptionTable;
     private readonly Lazy<UnlimitedEnchantOptionTable> unlimitedEnchantOptionTable;
-    private readonly Lazy<ConstantsTable> constantsTable;
+    private volatile Lazy<ConstantsTable> constantsTable;
     private readonly Lazy<RoomRandomTable> roomRandomTable;
     private readonly Lazy<NpcStatFactorTable> npcStatFactorTable;
     private readonly Lazy<MonsterExpTable> monsterExpTable;
@@ -85,6 +85,7 @@ public class ServerTableMetadataStorage {
     public DungeonScoreBonusTable DungeonScoreBonusTable => dungeonScoreBonusTable.Value;
 
     public ServerTableMetadataStorage(MetadataContext context) {
+        this.context = context;
         instanceFieldTable = Retrieve<InstanceFieldTable>(context, ServerTableNames.INSTANCE_FIELD);
         scriptConditionTable = Retrieve<ScriptConditionTable>(context, ServerTableNames.SCRIPT_CONDITION);
         scriptFunctionTable = Retrieve<ScriptFunctionTable>(context, ServerTableNames.SCRIPT_FUNCTION);

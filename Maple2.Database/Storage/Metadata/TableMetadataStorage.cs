@@ -4,7 +4,7 @@ using Maple2.Model.Metadata;
 
 namespace Maple2.Database.Storage;
 
-public class TableMetadataStorage {
+public partial class TableMetadataStorage {
     private readonly Lazy<ChatStickerTable> chatStickerTable;
     private readonly Lazy<DefaultItemsTable> defaultItemsTable;
     private readonly Lazy<ItemBreakTable> itemBreakTable;
@@ -18,30 +18,30 @@ public class TableMetadataStorage {
     private readonly Lazy<DarkStreamTable> darkStreamTable;
     private readonly Lazy<ArcadeGameTable> arcadeGameTable;
     private readonly Lazy<DungeonSeasonTable> dungeonSeasonTable;
-    private readonly Lazy<PetEvolutionTable> petEvolutionTable;
-    private readonly Lazy<PetExpTable> petExpTable;
+    private volatile Lazy<PetEvolutionTable> petEvolutionTable;
+    private volatile Lazy<PetExpTable> petExpTable;
     private readonly Lazy<ReactorTable> reactorTable;
-    private readonly Lazy<GemstoneUpgradeTable> gemstoneUpgradeTable;
+    private volatile Lazy<GemstoneUpgradeTable> gemstoneUpgradeTable;
     private readonly Lazy<JobTable> jobTable;
     private readonly Lazy<MagicPathTable> magicPathTable;
-    private readonly Lazy<MasteryRecipeTable> masteryRecipeTable;
+    private volatile Lazy<MasteryRecipeTable> masteryRecipeTable;
     private readonly Lazy<MasteryRewardTable> masteryRewardTable;
     private readonly Lazy<MasteryDifferentialFactorTable> masteryDifferentialFactorTable;
     private readonly Lazy<FishingRodTable> fishingRodTable;
     private readonly Lazy<InstrumentTable> instrumentTable;
     private readonly Lazy<InteractObjectTable> interactObjectTable;
-    private readonly Lazy<LapenshardUpgradeTable> lapenshardUpgradeTable;
+    private volatile Lazy<LapenshardUpgradeTable> lapenshardUpgradeTable;
     private readonly Lazy<SetItemTable> setItemTable;
     private readonly Lazy<ItemSocketTable> itemSocketTable;
-    private readonly Lazy<GuildTable> guildTable;
-    private readonly Lazy<PremiumClubTable> premiumClubTable;
+    private volatile Lazy<GuildTable> guildTable;
+    private volatile Lazy<PremiumClubTable> premiumClubTable;
     private readonly Lazy<ColorPaletteTable> colorPaletteTable;
     private readonly Lazy<MeretMarketCategoryTable> meretMarketCategoryTable;
     private readonly Lazy<ShopBeautyCouponTable> shopBeautyCouponTable;
     private readonly Lazy<FurnishingShopTable> furnishingShopTable;
     private readonly Lazy<GachaInfoTable> gachaInfoTable;
     private readonly Lazy<InsigniaTable> insigniaTable;
-    private readonly Lazy<ExpTable> expTable;
+    private volatile Lazy<ExpTable> expTable;
     private readonly Lazy<CommonExpTable> commonExpTable;
     private readonly Lazy<UgcDesignTable> ugcDesignTable;
     private readonly Lazy<MasteryUgcHousingTable> masteryUgcHousingTable;
@@ -64,7 +64,7 @@ public class TableMetadataStorage {
     private readonly Lazy<SmartPushTable> smartPushTable;
     private readonly Lazy<RankDuelGradeTable> rankDuelGradeTable;
     private readonly Lazy<IndividualArenaTable> individualArenaTable;
-    private readonly Lazy<AutoActionTable> autoActionTable;
+    private volatile Lazy<AutoActionTable> autoActionTable;
     private readonly Lazy<MaidTable> maidTable;
     private readonly Lazy<FieldMetaTable> fieldMetaTable;
     private readonly Lazy<WeaponActionTable> weaponActionTable;
@@ -97,7 +97,7 @@ public class TableMetadataStorage {
     private readonly Lazy<ItemEquipVariationTable> petVariationTable;
     private readonly Lazy<ItemEquipVariationTable> weaponVariationTable;
 
-    private readonly Lazy<DungeonRoomTable> dungeonRoomTable;
+    private volatile Lazy<DungeonRoomTable> dungeonRoomTable;
     private readonly Lazy<DungeonRankRewardTable> dungeonRankRewardTable;
     private readonly Lazy<DungeonConfigTable> dungeonConfigTable;
     private readonly Lazy<DungeonMissionTable> dungeonMissionTable;
@@ -203,6 +203,7 @@ public class TableMetadataStorage {
     public DungeonRoundDataTable DungeonRoundDataTable => dungeonRoundDataTable.Value;
 
     public TableMetadataStorage(MetadataContext context) {
+        this.context = context;
         chatStickerTable = Retrieve<ChatStickerTable>(context, TableNames.CHAT_EMOTICON);
         defaultItemsTable = Retrieve<DefaultItemsTable>(context, TableNames.DEFAULT_ITEMS);
         itemBreakTable = Retrieve<ItemBreakTable>(context, TableNames.ITEM_BREAK_INGREDIENT);

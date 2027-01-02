@@ -144,6 +144,7 @@ builder.Host.ConfigureContainer<ContainerBuilder>(autofac => {
             var partyLookup = e.Context.Resolve<PartyLookup>();
             channelLookup.InjectDependencies(e.Instance, playerInfoLookup);
             e.Instance.UseRates(e.Context.Resolve<ServerRates>());
+            e.Instance.UseTables(e.Context.Resolve<TableMetadataStorage>());
         })
         .SingleInstance();
 });

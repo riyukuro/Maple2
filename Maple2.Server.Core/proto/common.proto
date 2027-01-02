@@ -487,6 +487,9 @@ message AdminRequest {
     int64 end = 4;
   }
 
+  // Read the balance tables (BalanceRows) again from the database (balance command), on the World and on each channel.
+  message BalanceReload {}
+
   message AddStringBoard {
     string message = 1;
     int32 id = 2;
@@ -564,6 +567,7 @@ message AdminRequest {
     Restart restart = 11;
     // From the world server to its channels.
     RestartState restart_state = 12;
+    BalanceReload balance_reload = 15;
   }
 }
 

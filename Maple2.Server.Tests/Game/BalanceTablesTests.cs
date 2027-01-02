@@ -5,6 +5,7 @@ using System.IO.Compression;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
+using Maple2.Database.Storage;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
 using Maple2.Model.Metadata;
@@ -22,7 +23,7 @@ namespace Maple2.Server.Tests.Game;
 // set, and who gets it.
 [NonParallelizable]
 public class BalanceTablesTests {
-    private static BalanceTables.Sources Small(ConstantsTable? constants = null, long expOfLevelOne = 300) => new(
+    internal static BalanceRows Small(ConstantsTable? constants = null, long expOfLevelOne = 300) => new(
         constants ?? new ConstantsTable(TradeMaxMeso: 5000),
         new ExpTable(new Dictionary<int, IReadOnlyDictionary<int, long>>(), new Dictionary<int, long> { [2] = 700, [1] = expOfLevelOne }),
         new PetExpTable(new Dictionary<int, long[]> { [1] = [10, 20, 30, 40, 50, 60] }),
@@ -235,10 +236,10 @@ public class BalanceTablesTests {
         });
     }
 
-    private static TestGameSession Start(ExtensionSet agreed) {
+    internal static TestGameSession Start(ExtensionSet agreed) {
         var test = new TestGameSession();
         test.Start();
-        BalanceTables.Sources tables = Small();
+        BalanceRows tables = Small();
         test.SetServerTable(tables.Constants);
         test.SetTable(tables.Exp);
         test.SetTable(tables.PetExp);
@@ -255,10 +256,10 @@ public class BalanceTablesTests {
         return test;
     }
 
-    private static void Ask(TestGameSession test) =>
+    internal static void Ask(TestGameSession test) =>
         new ExtensionHandler().Handle(test.Session, TestGameSession.Packet(writer => writer.WriteByte((byte) ExtensionCommand.BalanceTables)));
 
-    private static List<byte[]> Sent(TestGameSession test) => test.TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.Extension).ToList();
+    internal static List<byte[]> Sent(TestGameSession test) => test.TakeSent().Where(packet => TestGameSession.Op(packet) == SendOp.Extension).ToList();
 
     [Test]
     public void AClientThatAgreedGetsTheHashAndTheSetOnce() {

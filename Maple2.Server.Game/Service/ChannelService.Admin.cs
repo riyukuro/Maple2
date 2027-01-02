@@ -22,6 +22,10 @@ public partial class ChannelService {
             case AdminRequest.RequestOneofCase.RatesState:
                 server.SetRates(request.RatesState);
                 return Task.FromResult(new AdminResponse());
+            case AdminRequest.RequestOneofCase.BalanceReload:
+                return Task.FromResult(server.ReloadBalance(tableMetadata, serverTableMetadata) is { } problem
+                    ? new AdminResponse { Error = 1, Message = problem }
+                    : new AdminResponse());
             case AdminRequest.RequestOneofCase.AddStringBoard:
                 return Task.FromResult(AddStringBoard(request.AddStringBoard));
             case AdminRequest.RequestOneofCase.RemoveStringBoard:
