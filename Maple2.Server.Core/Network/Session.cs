@@ -401,6 +401,9 @@ public abstract partial class Session : IDisposable {
 
     public void Send(ByteWriter packet) => SendInternal(packet.Buffer, packet.Length);
 
+    // A packet that goes to many sessions: all of them queue this one array, so nobody may write to it any more.
+    public void SendShared(byte[] packet) => SendInternal(packet, packet.Length, packet);
+
     public override string ToString() => $"{GetType().Name} from {name}";
 
 
@@ -613,7 +616,8 @@ public abstract partial class Session : IDisposable {
     // Called with each packet the client sent, decrypted (op code first), before it is handled; on the receiving thread.
     protected virtual void OnReceived(byte[] packet, int length) { }
 
-    private void SendInternal(byte[] packet, int length) {
+    // kept: the packet in an array nobody writes to, null for a caller who may use its buffer again.
+    private void SendInternal(byte[] packet, int length, byte[]? kept = null) {
         if (disposed || disconnecting == 1 || served != null) return;
         // Here and not where the number is changed: a packet that is counted for a resumed connection must arrive.
         if (ClientVersion.IsGms2 && !WireNumbers.HasGms2(packet.AsSpan(0, length), out string lacked)) {
@@ -626,17 +630,15 @@ public abstract partial class Session : IDisposable {
 #if DEBUG
         LogSend(packet, length);
 #endif
-        // Track last sent packet by opcode
+        // One copy for the queue and the last packet of its op code: the worker only reads it (it encrypts into a buffer
+        // of its own).
+        kept ??= packet.AsSpan(0, length).ToArray();
         if (length >= 2) {
-            var op = (SendOp) (packet[1] << 8 | packet[0]);
-            // Store a copy to avoid mutation issues
-            lastSentPackets[op] = packet.Take(length).ToArray();
+            lastSentPackets[(SendOp) (packet[1] << 8 | packet[0])] = kept;
         }
 
         // Queue the raw packet for background processing
-        // Make a copy since the caller may reuse the buffer
-        byte[] packetCopy = packet.Take(length).ToArray();
-        if (!(window is { } sent ? SendNumbered(sent, packetCopy) : Enqueue(packetCopy))) return;
+        if (!(window is { } sent ? SendNumbered(sent, kept) : Enqueue(kept))) return;
         OnSent(packet, length);
     }
 

@@ -143,6 +143,40 @@ public class HeartbeatRulesTests {
         Assert.That(tracker.IsArriving(7, Start), Is.False);
     }
 
+    // A login of the account finds who of it was let in last, whichever character that is.
+    [Test]
+    public void AnArrival_IsFoundByItsAccount() {
+        var tracker = new MigrationTracker(Lifetime);
+        tracker.Arrive(7, 1, Start, accountId: 70);
+        tracker.Arrive(8, 2, Start.AddSeconds(5), accountId: 70);
+        tracker.Arrive(9, 3, Start.AddSeconds(9), accountId: 90);
+        tracker.Arrive(10, 3, Start); // no account named
+
+        Assert.Multiple(() => {
+            Assert.That(tracker.ArrivalOfAccount(70, Start.AddSeconds(10))?.CharacterId, Is.EqualTo(8));
+            Assert.That(tracker.ArrivalOfAccount(70, Start.AddSeconds(10))?.Channel, Is.EqualTo(2));
+            Assert.That(tracker.ArrivalOfAccount(71, Start.AddSeconds(10)), Is.Null);
+            Assert.That(tracker.ArrivalOfAccount(0, Start.AddSeconds(10)), Is.Null);
+            Assert.That(tracker.ArrivalOfAccount(70, Start.AddSeconds(5) + Lifetime), Is.Null);
+        });
+    }
+
+    // The end of one arrival leaves a later one of the same character.
+    [Test]
+    public void EndArrival_EndsThatOneOnly() {
+        var tracker = new MigrationTracker(Lifetime);
+        tracker.Arrive(7, 2, Start, accountId: 70);
+        MigrationTracker.Arrival first = tracker.ArrivalOf(7, Start)!.Value;
+        tracker.Arrive(7, 2, Start.AddSeconds(1), accountId: 70);
+
+        tracker.EndArrival(first);
+        MigrationTracker.Arrival? second = tracker.ArrivalOf(7, Start.AddSeconds(2));
+        Assert.That(second?.At, Is.EqualTo(Start.AddSeconds(1)));
+
+        tracker.EndArrival(second!.Value);
+        Assert.That(tracker.IsArriving(7, Start.AddSeconds(2)), Is.False);
+    }
+
     // The cut is decided when a heartbeat is due, so it comes 90 to 120 s after the client's last packet: a client
     // that stands still for 100 s is cut only when a round falls into seconds 90 to 100 of that time.
     [TestCase(5_000, 100_000, false)] // rounds at 25, 55, 85 and 115 s of the stall: back before the fourth

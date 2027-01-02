@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using Grpc.Core;
 using Maple2.Model.Error;
 using Maple2.Server.Core.Constants;
+using Maple2.Server.Core.Helpers;
 using Microsoft.Extensions.Caching.Memory;
 
 namespace Maple2.Server.World.Service;
@@ -171,6 +172,7 @@ public partial class WorldService {
 
     public override Task<MigrateInResponse> MigrateIn(MigrateInRequest request, ServerCallContext context) {
         TokenEntry data;
+        MigrationTracker.Arrival? earlier = null;
         // Under the issue lock from the read to the remove: a token issued in between would else end this one only
         // after it was let in, and both would be used.
         lock (TokenIssue) {
@@ -199,8 +201,15 @@ public partial class WorldService {
             // Noted before EndTokens can run: a login that finds the token used finds the note.
             // On the channel that asks: a move that failed comes back to the one it left (Place).
             if (data.Server == Server.Game || AskedAt(request) != null) {
-                worldServer.Migrations.Arrive(data.CharacterId, AskedAt(request) ?? data.Channel, DateTime.UtcNow);
+                DateTime now = DateTime.UtcNow;
+                if (data.Select) {
+                    earlier = worldServer.Migrations.ArrivalOfAccount(data.AccountId, now);
+                }
+                worldServer.Migrations.Arrive(data.CharacterId, AskedAt(request) ?? data.Channel, now, data.AccountId);
             }
+        }
+        if (data is { Select: true, Server: Server.Game }) {
+            EndEarlierEntry(data.AccountId, earlier);
         }
         fieldWarLookup.Arrive(data.CharacterId, data.MapId, data.RoomId);
         return Task.FromResult(new MigrateInResponse {

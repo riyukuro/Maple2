@@ -1,7 +1,9 @@
-﻿using Google.Protobuf.WellKnownTypes;
+﻿using System.Diagnostics;
+using Google.Protobuf.WellKnownTypes;
 using Grpc.Core;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
+using Maple2.Server.Core.Helpers;
 using ChannelClient = Maple2.Server.Channel.Service.Channel.ChannelClient;
 using Enum = System.Enum;
 
@@ -25,11 +27,19 @@ public partial class WorldService {
             throw new RpcException(new Status(StatusCode.InvalidArgument, $"AccountId not specified"));
         }
 
-        if (!playerLookup.TryGetByAccountId(request.AccountId, out PlayerInfo? info)) {
-            return Task.FromResult(new PlayerInfoResponse());
+        if (playerLookup.TryGetByAccountId(request.AccountId, out PlayerInfo? info)) {
+            return Task.FromResult(PlayerInfoResponse(info));
         }
 
-        return Task.FromResult(PlayerInfoResponse(info));
+        // A session that still loads: its record is written after the load. It is in the game all the same, else a
+        // login or a character select of the account goes on next to it and both play.
+        if (worldServer?.Migrations.ArrivalOfAccount(request.AccountId, DateTime.UtcNow) is { } arrival
+                && playerLookup.TryGet(arrival.CharacterId, out info)) {
+            PlayerInfoResponse response = PlayerInfoResponse(info);
+            response.Channel = arrival.Channel;
+            return Task.FromResult(response);
+        }
+        return Task.FromResult(new PlayerInfoResponse());
     }
 
     public override Task<PlayerUpdateResponse> UpdatePlayer(PlayerUpdateRequest request, ServerCallContext context) {
@@ -150,6 +160,15 @@ public partial class WorldService {
         PlayerInfo? info = null;
         if ((request.AccountId <= 0 || !playerLookup.TryGetByAccountId(request.AccountId, out info))
             && (!playerLookup.TryGet(request.CharacterId, out info) || info is { Online: false })) {
+            DateTime now = DateTime.UtcNow;
+            MigrationTracker? arrivals = worldServer?.Migrations;
+            if ((arrivals?.ArrivalOfAccount(request.AccountId, now) ?? arrivals?.ArrivalOf(request.CharacterId, now))
+                    is { } arrival && playerLookup.TryGet(arrival.CharacterId, out info)) {
+                if (!request.Force && AdminLevel.IsGm(info.AccountAdminPermissions)) {
+                    throw new RpcException(new Status(StatusCode.PermissionDenied, $"Cannot disconnect player with admin permissions: {info.CharacterId}"));
+                }
+                return Task.FromResult(EndArrival(arrival, info));
+            }
             logger.Error("Unable to find player info for character: {CharacterId}", request.CharacterId);
             throw new RpcException(new Status(StatusCode.NotFound, $"Unable to find: {request.CharacterId}"));
         }
@@ -207,6 +226,69 @@ public partial class WorldService {
         logger.Information("Disconnect of character {CharacterId}: held {Held}", info.CharacterId, disconnectResponse.Held);
         worldServer.SetOfflineIfOn(info, channel);
         return Task.FromResult(disconnectResponse);
+    }
+
+    // How long a channel is asked for a session it was told to let in. It lists the session as soon as it has the
+    // World's answer, before the load.
+    internal static TimeSpan ArrivalListedWait { get; set; } = TimeSpan.FromSeconds(2); // tests shorten it
+    private static readonly TimeSpan ArrivalAskGap = TimeSpan.FromMilliseconds(50);
+
+    // Ends a session that was let in and still loads: the channel answers after the load and the session's last save.
+    // Nobody was playing (Held) when the channel never lists it: the entry failed on the way.
+    private DisconnectResponse EndArrival(MigrationTracker.Arrival arrival, PlayerInfo info) {
+        var answer = new DisconnectResponse();
+        if (channelClients.TryGetClient(arrival.Channel, out ChannelClient? client)) {
+            long start = Stopwatch.GetTimestamp();
+            while (true) {
+                try {
+                    answer = client.Disconnect(new DisconnectRequest { CharacterId = arrival.CharacterId });
+                } catch (RpcException ex) {
+                    logger.Error(ex, "Disconnect: {CharacterId}, entering on channel {Channel}, not disconnected", arrival.CharacterId, arrival.Channel);
+                    return new DisconnectResponse { Success = true }; // the session can still be there
+                }
+                if (answer.Success || Stopwatch.GetElapsedTime(start) >= ArrivalListedWait) {
+                    break;
+                }
+                Thread.Sleep(ArrivalAskGap);
+            }
+        }
+
+        worldServer.Migrations.EndArrival(arrival);
+        worldServer.SetOfflineIfOn(info, arrival.Channel);
+        logger.Information("Disconnect of character {CharacterId}, entering on channel {Channel}: found {Found}", arrival.CharacterId,
+            arrival.Channel, answer.Success);
+        return answer.Success ? answer : new DisconnectResponse { Success = true, Held = true };
+    }
+
+    // How long the entry of a character select waits for the end of an earlier session: below the deadline of the
+    // channel's MigrateIn call (30 s).
+    internal static TimeSpan EarlierEntryWait { get; set; } = TimeSpan.FromSeconds(20); // tests shorten it
+
+    // A character select ended the account's session before its token was made. One that entered since then (another
+    // client of the account, with a token used in between) is ended here, before this entry loads the account. An
+    // earlier session that takes longer stores nothing any more once this one has claimed the account (ClaimSession).
+    private void EndEarlierEntry(long accountId, MigrationTracker.Arrival? earlier) {
+        PlayerInfo? info;
+        Action end;
+        if (earlier is { } arrival && playerLookup.TryGet(arrival.CharacterId, out info)) {
+            end = () => EndArrival(arrival, info);
+        } else if (playerLookup.TryGetByAccountId(accountId, out info)) {
+            end = () => Disconnect(new DisconnectRequest { CharacterId = info.CharacterId, Force = true }, null!);
+        } else {
+            return;
+        }
+
+        logger.Information("Entry of account {AccountId}: ending the earlier session of character {CharacterId}", accountId, info.CharacterId);
+        Task ending = Task.Run(() => {
+            try {
+                end();
+            } catch (RpcException ex) {
+                logger.Warning(ex, "Entry of account {AccountId}: the earlier session was not ended", accountId);
+            }
+        });
+        if (!ending.Wait(EarlierEntryWait)) {
+            logger.Warning("Entry of account {AccountId}: the earlier session did not end in {Wait}", accountId, EarlierEntryWait);
+        }
     }
 
     // Ends the character's session on every channel but the two that were asked. Nobody was playing (Held) when no

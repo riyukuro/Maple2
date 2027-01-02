@@ -10,6 +10,7 @@ using Maple2.Model.Game;
 using Maple2.Server.World;
 using Maple2.Server.World.Containers;
 using Maple2.Server.World.Service;
+using Microsoft.Extensions.Caching.Memory;
 using Serilog;
 using ChannelClient = Maple2.Server.Channel.Service.Channel.ChannelClient;
 
@@ -28,6 +29,8 @@ public class DisconnectChannelChangeTests {
         public bool HasSession;
         public bool Held;
         public bool Unreachable;
+        // How many asks find nobody before the channel lists its session.
+        public int ListsAfter;
         public readonly System.Threading.ManualResetEventSlim Asked = new();
         // A channel whose answer waits (its session's close) until the other channel was asked, or the wait ran out.
         public FakeChannel? WaitsFor;
@@ -44,7 +47,13 @@ public class DisconnectChannelChangeTests {
             if (Unreachable) {
                 throw new RpcException(new Status(StatusCode.Unavailable, "down"));
             }
-            return new DisconnectResponse { Success = HasSession, Held = HasSession && Held };
+            if (ListsAfter > 0) {
+                ListsAfter--;
+                return new DisconnectResponse();
+            }
+            bool had = HasSession;
+            HasSession = false; // ended
+            return new DisconnectResponse { Success = had, Held = had && Held };
         }
 
         public override PlayerUpdateResponse UpdatePlayer(PlayerUpdateRequest request, CallOptions options) => new();
@@ -85,8 +94,19 @@ public class DisconnectChannelChangeTests {
         throw new MissingFieldException(target.GetType().Name, name);
     }
 
+    private TimeSpan listedWait;
+    private TimeSpan entryWait;
+
+    [TearDown]
+    public void TearDown() {
+        WorldService.ArrivalListedWait = listedWait;
+        WorldService.EarlierEntryWait = entryWait;
+    }
+
     [SetUp]
     public void SetUp() {
+        listedWait = WorldService.ArrivalListedWait;
+        entryWait = WorldService.EarlierEntryWait;
         var channels = new ChannelClientLookup();
         left = new FakeChannel();
         target = new FakeChannel();
@@ -114,6 +134,8 @@ public class DisconnectChannelChangeTests {
         Set(service, "channelClients", channels);
         Set(service, "playerLookup", lookup);
         Set(service, "worldServer", worldServer);
+        Set(service, "fieldWarLookup", new FieldWarLookup(channels, null!));
+        Set(service, "tokenCache", new MemoryCache(new MemoryCacheOptions()));
         Set(service, "logger", new LoggerConfiguration().CreateLogger());
     }
 
@@ -294,5 +316,139 @@ public class DisconnectChannelChangeTests {
 
         Assert.That(error!.StatusCode, Is.EqualTo(StatusCode.NotFound));
         Assert.That(left.Disconnects, Is.Empty);
+    }
+
+    private const long Second = 12;
+    private static readonly string Machine = Guid.NewGuid().ToString();
+
+    private void AddSecond(int channel = -1) {
+        players[Second] = new PlayerInfo(new CharacterInfo(CharacterId, Second, "second", "", "", Gender.Male, Job.Newbie, 1), "", new AchievementInfo(), []) { Channel = (short) channel };
+    }
+
+    // The session was let in on channel 2 and still loads: its record says offline until the load is over.
+    private void StillLoading() {
+        players[CharacterId].Channel = -1;
+        worldServer.Migrations.Arrive(CharacterId, 2, DateTime.UtcNow, accountId: CharacterId);
+    }
+
+    private PlayerInfoResponse AccountInfo() => service.AccountInfo(new PlayerInfoRequest { AccountId = CharacterId }, null!).Result;
+
+    // A login and a character select ask for the account's session and end it. Before, one that still loaded was not
+    // named to them, and it played on next to the new one.
+    [Test]
+    public void ASessionThatStillLoads_IsInTheGame_AndIsEnded() {
+        StillLoading();
+        target.HasSession = true;
+
+        PlayerInfoResponse online = AccountInfo();
+        Assert.That((online.CharacterId, online.Channel), Is.EqualTo((CharacterId, 2)));
+        DisconnectResponse response = Disconnect();
+
+        Assert.Multiple(() => {
+            Assert.That((response.Success, response.Held), Is.EqualTo((true, false)));
+            Assert.That(target.Disconnects, Is.EqualTo(new[] { CharacterId }));
+            Assert.That(left.Disconnects, Is.Empty);
+            Assert.That(AccountInfo().CharacterId, Is.Zero, "still named after its end");
+        });
+    }
+
+    // The World let it in a moment ago and the channel has not listed it: it is asked again.
+    [Test]
+    public void ASessionThatIsNotListedYet_IsAskedForAgain() {
+        StillLoading();
+        target.HasSession = true;
+        target.ListsAfter = 3;
+
+        DisconnectResponse response = Disconnect();
+
+        Assert.That((response.Success, response.Held, target.Disconnects.Count), Is.EqualTo((true, false, 4)));
+    }
+
+    // The client was gone before its channel made the session: nobody plays, and the login goes on.
+    [Test]
+    public void AnEntryThatNeverCame_IsNobody() {
+        WorldService.ArrivalListedWait = TimeSpan.FromMilliseconds(120);
+        StillLoading();
+
+        DisconnectResponse response = Disconnect();
+
+        Assert.Multiple(() => {
+            Assert.That((response.Success, response.Held), Is.EqualTo((true, true)));
+            Assert.That(AccountInfo().CharacterId, Is.Zero);
+        });
+    }
+
+    // No answer: the session can be there, so the login is told that the account is in the game.
+    [Test]
+    public void AnEntryOnAChannelThatDoesNotAnswer_IsNotNobody() {
+        StillLoading();
+        target.Unreachable = true;
+
+        DisconnectResponse response = Disconnect();
+
+        Assert.That((response.Success, response.Held), Is.EqualTo((true, false)));
+        Assert.That(AccountInfo().Channel, Is.EqualTo(2));
+    }
+
+    private ulong Token(bool select) => service.MigrateOut(new MigrateOutRequest {
+        AccountId = CharacterId, CharacterId = Second, MachineId = Machine, Server = Maple2.Server.World.Service.Server.Game, Channel = 3, EndsEarlier = select,
+    }, null!).Result.Token;
+
+    private MigrateInResponse Enter(ulong token) =>
+        service.MigrateIn(new MigrateInRequest { AccountId = CharacterId, Token = token, MachineId = Machine }, null!).Result;
+
+    // Two clients of one account, both past the login: the first entered after the second's token was made. The
+    // second's entry ends the first's session, loading or in the game, before it is answered.
+    [TestCase(true)]
+    [TestCase(false)]
+    public void AnEntryOfASelect_EndsTheAccountsSessionFirst(bool loading) {
+        AddSecond();
+        players[CharacterId].Channel = -1;
+        ulong token = Token(select: true);
+        if (loading) {
+            StillLoading();
+        } else {
+            players[CharacterId].Channel = 2;
+        }
+        target.HasSession = true;
+
+        MigrateInResponse entered = Enter(token);
+
+        Assert.Multiple(() => {
+            Assert.That(entered.CharacterId, Is.EqualTo(Second));
+            Assert.That(target.Disconnects, Is.EqualTo(new[] { CharacterId }));
+            Assert.That(target.HasSession, Is.False);
+            Assert.That((AccountInfo().CharacterId, AccountInfo().Channel), Is.EqualTo((Second, 3)), "the new entry is the account's session now");
+        });
+    }
+
+    // A move between channels is the same session going on: it ends nobody.
+    [Test]
+    public void AnEntryOfAMove_EndsNobody() {
+        AddSecond(channel: 2);
+        players[CharacterId].Channel = -1;
+        target.HasSession = true;
+
+        Enter(Token(select: false));
+
+        Assert.That(target.Disconnects, Is.Empty);
+    }
+
+    // The earlier session's end takes too long: the entry is answered all the same, before its caller gives up.
+    [Test]
+    public void AnEntryOfASelect_WaitsOnlySoLong() {
+        WorldService.EarlierEntryWait = TimeSpan.FromMilliseconds(100);
+        AddSecond();
+        players[CharacterId].Channel = -1;
+        ulong token = Token(select: true);
+        StillLoading();
+        target.HasSession = true;
+        target.WaitsFor = left; // its answer takes 2 s
+
+        long start = Environment.TickCount64;
+        Enter(token);
+
+        Assert.That(Environment.TickCount64 - start, Is.LessThan(1500));
+        Assert.That(target.Asked.Wait(5000), Is.True);
     }
 }
