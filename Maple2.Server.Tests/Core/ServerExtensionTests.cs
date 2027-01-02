@@ -239,10 +239,12 @@ public class ServerExtensionTests {
         Assert.Multiple(() => {
             Assert.That(game.ExtensionsOffered, Is.EqualTo(ExtensionSet.Of(
                 ServerExtension.ChannelLoad, ServerExtension.RemoteMotion, ServerExtension.SessionResume, ServerExtension.PacketCompression,
-                ServerExtension.SeamlessChannel, ServerExtension.BalanceTables, ServerExtension.DesignLabScript, ServerExtension.ServerRestart)));
+                ServerExtension.SeamlessChannel, ServerExtension.BalanceTables, ServerExtension.DesignLabScript, ServerExtension.ServerRestart,
+                ServerExtension.ServerRates)));
             Assert.That(login.ExtensionsOffered.Has(ServerExtension.RemoteMotion), Is.False);
             Assert.That(login.ExtensionsOffered.Has(ServerExtension.PacketCompression), Is.False);
             Assert.That(login.ExtensionsOffered.Has(ServerExtension.SessionResume), Is.False);
+            Assert.That(login.ExtensionsOffered.Has(ServerExtension.ServerRates), Is.False);
         });
         login.Dispose();
     }

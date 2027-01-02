@@ -10,6 +10,7 @@ using Maple2.Model.Game.Dungeon;
 using Maple2.Model.Game.Event;
 using Maple2.Model.Metadata;
 using Maple2.Model.Validators;
+using Maple2.Server.Core.Rates;
 using Maple2.Server.Game.LuaFunctions;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Manager.Items;
@@ -1269,7 +1270,9 @@ public sealed class QuestManager {
         // come into memory at the commit, the levels, packets and conditions they bring follow below. The job in memory
         // changes only there (AdvanceJob), with its skill tree: a save in between by a session that ends would store the
         // old job, which the next login puts right (CatchUpProgress).
-        ExperienceManager.Gain expGain = session.Exp.Prepare(exp + extraExp + eventExp, QuestExpRules.Reason(basic.Type, basic.StandardLevel).Message(),
+        // The server's rates (RatePlan) take the whole exp and the whole mesos; at 1x they are those amounts.
+        RateSet serverRates = session.Rates;
+        ExperienceManager.Gain expGain = session.Exp.Prepare(RateSet.Apply(exp + extraExp + eventExp, serverRates.QuestExp), QuestExpRules.Reason(basic.Type, basic.StandardLevel).Message(),
             QuestExpRules.PrestigeType(basic.Type, basic.Repeat, basic.GuideType), paysInLab: true);
         int fame = AllianceMissions.FameReward(quest.Metadata);
         Job? newJob = JobAdvancedBy(quest.Id);
@@ -1301,7 +1304,7 @@ public sealed class QuestManager {
                 quest.LastEndTime = 0;
                 quest.State = QuestState.Completed;
                 quest.CompletionCount++;
-                addedMeso = session.Currency.AddUnsent(meso + extraMeso, 0, 0);
+                addedMeso = session.Currency.AddUnsent(RateSet.Apply(meso + extraMeso, serverRates.Meso), 0, 0);
                 addedTreva = session.Currency.AddUnsent(CurrencyType.Treva, treva);
                 addedRue = session.Currency.AddUnsent(CurrencyType.Rue, rue + extraRue);
                 if (!(session.Mentoring.WriteMenteeCoin(db, menteeGrant, true, out addedMentee, out menteeMentorId)

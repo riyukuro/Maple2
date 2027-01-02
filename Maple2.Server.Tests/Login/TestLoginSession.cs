@@ -141,6 +141,9 @@ public sealed class TestLoginSession {
         // Everyone online, also on a channel that is not listed (ChannelsResponse.players); null: a World that does not say.
         public int? Players;
 
+        // The rates (ChannelsResponse.rates); null: none is raised, or a World that does not say.
+        public RatesState? Rates;
+
         // How often Channels was asked.
         public int ChannelsAsked;
 
@@ -163,6 +166,7 @@ public sealed class TestLoginSession {
             if (Players != null) {
                 response.Players = Players.Value;
             }
+            response.Rates = Rates;
             return response;
         }
 

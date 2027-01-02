@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Net;
 using System.Net.Sockets;
 using System.Threading.Tasks;
@@ -35,6 +36,77 @@ public class InternalGrpcTests {
     [TestCase(null, true, "0.0.0.0", null, ExpectedResult = "127.0.0.1")]
     public string BindAddress(string? setting, bool container, string bind, string? peer) {
         return Target.ParseGrpcBindAddress(setting, container, IPAddress.Parse(bind), null, peer, "127.0.0.1").ToString();
+    }
+
+    private const string Long = "0123456789abcdef"; // the shortest that is taken
+    private const string None = "GRPC_SECRET is not set";
+    private const string Short = "GRPC_SECRET is shorter than 16 characters";
+    private const string Sample = "GRPC_SECRET is a sample's text";
+
+    // A port that other machines can reach needs a secret: what is wrong, or null for a server that may start.
+    [TestCase("192.0.2.5", "", "192.0.2.5", "192.0.2.6", ExpectedResult = None)]
+    [TestCase("0.0.0.0", "", "0.0.0.0", null, ExpectedResult = None)]
+    [TestCase("::", "", "::", null, ExpectedResult = None)]
+    [TestCase("0.0.0.0", "", "0.0.0.0", "world", ExpectedResult = None)]
+    [TestCase("192.0.2.5", Long, "192.0.2.5", "192.0.2.6", ExpectedResult = null)]
+    // Containers on several machines: no GRPC_BIND_IP, and the port follows MS2_BIND_IP.
+    [TestCase("0.0.0.0", "", null, "192.0.2.6", ExpectedResult = None)]
+    [TestCase("0.0.0.0", "", null, "world.example.com", ExpectedResult = None)]
+    [TestCase("0.0.0.0", "", "nonsense", "192.0.2.6", ExpectedResult = None)]
+    [TestCase("0.0.0.0", Long, null, "192.0.2.6", ExpectedResult = null)]
+    // A secret that is none.
+    [TestCase("192.0.2.5", "0123456789abcde", "192.0.2.5", null, ExpectedResult = Short)]
+    [TestCase("0.0.0.0", "password1", null, "192.0.2.6", ExpectedResult = Short)]
+    [TestCase("192.0.2.5", "openssl rand -hex 32", "192.0.2.5", null, ExpectedResult = Sample)]
+    [TestCase("192.0.2.5", "$(openssl rand -hex 32)", "192.0.2.5", null, ExpectedResult = Sample)]
+    [TestCase("192.0.2.5", "<a random text>, 32 characters", "192.0.2.5", null, ExpectedResult = Sample)]
+    [TestCase("192.0.2.5", "# the same on every machine", "192.0.2.5", null, ExpectedResult = Sample)]
+    [TestCase("192.0.2.5", "xxxxxxxxxxxxxxxxxxxxxxxx", "192.0.2.5", null, ExpectedResult = Sample)]
+    // compose.yml as it is, and one machine: they start, whatever the secret is.
+    [TestCase("0.0.0.0", "", null, "world", ExpectedResult = null)]
+    [TestCase("0.0.0.0", "short", null, "world", ExpectedResult = null)]
+    [TestCase("127.0.0.1", "", null, null, ExpectedResult = null)]
+    [TestCase("127.0.0.1", "short", "127.0.0.1", "127.0.0.1", ExpectedResult = null)]
+    [TestCase("127.0.0.1", "", null, "192.0.2.6", ExpectedResult = null)] // out of reach: a warning, see StartWarnings
+    public string? StartProblem(string address, string secret, string? setting, string? peer) {
+        string? problem = GrpcSecret.Problem(IPAddress.Parse(address), secret, setting, null, peer, "127.0.0.1");
+        if (problem == null) {
+            return null;
+        }
+        // It names the open address, the setting to write and how to make one; never the secret that was refused.
+        Assert.That(problem, Does.Contain($"listens on {address}").And.Contain("GRPC_SECRET=").And.Contain("the same on every machine")
+            .And.Contain("\"openssl rand -hex 32\" makes one"));
+        if (secret.Length > 0) {
+            Assert.That(problem.Replace("\"openssl rand -hex 32\" makes one", "").Replace("GRPC_SECRET=<a random text> into .env, the same on every machine", ""),
+                Does.Not.Contain(secret));
+        }
+        return new[] { None, Short, Sample }.Single(problem.Contains);
+    }
+
+    // The way to close the port names the setting that opens it.
+    [TestCase("192.0.2.5", null, true, false)]
+    [TestCase(null, "192.0.2.6", false, true)]
+    [TestCase("192.0.2.5", "192.0.2.6", true, true)]
+    public void TheProblemSaysHowToCloseThePort(string? setting, string? peer, bool bind, bool peers) {
+        string close = GrpcSecret.Problem(IPAddress.Parse("192.0.2.5"), "", setting, peer)!.Split('\n').Single(line => line.Contains("To close it"));
+        Assert.That(close.Contains("take GRPC_BIND_IP out of .env"), Is.EqualTo(bind));
+        Assert.That(close.Contains("GRPC_WORLD_IP, GRPC_LOGIN_IP and GRPC_GAME_IP in .env to 127.0.0.1"), Is.EqualTo(peers));
+    }
+
+    private const string Shut = "servers on other hosts need";
+    private const string Unread = "is not an IP address";
+
+    // What a server that starts says of its settings.
+    [TestCase("127.0.0.1", null, "192.0.2.6", ExpectedResult = new[] { Shut })]
+    [TestCase("127.0.0.1", "nonsense", null, ExpectedResult = new[] { Unread })]
+    [TestCase("127.0.0.1", "nonsense", "192.0.2.6", ExpectedResult = new[] { Unread, Shut })]
+    [TestCase("0.0.0.0", "nonsense", "192.0.2.6", ExpectedResult = new[] { Unread })]
+    [TestCase("192.0.2.5", "192.0.2.5", "192.0.2.6", ExpectedResult = new string[0])]
+    [TestCase("0.0.0.0", null, "world", ExpectedResult = new string[0])]
+    [TestCase("127.0.0.1", null, null, ExpectedResult = new string[0])]
+    public string[] StartWarnings(string address, string? setting, string? peer) {
+        return GrpcSecret.SettingWarnings(IPAddress.Parse(address), setting, null, peer, "127.0.0.1")
+            .Select(line => new[] { Shut, Unread }.Single(line.Contains)).ToArray();
     }
 
     [TestCase("one secret", "one secret", StatusCode.OK)]

@@ -47,6 +47,10 @@ public enum ServerExtension {
     // the bit a client is never refused for it.
     ServerData = 12,
 
+    // The rates of the server (game connections only): extension command ServerRates tells them at the entry and at each
+    // change, and carries the changes an admin makes in the client's window. Every other client reads a notice.
+    ServerRates = 16,
+
     // Windows the server describes (game connections, offered while SERVER_WINDOWS names a folder): extension command
     // ServerWindows carries the description of a window, its changes and the buttons the player presses. The client draws
     // it; the description is data, never code.

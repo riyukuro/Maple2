@@ -85,7 +85,7 @@ public class TicketLoginTests {
         Assert.That(offer.Has(ServerExtension.WebLogin), Is.False);
         Assert.That(offer, Is.EqualTo(ExtensionSet.Of(
             ServerExtension.ChannelLoad, ServerExtension.RemoteMotion, ServerExtension.SessionResume, ServerExtension.PacketCompression,
-            ServerExtension.SeamlessChannel, ServerExtension.BalanceTables, ServerExtension.DesignLabScript, ServerExtension.ServerRestart)));
+            ServerExtension.SeamlessChannel, ServerExtension.BalanceTables, ServerExtension.DesignLabScript, ServerExtension.ServerRestart, ServerExtension.ServerRates)));
         session.Dispose();
     }
 

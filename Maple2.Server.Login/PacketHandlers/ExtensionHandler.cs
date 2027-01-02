@@ -8,6 +8,7 @@ using Maple2.Server.Core.Helpers;
 using Maple2.Server.Core.Network;
 using Maple2.Server.Core.PacketHandlers;
 using Maple2.Server.Core.Packets;
+using Maple2.Server.Core.Rates;
 using Maple2.Server.Global.Service;
 using Maple2.Server.Login.Session;
 using Maple2.Server.World.Service;
@@ -24,15 +25,15 @@ public class ExtensionHandler : ExtensionHandler<LoginSession> {
     // the picture only when it has not that one; the rest is room for players behind one address. Chosen here.
     public const int InfoLimit = 60, PictureLimit = 10;
 
-    // How long a number of players is told before the World is asked again.
+    // How long a number of players, and the rates, are told before the World is asked again.
     private const long PlayersMs = 10_000;
 
     private readonly AddressRateLimiter infoAsks = new(InfoLimit, TimeSpan.FromMinutes(1));
     private readonly AddressRateLimiter pictureAsks = new(PictureLimit, TimeSpan.FromMinutes(1));
 
-    private readonly object playersLock = new();
-    private long playersAt = -PlayersMs; // one handler serves every connection
-    private int? players;
+    private readonly object worldLock = new();
+    private long worldAt = -PlayersMs; // one handler serves every connection
+    private (int? Players, RatesState? Rates) world;
 
     #region Autofac Autowired
     // ReSharper disable MemberCanBePrivate.Global
@@ -116,7 +117,9 @@ public class ExtensionHandler : ExtensionHandler<LoginSession> {
         }
         if (kind == 0) {
             session.InfoSent = true;
-            session.Send(ExtensionPacket.ServerInfo(info, info.ShowsPlayers ? Players(session) : null));
+            (int? players, RatesState? state) = info.ShowsPlayers || info.ShowsRates ? OfTheWorld(session) : default;
+            (RateSet? rates, int? left) = Rates(state);
+            session.Send(ExtensionPacket.ServerInfo(info, info.ShowsPlayers ? players : null, rates, left));
             return;
         }
         session.PictureSent = true;
@@ -125,19 +128,30 @@ public class ExtensionHandler : ExtensionHandler<LoginSession> {
         }
     }
 
-    // The characters online; null when the World does not say. One ask reads it again, the others take the last number
-    // meanwhile, so a World that is slow or down is asked once in that time and holds one connection only.
-    private int? Players(LoginSession session) {
-        lock (playersLock) {
-            if (Environment.TickCount64 - playersAt < PlayersMs) {
-                return players;
+    // The characters online and the rates; null when the World does not say. One ask reads them again, the others take the last
+    // ones meanwhile, so a World that is slow or down is asked once in that time and holds one connection only.
+    private (int? Players, RatesState? Rates) OfTheWorld(LoginSession session) {
+        lock (worldLock) {
+            if (Environment.TickCount64 - worldAt < PlayersMs) {
+                return world;
             }
-            playersAt = Environment.TickCount64;
+            worldAt = Environment.TickCount64;
         }
-        int? read = session.ChannelsForLoad() is { } channels ? channels.HasPlayers ? channels.Players : channels.Online : null;
-        lock (playersLock) {
-            return players = read;
+        (int?, RatesState?) read = session.ChannelsForLoad() is { } channels ? (channels.HasPlayers ? channels.Players : channels.Online, channels.Rates) : (null, null);
+        lock (worldLock) {
+            return world = read;
         }
+    }
+
+    // The rates at the World's time of that answer, and the seconds an event that runs then has left; nothing at 1x.
+    private static (RateSet? Rates, int? Left) Rates(RatesState? state) {
+        RatePlan plan = RatesWire.Plan(state);
+        DateTimeOffset now = DateTimeOffset.FromUnixTimeMilliseconds(state?.Now ?? 0);
+        RateSet rates = plan.At(now);
+        if (rates.IsOne) {
+            return default;
+        }
+        return (rates, plan.Runs(now) ? (int) Math.Clamp((plan.Event!.End - now).TotalSeconds, 1, int.MaxValue) : null);
     }
 
     private RegisterResponse Register(LoginSession session, IByteReader packet) {

@@ -435,6 +435,11 @@ public class ChannelClientLookup : IEnumerable<(int, ChannelClient)> {
         } catch (RpcException ex) {
             logger.Warning(ex, "Channel {Channel}: string board replay failed", channel.Id);
         }
+        try {
+            channel.Client.Admin(new AdminRequest { RatesState = worldServer.RatesReplay() });
+        } catch (RpcException ex) {
+            logger.Warning(ex, "Channel {Channel}: rates replay failed", channel.Id);
+        }
         // The notice banner, when on (a new channel starts with it off). A failed replay leaves the channel up.
         if (worldServer.NoticeConfig().banner) {
             try {

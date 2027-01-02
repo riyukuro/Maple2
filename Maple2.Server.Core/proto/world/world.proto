@@ -193,6 +193,8 @@ message ChannelsResponse {
   repeated int32 channel_online = 3;
   // All characters online, also on a channel that is not listed (a dungeon's). Not set by a World older than this field.
   optional int32 players = 4;
+  // The rates of the server (experience, mesos, drops). Not set while every one is 1x and no event is planned.
+  maple2.RatesState rates = 5;
 }
 
 message GuildInfo {
