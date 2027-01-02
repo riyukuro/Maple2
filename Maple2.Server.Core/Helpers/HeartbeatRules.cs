@@ -100,8 +100,8 @@ public class MigrationTracker {
 
     // The token of a move to `channel` was used. Until the channel has the answer and lists the session, no channel
     // knows of it: a kick finds nobody, and yet somebody is about to play.
-    public void Arrive(long characterId, int channel, DateTime now, long accountId = 0) {
-        arriving[characterId] = new Arrival(accountId, characterId, channel, now);
+    public Arrival Arrive(long characterId, int channel, DateTime now, long accountId = 0) {
+        return arriving[characterId] = new Arrival(accountId, characterId, channel, now);
     }
 
     // The login on `channel` was written, so its session is listed there. Another channel's write (the session that
@@ -173,6 +173,19 @@ public class MigrationTracker {
     }
 
     public bool IsEnding(long accountId) => ending.ContainsKey(accountId);
+
+    // The entry of each account that waits for the end of an earlier session and has no answer yet: no channel knows
+    // it, so nothing can end it there.
+    private readonly ConcurrentDictionary<long, object> waiting = new();
+
+    /// <summary>An entry of the account starts to wait. One that waited before it is refused.</summary>
+    public object BeginWait(long accountId) => waiting[accountId] = new object();
+
+    /// <summary>The entry has waited. False: it was refused meanwhile and must not be let in.</summary>
+    public bool EndWait(long accountId, object wait) => waiting.TryRemove(new KeyValuePair<long, object>(accountId, wait));
+
+    /// <summary>A later login or entry of the account came, or its session was ended: an entry that still waits is refused.</summary>
+    public void RefuseWaiting(long accountId) => waiting.TryRemove(accountId, out _);
 
     // True while the player is on the way out of `channel`. An entry of another channel says nothing: the
     // player has arrived and the record names the new channel.

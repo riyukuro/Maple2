@@ -172,6 +172,7 @@ public partial class WorldService {
                 if (!request.Force && AdminLevel.IsGm(info.AccountAdminPermissions)) {
                     throw new RpcException(new Status(StatusCode.PermissionDenied, $"Cannot disconnect player with admin permissions: {info.CharacterId}"));
                 }
+                worldServer!.Migrations.RefuseWaiting(info.AccountId);
                 return Task.FromResult(EndArrival(arrival, info));
             }
             logger.Error("Unable to find player info for character: {CharacterId}", request.CharacterId);
@@ -181,6 +182,7 @@ public partial class WorldService {
         if (!request.Force && AdminLevel.IsGm(info.AccountAdminPermissions)) {
             throw new RpcException(new Status(StatusCode.PermissionDenied, $"Cannot disconnect player with admin permissions: {info.CharacterId}"));
         }
+        worldServer.Migrations.RefuseWaiting(info.AccountId);
         return Task.FromResult(EndOnline(info));
     }
 

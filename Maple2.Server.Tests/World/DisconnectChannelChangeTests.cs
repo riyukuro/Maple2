@@ -501,6 +501,56 @@ public class DisconnectChannelChangeTests {
         }
     }
 
+    // Three clients of one account. The third finds the second waiting for the first's close: the second is not in the
+    // game, so no channel can end it. Before, it was let in after its wait and played next to the third.
+    [Test]
+    public void AnEntryThatWaits_IsRefused_WhenALaterOneCame([Values(CharacterId, Second)] long character, [Values] bool firstLoads) {
+        using var closes = new System.Threading.ManualResetEventSlim();
+        Task<MigrateInResponse> second = SecondWaits(character, firstLoads, closes);
+
+        ulong token = TokenOf(Another, 1);
+        Task<MigrateInResponse> later = Task.Run(() => Enter(token));
+        Assert.That(third.Asked.Wait(20000), Is.True, "the later entry asks for the second");
+        closes.Set();
+
+        Assert.Multiple(() => {
+            Assert.That(Refused(second), Is.EqualTo(StatusCode.FailedPrecondition));
+            Assert.That(later.Result.CharacterId, Is.EqualTo(Another));
+            Assert.That((AccountInfo().CharacterId, AccountInfo().Channel), Is.EqualTo((Another, 1)), "the later entry is the account's session");
+        });
+    }
+
+    // The same with a third client that is at the login only, or a ban: the account has no session after it.
+    [TestCase(true)]
+    [TestCase(false)]
+    public void AnEntryThatWaits_IsRefused_WhenTheAccountsSessionIsEnded(bool login) {
+        using var closes = new System.Threading.ManualResetEventSlim();
+        Task<MigrateInResponse> second = SecondWaits(Second, true, closes);
+
+        if (login) {
+            service.EndTokens(new EndTokensRequest { AccountId = CharacterId }, null!);
+        } else {
+            service.Disconnect(new DisconnectRequest { CharacterId = Second, Force = true }, null!);
+        }
+        closes.Set();
+
+        Assert.That(Refused(second), Is.EqualTo(StatusCode.FailedPrecondition));
+        Assert.That(AccountInfo().CharacterId, Is.Zero, "the refused entry is still named");
+    }
+
+    // The entry after the refused one is as any other: nobody is locked out.
+    [Test]
+    public void AfterARefusedEntry_TheNextOneIsLetIn() {
+        using var closes = new System.Threading.ManualResetEventSlim();
+        Task<MigrateInResponse> second = SecondWaits(Second, true, closes);
+        service.EndTokens(new EndTokensRequest { AccountId = CharacterId }, null!);
+        closes.Set();
+        Assert.That(Refused(second), Is.EqualTo(StatusCode.FailedPrecondition));
+
+        Assert.That(Enter(TokenOf(Second, 3)).CharacterId, Is.EqualTo(Second));
+        Assert.That((AccountInfo().CharacterId, AccountInfo().Channel), Is.EqualTo((Second, 3)));
+    }
+
     // The third entry waits for the first session's save too, not only for the second entry: loaded before that save,
     // it would play with the items the first session had used up, and the save would be thrown away.
     [Test]
