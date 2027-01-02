@@ -80,6 +80,8 @@ public abstract partial class Session : IDisposable {
 
     // Send queue for non-blocking sends
     private readonly BlockingCollection<(byte[] packet, int length)> sendQueue = new(new ConcurrentQueue<(byte[], int)>());
+    // What the send worker waits for, and not the queue itself: one wake for all that a field's update sends (SendHold).
+    private readonly SendSignal sendSignal = new();
     // Sends the queue; made with the first packet (StartSendWorker), so a connection that never logs in has none.
     private volatile Thread? sendWorkerThread;
     private readonly object sendWorkerLock = new();
@@ -200,7 +202,13 @@ public abstract partial class Session : IDisposable {
         recvPipe.Writer.Complete();
         recvPipe.Reader.Complete();
         pipeScheduler.Complete();
-        sendQueue.CompleteAdding();
+        EndQueue();
+    }
+
+    // No more packets: the worker sends what waits and ends.
+    private void EndQueue() {
+        sendQueue?.CompleteAdding();
+        sendSignal?.Wake();
     }
 
     // Closes in order (FIN after the send queue is drained): for a session that was sent a last packet that tells
@@ -222,7 +230,7 @@ public abstract partial class Session : IDisposable {
 
         // Drain the send queue before disposing — ensures queued packets (e.g. migration)
         // are delivered to the client before the connection is closed.
-        try { sendQueue.CompleteAdding(); } catch (ObjectDisposedException) { }
+        try { EndQueue(); } catch (ObjectDisposedException) { }
         try {
             // A write that failed closes the session from the worker itself, which would only wait for itself.
             if (Thread.CurrentThread != sendWorkerThread) {
@@ -688,9 +696,22 @@ public abstract partial class Session : IDisposable {
 
     protected virtual PacketCompressor NewCompressor() => new();
 
-    // Nothing is waited for, so no packet goes out later. The socket sends each write at once (Server.Accept): with a write
-    // for each packet, a burst would be as many TCP packets, and a client whose line loses some would wait for them. A
-    // client that takes compressed packets gets those that wait together in one frame.
+    // The queue's packets, until it is ended and empty.
+    private IEnumerable<(byte[] packet, int length)> QueuedPackets() {
+        while (true) {
+            while (sendQueue.TryTake(out (byte[] packet, int length) next)) {
+                yield return next;
+            }
+            if (sendQueue.IsCompleted) yield break;
+
+            sendSignal.Wait();
+        }
+    }
+
+    // Nothing is waited for here, so no packet goes out later than its sender wanted (a field's update: all with its end,
+    // SendHold). The socket sends each write at once (Server.Accept): with a write for each packet, a burst would be as
+    // many TCP packets, and a client whose line loses some would wait for them. A client that takes compressed packets
+    // gets those that wait together in one frame.
     private void SendWorker() {
         PacketCompressor? compressor = null;
         bool compressorFailed = false;
@@ -698,7 +719,7 @@ public abstract partial class Session : IDisposable {
         byte[] write = [];
         int written = 0;
         try {
-            foreach ((byte[] packet, int length) in sendQueue.GetConsumingEnumerable()) {
+            foreach ((byte[] packet, int length) in QueuedPackets()) {
                 Interlocked.Add(ref waitingBytes, -length);
                 if (disposed || sendFailed) break;
 

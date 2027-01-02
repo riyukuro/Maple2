@@ -715,6 +715,7 @@ public partial class FieldManager : IField {
     // logs its first lines, then one line a minute with the count).
     internal void RunUpdate() {
         watch?.Begin();
+        SendHold.Begin(); // each player's packets of this update go out together
         try {
             Update();
         } catch (Exception ex) {
@@ -722,6 +723,8 @@ public partial class FieldManager : IField {
             if (limiter.ShouldLog(DateTime.UtcNow, out int count)) {
                 (logger ?? Log.Logger).Error(ex, "Field update failed MapId={MapId} RoomId={RoomId} ({Count} since the last line)", MapId, RoomId, count);
             }
+        } finally {
+            SendHold.End();
         }
         if (watch?.End() is { } slow) {
             (logger ?? Log.Logger).Warning("Slow field update MapId={MapId} RoomId={RoomId} Players={Players}: {What}", MapId, RoomId, Players.Count, slow);

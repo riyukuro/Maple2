@@ -79,6 +79,23 @@ public class FieldPlotThreadTests {
         Assert.That(ran, Is.EqualTo(1));
     }
 
+    // What an update sends goes out with its end (SendHold), also one that throws; what comes after it goes at once.
+    [Test]
+    public void TheFieldUpdate_HoldsItsPackets_UntilItEnds() {
+        field.Players.Clear();
+        bool held = false;
+        field.RunOnField(() => held = Maple2.Server.Core.Network.SendHold.Active);
+        field.RunUpdate();
+        Assert.That(held, Is.True);
+        Assert.That(Maple2.Server.Core.Network.SendHold.Active, Is.False);
+
+        typeof(FieldManager).GetField("queuedPackets", Any)!.SetValue(field, null);
+        field.RunUpdate();
+        Assert.That(Maple2.Server.Core.Network.SendHold.Active, Is.False, "after a throw inside Update");
+        typeof(FieldManager).GetField("queuedPackets", Any)!.SetValue(field,
+            Activator.CreateInstance(typeof(FieldManager).GetField("queuedPackets", Any)!.FieldType));
+    }
+
     // A throw in the field's update (here from a queued field action's caller: an actor update that throws) is caught
     // by the loop's update, so the field's thread goes on. Before, it ended the thread and the process.
     [Test]
