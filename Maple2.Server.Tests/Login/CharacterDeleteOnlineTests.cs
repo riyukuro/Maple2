@@ -134,6 +134,20 @@ public class CharacterDeleteOnlineTests {
         Assert.That(Stored(characterId), Is.True);
     }
 
+    // A later login of the account closed this one meanwhile: the character may be that one's by now.
+    [Test]
+    public void ALoginClosedWhileTheSessionEnds_DeletesNothing() {
+        long characterId = test.AddCharacter("Live");
+        InGame(characterId);
+        test.World.OnDisconnect = _ => session.Cut();
+
+        Delete(characterId);
+
+        using GameStorage.Request db = test.Storage.Context();
+        Assert.That(test.World.Disconnects, Has.Count.EqualTo(1));
+        Assert.That(db.GetCharacter(characterId, test.AccountId)?.DeleteTime, Is.EqualTo(0));
+    }
+
     // A session that went offline in between (NotFound): nothing to end, the delete goes on.
     [Test]
     public void ARecordThatWentOfflineMeanwhile_StillDeletes() {

@@ -70,6 +70,37 @@ public class CharacterSelectOnlineTests {
         });
     }
 
+    // A later login of the account closed this one while its select waited for the world: that login's game session and
+    // token are left alone.
+    [Test]
+    public void ALoginClosedMeanwhile_EndsNothingAndEntersNothing() {
+        test.World.Account = new PlayerInfoResponse { AccountId = test.AccountId, CharacterId = test.CharacterId, Channel = 2 };
+        test.World.OnAccountInfo = () => session.Cut();
+
+        Select();
+
+        Assert.Multiple(() => {
+            Assert.That(test.World.Disconnects, Is.Empty);
+            Assert.That(test.World.Moves, Is.Empty);
+            Assert.That(session.Server.EnteredGameSince(session, test.AccountId), Is.False);
+        });
+    }
+
+    // The same while the earlier game session was being ended and saved.
+    [Test]
+    public void ALoginClosedWhileTheSessionEnds_EntersNothing() {
+        test.World.Account = new PlayerInfoResponse { AccountId = test.AccountId, CharacterId = test.CharacterId, Channel = 2 };
+        test.World.OnDisconnect = _ => session.Cut();
+
+        Select();
+
+        Assert.Multiple(() => {
+            Assert.That(test.World.Disconnects, Has.Count.EqualTo(1));
+            Assert.That(test.World.Moves, Is.Empty);
+            Assert.That(session.Server.EnteredGameSince(session, test.AccountId), Is.False);
+        });
+    }
+
     // The select's token ends the account's earlier ones (a token of another client of the account left unused).
     [Test]
     public void TheSelectsToken_EndsEarlierOnes() {
