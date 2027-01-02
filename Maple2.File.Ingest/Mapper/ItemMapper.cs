@@ -36,6 +36,9 @@ public class ItemMapper : TypeMapper<ItemMetadata> {
     // against (ItemValuesDataTests).
     internal bool PlayedValues { get; init; } = true;
 
+    // What a server pack changed of the data folder's item files: that stays when the played client's values are taken.
+    public PackItemChanges? PackChanges { get; init; }
+
     // serverReader: the server pack (Server.m2d), for the TermTag table's term ends; none without it.
     public ItemMapper(M2dReader xmlReader, string language, bool newXml, M2dReader? playedReader = null, IReadOnlySet<int>? globalBoxes = null,
                       M2dReader? serverReader = null) {
@@ -149,6 +152,7 @@ public class ItemMapper : TypeMapper<ItemMetadata> {
         Dictionary<int, XmlElement> models = playedReader != null && known != null ? PlayedModels() : [];
         int looks = 0;
         int withoutRank = 0;
+        int packKept = 0;
         Dictionary<int, PackFileEntry> rankFiles = ClientVersion.IsGms2 ? PackItems.Files(xmlReader.Files) : [];
         foreach ((int id, string name, ItemData data) in parser.Parse()) {
             packIds.Add(id);
@@ -177,6 +181,16 @@ public class ItemMapper : TypeMapper<ItemMetadata> {
                 ItemMetadata client = Build(id, name, PlayedItemData.Read(valueEnvironment, null), true, ItemTermTags.Read(valueEnvironment));
                 (playedUnknown, lockTagsChanged, typesChanged, clientRanks, clientRanksDiffer, gemIds, gemIdsDiffer) = counts;
                 itemMetadata = PlayedItemValues.Take(itemMetadata, client, playedValues);
+                if (PackChanges?.Of(id) is { } change && PackEnvironment(change.Now) is { } changed) {
+                    ItemMetadata now = Build(id, name, PlayedItemData.Read(changed, null), true, ItemTermTags.Read(changed));
+                    ItemMetadata stock = change.Stock != null && PackEnvironment(change.Stock) is { } own
+                        ? Build(id, name, PlayedItemData.Read(own, null), true, ItemTermTags.Read(own))
+                        : client;
+                    (playedUnknown, lockTagsChanged, typesChanged, clientRanks, clientRanksDiffer, gemIds, gemIdsDiffer) = counts;
+                    ItemMetadata kept = PackItemChanges.Keep(itemMetadata, stock, now);
+                    if (kept != itemMetadata) packKept++;
+                    itemMetadata = kept;
+                }
                 // What a player may set on it: the played client's own model of the item.
                 if (PlayedModel(valueEnvironment) is { } lookModel) {
                     itemMetadata = WithLook(itemMetadata, PlayedItemData.Read(valueEnvironment, lookModel));
@@ -260,6 +274,9 @@ public class ItemMapper : TypeMapper<ItemMetadata> {
         if (ClientVersion.IsGms2) {
             Console.WriteLine($"items: {withoutRank} without a rank in the data pack, imported as rank 0 (none)");
         }
+        if (PackChanges != null) {
+            Console.WriteLine($"items: {PackChanges.Count} item files of the data folder are not the game's own; {packKept} items keep what was changed there before the played client's values");
+        }
         Console.WriteLine($"items: {looks} with the colors, sizes and places the client lets a player set");
 
         ItemMetadata WithLook(ItemMetadata item, ItemData data) {
@@ -269,6 +286,9 @@ public class ItemMapper : TypeMapper<ItemMetadata> {
             looks++;
             return item with { Customize = item.Customize with { Look = look } };
         }
+
+        XmlElement? PackEnvironment(XmlElement item) => PlayedNpcStats.SelectEnvironment(item, available,
+            feature => FeatureLocaleFilter.Features.GetValueOrDefault(feature), FeatureLocaleFilter.Locale);
 
         XmlElement? PlayedModel(XmlElement environment) =>
             int.TryParse(environment["tool"]?.GetAttribute("itemPreset"), out int preset) ? models.GetValueOrDefault(preset) : null;

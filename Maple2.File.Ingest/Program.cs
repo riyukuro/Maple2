@@ -229,6 +229,13 @@ if (skillProblems.Count > 0) {
 if (packSkills != null) {
     Console.WriteLine(packSkills);
 }
+// The items it changes in the data folder: with a played client their values go before that client's.
+var itemProblems = new List<string>();
+PackItemChanges? packItems = playedXmlPath == null ? null : PackItemChanges.Read(xmlPath, Environment.GetEnvironmentVariable, itemProblems);
+if (itemProblems.Count > 0) {
+    Console.Error.WriteLine("The changed items cannot be imported, nothing was changed:\n  " + string.Join("\n  ", itemProblems));
+    Environment.Exit(1);
+}
 
 // The migrations of the game database (GAME_DB_NAME) run in the World server's project.
 if (only == null) {
@@ -347,10 +354,10 @@ IReadOnlySet<string> skippedMaps = XBlockErrors.Names(Environment.GetEnvironment
 bool hadMaps = metadataContext.MapMetadata.Any();
 using var run = new ImportRun(metadataContext, reads, () => ImportSettings.Of(reads, language, locale, ClientVersion.Number), only,
     AttendGiftReplay.IngestNow(), Console.Out);
-var facts = new ImportFacts(metadataContext, playedReader != null, packSkills);
+var facts = new ImportFacts(metadataContext, playedReader != null, packSkills, packItems);
 
 run.Step(() => new TriggerMapper(xmlReader, playedReader));
-run.Step(() => new ItemMapper(xmlReader, language, false, playedReader, GlobalDropBoxes(), serverReader));
+run.Step(() => new ItemMapper(xmlReader, language, false, playedReader, GlobalDropBoxes(), serverReader) { PackChanges = packItems }, facts.PackItems);
 if (run.Ran("item")) {
     facts.Item.Made();
     facts.ItemSkill.Made();

@@ -148,4 +148,68 @@ public class PlayedItemValuesDataTests {
             FeatureLocaleFilter.Features = features;
         }
     }
+
+    // A price and a level limit changed in the data folder's file of one item: that item has them, its other values are the
+    // played client's, and no other item's row is another than without the change.
+    [Test]
+    public void AnItemChangedByAServerPack_KeepsTheChange() {
+        const int Id = 13100034;
+        string? root = Environment.GetEnvironmentVariable("MS2_DATA_FOLDER");
+        string? playedPath = Environment.GetEnvironmentVariable("MS2_PLAYED_CLIENT_XML");
+        if (string.IsNullOrEmpty(root) || !System.IO.File.Exists(Path.Combine(root, "Xml.m2d")) || string.IsNullOrEmpty(playedPath) || !System.IO.File.Exists(playedPath)) {
+            Assert.Ignore("MS2_DATA_FOLDER and MS2_PLAYED_CLIENT_XML are not set to the packs");
+        }
+        using var reader = new M2dReader(Path.Combine(root!, "Xml.m2d"));
+        using var played = new M2dReader(playedPath!);
+        Dictionary<string, int> features = FeatureLocaleFilter.Features;
+        string temp = Directory.CreateTempSubdirectory("ms2-pack-item-values-").FullName;
+        try {
+            Assert.That(Maple2.Tools.Locale.TryRead(out string locale, out string localeError), Is.True, localeError);
+            Assert.That(FeatureLevels.TryReadEnv(Environment.GetEnvironmentVariable(FeatureLevels.EnvOption), out string env), Is.True);
+            Filter.Load(reader, locale, env);
+            FeatureLevels.Apply();
+            FeatureLocaleFilter.Features = FeatureLevels.PlayedEnabled(played, locale, env, out _)!;
+            PackTables.Load(reader, locale);
+
+            PackFileEntry file = PackItems.Files(reader.Files)[Id];
+            XmlDocument item = reader.GetXmlDocument(file);
+            string stock = Write("stock");
+            foreach (XmlElement environment in item.DocumentElement!.SelectNodes("environment")!.OfType<XmlElement>()) {
+                (environment["property"]!["sell"] as XmlElement)?.SetAttribute("price", "1234567");
+                environment["limit"]?.SetAttribute("levelLimit", "3");
+            }
+            string changed = Write("changed");
+            var problems = new List<string>();
+            PackItemChanges? changes = PackItemChanges.Read(changed, name => name == UnchangedPack.DataOption ? Path.GetDirectoryName(stock) : null, problems);
+            Assert.That((problems.Count, changes?.Count), Is.EqualTo((0, 1)));
+
+            Dictionary<int, string> before = Rows(null), after = Rows(changes);
+            Assert.That(before.Count, Is.GreaterThan(30000));
+            Assert.That(after.Count, Is.EqualTo(before.Count));
+            Assert.That(after.Where(row => before[row.Key] != row.Value).Select(row => row.Key), Is.EqualTo(new[] { Id }));
+            var was = System.Text.Json.JsonSerializer.Deserialize<ItemMetadata>(before[Id])!;
+            var now = System.Text.Json.JsonSerializer.Deserialize<ItemMetadata>(after[Id])!;
+            Assert.That(now.Property.SellPrices, Is.EqualTo(Enumerable.Repeat(1234567L, 6).ToArray()));
+            Assert.That(now.Limit.Level, Is.EqualTo(3));
+            Assert.That(System.Text.Json.JsonSerializer.Serialize(now with {
+                Property = now.Property with { SellPrices = was.Property.SellPrices }, Limit = now.Limit with { Level = was.Limit.Level },
+            }), Is.EqualTo(System.Text.Json.JsonSerializer.Serialize(was)));
+
+            string Write(string folder) {
+                string path = Path.Combine(temp, folder + ".xml"), pack = Path.Combine(temp, folder, "Xml.m2d");
+                Directory.CreateDirectory(Path.GetDirectoryName(pack)!);
+                item.Save(path);
+                PlayedClientOverlay.Create(new Dictionary<string, string> { [file.Name] = path }, pack);
+                return pack;
+            }
+            Dictionary<int, string> Rows(PackItemChanges? pack) {
+                var items = new ItemMapper(reader, "en", false, played) { PackChanges = pack };
+                items.Process();
+                return items.Results.ToDictionary(row => row.Id, row => System.Text.Json.JsonSerializer.Serialize(row));
+            }
+        } finally {
+            FeatureLocaleFilter.Features = features;
+            Directory.Delete(temp, true);
+        }
+    }
 }
