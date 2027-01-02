@@ -24,8 +24,14 @@ public class SendWriteTests {
     private sealed class LinkSession(TcpClient client) : CoreSession(client) {
         protected override PatchType Type => PatchType.Ignore;
         // One the worker cannot send.
-        public void QueueNothing() =>
-            ((System.Collections.Concurrent.BlockingCollection<(byte[], int)>) typeof(CoreSession).GetField("sendQueue", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(this)!).Add((null!, 5));
+        public void QueueNothing() {
+            ((System.Collections.Concurrent.BlockingCollection<(byte[], int)>) Field("sendQueue")).Add((null!, 5));
+            ((SendSignal) Field("sendSignal")).Wake();
+        }
+
+        public bool Idle => ((SendSignal) Field("sendSignal")).Waits;
+
+        private object Field(string name) => typeof(CoreSession).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(this)!;
     }
 
     // The session's stream: notes the writes, and holds them while Open is not set.
@@ -85,6 +91,14 @@ public class SendWriteTests {
             int n = client.GetStream().Read(data, have, data.Length - have);
             Assert.That(n, Is.GreaterThan(0), "the connection is open");
             have += n;
+        }
+
+        // The worker runs and has nothing to send: it takes the next packet when it is woken, not before.
+        public void Settle() {
+            Session.Send(Packet(-1, 20));
+            Next();
+            Assert.That(SpinWait.SpinUntil(() => Session.Idle, 10000), Is.True);
+            lock (Stream.Sizes) Stream.Sizes.Clear();
         }
 
         public int[] Sizes() {
@@ -233,6 +247,159 @@ public class SendWriteTests {
             link.Next();
         }
         Assert.That(link.Session.Closed, Is.False);
+    }
+
+    private const int NEVER = 600_000;
+    private readonly int limitMs = SendHold.LimitMs;
+
+    [TearDown]
+    public void RestoreTheHold() {
+        SendHold.End();
+        SendHold.LimitMs = limitMs;
+    }
+
+    // What a field's update sends to a player, with and without the hold: the same packets in the same order, in one write.
+    [TestCase(false)]
+    [TestCase(true)]
+    public void AnUpdatesPackets_KeepTheirOrder(bool hold) {
+        SendHold.LimitMs = NEVER;
+        using var first = new Link();
+        using var second = new Link();
+        for (int update = 0; update < 5; update++) {
+            first.Settle();
+            second.Settle();
+            byte[][] sent = Enumerable.Range(0, 60).Select(i => Packet(update * 100 + i, 40 + i)).ToArray();
+            if (hold) SendHold.Begin();
+            foreach (byte[] packet in sent) {
+                first.Session.Send(packet);
+                second.Session.SendShared(packet);
+            }
+            SendHold.End();
+            foreach (byte[] packet in sent) {
+                Assert.That(first.Next(), Is.EqualTo(packet));
+                Assert.That(second.Next(), Is.EqualTo(packet));
+            }
+            int bytes = sent.Sum(packet => packet.Length + HeaderSize);
+            Assert.That(first.Sizes().Sum(), Is.EqualTo(bytes));
+            Assert.That(second.Sizes().Sum(), Is.EqualTo(bytes));
+            if (hold) {
+                Assert.That(first.Sizes(), Has.Length.EqualTo(1));
+                Assert.That(second.Sizes(), Has.Length.EqualTo(1));
+            }
+        }
+    }
+
+    // An update that saves, or runs on a busy machine: its packets arrive while it still runs, and so do its later ones.
+    [Test]
+    public void AnUpdateThatTakesLong_HoldsNothingBack() {
+        using var link = new Link();
+        SendHold.Begin();
+        for (int i = 0; i < 5; i++) {
+            link.Session.Send(Packet(i, 40));
+            Assert.That(link.Next(), Is.EqualTo(Packet(i, 40)));
+            Assert.That(SendHold.Active, Is.True);
+        }
+    }
+
+    // An answer from outside the update goes at once, and what the update queued before it goes first.
+    [Test]
+    public void AnotherThreadsPacket_DoesNotWaitForTheUpdate() {
+        SendHold.LimitMs = NEVER;
+        using var link = new Link();
+        link.Settle();
+        SendHold.Begin();
+        link.Session.Send(Packet(0, 40));
+        link.Session.Send(Packet(1, 40));
+        Assert.That(SpinWait.SpinUntil(() => link.Sizes().Length > 0, 100), Is.False, "the update goes on");
+        var other = new Thread(() => link.Session.Send(Packet(2, 40)));
+        other.Start();
+        for (int i = 0; i < 3; i++) {
+            Assert.That(link.Next(), Is.EqualTo(Packet(i, 40)));
+        }
+        other.Join();
+        link.Session.Send(Packet(3, 40));
+        SendHold.End();
+        Assert.That(link.Next(), Is.EqualTo(Packet(3, 40)));
+    }
+
+    // A player between two fields: both updates send to the same connection.
+    [Test]
+    public void TwoUpdates_SendToOneSession() {
+        SendHold.LimitMs = NEVER;
+        using var link = new Link();
+        SendHold.Begin();
+        link.Session.Send(Packet(0, 40));
+        var other = new Thread(() => {
+            SendHold.Begin();
+            link.Session.Send(Packet(1, 40));
+            SendHold.End();
+        });
+        other.Start();
+        other.Join();
+        SendHold.End();
+        Assert.That(link.Next(), Is.EqualTo(Packet(0, 40)));
+        Assert.That(link.Next(), Is.EqualTo(Packet(1, 40)));
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void TheLastPacketOfAnUpdate_ArrivesBeforeTheEnd(bool reset) {
+        SendHold.LimitMs = NEVER;
+        using var link = new Link();
+        SendHold.Begin();
+        link.Session.Send(Packet(0, 40));
+        link.Session.Send(Packet(1, 40));
+        if (reset) link.Session.CutAfterSend();
+        else link.Session.Disconnect();
+        Assert.That(link.Next(), Is.EqualTo(Packet(0, 40)));
+        Assert.That(link.Next(), Is.EqualTo(Packet(1, 40)));
+    }
+
+    // A client that takes nothing: the update and the others go on, and it is closed when too much waits for it.
+    [Test]
+    public void AClientThatTakesNothing_HoldsNeitherTheUpdateNorTheOthers() {
+        SendHold.LimitMs = NEVER;
+        using var slow = new Link();
+        using var good = new Link();
+        slow.Stream.Open.Reset();
+        byte[] large = Packet(0, 64 * 1024);
+        int updates = CoreSession.MAX_WAITING_BYTES / large.Length + 2;
+        for (int i = 0; i < updates; i++) {
+            SendHold.Begin();
+            slow.Session.Send(large);
+            good.Session.Send(Packet(i, 40));
+            SendHold.End();
+            Assert.That(good.Next(), Is.EqualTo(Packet(i, 40)));
+        }
+        Assert.That(SpinWait.SpinUntil(() => slow.Session.Closed, 10000), Is.True);
+        Assert.That(good.Session.Closed, Is.False);
+    }
+
+    // Fields and other threads at once, with holds that are ended by their update and by the watch: nothing is lost or
+    // left waiting, and each thread's packets keep their order.
+    [Test]
+    public void ManyThreads_LoseNoPacket() {
+        const int threads = 6;
+        const int count = 3000;
+        SendHold.LimitMs = 1;
+        using var link = new Link();
+        Thread[] senders = Enumerable.Range(0, threads).Select(thread => new Thread(() => {
+            for (int i = 0; i < count; i++) {
+                if (thread > 0 && i % 7 == 0) SendHold.Begin();
+                link.Session.Send(Packet(thread * 1_000_000 + i, 20));
+                if (thread > 0 && i % 7 == 6) SendHold.End();
+                if (i % 500 == 0) Thread.Sleep(3);
+            }
+            SendHold.End();
+        })).ToArray();
+        foreach (Thread sender in senders) sender.Start();
+        int[] next = new int[threads];
+        for (int i = 0; i < threads * count; i++) {
+            int number = BinaryPrimitives.ReadInt32LittleEndian(link.Next().AsSpan(2));
+            Assert.That(number % 1_000_000, Is.EqualTo(next[number / 1_000_000]++));
+        }
+        foreach (Thread sender in senders) sender.Join();
+        Assert.That(next, Is.All.EqualTo(count));
     }
 
     // The worker itself closes the session then: it does not wait for its own end.

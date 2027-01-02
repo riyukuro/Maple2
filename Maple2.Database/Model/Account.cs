@@ -155,8 +155,14 @@ internal class Account {
             UnitedRewardResetCharacterId = other.UnitedRewardResetCharacterId,
             UnitedRewardResetExpiry = other.UnitedRewardResetExpiry,
             Online = other.Online,
-            AdminPermissions = Enum.TryParse<AdminPermissions>(other.Permissions, true, out AdminPermissions permissions) ? permissions : AdminPermissions.None,
+            AdminPermissions = PermissionsOf(other.Permissions),
         };
+    }
+
+    // A row written by hand, or before the column existed, can have an empty value, or one that is no permission (any
+    // more): that account has none, and its characters can still be played.
+    public static AdminPermissions PermissionsOf(string? stored) {
+        return Enum.TryParse(stored, true, out AdminPermissions permissions) ? permissions : AdminPermissions.None;
     }
 
     public static void Configure(EntityTypeBuilder<Account> builder) {
