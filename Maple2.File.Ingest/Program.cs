@@ -344,6 +344,7 @@ IReadOnlySet<string> skippedMaps = XBlockErrors.Names(Environment.GetEnvironment
 
 // From here on every pack is read inside a step: what a mapper takes, and what several share (PackReads.Once), is then
 // known as that table's source.
+bool hadMaps = metadataContext.MapMetadata.Any();
 using var run = new ImportRun(metadataContext, reads, () => ImportSettings.Of(reads, language, locale, ClientVersion.Number), only,
     AttendGiftReplay.IngestNow(), Console.Out);
 var facts = new ImportFacts(metadataContext, playedReader != null, packSkills);
@@ -430,7 +431,16 @@ mapDataMapper?.ReportStats();
 
 run.Finish();
 
+if (!runNavmesh && (run.Ran("map-entity") || run.Ran("map-data"))) {
+    // The models are read already: both steps need them.
+    var input = new Lazy<NavmeshInput>(() => new NavmeshInput(exportedReader));
+    foreach (string line in OldNavmeshes.Notice(metadataContext.MapMetadata.Select(map => map.XBlock).ToHashSet(), xBlock => input.Value.IsCurrent(xBlock),
+                 hadMaps && (run.Changed("map-entity") || run.Changed("map-data")))) {
+        Console.WriteLine(line.ColorYellow());
+    }
+}
 if (runNavmesh || missingNavmesh) {
+    Console.WriteLine("The database is done. The navmeshes come now; if this is stopped, run the ingest again with the same navmesh option, and it goes on with the maps that are left.");
     ReadNifs();
     // Only the PhysX props of the nifs are read from here on.
     NifParserHelper.KeepPhysXPropsOnly();

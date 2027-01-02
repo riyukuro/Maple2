@@ -85,7 +85,7 @@ After you pull an update:
 
 After you change something in the game's data yourself (a price, an item, an npc, a map), name what you changed, and the
 ingest takes only that: `dotnet run -- --only items,npcs` in `Maple2.File.Ingest`. Then restart the servers, which read the
-metadata once. More in [Import only what you changed](FORK.md#import-only-what-you-changed).
+metadata once. If you moved what npcs walk on or around (walls, floors), add `--run-navmesh`. More in [Import only what you changed](FORK.md#import-only-what-you-changed).
 
 ### It does not start, or I cannot enter
 
