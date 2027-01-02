@@ -90,7 +90,19 @@ public class SessionCloseSaveTests {
         Assert.That(kick.Wait(300), Is.False, "answered while the session's last save still runs");
         DisposeEnds();
         Assert.That(kick.Wait(5000), Is.True);
-        Assert.That(kick.Result.Success, Is.True);
+        Assert.That((kick.Result.Success, kick.Result.Ended), Is.EqualTo((true, true)));
+    }
+
+    // The close takes longer than the channel waits for it: the answer does not say that it has ended.
+    [Test]
+    public void AKickOfASessionThatDoesNotEndInTime_SaysSo() {
+        ChannelService.CloseWait = TimeSpan.FromMilliseconds(50);
+        ClosingElsewhere();
+        Task<DisconnectResponse> kick = Kick(Server());
+
+        Assert.That(kick.Wait(5000), Is.True);
+        DisposeEnds();
+        Assert.That((kick.Result.Success, kick.Result.Ended), Is.EqualTo((true, false)));
     }
 
     // OnDisconnected takes the session out of the map before its save: the kick still finds it and waits.

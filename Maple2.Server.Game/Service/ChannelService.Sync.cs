@@ -70,6 +70,7 @@ public partial class ChannelService {
         return Task.FromResult(new DisconnectResponse {
             Success = true,
             Held = held && ended,
+            Ended = ended,
         });
     }
 

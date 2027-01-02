@@ -85,6 +85,9 @@ public class LoginSession : Core.Network.Session {
     public bool HasAccount => account != null;
     public int MaxCharacters => account.MaxCharacters;
 
+    // When the connection was opened (Environment.TickCount64).
+    public readonly long OpenedMs = Environment.TickCount64;
+
     public int ServerTick;
     public int ClientTick;
 
