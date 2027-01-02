@@ -124,7 +124,7 @@ public class PasswordWorkTests {
         Assert.That(ran, Is.False);
     }
 
-    // The player closed the game, or the login server gave up: no core is spent on the check.
+    // The login server gave up, or is gone: no core is spent on the check.
     [Test]
     public void ACheckWhoseCallerIsGone_IsNeverStarted() {
         var work = new PasswordWork(1, 1);
