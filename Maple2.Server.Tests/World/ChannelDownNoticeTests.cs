@@ -15,6 +15,7 @@ using Maple2.Server.Channel.Service;
 using Maple2.Server.Tests.Game;
 using Maple2.Server.World;
 using Maple2.Server.World.Containers;
+using Maple2.Server.World.Restart;
 using Maple2.Server.World.Service;
 using Serilog;
 using ChannelClient = Maple2.Server.Channel.Service.Channel.ChannelClient;
@@ -102,6 +103,7 @@ public class ChannelDownNoticeTests {
         Set(world, "channelClients", channels);
         Set(world, "memoryStringBoards", new ConcurrentDictionary<int, string>());
         Set(world, "noticeMutex", new object());
+        Set(world, "restarts", new RestartPlans(new HandStore()));
         Set(world, "logger", logger);
 
         service = (WorldService) RuntimeHelpers.GetUninitializedObject(typeof(WorldService));
