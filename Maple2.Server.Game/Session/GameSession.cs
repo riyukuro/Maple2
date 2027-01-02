@@ -49,7 +49,7 @@ public sealed partial class GameSession : Core.Network.Session {
         .Union(Target.ServerWindows.Length > 0 ? ExtensionSet.Of(ServerExtension.ServerWindows) : ExtensionSet.Empty)
         .Union(ServerData.Current != null ? ExtensionSet.Of(ServerExtension.ServerData) : ExtensionSet.Empty);
     private static readonly ExtensionSet GameOffer = ExtensionSet.Implemented.Union(ExtensionSet.Of(ServerExtension.RemoteMotion, ServerExtension.DesignLabScript,
-        ServerExtension.SeamlessChannel, ServerExtension.BalanceTables));
+        ServerExtension.SeamlessChannel, ServerExtension.BalanceTables, ServerExtension.ServerRates));
     // The design lab project version whose script this connection's client has: it sent it, or got it
     // (UgdHandler.SendScript). (0, 0): none.
     internal (long Id, int Version) DesignLabScriptKnown;
@@ -823,6 +823,7 @@ public sealed partial class GameSession : Core.Network.Session {
 
         SendResumeOptions();
         SendBalanceHash();
+        server.RatesAtEntry(this);
         OfferWindows();
         entered = true;
         server.RestartAtEntry(this);

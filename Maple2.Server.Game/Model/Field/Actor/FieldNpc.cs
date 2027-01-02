@@ -8,6 +8,7 @@ using Maple2.Model.Game.Field;
 using Maple2.Model.Metadata;
 using Maple2.Model.Validators;
 using Maple2.Server.Core.Packets;
+using Maple2.Server.Core.Rates;
 using Maple2.Server.Game.Manager.Field;
 using Maple2.Server.Game.Model.ActorStateComponent;
 using Maple2.Server.Game.Model.Enum;
@@ -1610,12 +1611,14 @@ public class FieldNpc : Actor<Npc> {
         NpcMetadataDropInfo dropInfo = Value.Metadata.DropInfo;
         var globalDrops = new List<Item>();
         float dropRate = KillDropRate(receiver);
+        RateSet rates = receiver.Session.Rates;
         foreach (int globalDropId in dropInfo.GlobalDropBoxIds) {
-            globalDrops.AddRange(Field.ItemDrop.GetGlobalDropItems(globalDropId, Value.Metadata.Basic.Level, receiver.Session, dropRate));
+            globalDrops.AddRange(RateSet.Roll(rates.Drop, Random.Shared,
+                () => Field.ItemDrop.GetGlobalDropItems(globalDropId, Value.Metadata.Basic.Level, receiver.Session, dropRate), item => item.IsMeso()));
         }
 
         foreach (Item item in globalDrops) {
-            ApplyMesoRate(receiver, item);
+            ApplyMesoRate(receiver, item, rates);
             float x = Random.Shared.Next((int) Position.X - dropInfo.DropDistanceRandom, (int) Position.X + dropInfo.DropDistanceRandom);
             float y = Random.Shared.Next((int) Position.Y - dropInfo.DropDistanceRandom, (int) Position.Y + dropInfo.DropDistanceRandom);
             Field.DropItem(new Vector3(x, y, Position.Z), Rotation, item, owner: this, characterId: receiver.Value.Character.Id, dropKind: ItemDropKind.NpcDeath);
@@ -1676,12 +1679,14 @@ public class FieldNpc : Actor<Npc> {
     private void DropIndividualLoot(FieldPlayer player, IEnumerable<int> boxIds) {
         NpcMetadataDropInfo dropInfo = Value.Metadata.DropInfo;
         var individualDrops = new List<Item>();
+        RateSet rates = player.Session.Rates;
         foreach (int individualDropId in boxIds) {
-            individualDrops.AddRange(Field.ItemDrop.GetIndividualDropItems(player.Session, player.Value.Character.Level, individualDropId));
+            individualDrops.AddRange(RateSet.Roll(rates.Drop, Random.Shared,
+                () => Field.ItemDrop.GetIndividualDropItems(player.Session, player.Value.Character.Level, individualDropId), item => item.IsMeso()));
         }
 
         foreach (Item item in individualDrops) {
-            ApplyMesoRate(player, item);
+            ApplyMesoRate(player, item, rates);
             float x = Random.Shared.Next((int) Position.X - dropInfo.DropDistanceRandom, (int) Position.X + dropInfo.DropDistanceRandom);
             float y = Random.Shared.Next((int) Position.Y - dropInfo.DropDistanceRandom, (int) Position.Y + dropInfo.DropDistanceRandom);
             Field.DropItem(new Vector3(x, y, Position.Z), Rotation, item, owner: this, characterId: player.Value.Character.Id, dropKind: ItemDropKind.NpcDeath);
@@ -1700,10 +1705,11 @@ public class FieldNpc : Actor<Npc> {
         return (float) Math.Max(0d, 1d + player.Stats.Values[SpecialAttribute.DropRate].Multiplier());
     }
 
-    // The meso rate (SpecialAttribute.Meso: the party buff, gear options) raises the mesos a kill drops for the player.
-    private static void ApplyMesoRate(FieldPlayer player, Item item) {
+    // The meso rate (SpecialAttribute.Meso: the party buff, gear options) raises the mesos a kill drops for the player,
+    // and the server's rate the amount that makes.
+    private static void ApplyMesoRate(FieldPlayer player, Item item, in RateSet rates) {
         if (item.IsMeso()) {
-            item.Amount = KillRate.Apply(item.Amount, player.Stats.Values[SpecialAttribute.Meso].Multiplier());
+            item.Amount = RateSet.Apply(KillRate.Apply(item.Amount, player.Stats.Values[SpecialAttribute.Meso].Multiplier()), rates.Meso);
         }
     }
 
@@ -1863,17 +1869,20 @@ public class FieldNpc : Actor<Npc> {
         double expRate = player.Session.Exp.KillExpRate(player.Stats.Values[SpecialAttribute.Experience].Multiplier());
         player.Session.Pet?.AddKillExp(Value.Metadata.Basic.Level, Value.Metadata.Basic.Class);
 
+        // The server's rate (RatePlan) takes the amount all of that makes; at 1x it is that amount.
+        int serverRate = player.Session.Rates.KillExp;
+
         // KMS2 gives every dealer the full kill exp, nothing is split; the ExpUp carries the npc's object id.
         long killExp = Value.Metadata.Basic.CustomExp;
         if (killExp == -1) {
             killExp = player.Session.Exp.MobExp(Value.Metadata.Basic.Level, Value.Metadata.Basic.Class);
-            player.Session.Exp.AddMobExp(Value.Metadata.Basic.Level, Value.Metadata.Basic.Class, modifier: Math.Max(0d, 1d + expRate), npcObjectId: ObjectId);
+            player.Session.Exp.AddMobExp(Value.Metadata.Basic.Level, Value.Metadata.Basic.Class, modifier: RateSet.Apply(Math.Max(0d, 1d + expRate), serverRate), npcObjectId: ObjectId);
         } else {
-            player.Session.Exp.AddCustomKillExp(KillRate.Apply(killExp, expRate), ObjectId, Value.Metadata.Basic.Class);
+            player.Session.Exp.AddCustomKillExp(RateSet.Apply(KillRate.Apply(killExp, expRate), serverRate), ObjectId, Value.Metadata.Basic.Class);
         }
 
         if (BossKillRules.FieldBoss(Value.Metadata.Basic.Class)) {
-            player.Session.Exp.AddFieldBossBonusExp(killExp, ObjectId);
+            player.Session.Exp.AddFieldBossBonusExp(RateSet.Apply(killExp, serverRate), ObjectId);
         }
     }
 

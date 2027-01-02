@@ -33,6 +33,13 @@ public enum ExtensionCommand : byte {
     // it has loaded. Server: i32 map id, "this map stays": from the server the player leaves right before GameToGame,
     // from the one it comes to right before RequestFieldEnter.
     SeamlessChannel = 7,
+    // On a game connection with ServerRates; every rate is an i32 in percent. Server: byte 0 (the rates, at the entry and
+    // at each change), 1 (the same, and open the window) or 2 (bool done, unicode string, the answer to a request), then
+    // in each: byte 1 when this player may change them, the four lasting rates (monster exp, quest exp, mesos, drops),
+    // bool an event, with one its four rates, i64 the server's clock, i64 its start, i64 its end (Unix seconds; 0
+    // without one), the four rates of now. Client: byte 0, byte action (0 none, 1 lasting, 2 event, 3 no event, 4 no
+    // event and all 1x), four rates (0 as it is), i64 start (0 now), i64 end.
+    ServerRates = 15,
     // Server only, on a game connection with PacketCompression: one or more whole packets, compressed
     // (Network/PacketCompressor.cs).
     Compressed = 9,

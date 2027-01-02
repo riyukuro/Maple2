@@ -19,6 +19,9 @@ public partial class ChannelService {
         switch (request.RequestCase) {
             case AdminRequest.RequestOneofCase.Alert:
                 return Task.FromResult(Alert(request.Alert, request.RequesterId));
+            case AdminRequest.RequestOneofCase.RatesState:
+                server.SetRates(request.RatesState);
+                return Task.FromResult(new AdminResponse());
             case AdminRequest.RequestOneofCase.AddStringBoard:
                 return Task.FromResult(AddStringBoard(request.AddStringBoard));
             case AdminRequest.RequestOneofCase.RemoveStringBoard:

@@ -58,6 +58,10 @@ public class ExtensionHandler : ExtensionHandler<GameSession> {
             return;
         }
         if (packet.Available < 1 || packet.Peek<ExtensionCommand>() != ExtensionCommand.SeamlessChannel) {
+            if (packet.Available >= 1 && packet.Peek<ExtensionCommand>() == ExtensionCommand.ServerRates) {
+                ServerRatesRequest.Take(session, packet);
+                return;
+            }
             base.Handle(session, packet);
             return;
         }

@@ -9,6 +9,7 @@ using Maple2.Model.Metadata;
 using Maple2.Model.Validators;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Packets;
+using Maple2.Server.Core.Rates;
 using Maple2.Server.Game.Manager.Config;
 using Maple2.Server.Game.Model;
 using Maple2.Server.Game.Packets;
@@ -110,7 +111,7 @@ public class MiscLayoutTests {
         table.ExpRates[6][10] = 0.5f;
         table.MesoRates[2][99] = 2f;
         table.ExpRates[0][1] = 3f;
-        byte[] bytes = GlobalFactorPacket.Rates(table).ToArray();
+        byte[] bytes = GlobalFactorPacket.Rates(table, RateSet.One).ToArray();
         const int size = 1 + 99 * 4;
         Assert.Multiple(() => {
             Assert.That(bytes.Length, Is.EqualTo(2 + 6 * size));

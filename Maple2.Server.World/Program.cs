@@ -13,6 +13,7 @@ using Maple2.Server.Global.Service;
 using Maple2.Server.Login.Service;
 using Maple2.Server.World;
 using Maple2.Server.World.Containers;
+using Maple2.Server.World.Rates;
 using Maple2.Server.World.Service;
 using Maple2.Tools;
 using Microsoft.AspNetCore.Builder;
@@ -120,6 +121,9 @@ builder.Host.ConfigureContainer<ContainerBuilder>(autofac => {
         .SingleInstance();
     autofac.RegisterType<WorldChampionLookup>()
         .SingleInstance();
+    // The rates of the server (the GM rates command).
+    autofac.Register(context => new ServerRates(new RatesStore(context.Resolve<GameStorage>())))
+        .SingleInstance();
 
     // The web login's tickets and failed tries (GlobalService.IssueTicket and the ticket login).
     autofac.Register(_ => new LoginTickets())
@@ -139,6 +143,7 @@ builder.Host.ConfigureContainer<ContainerBuilder>(autofac => {
             var playerInfoLookup = e.Context.Resolve<PlayerInfoLookup>();
             var partyLookup = e.Context.Resolve<PartyLookup>();
             channelLookup.InjectDependencies(e.Instance, playerInfoLookup);
+            e.Instance.UseRates(e.Context.Resolve<ServerRates>());
         })
         .SingleInstance();
 });
