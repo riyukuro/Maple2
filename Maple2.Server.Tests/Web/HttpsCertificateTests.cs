@@ -26,10 +26,12 @@ public class HttpsCertificateTests {
         key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var request = new CertificateRequest(name, key, HashAlgorithmName.SHA256);
         request.CertificateExtensions.Add(new X509BasicConstraintsExtension(issuer == null || name.Contains("Intermediate"), false, 0, true));
-        DateTimeOffset from = DateTimeOffset.UtcNow.AddMinutes(-1);
-        return issuer == null
-            ? request.CreateSelfSigned(from, from.AddDays(1))
-            : request.Create(issuer, from, from.AddDays(1), Guid.NewGuid().ToByteArray()[..8]);
+        if (issuer == null) {
+            DateTimeOffset from = DateTimeOffset.UtcNow.AddMinutes(-1);
+            return request.CreateSelfSigned(from, from.AddDays(1));
+        }
+        // The issuer's own dates: a second look at the clock may be a second later, and a certificate must not outlive its issuer.
+        return request.Create(issuer, issuer.NotBefore, issuer.NotAfter, Guid.NewGuid().ToByteArray()[..8]);
     }
 
     [Test]
