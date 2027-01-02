@@ -224,6 +224,19 @@ public class PartImportTests {
         Assert.That(Rows(context), Is.EqualTo("<c /> <b />"));
     });
 
+    // A running server reads a row when it first needs it and keeps it: after an import it has old and new ones.
+    [Test]
+    public void AnImportThatChangedRows_SaysToRestartTheServers() => WithDatabase(context => {
+        using Packs old = Pack("<a />", "<a />"), both = Pack("<b />", "<b />"), again = Pack("<c />", "<c />");
+        const string restart = "Restart the servers";
+        Assert.Multiple(() => {
+            Assert.That(Import(context, old, null), Does.Not.Contain(restart), "the first import: no server runs yet");
+            Assert.That(Import(context, old, "ban-word"), Does.Not.Contain(restart), "nothing was written");
+            Assert.That(Import(context, both, "ban-word"), Does.Contain(restart));
+            Assert.That(Import(context, again, null), Does.Contain(restart), "a full import");
+        });
+    });
+
     [Test]
     public void AStoppedPartImport_LeavesTheOldState() => WithDatabase(context => {
         using Packs old = Pack("<a />", "<a />"), both = Pack("<b />", "<b />");

@@ -86,7 +86,7 @@ The ingest (`Maple2.File.Ingest`) fills the metadata database from the folder `M
 - **How long it takes:** a part run for one changed item took 34 seconds with the global data and 39 to 70 with the Korean on a busy machine, where a full ingest takes seven to ten minutes. A part run that reads only small tables needs under 1 GB of memory; a full one, or one that reads `map-data`, needs 10 to 16 GB.
 - **It needs a full ingest first**, made by this version: on an empty or older database it stops and says so. It does not go together with `--drop-data`, and it leaves the game database alone (a full ingest migrates it).
 - **The navmeshes are not made again.** They are files beside the database, and npcs walk by them: after a wall is moved they still walk as if it stood in its old place. This goes for a full ingest too. Only `--run-navmesh` builds them anew (some hours the first time, later only the maps that changed), and `--missing-navmesh` builds only the ones that are not there. At its end an ingest that read the maps names the maps whose navmesh was built from other data (`OldNavmeshes`); of a mesh that came with the server it can not know, and says so when the map data changed.
-- **Restart the servers afterwards.** They read the metadata once and keep it.
+- **Restart the servers afterwards.** A server reads a row when it first needs it and keeps it, so one that runs on works with old and new rows side by side. An import that changed something says so at its end.
 
 Tested: `PartImportTests`, `ImportLockTests` (with `MS2_TEST_GAME_DB`), `OldNavmeshesTests`, and full and part ingests of changed data compared table by table.
 

@@ -228,6 +228,10 @@ public sealed class ImportRun : IDisposable {
                 log.WriteLine($"Not read, nothing they are made from is another: {string.Join(", ", kept)}.");
             }
         }
+        if (changed.Count > 0 && stored.Count > 0) {
+            // A server reads a row when it first needs it, and keeps it.
+            log.WriteLine("Restart the servers if they run: until then they work with old and new rows side by side.".ColorYellow());
+        }
     }
 
     public void Dispose() => whole?.Dispose();
