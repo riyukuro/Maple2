@@ -457,6 +457,87 @@ public class ServerBlockManagerTests {
         Assert.That(pressed, Has.Count.EqualTo(1), "for the panel as it was, before it was sent, or after it went");
     }
 
+    // Two presses that come before the next update: the feature that renews its panel, or takes it away, gets the first
+    // only. One that leaves it as it was gets both, as a player may press the same button twice.
+    [TestCase("renew", 1)]
+    [TestCase("hide", 1)]
+    [TestCase("leave", 2)]
+    public void ADoubledPress_FindsThePanelAsTheFirstLeftIt(string does, int reaches) {
+        ServerBlockPanel panel = blocks.Show(Panel(), pressed: press => {
+            pressed.Add(press);
+            if (does == "renew") {
+                press.Panel.Renew(Panel(text: "Taken"));
+            } else if (does == "hide") {
+                press.Panel.Hide();
+            }
+        })!;
+        Run();
+        byte[] sent = ServerBlockPacketTests.Press(panel.Number, panel.State, "line", "", "use", ("amount", 3L));
+        blocks.Handle(ServerBlockRequest.Read(sent)!);
+        blocks.Handle(ServerBlockRequest.Read(sent)!);
+        Assert.That(pressed, Has.Count.EqualTo(reaches));
+    }
+
+    [Test]
+    public void APanelThatMovesIntoAnothersPlace_TakesIt() {
+        ServerBlockPanel first = blocks.Show(Panel("place:p1"))!, second = blocks.Show(Panel("place:p2"))!;
+        Run();
+        Assert.That(second.Renew(Panel("place:p1")), Is.True);
+        Run();
+        Assert.That((first.Gone, second.Gone), Is.EqualTo((true, false)));
+        Assert.That(client.Panels.Keys, Is.EqualTo(new[] { second.Number }));
+    }
+
+    // Whatever a changed client sends, a feature hears only of its own panels as they are, with values it asked for.
+    [TestCase(1805)]
+    [TestCase(20270102)]
+    public void ChangedClients_ReachAFeatureOnlyWithWhatItOffered(int seed) {
+        var random = new Random(seed);
+        var wrong = new List<string>();
+        int heard = 0, opened = 0;
+        var shown = new List<ServerBlockPanel>();
+        void Heard(ServerBlockPress press) {
+            heard++;
+            ServerBlockPanel panel = press.Panel;
+            if (!shown.Contains(panel) || panel.Gone || (press.Part, press.Row, press.Button) != ("line", "", "use")
+                || press.Numbers["amount"] is not (1 or 3 or 5 or 7 or 9)
+                || panel.Where == "place:bag.tabs/2" != (press.Numbers.Count == 2 && press.Texts.Count == 1)
+                || press.Numbers.TryGetValue("slot", out long slot) && slot is < 0 or > 47
+                || press.Texts.TryGetValue("note", out string? note) && (note.Length is < 1 or > 5 || note.Any(char.IsControl))) {
+                wrong.Add($"{panel.Number} {panel.Where}: {press}");
+            }
+            if (random.Next(20) == 0) {
+                panel.Renew(Panel(panel.Where, $"{heard}"));
+            }
+        }
+        foreach (string where in new[] { "hud", "hud", "place:bag.tabs/2", "place:p1" }) {
+            shown.Add(blocks.Show(Panel(where), pressed: Heard)!);
+            shown[^1].Opened = () => opened++;
+        }
+        Run();
+        (string, object)[] place = [("amount", 3L), ("slot", 4L), ("note", "ab")];
+        for (int round = 0; round < 40; round++) {
+            byte[][] real = [
+                .. shown.Select(panel => ServerBlockPacketTests.Press(panel.Number, panel.State, "line", "", "use", panel.Where.StartsWith("place:bag") ? place : [("amount", 3L)])),
+                ServerBlockPacketTests.Press(shown[0].Number, shown[0].State - 1, "line", "", "use", ("amount", 3L)),
+                ServerBlockPacketTests.Press(shown[0].Number, shown[0].State, "line", "", "off", ("amount", 3L)),
+                .. Enumerable.Range(0, 3).Select(what => ServerBlockPacketTests.Asked((byte) what, shown[3].Number)),
+            ];
+            HostileBytes.Cost cost = HostileBytes.Try(real, 5_000, message => {
+                if (ServerBlockRequest.Read(message) is { } request) {
+                    blocks.Handle(request);
+                }
+            }, ServerBlockLimits.Press + 100, seed + round);
+            Assert.That(cost.MostBytes, Is.LessThan(1 << 20));
+            Run(11_000);
+        }
+        TestContext.Out.WriteLine($"{heard} presses, {opened} openings");
+        Assert.That(wrong, Is.Empty);
+        Assert.That(heard, Is.GreaterThan(200));
+        Assert.That(opened, Is.GreaterThan(50));
+        Assert.That(client.Panels, Has.Count.EqualTo(4));
+    }
+
     [Test]
     public void APlace_HandsItsOwnValues() {
         Assert.That(blocks.Show(Panel("place:bag.tabs")), Is.Null, "the place is there in version 2 only");

@@ -239,7 +239,11 @@ public sealed class ServerBlockManager {
 
     internal bool Renew(ServerBlockPanel panel, JsonObject body, string? packName) {
         lock (gate) {
-            return !panel.Gone && Describe(panel, body, packName);
+            if (panel.Gone || !Describe(panel, body, packName)) {
+                return false;
+            }
+            TakePlace(panel);
+            return true;
         }
     }
 
@@ -259,12 +263,16 @@ public sealed class ServerBlockManager {
                 return null;
             }
             lastNumber++;
-            // A place has one filling.
-            if (panel.Place != null && panels.Find(other => other.Where == panel.Where) is { } before) {
-                Drop(before);
-            }
+            TakePlace(panel);
             panels.Add(panel);
             return panel;
+        }
+    }
+
+    // A place has one filling: what another panel had there goes.
+    private void TakePlace(ServerBlockPanel panel) {
+        if (panel.Place != null && panels.Find(other => other != panel && other.Where == panel.Where) is { } before) {
+            Drop(before);
         }
     }
 

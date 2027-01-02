@@ -199,6 +199,64 @@ public class ServerBlockSessionTests {
         Assert.That(pressed, Has.Count.LessThan(200));
     });
 
+    // Kinds of a later client, and the server's own sent back: nothing happens, and they take nothing from the presses.
+    [Test]
+    public void KindsThisServerDoesNotKnow_AreNothing() => With(() => {
+        TestGameSession test = Live(Agreed);
+        test.Session.TakesEarly(RecvOp.Extension, Extension(Hello()));
+        Start(test);
+        test.EnterMap(TestGameSession.Map(2000023));
+        test.Session.UpdateBlocks();
+        test.TakeSent();
+        byte[] press = ServerBlockPacketTests.Press(panel!.Number, 1, "line", "", "use");
+        foreach (byte kind in new byte[] { 1, 2, 3, 4, 5, 8, 9, 10, 99, 255 }) {
+            byte[] asPress = [kind, .. press[1..]];
+            Assert.That(ServerBlockRequest.Read(asPress), Is.Null);
+            for (int i = 0; i < 20; i++) {
+                Receive(test, asPress);
+                Receive(test, kind);
+                Receive(test, [kind, .. new byte[40_000]]);
+            }
+        }
+        Assert.That((pressed.Count, test.TakeSent().Count(), test.Session.State), Is.EqualTo((0, 0, SessionState.Connected)));
+        for (int i = 0; i < GameSession.PressBurst; i++) {
+            Receive(test, press);
+        }
+        Assert.That(pressed, Has.Count.EqualTo(GameSession.PressBurst));
+    });
+
+    // Numbers are each connection's own: the number of a panel only another player has is nobody's here.
+    [Test]
+    public void AnotherPlayersPanel_TakesNoPress() {
+        var heard = new List<(GameSession Of, uint Panel)>();
+        GameSession? rich = null;
+        void Two(GameSession session, ServerBlockManager blocks) {
+            for (int i = 0; i < (session == rich ? 2 : 1); i++) {
+                blocks.Show(new JsonObject {
+                    ["where"] = "hud", ["parts"] = new JsonArray(new JsonObject { ["part"] = "text", ["id"] = "line", ["text"] = "Hi",
+                        ["buttons"] = new JsonArray(new JsonObject { ["id"] = "use", ["text"] = "Use" }) }),
+                }, pressed: press => heard.Add((session, press.Panel.Number)));
+            }
+        }
+        ServerBlockFeatures.Register(Two);
+        try {
+            TestGameSession one = Live(Agreed), other = Live(Agreed);
+            rich = one.Session;
+            foreach (TestGameSession test in new[] { one, other }) {
+                test.Session.TakesEarly(RecvOp.Extension, Extension(Hello()));
+                Start(test);
+                test.EnterMap(TestGameSession.Map(2000023));
+                test.Session.UpdateBlocks();
+            }
+            Receive(one, ServerBlockPacketTests.Press(2, 1, "line", "", "use"));
+            Receive(other, ServerBlockPacketTests.Press(2, 1, "line", "", "use"));
+            Receive(other, ServerBlockPacketTests.Press(1, 1, "line", "", "use"));
+            Assert.That(heard, Is.EqualTo(new[] { (one.Session, 2u), (other.Session, 1u) }));
+        } finally {
+            ServerBlockFeatures.Unregister(Two);
+        }
+    }
+
     // The same play with the original client, and with a client of ours that is older or does not know these blocks: on a
     // server with a feature it sends the same bytes as on a server without one.
     [Test]
