@@ -419,9 +419,9 @@ public class RestartPlansTests {
     public void AnHourPastTheExpectedTime_TheNotesEnd_AndTheRowGoes() {
         byte[] plan = plans.Set(Ten, Ten, "Update").Plan.Id;
         client.Take(plans, plan, Account);
-        clock.Advance(Ten);
+        clock.Advance(Ten + Ten);
         Restart();
-        clock.Advance(Ten + RestartPlans.Late - TimeSpan.FromSeconds(1));
+        clock.Advance(RestartPlans.Late - TimeSpan.FromSeconds(1));
         Assert.That(Use(client.Login(plan, 2)), Is.True);
 
         clock.Advance(TimeSpan.FromSeconds(1));
@@ -431,6 +431,26 @@ public class RestartPlansTests {
             Assert.That(Prove(plan), Is.EqualTo(ReturnProveResponse.Types.Code.Unknown));
             Assert.That(store.Rows, Is.Empty);
             Assert.That(clock.Running, Is.Zero);
+            Assert.That(plans.Any, Is.False);
+        });
+    }
+
+    // The longest plan there is, and a World that stops (a crash, an early restart) and is up again at once: its notes
+    // are good for an hour from there, not until the plan's own end a day and a half later.
+    [Test]
+    public void AWorldThatIsUpEarly_TakesTheNotesForAnHour() {
+        byte[] plan = plans.Set(TimeSpan.FromMinutes(RestartPlans.MAX_MINUTES), TimeSpan.FromMinutes(RestartPlans.MAX_DOWN_MINUTES), "Update").Plan.Id;
+        client.Take(plans, plan, Account);
+        Restart();
+        clock.Advance(RestartPlans.Late - TimeSpan.FromSeconds(1));
+        Assert.That(Use(client.Login(plan, 2)), Is.True);
+
+        clock.Advance(TimeSpan.FromSeconds(1));
+
+        Assert.Multiple(() => {
+            Assert.That(Use(client.Login(plan, 2)), Is.False);
+            Assert.That(Prove(plan), Is.EqualTo(ReturnProveResponse.Types.Code.Unknown));
+            Assert.That(store.Rows, Is.Empty);
             Assert.That(plans.Any, Is.False);
         });
     }

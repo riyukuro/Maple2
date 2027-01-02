@@ -23,7 +23,8 @@ public sealed record RestartPlan(byte[] Id, DateTimeOffset Due, TimeSpan Down, s
 /// itself with, and when it ends. Without a restart command nothing is stored, made or timed.
 /// </summary>
 public sealed class RestartPlans : IDisposable {
-    /// <summary>How long after the time the server was expected back the notes of a plan are still taken.</summary>
+    /// <summary>How long after the time the server was expected back the notes of a plan are still taken, and after the
+    /// World's start, whichever ends first: a World that is up long before that time does not leave them good for hours.</summary>
     public static readonly TimeSpan Late = TimeSpan.FromHours(1);
     /// <summary>The character lists one note opens, and its logins of both kinds: a connection lost on the way in may
     /// come back, and a full server may be asked again.</summary>
@@ -44,8 +45,6 @@ public sealed class RestartPlans : IDisposable {
         public readonly ECDsa ServerKey = serverKey;
         public readonly byte[] ServerPublic = ReturnProof.PublicKey(serverKey);
         public DateTimeOffset Expiry;
-        // From here on its notes are taken: its time, or at once for a plan of before this start (the restart was).
-        public DateTimeOffset Good;
         public readonly Dictionary<string, (int Logins, int Entries)> Used = new();
 
         public string Row => KEY + Convert.ToHexString([.. Id, .. NotePublic, .. ReturnProof.PrivateKey(ServerKey)]);
@@ -80,8 +79,8 @@ public sealed class RestartPlans : IDisposable {
                     store.Delete(row);
                     continue;
                 }
-                plan.Expiry = new DateTimeOffset(DateTime.SpecifyKind(expiry, DateTimeKind.Utc));
-                plan.Good = DateTimeOffset.MinValue;
+                var end = new DateTimeOffset(DateTime.SpecifyKind(expiry, DateTimeKind.Utc));
+                plan.Expiry = end < Now + Late ? end : Now + Late;
                 plans[Convert.ToHexString(plan.Id)] = plan;
             }
         } catch (Exception ex) {
@@ -153,7 +152,6 @@ public sealed class RestartPlans : IDisposable {
             }
             current = new RestartPlan(keys.Id, Now + until, down, reason);
             closed = false;
-            keys.Good = current.Due;
             keys.Expiry = current.Due + down + Late;
             bool stored = true;
             try {
@@ -267,8 +265,8 @@ public sealed class RestartPlans : IDisposable {
         }
     }
 
-    // Not before its time, and not while the server is still down for it.
-    private bool Taken(Keys keys) => Now >= keys.Good && !(closed && ReferenceEquals(keys.Id, current!.Id));
+    // Not before its time, and not while the server is still down for it: until then it is the announced one.
+    private bool Taken(Keys keys) => !ReferenceEquals(keys.Id, current?.Id);
 
     private static Keys? Read(string row) {
         const int size = ReturnProof.PLAN_SIZE + ReturnProof.KEY_SIZE + ReturnProof.PRIVATE_SIZE;
@@ -291,7 +289,7 @@ public sealed class RestartPlans : IDisposable {
         try {
             store.Delete(keys.Row);
         } catch (Exception ex) {
-            logger.Error(ex, "The row of an ended restart is not deleted; the next start does it");
+            logger.Error(ex, "The row of an ended restart is not deleted; the first start after its end does it");
         }
         keys.Dispose();
     }
