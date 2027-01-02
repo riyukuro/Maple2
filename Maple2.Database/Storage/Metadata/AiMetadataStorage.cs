@@ -12,7 +12,7 @@ public class AiMetadataStorage(MetadataContext context) : MetadataStorage<string
             return true;
         }
 
-        npcAi = ReadOnce(name, context => {
+        npcAi = ReadIfThere(name, context => {
             if (Cache.TryGet(name, out AiMetadata? held)) {
                 return held;
             }

@@ -17,6 +17,14 @@ public abstract class MetadataStorage<TK, TV> where TK : notnull {
     // The reads that run now, one for each kind of row and key.
     private ConcurrentDictionary<(Type, object), Lazy<object?>>? running;
 
+    // The rows asked for that the data lacks. Rows name some of them (an npc names an AI file that does not ship), so the
+    // same one is asked for at each spawn; the size is limited, for a client's packet can name any.
+    private const int MISSING_CACHE_SIZE = 4000;
+    private LRUCache<(Type, object), object>? missing;
+
+    private LRUCache<(Type, object), object> Missing => LazyInitializer.EnsureInitialized(ref missing,
+        () => new LRUCache<(Type, object), object>(MISSING_CACHE_SIZE, MISSING_CACHE_SIZE / 20));
+
     // Reads with a context of its own: a slow read does not hold up another one, whatever the storage. The storages of a
     // server share Context, so a lock on it made every field and session wait for the slowest read.
     protected T Read<T>(Func<MetadataContext, T> read) {
@@ -37,8 +45,22 @@ public abstract class MetadataStorage<TK, TV> where TK : notnull {
         }
     }
 
+    // ReadOnce that asks the database once only for a row it lacks. A failed read says nothing about the row.
+    protected T? ReadIfThere<T>(object key, Func<MetadataContext, T?> read) where T : class {
+        if (Missing.TryGet((typeof(T), key), out _)) {
+            return null;
+        }
+
+        T? row = ReadOnce(key, read);
+        if (row == null) {
+            Missing.AddReplace((typeof(T), key), this);
+        }
+        return row;
+    }
+
     public virtual void InvalidateCache() {
         Cache.Clear();
+        Missing.Clear();
     }
 }
 

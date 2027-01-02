@@ -254,6 +254,9 @@ public abstract partial class Session {
         try {
             long waiting = Interlocked.Add(ref waitingBytes, packet.Length);
             sendQueue.Add((packet, packet.Length));
+            if (sendSignal != null) {
+                SendHold.Queued(sendSignal);
+            }
             if (waiting > MAX_WAITING_BYTES && Interlocked.Exchange(ref overfull, 1) == 0) {
                 Session target = served ?? this;
                 Logger.Warning("Closing {Session}: {Bytes} bytes wait for its client", target, waiting);
@@ -525,7 +528,7 @@ public abstract partial class Session {
     private void CloseLink() {
         sendFailed = true;
         try {
-            sendQueue?.CompleteAdding();
+            EndQueue();
         } catch (ObjectDisposedException) { }
         try {
             if (client != null) {

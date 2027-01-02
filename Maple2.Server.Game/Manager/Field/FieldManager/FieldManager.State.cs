@@ -907,6 +907,8 @@ public partial class FieldManager {
             return null;
         }
 
+        ReadAhead?.Add(spawnNpcs.Select(entry => entry.Item1.Id).Concat(spawnPets.Select(entry => entry.Item1.Property.PetId)));
+
         var fieldMobSpawn = new FieldMobSpawn(this, NextLocalId(), metadata, spawnNpcs, spawnPets) {
             Position = regionSpawn.Position,
             Rotation = regionSpawn.UseRotAsSpawnDir ? regionSpawn.Rotation : default,

@@ -1,8 +1,12 @@
 ﻿using System.Text.RegularExpressions;
+using Maple2.Model.Metadata;
 
 namespace Maple2.Server.Game.Util;
 
 public static partial class AiPathRules {
+    // 1893 KR npcs name AI_DefaultNew.xml, which does not ship: they get the default AI.
+    public static string Renamed(string aiPath) => aiPath == "AI_DefaultNew.xml" ? Constant.DefaultAiPath : aiPath;
+
     // Some npc rows name their AI after the npc they summon: npc 21420503 has aiInfo path
     // "AI_Default_Summon_24003227.xml" with summonNpcIDs="24003227". No file of that name ships; the server
     // data has the one template AI_Default_Summon.xml, whose battleEnd summon node takes npcId="1", the first

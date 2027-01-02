@@ -26,10 +26,10 @@ public partial class GameStorage {
     }
 
     // The values each item object's row was last stored with by a save of this server (SaveItems), or was loaded with
-    // (SeedLoaded), kept while the object lives: a save finding them unchanged does not write the row. A created item
-    // or a Clone has none: its first save writes its row. Every other write of an item row (a split, a home's stack
-    // join, a doll move, a mail, the black market) forgets what any object holds for that row (ForgetRows), so the next
-    // save writes it: each row id has a write stamp (one of RowWrites' slots, set from the rising WriteClock at each
+    // (SeedLoaded) or created with (KeepNew), kept while the object lives: a save finding them unchanged does not write
+    // the row. A Clone has none: its first save writes its row. Every other write of an item row (a split's source row, a
+    // home's stack join, a doll move, a mail, the black market) forgets what any object holds for that row (ForgetRows),
+    // so the next save writes it: each row id has a write stamp (one of RowWrites' slots, set from the rising WriteClock at each
     // write), and kept values count only while it is the one they were kept at.
     // Two objects of one row (a home's cube and its copy) each bump the count with their saves, so neither skips a
     // write after the other's. Two saves of one object that overlap (two threads) keep nothing: Pending is the saves
@@ -141,7 +141,30 @@ public partial class GameStorage {
             model.Id = 0;
             Context.Item.Add(model);
 
-            return Context.TrySaveChanges() ? ToItem(model) : null;
+            long clock = Volatile.Read(ref WriteClock);
+            return Context.TrySaveChanges() ? KeepNew(clock, model) : null;
+        }
+
+        // The item of a row this request has just inserted. The object keeps the row's values as a save had stored them,
+        // once the transaction commits: a part dropped off a stack was written by its split and again when it landed,
+        // each time with a commit the map waited for, and a picked up item again at the next save of the bag. Nothing is
+        // kept when the row was written since clock, the write clock read before the insert, or when a save of the item
+        // would not write exactly the row inserted.
+        private Item? KeepNew(long clock, Model.Item model) {
+            Item? item = ToItem(model);
+            if (item == null || SavedRow(item, model) == null) {
+                return item;
+            }
+            var written = new List<Written>();
+            if (ToWrite(item, model.OwnerId, written) == null) {
+                return item;
+            }
+            if (written[0].Stamp > clock) {
+                DropStoredRows(written);
+            } else {
+                KeepStoredRows(written);
+            }
+            return item;
         }
 
         // The split-off part becomes a new row. The source row's lowered amount is written in the same
@@ -166,7 +189,11 @@ public partial class GameStorage {
             model.Id = 0;
             Context.Item.Add(model);
 
-            return WriteForgetting([item.Uid], () => Context.TrySaveChanges()) ? ToItem(model) : null;
+            long clock = 0;
+            return WriteForgetting([item.Uid], () => {
+                clock = Volatile.Read(ref WriteClock);
+                return Context.TrySaveChanges();
+            }) ? KeepNew(clock, model) : null;
         }
 
         public List<Item>? CreateItems(long ownerId, params Item[] items) {
@@ -178,11 +205,12 @@ public partial class GameStorage {
                 Context.Item.Add(models[i]);
             }
 
+            long clock = Volatile.Read(ref WriteClock);
             if (!Context.TrySaveChanges()) {
                 return null;
             }
 
-            return models.Select(ToItem).Where(item => item != null).ToList()!;
+            return models.Select(model => KeepNew(clock, model)).Where(item => item != null).ToList()!;
         }
 
         public Item? GetItem(long itemUid) {
@@ -331,6 +359,20 @@ public partial class GameStorage {
             return Equals(saved, loaded);
         }
 
+        // The values a save of item writes to its row model; null when they are not the ones the row has.
+        private object?[]? SavedRow(Item item, Model.Item model) {
+            object?[] stored = RowValues(model);
+            Model.Item saved = item;
+            saved.OwnerId = model.OwnerId;
+            object?[] row = RowValues(saved);
+            for (int i = 0; i < row.Length; i++) {
+                if (i != LastModifiedColumn && !SameStored(row[i], stored[i])) {
+                    return null;
+                }
+            }
+            return row;
+        }
+
         private void SeedLoaded(Seeding seeding, Item item, Model.Item model) {
             if (!seeding.Fresh || seeding.Tracked?.Contains(model.Id) == true) {
                 return;
@@ -343,14 +385,8 @@ public partial class GameStorage {
             if (stamp > seeding.Clock) {
                 return;
             }
-            object?[] loaded = RowValues(model);
-            Model.Item saved = item;
-            saved.OwnerId = model.OwnerId;
-            object?[] row = RowValues(saved);
-            for (int i = 0; i < row.Length; i++) {
-                if (i != LastModifiedColumn && !SameStored(row[i], loaded[i])) {
-                    return;
-                }
+            if (SavedRow(item, model) is not { } row) {
+                return;
             }
             Stored stored = StoredRows.GetValue(item, _ => new Stored());
             lock (stored) {

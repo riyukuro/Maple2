@@ -40,12 +40,17 @@ public class NpcMetadataStorage : MetadataStorage<int, NpcMetadata>, ISearchable
         }
     }
 
+    public override void InvalidateCache() {
+        base.InvalidateCache();
+        AniCache.Clear();
+    }
+
     public bool TryGet(int id, [NotNullWhen(true)] out NpcMetadata? npc) {
         if (Cache.TryGet(id, out npc)) {
             return true;
         }
 
-        npc = ReadOnce(id, context => {
+        npc = ReadIfThere(id, context => {
             if (Cache.TryGet(id, out NpcMetadata? held)) {
                 return held;
             }
@@ -84,7 +89,7 @@ public class NpcMetadataStorage : MetadataStorage<int, NpcMetadata>, ISearchable
             return animation;
         }
 
-        return ReadOnce(model, context => {
+        return ReadIfThere(model, context => {
             if (AniCache.TryGet(model, out AnimationMetadata? held)) {
                 return held;
             }
