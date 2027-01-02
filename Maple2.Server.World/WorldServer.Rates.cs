@@ -57,6 +57,8 @@ public partial class WorldServer {
     // started again.
     public RatesState RatesReplay() => State(rates?.Plan ?? RatePlan.One);
 
+    public bool RatesAreOne => rates?.Plan.IsOne ?? true;
+
     private RatesState State(RatePlan plan) => RatesWire.State(plan, rates?.Now ?? DateTimeOffset.UtcNow);
 
     private void RatesTurned(RatePlan _, bool started) {

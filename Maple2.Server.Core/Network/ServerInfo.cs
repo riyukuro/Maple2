@@ -7,7 +7,7 @@ using System.Text.Json;
 namespace Maple2.Server.Core.Network;
 
 // What this server tells the server list of a client before anybody logs in (extension bit ServerInfo; the MS2Godot client's
-// docs/server-info.md): a text, a picture, the addresses of its Discord and website, and how many players are online.
+// docs/server-info.md): a text, a picture, the addresses of its Discord and website, how many players are online, and the rates while they are raised.
 // SERVER_INFO names a JSON file with it. File and picture are read once, at the start, and every ask is answered from memory.
 public sealed class ServerInfo {
     public const string Setting = "SERVER_INFO";
@@ -24,6 +24,8 @@ public sealed class ServerInfo {
     public string Website { get; private init; } = "";
     // False when the owner keeps the number of players to themselves.
     public bool ShowsPlayers { get; private init; }
+    // False when the owner does not want the rates (experience, mesos, drops) in the list. At 1x they are never told.
+    public bool ShowsRates { get; private init; }
     // How many players the server is for, as its owner says; null when the file does not say it.
     public int? Most { get; private init; }
 
@@ -51,7 +53,7 @@ public sealed class ServerInfo {
                 new JsonDocumentOptions { MaxDepth = 4, CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
 
             string text = "", discord = "", website = "", picture = "";
-            bool players = true;
+            bool players = true, rates = true;
             int? most = null;
             foreach (JsonProperty entry in document.RootElement.EnumerateObject()) {
                 switch (entry.Name) {
@@ -70,6 +72,9 @@ public sealed class ServerInfo {
                     case "players":
                         players = entry.Value.GetBoolean();
                         break;
+                    case "rates":
+                        rates = entry.Value.GetBoolean();
+                        break;
                     case "most":
                         most = entry.Value.GetInt32();
                         if (most is < 1 or > MaxPlayers) {
@@ -77,7 +82,7 @@ public sealed class ServerInfo {
                         }
                         break;
                     default: // a mistyped name would be left out without a word
-                        throw new FormatException($"'{entry.Name}' is none of text, picture, discord, website, players and most");
+                        throw new FormatException($"'{entry.Name}' is none of text, picture, discord, website, players, rates and most");
                 }
             }
 
@@ -93,6 +98,7 @@ public sealed class ServerInfo {
                 Discord = discord,
                 Website = website,
                 ShowsPlayers = players,
+                ShowsRates = rates,
                 Most = players ? most : null,
                 Picture = png,
                 PictureHash = png.Length > 0 ? SHA256.HashData(png) : [],

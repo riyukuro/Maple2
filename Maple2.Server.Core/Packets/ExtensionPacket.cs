@@ -2,6 +2,7 @@ using System.Text;
 using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Network;
+using Maple2.Server.Core.Rates;
 using Maple2.Server.Global.Service;
 using Maple2.Server.World.Service;
 
@@ -91,8 +92,9 @@ public static class ExtensionPacket {
         return pWriter;
     }
 
-    // players: how many are online, null when that is not known.
-    public static ByteWriter ServerInfo(ServerInfo info, int? players) {
+    // players: how many are online, null when that is not known. rates: those of now, null at 1x; left: the seconds their event
+    // still runs, null when they last.
+    public static ByteWriter ServerInfo(ServerInfo info, int? players, RateSet? rates = null, int? left = null) {
         var fields = new List<(byte Id, byte[] Bytes)>();
         if (info.ShowsPlayers && players != null) {
             fields.Add((1, BitConverter.GetBytes(players.Value)));
@@ -107,6 +109,12 @@ public static class ExtensionPacket {
         }
         if (info.Picture.Length > 0) {
             fields.Add((6, [.. info.PictureHash, .. BitConverter.GetBytes(info.Picture.Length)]));
+        }
+        if (info.ShowsRates && rates is { } now) {
+            fields.Add((7, [.. BitConverter.GetBytes(now.KillExp), .. BitConverter.GetBytes(now.QuestExp), .. BitConverter.GetBytes(now.Meso), .. BitConverter.GetBytes(now.Drop)]));
+            if (left != null) {
+                fields.Add((8, BitConverter.GetBytes(left.Value)));
+            }
         }
 
         var pWriter = Packet.Of(SendOp.Extension, 7 + fields.Sum(field => 3 + field.Bytes.Length));

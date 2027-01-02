@@ -147,4 +147,23 @@ public class RatesCallTests {
         Assert.That(Call(1, new RateSet(200, 0, 0, 0)).Error, Is.EqualTo(1));
         Assert.That(RatesWire.Plan(world.RatesReplay()), Is.EqualTo(RatePlan.One));
     }
+
+    // The Login server asks the World for the channels: the answer names the rates only while one is set or planned.
+    [Test]
+    public void TheChannelsAnswer_HasTheRatesOnlyWhenTheyAreNotOne() {
+        var players = (PlayerInfoLookup) RuntimeHelpers.GetUninitializedObject(typeof(PlayerInfoLookup));
+        GC.SuppressFinalize(players);
+        FieldInfo cache = typeof(PlayerInfoLookup).GetField("cache", Any)!;
+        cache.SetValue(players, Activator.CreateInstance(cache.FieldType));
+        typeof(WorldService).GetField("playerLookup", Any)!.SetValue(service, players);
+        ChannelsResponse Ask() => service.Channels(new ChannelsRequest(), null!).GetAwaiter().GetResult();
+
+        Assert.That(Ask().Rates, Is.Null);
+        world.UseRates(rates);
+        Assert.That(Ask().Rates, Is.Null);
+        Call(1, new RateSet(200, 0, 0, 0));
+        Assert.That(RatesWire.Plan(Ask().Rates), Is.EqualTo(new RatePlan(new RateSet(200, 100, 100, 100), null)));
+        Call(4);
+        Assert.That(Ask().Rates, Is.Null);
+    }
 }

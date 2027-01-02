@@ -10,6 +10,7 @@ using Maple2.PacketLib.Tools;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Network;
 using Maple2.Server.Core.Packets;
+using Maple2.Server.Core.Rates;
 using Maple2.Server.Login.PacketHandlers;
 using Maple2.Server.Login.Session;
 using Maple2.Server.Tests.Game;
@@ -107,6 +108,7 @@ public class ServerInfoTests {
     [TestCase("""{"text": "a\u200Bb"}""")]
     [TestCase("""{"text": "a\u0301\u0301\u0301\u0301\u0301"}""")]
     [TestCase("""{"players": "yes"}""")]
+    [TestCase("""{"rates": "yes"}""")]
     [TestCase("""{"most": 0}""")]
     [TestCase("""{"most": 1.5}""")]
     [TestCase("""{"most": 100000}""")]
@@ -309,6 +311,45 @@ public class ServerInfoTests {
             Assert.That(Told("""{"players": false, "most": 9}"""), Is.Empty);
             Assert.That(Told("""{"text": "a"}""", world => world.ChannelsError = new RpcException(new Status(StatusCode.Unavailable, ""))).Keys, Is.EqualTo(new byte[] { 3 }));
         });
+    }
+
+    private static readonly DateTimeOffset Now = DateTimeOffset.FromUnixTimeSeconds(1_900_000_000);
+
+    private static IEnumerable<TestCaseData> RatesTold() {
+        var raised = new RateSet(200, 150, 300, 100);
+        var weekend = new RateEvent(raised, Now.AddHours(-1), Now.AddSeconds(90));
+        static TestCaseData Case(string name, RatePlan? plan, RateSet? told, int? left, string json = "{}") =>
+            new TestCaseData(plan, told, left, json).SetArgDisplayNames(name);
+        yield return Case("never set", null, null, null);
+        yield return Case("all at 1x", RatePlan.One, null, null);
+        yield return Case("lasting", new RatePlan(raised, null), raised, null);
+        yield return Case("an event that runs", new RatePlan(RateSet.One, weekend), raised, 90);
+        yield return Case("an event still to come", new RatePlan(RateSet.One, weekend with { Start = Now.AddSeconds(1) }), null, null);
+        yield return Case("an event that is over", new RatePlan(RateSet.One, weekend with { End = Now }), null, null);
+        yield return Case("1x during an event", new RatePlan(raised, new RateEvent(RateSet.One, Now, Now.AddDays(1))), null, null);
+        yield return Case("players hidden", new RatePlan(raised, null), raised, null, """{"players": false}""");
+        yield return Case("rates hidden", new RatePlan(raised, null), null, null, """{"rates": false}""");
+    }
+
+    // Fields 7 and 8 stand behind what a client knew before them, which stays as it was, byte by byte.
+    [TestCaseSource(nameof(RatesTold))]
+    public void TheRates_AreToldWhileTheyAreNot1x(RatePlan? plan, RateSet? told, int? left, string json) {
+        byte[] Answer(RatesState? state) {
+            ServerInfo.Current = Info(json);
+            (TestLoginSession test, LoginSession session) = Connect(ServerExtension.ServerInfo);
+            test.World.Players = 37;
+            test.World.Rates = state;
+            test.TakeSent();
+            new ExtensionHandler().Handle(session, Ask(0));
+            session.Dispose();
+            return test.TakeSent().Single();
+        }
+        byte[] before = Answer(null), answer = Answer(plan == null ? null : RatesWire.State(plan, Now));
+
+        byte[] rates = told is { } set ? [7, 16, 0, .. new[] { set.KillExp, set.QuestExp, set.Meso, set.Drop }.SelectMany(BitConverter.GetBytes)] : [];
+        byte[] running = left is { } seconds ? [8, 4, 0, .. BitConverter.GetBytes(seconds)] : [];
+        var count = (byte) (before[5] + (rates.Length > 0 ? 1 : 0) + (running.Length > 0 ? 1 : 0));
+        Assert.That(answer, Is.EqualTo((byte[]) [.. before[..5], count, .. before[6..], .. rates, .. running]));
     }
 
     [TestCase(1)]
