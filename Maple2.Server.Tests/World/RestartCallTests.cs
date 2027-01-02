@@ -9,12 +9,15 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using Google.Protobuf;
 using Grpc.Core;
+using Maple2.Database.Storage;
 using Maple2.Model.Game;
 using Maple2.Server.Core.Network;
 using Maple2.Server.World;
 using Maple2.Server.World.Containers;
 using Maple2.Server.World.Restart;
 using Maple2.Server.World.Service;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
 using Serilog;
 using ChannelClient = Maple2.Server.Channel.Service.Channel.ChannelClient;
 
@@ -64,11 +67,13 @@ public class RestartCallTests {
         var players = (PlayerInfoLookup) RuntimeHelpers.GetUninitializedObject(typeof(PlayerInfoLookup));
         GC.SuppressFinalize(players);
         typeof(PlayerInfoLookup).GetField("cache", Any)!.SetValue(players, new ConcurrentDictionary<long, PlayerInfo>());
+        DbContextOptions options = new DbContextOptionsBuilder().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options;
+        var storage = new GameStorage(options, null!, null!, null!, null!, null!, null!, NullLogger<GameStorage>.Instance, null!);
         ILogger logger = new LoggerConfiguration().CreateLogger();
         world = (WorldServer) RuntimeHelpers.GetUninitializedObject(typeof(WorldServer));
         GC.SuppressFinalize(world);
         foreach ((string field, object value) in new (string, object)[] {
-                     ("channelClients", lookup), ("playerInfoLookup", players), ("restarts", plans), ("logger", logger), ("tokenSource", new CancellationTokenSource()),
+                     ("channelClients", lookup), ("playerInfoLookup", players), ("restarts", plans), ("logger", logger), ("gameStorage", storage), ("tokenSource", new CancellationTokenSource()),
                  }) {
             typeof(WorldServer).GetField(field, Any)!.SetValue(world, value);
         }

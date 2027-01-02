@@ -1,4 +1,5 @@
 using Grpc.Core;
+using Maple2.Database.Storage;
 
 // ReSharper disable once CheckNamespace
 namespace Maple2.Server.Global.Service;
@@ -15,8 +16,13 @@ public partial class GlobalService {
         return Task.FromResult(response);
     }
 
+    private string? PasswordHash(long accountId) {
+        using GameStorage.Request db = gameStorage.Context();
+        return db.GetPasswordHash(accountId);
+    }
+
     private LoginResponse ReturnLogin(LoginRequest request) {
-        if (restarts == null || !restarts.TryUse(request.Return, out long accountId, out string use)) {
+        if (restarts == null || !restarts.TryUse(request.Return, PasswordHash, out long accountId, out string use)) {
             return new LoginResponse { Code = LoginResponse.Types.Code.ErrorPassport };
         }
         LoginResponse response = KnownLogin(request, accountId);

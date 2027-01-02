@@ -58,7 +58,9 @@ public class ReturnLoginTests {
         client = new Returner();
         using (var before = new RestartPlans(new RestartStore(storage), clock)) {
             plan = before.Set(Ten, Ten, "Update").Plan.Id;
-            client.Take(before, plan, accountId);
+            using (GameStorage.Request db = storage.Context()) {
+                client.Take(before, plan, accountId, db.GetPasswordHash(accountId));
+            }
             clock.Advance(Ten);
         }
         WorldStarts();
@@ -121,6 +123,25 @@ public class ReturnLoginTests {
         }
         LoginResponse response = Login();
         Assert.That((response.Code, response.Message), Is.EqualTo((Code.Restricted, "cheating")));
+    }
+
+    // Somebody had the account, and its owner (or the staff) gave it a new password while the server was down.
+    [Test]
+    public void AChangedPassword_Holds() {
+        using (var context = new Ms2Context(options)) {
+            context.Account.Find(accountId)!.Password = GameStorage.Request.HashPassword("another");
+            context.SaveChanges();
+        }
+        Assert.That(Login().Code, Is.EqualTo(Code.ErrorPassport));
+    }
+
+    [Test]
+    public void ADeletedAccount_Holds() {
+        using (var context = new Ms2Context(options)) {
+            context.Account.Remove(context.Account.Find(accountId)!);
+            context.SaveChanges();
+        }
+        Assert.That(Login().Code, Is.EqualTo(Code.ErrorPassport));
     }
 
     [Test]

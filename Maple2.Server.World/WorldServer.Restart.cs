@@ -1,4 +1,5 @@
 using Google.Protobuf;
+using Maple2.Database.Storage;
 using Maple2.Server.World.Restart;
 using ChannelClient = Maple2.Server.Channel.Service.Channel.ChannelClient;
 
@@ -13,7 +14,11 @@ public partial class WorldServer {
 
     public Action? StopProcess { get; set; }
 
-    public (byte[] Note, byte[] ServerKey)? ReturnNote(ReadOnlySpan<byte> planId, long accountId, ReadOnlySpan<byte> clientKey) => restarts.Note(planId, accountId, clientKey);
+    public (byte[] Note, byte[] ServerKey)? ReturnNote(ReadOnlySpan<byte> planId, long accountId, ReadOnlySpan<byte> clientKey) =>
+        restarts.Note(planId, accountId, clientKey, id => {
+            using GameStorage.Request db = gameStorage.Context();
+            return db.GetPasswordHash(id);
+        });
 
     public AdminResponse Restart(long requester, AdminRequest.Types.Restart request) {
         switch (request.Action) {

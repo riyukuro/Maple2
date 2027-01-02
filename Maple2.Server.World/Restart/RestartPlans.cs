@@ -38,21 +38,24 @@ public sealed class RestartPlans : IDisposable {
     private const string KEY = "Return-";
     private const byte ENTRY = 2;
 
-    private sealed class Keys(byte[] id, ECDsa? noteKey, byte[] notePublic, ECDsa serverKey) : IDisposable {
+    private sealed class Keys(byte[] id, ECDsa? noteKey, byte[] notePublic, byte[] serverPrivate) : IDisposable {
         public readonly byte[] Id = id;
         // The half that makes notes: never stored, so a plan of before this start gives none.
         public readonly ECDsa? NoteKey = noteKey;
         public readonly byte[] NotePublic = notePublic;
-        public readonly ECDsa ServerKey = serverKey;
-        public readonly byte[] ServerPublic = ReturnProof.PublicKey(serverKey);
+        // As bytes: a key object is not for several threads, and the proofs are signed outside the lock.
+        public readonly byte[] ServerPrivate = serverPrivate;
+        public readonly byte[] ServerPublic = PublicOf(serverPrivate);
         public DateTimeOffset Expiry;
         public readonly Dictionary<string, (int Logins, int Entries)> Used = new();
 
-        public string Row => KEY + Convert.ToHexString([.. Id, .. NotePublic, .. ReturnProof.PrivateKey(ServerKey)]);
+        public string Row => KEY + Convert.ToHexString([.. Id, .. NotePublic, .. ServerPrivate]);
 
-        public void Dispose() {
-            NoteKey?.Dispose();
-            ServerKey.Dispose();
+        public void Dispose() => NoteKey?.Dispose();
+
+        private static byte[] PublicOf(byte[] serverPrivate) {
+            using ECDsa key = ReturnProof.FromPrivate(serverPrivate);
+            return ReturnProof.PublicKey(key);
         }
     }
 
@@ -148,7 +151,8 @@ public sealed class RestartPlans : IDisposable {
                 keys = plans[Convert.ToHexString(current.Id)];
             } else {
                 ECDsa noteKey = ReturnProof.NewKey();
-                keys = new Keys(RandomNumberGenerator.GetBytes(ReturnProof.PLAN_SIZE), noteKey, ReturnProof.PublicKey(noteKey), ReturnProof.NewKey());
+                using ECDsa serverKey = ReturnProof.NewKey();
+                keys = new Keys(RandomNumberGenerator.GetBytes(ReturnProof.PLAN_SIZE), noteKey, ReturnProof.PublicKey(noteKey), ReturnProof.PrivateKey(serverKey));
                 plans[Convert.ToHexString(keys.Id)] = keys;
             }
             current = new RestartPlan(keys.Id, Now + until, down, reason);
@@ -185,21 +189,31 @@ public sealed class RestartPlans : IDisposable {
     }
 
     /// <summary>The note of an account for the announced restart, and the server's public key; null when there is no
-    /// such plan, the server is down already, or the key is none.</summary>
-    public (byte[] Note, byte[] ServerKey)? Note(ReadOnlySpan<byte> planId, long accountId, ReadOnlySpan<byte> clientKey) {
+    /// such plan, the server is down already, or the key is none. passwordHash reads what is stored with the account; it
+    /// is called outside the lock.</summary>
+    public (byte[] Note, byte[] ServerKey)? Note(ReadOnlySpan<byte> planId, long accountId, ReadOnlySpan<byte> clientKey, Func<long, string?> passwordHash) {
         using (ECDsa? key = ReturnProof.FromPublic(clientKey)) {
             if (key == null || accountId == 0) {
                 return null;
             }
         }
         lock (mutex) {
-            if (current == null || closed || !planId.SequenceEqual(current.Id)) {
+            if (!Announced(planId)) {
                 return null;
             }
-            Keys keys = plans[Convert.ToHexString(current.Id)];
-            return (ReturnProof.Note(keys.NoteKey!, keys.Id, accountId, clientKey), keys.ServerPublic);
+        }
+        string? password = passwordHash(accountId);
+        lock (mutex) {
+            if (!Announced(planId)) {
+                return null;
+            }
+            Keys keys = plans[Convert.ToHexString(planId)];
+            return (ReturnProof.Note(keys.NoteKey!, keys.Id, accountId, clientKey, password), keys.ServerPublic);
         }
     }
+
+    // In the lock.
+    private bool Announced(ReadOnlySpan<byte> planId) => current != null && !closed && planId.SequenceEqual(current.Id);
 
     /// <summary>The server's proof for a login connection.</summary>
     public ReturnProveResponse Prove(ReadOnlySpan<byte> planId, ReadOnlySpan<byte> clientNonce, ReadOnlySpan<byte> serverNonce) {
@@ -207,54 +221,67 @@ public sealed class RestartPlans : IDisposable {
         if (planId.Length != ReturnProof.PLAN_SIZE || clientNonce.Length != ReturnProof.NONCE_SIZE || serverNonce.Length != ReturnProof.NONCE_SIZE) {
             return unknown;
         }
+        Keys? keys;
         lock (mutex) {
-            if (!plans.TryGetValue(Convert.ToHexString(planId), out Keys? keys) || Now >= keys.Expiry) {
+            if (!plans.TryGetValue(Convert.ToHexString(planId), out keys) || Now >= keys.Expiry) {
                 return unknown;
             }
             if (!Taken(keys)) {
                 return new ReturnProveResponse { Code = ReturnProveResponse.Types.Code.Wait };
             }
-            return new ReturnProveResponse {
-                Code = ReturnProveResponse.Types.Code.Ok,
-                Signature = Google.Protobuf.ByteString.CopyFrom(ReturnProof.SignServer(keys.ServerKey, planId, clientNonce, serverNonce)),
-                ServerKey = Google.Protobuf.ByteString.CopyFrom(keys.ServerPublic),
-            };
         }
+        using ECDsa serverKey = ReturnProof.FromPrivate(keys.ServerPrivate);
+        return new ReturnProveResponse {
+            Code = ReturnProveResponse.Types.Code.Ok,
+            Signature = Google.Protobuf.ByteString.CopyFrom(ReturnProof.SignServer(serverKey, planId, clientNonce, serverNonce)),
+            ServerKey = Google.Protobuf.ByteString.CopyFrom(keys.ServerPublic),
+        };
     }
 
-    /// <summary>The account of a login with a note, when the note is of a plan whose notes are taken, the connection's
-    /// proof was made with the note's key, and the note has logins left. The login is counted; GiveBack takes that
-    /// back when it was refused for another reason (maintenance, a full server).</summary>
-    public bool TryUse(ReturnLogin login, out long accountId, out string use) {
+    /// <summary>The account of a login with a note, when the note is of a plan whose notes are taken, the account still
+    /// has the password it had then, the connection's proof was made with the note's key, and the note has logins left.
+    /// The login is counted; GiveBack takes that back when it was refused for another reason (maintenance, a full
+    /// server). What costs nothing is asked first; passwordHash and the signatures come after it and outside the lock,
+    /// and only the count is taken in it.</summary>
+    public bool TryUse(ReturnLogin login, Func<long, string?> passwordHash, out long accountId, out string use) {
         accountId = 0;
         use = string.Empty;
-        ReadOnlySpan<byte> note = login.Note.Span;
         ReadOnlySpan<byte> clientNonce = login.ClientNonce.Span, serverNonce = login.ServerNonce.Span;
-        if (note.Length != ReturnProof.NOTE_SIZE || clientNonce.Length != ReturnProof.NONCE_SIZE || serverNonce.Length != ReturnProof.NONCE_SIZE
-            || login.Purpose is not (1 or ENTRY)) {
+        if (!ReturnProof.TryRead(login.Note.Span, out byte[] planId, out long account, out byte[] clientKey)
+            || clientNonce.Length != ReturnProof.NONCE_SIZE || serverNonce.Length != ReturnProof.NONCE_SIZE || login.Purpose is not (1 or ENTRY)) {
             return false;
         }
-        ReadOnlySpan<byte> planId = note.Slice(1, ReturnProof.PLAN_SIZE);
-        string id = Convert.ToHexString(planId);
+        string id = Convert.ToHexString(planId), client = Convert.ToHexString(clientKey);
+        bool entry = login.Purpose == ENTRY;
+        Keys? keys;
         lock (mutex) {
-            if (!plans.TryGetValue(id, out Keys? keys) || Now >= keys.Expiry || !Taken(keys)) {
-                return false;
-            }
-            using ECDsa? noteKey = ReturnProof.FromPublic(keys.NotePublic);
-            if (noteKey == null || !ReturnProof.TryRead(noteKey, planId, note, out long account, out byte[] clientKey)
-                || !ReturnProof.IsClient(clientKey, (byte) login.Purpose, planId, clientNonce, serverNonce, keys.ServerPublic, login.Signature.Span)) {
-                return false;
-            }
-            string client = Convert.ToHexString(clientKey);
-            (int logins, int entries) = keys.Used.GetValueOrDefault(client);
-            if (logins >= MAX_LOGINS || (login.Purpose == ENTRY && entries >= MAX_ENTRIES)) {
-                return false;
-            }
-            keys.Used[client] = (logins + 1, entries + (login.Purpose == ENTRY ? 1 : 0));
-            accountId = account;
-            use = $"{id}.{client}.{login.Purpose}";
-            return true;
+            keys = Usable(id, client, entry);
         }
+        if (keys == null
+            || !ReturnProof.IsClient(clientKey, (byte) login.Purpose, planId, clientNonce, serverNonce, keys.ServerPublic, login.Signature.Span)
+            || !ReturnProof.IsNote(keys.NotePublic, login.Note.Span, passwordHash(account))) {
+            return false;
+        }
+        lock (mutex) {
+            // Asked again: others were served in between, maybe with this very note.
+            if (Usable(id, client, entry) != keys) {
+                return false;
+            }
+            (int logins, int entries) = keys.Used.GetValueOrDefault(client);
+            keys.Used[client] = (logins + 1, entries + (entry ? 1 : 0));
+        }
+        accountId = account;
+        use = $"{id}.{client}.{login.Purpose}";
+        return true;
+    }
+
+    // In the lock: the plan, when its notes are taken now and the note of this key has a login of the kind left.
+    private Keys? Usable(string id, string client, bool entry) {
+        if (!plans.TryGetValue(id, out Keys? keys) || Now >= keys.Expiry || !Taken(keys)) {
+            return null;
+        }
+        (int logins, int entries) = keys.Used.GetValueOrDefault(client);
+        return logins >= MAX_LOGINS || (entry && entries >= MAX_ENTRIES) ? null : keys;
     }
 
     public void GiveBack(string use) {
@@ -283,7 +310,7 @@ public sealed class RestartPlans : IDisposable {
         }
         try {
             byte[] bytes = Convert.FromHexString(row.AsSpan(KEY.Length));
-            return new Keys(bytes[..ReturnProof.PLAN_SIZE], null, bytes[ReturnProof.PLAN_SIZE..^ReturnProof.PRIVATE_SIZE], ReturnProof.FromPrivate(bytes.AsSpan(size - ReturnProof.PRIVATE_SIZE)));
+            return new Keys(bytes[..ReturnProof.PLAN_SIZE], null, bytes[ReturnProof.PLAN_SIZE..^ReturnProof.PRIVATE_SIZE], bytes[^ReturnProof.PRIVATE_SIZE..]);
         } catch (Exception ex) when (ex is FormatException or CryptographicException) {
             return null;
         }
