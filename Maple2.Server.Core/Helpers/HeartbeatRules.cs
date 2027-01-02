@@ -132,17 +132,47 @@ public class MigrationTracker {
 
     // The latest arrival of any character of the account.
     public Arrival? ArrivalOfAccount(long accountId, DateTime now) {
-        if (accountId == 0) {
-            return null;
-        }
         Arrival? latest = null;
-        foreach ((long characterId, Arrival entry) in arriving) {
-            if (entry.AccountId == accountId && ArrivalOf(characterId, now) is { } live && (latest == null || live.At > latest.Value.At)) {
-                latest = live;
+        foreach (Arrival entry in ArrivalsOfAccount(accountId, now)) {
+            if (latest == null || entry.At > latest.Value.At) {
+                latest = entry;
             }
         }
         return latest;
     }
+
+    // The arrivals of all characters of the account: one can wait for the end of another.
+    public List<Arrival> ArrivalsOfAccount(long accountId, DateTime now) {
+        var found = new List<Arrival>();
+        if (accountId == 0) {
+            return found;
+        }
+        foreach ((long characterId, Arrival entry) in arriving) {
+            if (entry.AccountId == accountId && ArrivalOf(characterId, now) is { } live) {
+                found.Add(live);
+            }
+        }
+        return found;
+    }
+
+    // Longer than a session's close takes. A call that never comes back holds up the account's entries no longer.
+    private static readonly TimeSpan EndingLifetime = TimeSpan.FromMinutes(5);
+
+    // The ends of an account's sessions that an entry asked for and that still run.
+    private readonly ConcurrentDictionary<long, Task> ending = new();
+
+    /// <summary>
+    /// Adds an end to the account's: the returned task is over when this one and all earlier ones are. Not for two
+    /// callers of one account at a time.
+    /// </summary>
+    public Task Ends(long accountId, Task end) {
+        Task all = Task.WhenAny(Task.WhenAll(ending.GetValueOrDefault(accountId, Task.CompletedTask), end), Task.Delay(EndingLifetime));
+        ending[accountId] = all;
+        all.ContinueWith(_ => ending.TryRemove(new KeyValuePair<long, Task>(accountId, all)), TaskScheduler.Default);
+        return all;
+    }
+
+    public bool IsEnding(long accountId) => ending.ContainsKey(accountId);
 
     // True while the player is on the way out of `channel`. An entry of another channel says nothing: the
     // player has arrived and the record names the new channel.

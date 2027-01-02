@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Net;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Threading.Tasks;
 using Grpc.Core;
 using Maple2.Model.Enum;
 using Maple2.Model.Game;
@@ -35,6 +36,10 @@ public class DisconnectChannelChangeTests {
         // A channel whose answer waits (its session's close) until the other channel was asked, or the wait ran out.
         public FakeChannel? WaitsFor;
         public bool SawTheOtherAsked;
+        // A session whose close lasts until the test sets this.
+        public System.Threading.ManualResetEventSlim? Closes;
+        // The client was closed with its channel: it throws, and no RpcException.
+        public bool ClientClosed;
 
         public override DisconnectResponse Disconnect(DisconnectRequest request, CallOptions options) {
             lock (Disconnects) {
@@ -46,6 +51,12 @@ public class DisconnectChannelChangeTests {
             }
             if (Unreachable) {
                 throw new RpcException(new Status(StatusCode.Unavailable, "down"));
+            }
+            if (ClientClosed) {
+                throw new ObjectDisposedException("client");
+            }
+            if (HasSession) {
+                Closes?.Wait(20000);
             }
             if (ListsAfter > 0) {
                 ListsAfter--;
@@ -450,5 +461,77 @@ public class DisconnectChannelChangeTests {
 
         Assert.That(Environment.TickCount64 - start, Is.LessThan(1500));
         Assert.That(target.Asked.Wait(5000), Is.True);
+    }
+
+    private const long Another = 13;
+
+    // The token of a character select (or a move) of one of the account's characters to a channel.
+    private ulong TokenOf(long character, int channel) => service.MigrateOut(new MigrateOutRequest {
+        AccountId = CharacterId, CharacterId = character, MachineId = Machine, Server = Maple2.Server.World.Service.Server.Game, Channel = channel, EndsEarlier = true,
+    }, null!).Result.Token;
+
+    // The first session of the account is on channel 2 and its close lasts until `closes` is set. A second entry, on
+    // channel 3, waits for that close.
+    private Task<MigrateInResponse> SecondWaits(long character, bool firstLoads, System.Threading.ManualResetEventSlim closes) {
+        WorldService.ArrivalListedWait = TimeSpan.FromMilliseconds(100);
+        AddSecond();
+        players[Another] = new PlayerInfo(new CharacterInfo(CharacterId, Another, "another", "", "", Gender.Male, Job.Newbie, 1), "", new AchievementInfo(), []) { Channel = -1 };
+        players[CharacterId].Channel = -1;
+        ulong token = TokenOf(character, 3);
+        if (firstLoads) {
+            StillLoading();
+        } else {
+            players[CharacterId].Channel = 2;
+        }
+        target.HasSession = true;
+        target.Closes = closes;
+
+        Task<MigrateInResponse> second = Task.Run(() => Enter(token));
+        Assert.That(target.Asked.Wait(20000), Is.True);
+        Assert.That(second.IsCompleted, Is.False);
+        return second;
+    }
+
+    private static StatusCode? Refused(Task<MigrateInResponse> entry) {
+        try {
+            entry.Wait(20000);
+            return null;
+        } catch (AggregateException ex) {
+            return (ex.Flatten().InnerException as RpcException)?.StatusCode;
+        }
+    }
+
+    // The third entry waits for the first session's save too, not only for the second entry: loaded before that save,
+    // it would play with the items the first session had used up, and the save would be thrown away.
+    [Test]
+    public void ALaterEntry_WaitsForEveryEarlierSession([Values(CharacterId, Second)] long character, [Values] bool firstLoads) {
+        using var closes = new System.Threading.ManualResetEventSlim();
+        Task<MigrateInResponse> second = SecondWaits(character, firstLoads, closes);
+
+        ulong token = TokenOf(Another, 1);
+        Task<MigrateInResponse> later = Task.Run(() => Enter(token));
+        bool early = later.Wait(1500);
+        closes.Set();
+
+        Assert.That(early, Is.False, "let in before the first session's save");
+        Assert.That(later.Result.CharacterId, Is.EqualTo(Another));
+        Refused(second);
+    }
+
+    // The channel of the earlier session is gone: the entry goes on.
+    [TestCase(true)]
+    [TestCase(false)]
+    public void AnEntryOfASelect_GoesOn_WhenTheEarlierChannelIsGone(bool loading) {
+        AddSecond();
+        players[CharacterId].Channel = -1;
+        ulong token = Token(select: true);
+        if (loading) {
+            StillLoading();
+        } else {
+            players[CharacterId].Channel = 2;
+        }
+        target.ClientClosed = true;
+
+        Assert.That(Enter(token).CharacterId, Is.EqualTo(Second));
     }
 }
