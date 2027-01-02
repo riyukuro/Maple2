@@ -78,14 +78,27 @@ public static class UnchangedPack {
 
     // The packs of this name in the folders that the files beside it are linked to: merge writes only the packs that it
     // changed, the others are links to the game's. Where the pack is a link itself, the files beside its target count.
+    // A merge leaves most files of a pack as they are, whatever it changes: a pack that has few of them is another client's.
     private static string[] Beside(string path) {
         path = Real(path);
         string folder = Path.GetDirectoryName(path)!;
-        return new DirectoryInfo(folder).EnumerateFileSystemInfos()
+        string[] linked = new DirectoryInfo(folder).EnumerateFileSystemInfos()
             .Where(entry => entry.LinkTarget != null)
             .Select(entry => Path.Combine(Path.GetDirectoryName(Path.GetFullPath(entry.LinkTarget!, folder))!, Path.GetFileName(path)))
             .Where(candidate => System.IO.File.Exists(candidate) && !PlayedClientOverlay.SameFile(Real(candidate), path))
             .DistinctBy(Real).Order(StringComparer.Ordinal).ToArray();
+        if (linked.Length == 0) {
+            return linked;
+        }
+        using var reader = new M2dReader(path);
+        Dictionary<string, (ulong, ulong)> sizes = Sizes(reader);
+        return linked.Where(candidate => {
+            using var other = new M2dReader(candidate);
+            return Sizes(other).Count(file => sizes.TryGetValue(file.Key, out (ulong, ulong) size) && size == file.Value) * 2 >= sizes.Count;
+        }).ToArray();
+
+        static Dictionary<string, (ulong, ulong)> Sizes(M2dReader pack) => pack.Files.GroupBy(file => file.Name, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(same => same.Key, same => ((ulong) same.Last().FileHeader.FileSize, (ulong) same.Last().FileHeader.EncodedFileSize), StringComparer.OrdinalIgnoreCase);
     }
 
     // Whether the built pack changes a file of one of the folders: rows of one, or a whole one.

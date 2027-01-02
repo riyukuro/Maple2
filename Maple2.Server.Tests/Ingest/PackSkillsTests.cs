@@ -308,6 +308,17 @@ public class PackSkillsTests {
         Assert.That(Read(Merged("2.5"), []).Problems, Is.Empty);
     }
 
+    // A data folder may have its models linked from a client whose own Xml.m2d is laid out quite otherwise.
+    [Test]
+    public void ALinkToAPackOfOtherFiles_IsNotTheGamesOwn() {
+        string data = Path.GetDirectoryName(Pack("data", ("skill/0/1.xml", Stands), ("skill/0/2.xml", Leaps), ("item/1/00/10000001.xml", "<ms2/>")))!;
+        Pack("client", ("skilldata/000.xml", Played), ("itemdata/100.xml", "<ms2/>"), ("itemdata/101.xml", "<ms2/>"));
+        Directory.CreateDirectory(Path.Combine(root, "client", "Resource"));
+        Directory.CreateSymbolicLink(Path.Combine(data, "Resource"), Path.Combine(root, "client", "Resource"));
+        Assert.That(Read(Path.Combine(data, "Xml.m2d"), []), Is.EqualTo(((PackSkills?) null, "")));
+        Assert.That(Read(Path.Combine(data, "Xml.m2d"), With("DATA_PACK", BuiltPack("skill/0/1.xml"))).Problems, Does.Contain("nothing leads from"));
+    }
+
     // The folder has links to two versions: with the skills of one of them nothing was changed.
     [Test]
     public void LinksToTwoFolders_AskWhichIsTheGames() {
