@@ -7,6 +7,9 @@ using Google.Protobuf;
 using Maple2.Server.Core.Network;
 using Maple2.Server.Global.Service;
 using Maple2.Server.World.Restart;
+using Serilog;
+using Serilog.Core;
+using Serilog.Events;
 
 namespace Maple2.Server.Tests.World;
 
@@ -68,13 +71,16 @@ internal sealed class HandStore : IRestartStore {
     public void Store(string key, DateTime expiry) {
         Calls++;
         if (Fails) {
-            throw new InvalidOperationException("no database");
+            throw new InvalidOperationException($"no database for {key}");
         }
         Rows[key] = expiry;
     }
 
     public void Delete(string key) {
         Calls++;
+        if (Fails) {
+            throw new InvalidOperationException($"no database for {key}");
+        }
         Rows.Remove(key);
     }
 }
@@ -491,5 +497,33 @@ public class RestartPlansTests {
 
         Assert.That(stored, Is.False);
         Assert.That(due.Single().Id, Is.EqualTo(plan.Id));
+    }
+
+    private sealed class Lines(List<string> lines) : ILogEventSink {
+        public void Emit(LogEvent logEvent) => lines.Add($"{logEvent.RenderMessage()} {logEvent.Exception}");
+    }
+
+    // The row holds the key the server proves itself with, and a database may name the row in its error.
+    [Test]
+    [NonParallelizable] // Log.Logger is process wide
+    public void AStoreThatFails_LeavesNoRowInTheLog() {
+        List<string> lines = [];
+        ILogger before = Log.Logger;
+        Log.Logger = new LoggerConfiguration().MinimumLevel.Verbose().WriteTo.Sink(new Lines(lines)).CreateLogger();
+        try {
+            Restart();
+            plans.Set(Ten, Ten, "Update");
+            string row = store.Rows.Keys.Single();
+            store.Fails = true;
+            plans.Set(Ten, Ten, "Moved");
+            plans.Cancel();
+            store.Rows[row] = DateTime.MinValue;
+            Restart();
+        } finally {
+            Log.Logger = before;
+        }
+
+        Assert.That(lines, Has.Count.EqualTo(3).And.All.Contain(nameof(InvalidOperationException)));
+        Assert.That(lines, Has.None.Contain("Return-"));
     }
 }

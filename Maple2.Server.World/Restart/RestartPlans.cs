@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Security.Cryptography;
 using Maple2.Server.Core.Network;
 using Maple2.Server.Global.Service;
@@ -84,7 +85,7 @@ public sealed class RestartPlans : IDisposable {
                 plans[Convert.ToHexString(plan.Id)] = plan;
             }
         } catch (Exception ex) {
-            logger.Error(ex, "The notes of the last restart cannot be read: its players log in themselves");
+            logger.Error("The notes of the last restart cannot be read ({Error}): its players log in themselves", Kind(ex));
         }
         lock (mutex) {
             Arm();
@@ -158,7 +159,7 @@ public sealed class RestartPlans : IDisposable {
                 store.Store(keys.Row, keys.Expiry.UtcDateTime);
             } catch (Exception ex) {
                 stored = false;
-                logger.Error(ex, "The restart's row is not stored");
+                logger.Error("The restart's row is not stored ({Error})", Kind(ex));
             }
             Arm();
             return (current, stored);
@@ -268,6 +269,13 @@ public sealed class RestartPlans : IDisposable {
     // Not before its time, and not while the server is still down for it: until then it is the announced one.
     private bool Taken(Keys keys) => !ReferenceEquals(keys.Id, current?.Id);
 
+    // What went wrong with the store, without the error's own text: a database may name the row in it, and the row holds
+    // the key the server proves itself with.
+    private static string Kind(Exception ex) {
+        Exception cause = ex.GetBaseException();
+        return cause is DbException { SqlState: { Length: > 0 } state } ? $"{cause.GetType().Name} {state}" : cause.GetType().Name;
+    }
+
     private static Keys? Read(string row) {
         const int size = ReturnProof.PLAN_SIZE + ReturnProof.KEY_SIZE + ReturnProof.PRIVATE_SIZE;
         if (!row.StartsWith(KEY, StringComparison.Ordinal) || row.Length != KEY.Length + size * 2) {
@@ -289,7 +297,7 @@ public sealed class RestartPlans : IDisposable {
         try {
             store.Delete(keys.Row);
         } catch (Exception ex) {
-            logger.Error(ex, "The row of an ended restart is not deleted; the first start after its end does it");
+            logger.Error("The row of an ended restart is not deleted ({Error}); the first start after its end does it", Kind(ex));
         }
         keys.Dispose();
     }
