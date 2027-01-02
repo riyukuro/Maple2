@@ -102,4 +102,40 @@ public class LoginEndsTokensTests {
         Assert.That(test.World.Disconnects, Has.Count.EqualTo(1));
         Assert.That(test.TakeSentOps().Contains(SendOp.CharacterList), Is.EqualTo(goesOn));
     }
+
+    // Two logins at the same moment, and the other one was quicker: in the game by the time this one asks. It went there
+    // after this connection was opened, so this one goes on once that session has closed. One that was in the game before
+    // is told as above, and so is one whose session is still closing.
+    [TestCase(-1000, true, true)]
+    [TestCase(0, true, true)]
+    [TestCase(0, false, false)]
+    [TestCase(60000, true, false)]
+    public void ALoginBesideOneThatWasQuicker_GoesOn(int openedAfterMs, bool ended, bool goesOn) {
+        test.World.Account = new() { AccountId = test.AccountId, CharacterId = test.CharacterId, Channel = 1 };
+        test.World.DisconnectedEnded = ended;
+        TestLoginSession.SetField(session, nameof(LoginSession.OpenedMs), Environment.TickCount64 + openedAfterMs);
+        session.Server.EnteredGame(test.AccountId);
+
+        Login(2);
+
+        Assert.That(test.World.Disconnects, Has.Count.EqualTo(1));
+        Assert.That(test.TakeSentOps().Contains(SendOp.CharacterList), Is.EqualTo(goesOn));
+    }
+
+    // A token the other login was given until it was closed ends too.
+    [Test]
+    public void TheOtherListIsClosed_BeforeTheTokensEnd() {
+        var other = new TestLoginSession();
+        LoginSession existing = other.Start(init: false);
+        TestLoginSession.SetField(existing, "name", "127.0.0.1:2");
+        TestLoginSession.SetField(existing, "<AccountId>k__BackingField", test.AccountId);
+        session.Server.OnConnected(existing);
+        bool closed = false;
+        test.World.OnEndTokens = () => closed = existing.Closed;
+
+        Login(2);
+
+        Assert.That(closed, Is.True);
+        existing.Dispose();
+    }
 }

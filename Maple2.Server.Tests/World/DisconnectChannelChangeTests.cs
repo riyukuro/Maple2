@@ -29,6 +29,8 @@ public class DisconnectChannelChangeTests {
         public readonly List<long> Disconnects = [];
         public bool HasSession;
         public bool Held;
+        // The session's close took longer than the channel waits for it.
+        public bool StillCloses;
         public bool Unreachable;
         // How many asks find nobody before the channel lists its session.
         public int ListsAfter;
@@ -64,7 +66,7 @@ public class DisconnectChannelChangeTests {
             }
             bool had = HasSession;
             HasSession = false; // ended
-            return new DisconnectResponse { Success = had, Held = had && Held };
+            return new DisconnectResponse { Success = had, Held = had && Held, Ended = had && !StillCloses };
         }
 
         public override PlayerUpdateResponse UpdatePlayer(PlayerUpdateRequest request, CallOptions options) => new();
@@ -217,6 +219,22 @@ public class DisconnectChannelChangeTests {
         });
     }
 
+    // The answer says whether every session that was found has closed: a login that ran beside it goes on only then.
+    [TestCase(false, false, true)]
+    [TestCase(true, false, false)]
+    [TestCase(false, true, false)]
+    public void TwoSessions_AreEndedWhenBothHaveClosed(bool leftStillCloses, bool targetStillCloses, bool ended) {
+        worldServer.Migrations.Begin(CharacterId, 1, 2, DateTime.UtcNow);
+        left.HasSession = true;
+        left.StillCloses = leftStillCloses;
+        target.HasSession = true;
+        target.StillCloses = targetStillCloses;
+
+        DisconnectResponse response = Disconnect();
+
+        Assert.That((response.Success, response.Ended), Is.EqualTo((true, ended)));
+    }
+
     // The client has not reached the target yet: the target finds no session, and the kick still succeeds by the
     // record's channel.
     [Test]
@@ -270,7 +288,7 @@ public class DisconnectChannelChangeTests {
 
         DisconnectResponse response = Disconnect();
 
-        Assert.That((response.Success, response.Held), Is.EqualTo((true, false)));
+        Assert.That((response.Success, response.Held, response.Ended), Is.EqualTo((true, false, false)));
     }
 
     // The note of the move is over (a load longer than its lifetime), and the session is on that channel: it is ended.
@@ -285,7 +303,7 @@ public class DisconnectChannelChangeTests {
 
         Assert.Multiple(() => {
             Assert.That(third.Disconnects, Is.EqualTo(new[] { CharacterId }));
-            Assert.That((response.Success, response.Held), Is.EqualTo((true, held)));
+            Assert.That((response.Success, response.Held, response.Ended), Is.EqualTo((true, held, true)));
         });
     }
 
@@ -296,7 +314,7 @@ public class DisconnectChannelChangeTests {
         DisconnectResponse response = Disconnect();
 
         Assert.Multiple(() => {
-            Assert.That((response.Success, response.Held), Is.EqualTo((true, false)));
+            Assert.That((response.Success, response.Held, response.Ended), Is.EqualTo((true, false, false)));
             Assert.That(players[CharacterId].Channel, Is.EqualTo(-1));
         });
     }
@@ -356,7 +374,7 @@ public class DisconnectChannelChangeTests {
         DisconnectResponse response = Disconnect();
 
         Assert.Multiple(() => {
-            Assert.That((response.Success, response.Held), Is.EqualTo((true, false)));
+            Assert.That((response.Success, response.Held, response.Ended), Is.EqualTo((true, false, true)));
             Assert.That(target.Disconnects, Is.EqualTo(new[] { CharacterId }));
             Assert.That(left.Disconnects, Is.Empty);
             Assert.That(AccountInfo().CharacterId, Is.Zero, "still named after its end");
@@ -397,7 +415,7 @@ public class DisconnectChannelChangeTests {
 
         DisconnectResponse response = Disconnect();
 
-        Assert.That((response.Success, response.Held), Is.EqualTo((true, false)));
+        Assert.That((response.Success, response.Held, response.Ended), Is.EqualTo((true, false, false)));
         Assert.That(AccountInfo().Channel, Is.EqualTo(2));
     }
 
@@ -488,6 +506,8 @@ public class DisconnectChannelChangeTests {
 
         Task<MigrateInResponse> second = Task.Run(() => Enter(token));
         Assert.That(target.Asked.Wait(20000), Is.True);
+        // The channel can be asked before the entry is noted, and a disconnect by character finds nobody until then.
+        Assert.That(System.Threading.SpinWait.SpinUntil(() => worldServer.Migrations.ArrivalOf(character, DateTime.UtcNow)?.Channel == 3, 20000), Is.True);
         Assert.That(second.IsCompleted, Is.False);
         return second;
     }

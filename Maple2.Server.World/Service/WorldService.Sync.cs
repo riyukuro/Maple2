@@ -219,6 +219,8 @@ public partial class WorldService {
         if (targetKick != null) {
             DisconnectResponse targetResponse = targetKick.GetAwaiter().GetResult();
             if (targetResponse.Success) {
+                // Both had one: the session that left may still be closing.
+                targetResponse.Ended &= !disconnectResponse.Success || disconnectResponse.Ended;
                 disconnectResponse = targetResponse;
             }
         }
@@ -232,6 +234,7 @@ public partial class WorldService {
         // An entry that was let in and that its channel does not list yet: somebody is about to play.
         if (arriving) {
             disconnectResponse.Held = false;
+            disconnectResponse.Ended = false;
         }
 
         logger.Information("Disconnect of character {CharacterId}: held {Held}", info.CharacterId, disconnectResponse.Held);
@@ -334,6 +337,7 @@ public partial class WorldService {
         return new DisconnectResponse {
             Success = true,
             Held = answers.All(answer => answer.Answered && (!answer.Response.Success || answer.Response.Held)),
+            Ended = answers.All(answer => answer.Answered && (!answer.Response.Success || answer.Response.Ended)),
         };
     }
 

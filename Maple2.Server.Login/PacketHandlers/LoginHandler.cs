@@ -119,16 +119,18 @@ public class LoginHandler : PacketHandler<LoginSession> {
             return true;
         }
 
-        // The tokens of a client this login replaces end first: one it holds would else get it into a game session
-        // that the kick below does not see yet (still loading), next to this login's own select.
-        World.EndTokens(new EndTokensRequest { AccountId = response.AccountId });
-
-        // Account is already logged into login server.
+        // The account is on the character list of another connection: that one is closed and this login goes on. Of two
+        // logins at the same moment the last one stays in; told that the account is in use, it was out as well as the
+        // one it had closed.
         if (session.Server.GetSession(response.AccountId, out LoginSession? existing) && existing != session) {
+            Logger.Information("Account {AccountId} logs in again: its other character list is closed", response.AccountId);
             existing.Cut();
-            session.Send(LoginResultPacket.Error((byte) LoginResponse.Types.Code.AlreadyLogin, "", response.AccountId));
-            return true;
         }
+
+        // The tokens of a client this login replaces end next: one it holds would else get it into a game session
+        // that the kick below does not see yet (still loading), next to this login's own select. After the cut, so that
+        // one it was given until then ends too; one that is made later does not reach it any more.
+        World.EndTokens(new EndTokensRequest { AccountId = response.AccountId });
 
         PlayerInfoResponse? playerInfo = World.AccountInfo(new PlayerInfoRequest {
             AccountId = response.AccountId,
@@ -155,7 +157,11 @@ public class LoginHandler : PacketHandler<LoginSession> {
             // same player coming back, and the session is saved and gone. It goes on as it did before sessions
             // were held; only a client that was really playing makes it be told that the account is in game. Held also
             // when no channel has a session: the connection was lost on the way to another channel.
-            if (disconnectResponse is not { Success: true, Held: true }) {
+            // It goes on too when the two logins ran side by side and the other one was only quicker into the game:
+            // nobody was playing when this one began, and refused it would leave neither of the two in. That session
+            // has to be closed and saved.
+            bool sideBySide = disconnectResponse is { Success: true, Ended: true } && session.Server.EnteredGameSince(session, response.AccountId);
+            if (!sideBySide && disconnectResponse is not { Success: true, Held: true }) {
                 session.Send(LoginResultPacket.Error((byte) LoginResponse.Types.Code.AlreadyLogin, "", response.AccountId));
                 return true;
             }

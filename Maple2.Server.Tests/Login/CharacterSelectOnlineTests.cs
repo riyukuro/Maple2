@@ -44,6 +44,18 @@ public class CharacterSelectOnlineTests {
         }));
     }
 
+    // A login of the account whose connection was open by now ran beside this one (LoginEndsTokensTests).
+    [Test]
+    public void ASelect_IsNotedAsTheAccountsEntry() {
+        Assert.That(session.Server.EnteredGameSince(session, test.AccountId), Is.False);
+
+        Select();
+
+        Assert.That(session.Server.EnteredGameSince(session, test.AccountId), Is.True);
+        TestLoginSession.SetField(session, nameof(LoginSession.OpenedMs), Environment.TickCount64 + 1000);
+        Assert.That(session.Server.EnteredGameSince(session, test.AccountId), Is.False);
+    }
+
     [Test]
     public void TheAccountInGame_IsEndedBeforeTheMove() {
         long other = test.AddCharacter("Other");
@@ -55,6 +67,37 @@ public class CharacterSelectOnlineTests {
             Assert.That(test.World.Disconnects.Select(request => (request.CharacterId, request.Force)), Is.EqualTo(new[] { (other, true) }));
             Assert.That(test.TakeSentOps(), Is.EqualTo(new[] { SendOp.LoginToGame }));
             Assert.That(test.World.Moves.Select(move => move.CharacterId), Is.EqualTo(new[] { test.CharacterId }));
+        });
+    }
+
+    // A later login of the account closed this one while its select waited for the world: that login's game session and
+    // token are left alone.
+    [Test]
+    public void ALoginClosedMeanwhile_EndsNothingAndEntersNothing() {
+        test.World.Account = new PlayerInfoResponse { AccountId = test.AccountId, CharacterId = test.CharacterId, Channel = 2 };
+        test.World.OnAccountInfo = () => session.Cut();
+
+        Select();
+
+        Assert.Multiple(() => {
+            Assert.That(test.World.Disconnects, Is.Empty);
+            Assert.That(test.World.Moves, Is.Empty);
+            Assert.That(session.Server.EnteredGameSince(session, test.AccountId), Is.False);
+        });
+    }
+
+    // The same while the earlier game session was being ended and saved.
+    [Test]
+    public void ALoginClosedWhileTheSessionEnds_EntersNothing() {
+        test.World.Account = new PlayerInfoResponse { AccountId = test.AccountId, CharacterId = test.CharacterId, Channel = 2 };
+        test.World.OnDisconnect = _ => session.Cut();
+
+        Select();
+
+        Assert.Multiple(() => {
+            Assert.That(test.World.Disconnects, Has.Count.EqualTo(1));
+            Assert.That(test.World.Moves, Is.Empty);
+            Assert.That(session.Server.EnteredGameSince(session, test.AccountId), Is.False);
         });
     }
 

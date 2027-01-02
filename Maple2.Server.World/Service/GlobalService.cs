@@ -7,6 +7,7 @@ using Maple2.Model.Metadata;
 using Maple2.Model.Validators;
 using Maple2.Server.Core.Constants;
 using Maple2.Server.Core.Helpers;
+using Maple2.Server.Core.Network;
 using Maple2.Server.Core.Packets;
 using Maple2.Server.World;
 using Maple2.Server.World.Login;
@@ -34,6 +35,7 @@ public partial class GlobalService : Global.GlobalBase {
     private static readonly object createLock = new();
     // One for the process: gRPC builds a service per call.
     private static readonly PasswordWork passwords = new();
+    private static readonly RefusalLogLimiter busyLines = new();
 
     // One constructor only: gRPC builds the service with ActivatorUtilities.CreateFactory, which refuses a type with
     // two constructors it could call (every login failed with that). The gate comes from the container (WorldServer).
@@ -90,7 +92,7 @@ public partial class GlobalService : Global.GlobalBase {
             }
         }
 
-        PasswordCheck check = await CheckPassword(username, password, AddressKey.Of(clientIp), clientIp, machineId);
+        PasswordCheck check = await CheckPassword(username, password, AddressKey.Of(clientIp), clientIp, machineId, context);
         if (check.Account == null) {
             return check.Refusal ?? WrongPassword();
         }
@@ -110,16 +112,22 @@ public partial class GlobalService : Global.GlobalBase {
     // MS2_REGISTER says so (RegisterMode.Login). Everyone who may not log in gets the wrong password's answer, after
     // the time a password check takes: a wrong password, an unknown id that makes no account, a banned address with a
     // new id, and an address over its new accounts. A try over a limit gets that answer at once. The slow part runs in
-    // PasswordWork, with no database connection, transaction or lock held.
+    // PasswordWork, with no database connection, transaction or lock held; when that has no place or no time for it, the
+    // answer is a full server, for any id, and the try is not counted. Whether there is a place is asked before the id is
+    // looked up, so neither the answer nor its time tells whether the id is there.
     // address: what the limits count by (AddressKey).
-    private async Task<PasswordCheck> CheckPassword(string username, string password, string address, string clientIp, Guid machineId) {
-        if (tries != null && !tries.TryStart(username, address)) {
+    private async Task<PasswordCheck> CheckPassword(string username, string password, string address, string clientIp, Guid machineId, ServerCallContext? context) {
+        long triedAt = 0, reservedAt = 0;
+        if (tries != null && !tries.TryStart(username, address, out triedAt)) {
             return new PasswordCheck(null, Limited: true);
         }
         // The try stays counted once a hash was worked out for it, whatever comes after.
         bool worked = false;
         bool reserved = false;
         try {
+            if (!passwords.HasPlace(Share(address))) {
+                return Busy();
+            }
             Account? account;
             string? hash = null;
             bool register = false;
@@ -137,21 +145,20 @@ public partial class GlobalService : Global.GlobalBase {
                 if (Refused(0, false) is { } refusedNew) {
                     return new PasswordCheck(null, refusedNew);
                 }
-                register = reserved = tries == null || tries.TryNewAccount(address);
+                register = reserved = tries == null || tries.TryNewAccount(address, out reservedAt);
                 if (!register) {
                     logger.Warning("No new account: {Address} made as many as NEW_ACCOUNTS_PER_ADDRESS allows", address);
                 }
             }
             if (register) {
-                if (passwords.TryRun(() => GameStorage.Request.HashPassword(password)) is not { } hashing) {
+                (worked, string? made) = await Work(() => GameStorage.Request.HashPassword(password), address, context);
+                if (made == null) {
                     return Busy();
                 }
-                worked = true;
-                string made = await hashing;
                 Account? created = CreateAccount(username, made, machineId, out Account existing);
                 if (created != null) {
                     reserved = false;
-                    tries?.Succeeded(username, address);
+                    tries?.Succeeded(username, address, triedAt);
                     return new PasswordCheck(created, Created: true);
                 }
                 // Another login made the account first: its password decides.
@@ -161,36 +168,60 @@ public partial class GlobalService : Global.GlobalBase {
             }
 
             bool known = account != null;
-            Task<bool>? checking = passwords.TryRun(() => {
+            bool hashed = worked;
+            worked = true;
+            (bool done, bool matches) = await Work(() => {
                 if (!known) {
                     GameStorage.Request.VerifyNoAccount(password);
                     return false;
                 }
                 return GameStorage.Request.PasswordMatches(password, hash);
-            });
-            if (checking == null) {
+            }, address, context);
+            if (!done) {
+                worked = hashed;
                 return Busy();
             }
-            worked = true;
-            if (!await checking) {
+            if (!matches) {
                 return new PasswordCheck(null);
             }
-            tries?.Succeeded(username, address);
+            tries?.Succeeded(username, address, triedAt);
             return new PasswordCheck(account);
         } finally {
             if (!worked) {
-                tries?.Cancel(username, address);
+                tries?.Cancel(username, address, triedAt);
             }
             if (reserved) {
-                tries?.CancelNewAccount(address);
+                tries?.CancelNewAccount(address, reservedAt);
             }
         }
     }
 
-    // Too many logins wait for their password check already.
+    // What an address's share of the places is counted by: only while the tries are counted by address too. With that off
+    // (everyone comes from one address) there is no share.
+    private string Share(string address) => tries is { CountsAddresses: true } ? address : "";
+
+    // A hash or a check in PasswordWork; Done is false when it did not run.
+    private async Task<(bool Done, T? Result)> Work<T>(Func<T> work, string address, ServerCallContext? context) {
+        if (passwords.TryRun(work, Share(address), context?.CancellationToken ?? default) is not { } working) {
+            return (false, default);
+        }
+        try {
+            return (true, await working);
+        } catch (OperationCanceledException) {
+            return (false, default);
+        }
+    }
+
+    // No place or no time for the password check.
     private PasswordCheck Busy() {
-        logger.Warning("A login was refused: too many password checks are waiting");
+        LogBusy("A login");
         return new PasswordCheck(null, new LoginResponse { Code = LoginResponse.Types.Code.FullServer });
+    }
+
+    private void LogBusy(string what) {
+        if (busyLines.ShouldLog(DateTime.UtcNow, out int leftOut)) {
+            logger.Warning("{What:l} was refused: {Places} password checks are all there is time for ({LeftOut} refused since the last line)", what, passwords.Places, leftOut);
+        }
     }
 
     private static LoginResponse WrongPassword() => new() {
@@ -238,11 +269,11 @@ public partial class GlobalService : Global.GlobalBase {
         string password = request.Password.Trim();
         if (string.IsNullOrWhiteSpace(username) || string.IsNullOrWhiteSpace(password) || ResponseLoginData.IsTicket(username)) {
             // Never an account: a failed try with nothing to check.
-            return new TicketResponse { Result = WrongPassword(), Limited = !tries.TryStart(username, request.ClientKey) };
+            return new TicketResponse { Result = WrongPassword(), Limited = !tries.TryStart(username, request.ClientKey, out _) };
         }
 
         // The machine id comes with the ticket login, which stores it as a password login does for a new account.
-        PasswordCheck check = await CheckPassword(username, password, request.ClientKey, request.ClientIp, default);
+        PasswordCheck check = await CheckPassword(username, password, request.ClientKey, request.ClientIp, default, context);
         if (check.Account == null) {
             return new TicketResponse { Result = check.Refusal ?? WrongPassword(), Limited = check.Limited };
         }

@@ -62,7 +62,7 @@ public class LoginTryLimiterTests {
         LoginTryLimiter tries = Limiter();
 
         bool[] started = new bool[64];
-        Parallel.For(0, started.Length, i => started[i] = tries.TryStart("known", Home));
+        Parallel.For(0, started.Length, i => started[i] = tries.TryStart("known", Home, out _));
 
         Assert.That(started.Count(ok => ok), Is.EqualTo(5));
     }
@@ -71,10 +71,59 @@ public class LoginTryLimiterTests {
     public void ACancelledTry_DoesNotCount() {
         LoginTryLimiter tries = Limiter();
         for (int i = 0; i < 50; i++) {
-            Assert.That(tries.TryStart("known", Home), Is.True);
-            tries.Cancel("known", Home);
+            Assert.That(tries.TryStart("known", Home, out _), Is.True);
+            tries.Cancel("known", Home, now);
         }
-        Assert.That(tries.TryStart("known", Home), Is.True);
+        Assert.That(tries.TryStart("known", Home, out _), Is.True);
+    }
+
+    // The login waited for its check while the window ended and the next one began, with somebody guessing on: the next
+    // window's tries stay counted, whatever becomes of the login.
+    [TestCase(true)]
+    [TestCase(false)]
+    public void ATryOfAnEarlierWindow_TakesNothingOffTheNextOne(bool right) {
+        LoginTryLimiter tries = Limiter(perAddress: 5);
+        const int waiting = 5;
+        var at = new long[waiting];
+        for (int i = 0; i < waiting; i++) {
+            Assert.That(tries.TryStart("known", Home, out at[i]), Is.True);
+        }
+        now += (long) TimeSpan.FromMinutes(5).TotalMilliseconds;
+        for (int i = 0; i < 5; i++) {
+            Assert.That(tries.TryStart("other", Home, out _), Is.True);
+        }
+        for (int i = 0; i < waiting; i++) {
+            if (right) {
+                tries.Succeeded("known", Home, at[i]);
+            } else {
+                tries.Cancel("known", Home, at[i]);
+            }
+        }
+        Assert.That(tries.TryStart("third", Home, out _), Is.False, "per address");
+    }
+
+    [Test]
+    public void ACancelledTryOfAnEarlierWindow_LeavesTheIdsCount() {
+        LoginTryLimiter tries = Limiter(perAddress: 0);
+        Assert.That(tries.TryStart("known", Home, out long at), Is.True);
+        now += (long) TimeSpan.FromMinutes(5).TotalMilliseconds;
+        for (int i = 0; i < 5; i++) {
+            Assert.That(tries.TryStart("known", Home, out _), Is.True);
+        }
+        tries.Cancel("known", Home, at);
+        Assert.That(tries.TryStart("known", Home, out _), Is.False);
+    }
+
+    // The same for the new accounts of a day.
+    [Test]
+    public void AnAccountNotMadeInAnEarlierWindow_LeavesTheNextOnesCount() {
+        LoginTryLimiter tries = Limiter(newAccounts: 2);
+        Assert.That(tries.TryNewAccount(Home, out long at), Is.True);
+        now += (long) LoginTryLimiter.NewAccountWindow.TotalMilliseconds;
+        Assert.That(tries.TryNewAccount(Home, out _), Is.True);
+        Assert.That(tries.TryNewAccount(Home, out _), Is.True);
+        tries.CancelNewAccount(Home, at);
+        Assert.That(tries.TryNewAccount(Home, out _), Is.False);
     }
 
     // Players behind one address: right passwords never use the address's count up.
@@ -82,20 +131,20 @@ public class LoginTryLimiterTests {
     public void RightPasswords_DoNotCountForTheAddress() {
         LoginTryLimiter tries = Limiter(perAddress: 3);
         for (int i = 0; i < 50; i++) {
-            Assert.That(tries.TryStart("player" + i, Home), Is.True);
-            tries.Succeeded("player" + i, Home);
+            Assert.That(tries.TryStart("player" + i, Home, out _), Is.True);
+            tries.Succeeded("player" + i, Home, now);
         }
         for (int i = 0; i < 3; i++) {
-            Assert.That(tries.TryStart("other" + i, Home), Is.True);
+            Assert.That(tries.TryStart("other" + i, Home, out _), Is.True);
         }
-        Assert.That(tries.TryStart("player1", Home), Is.False);
+        Assert.That(tries.TryStart("player1", Home, out _), Is.False);
     }
 
     [Test]
     public void NoLimitPerAddress_WhenZero() {
         LoginTryLimiter tries = Limiter(perAddress: 0);
-        Assert.That(Enumerable.Range(0, 200).All(i => tries.TryStart("id" + i, Home)), Is.True);
-        Assert.That(Enumerable.Range(0, 200).All(_ => tries.TryNewAccount(Home)), Is.True);
+        Assert.That(Enumerable.Range(0, 200).All(i => tries.TryStart("id" + i, Home, out _)), Is.True);
+        Assert.That(Enumerable.Range(0, 200).All(i => tries.TryNewAccount(Home, out _)), Is.True);
     }
 
     // Notes and passwords do not use up each other's tries.
@@ -108,7 +157,7 @@ public class LoginTryLimiterTests {
         }
         Assert.That(tries.MayReturn(Home), Is.False);
         Assert.That(tries.MayReturn(Away), Is.True);
-        Assert.That(tries.TryStart("id", Home), Is.True);
+        Assert.That(tries.TryStart("id", Home, out _), Is.True);
 
         now += (long) TimeSpan.FromMinutes(5).TotalMilliseconds;
         Assert.That(tries.MayReturn(Home), Is.True);
@@ -124,21 +173,21 @@ public class LoginTryLimiterTests {
     [Test]
     public void TriesFromElsewhere_DoNotKeepThePlayerOut() {
         LoginTryLimiter tries = Limiter();
-        Assert.That(tries.TryStart("known", Home), Is.True);
-        tries.Succeeded("known", Home);
+        Assert.That(tries.TryStart("known", Home, out _), Is.True);
+        tries.Succeeded("known", Home, now);
         for (int i = 0; i < 30; i++) {
-            Assert.That(tries.TryStart("known", "198.51.100." + i), Is.True);
+            Assert.That(tries.TryStart("known", "198.51.100." + i, out _), Is.True);
         }
 
         Assert.Multiple(() => {
-            Assert.That(tries.TryStart("known", "192.0.2.1"), Is.False);
-            Assert.That(tries.TryStart("known", Home), Is.True);
+            Assert.That(tries.TryStart("known", "192.0.2.1", out _), Is.False);
+            Assert.That(tries.TryStart("known", Home, out _), Is.True);
         });
         now += (long) TimeSpan.FromDays(7).TotalMilliseconds;
         for (int i = 0; i < 30; i++) {
-            tries.TryStart("known", "198.51.100." + i);
+            tries.TryStart("known", "198.51.100." + i, out _);
         }
-        Assert.That(tries.TryStart("known", Home), Is.False);
+        Assert.That(tries.TryStart("known", Home, out _), Is.False);
     }
 
     [Test]
@@ -146,24 +195,24 @@ public class LoginTryLimiterTests {
         LoginTryLimiter tries = Limiter();
         string id = new('x', 5000);
         for (int i = 0; i < 5; i++) {
-            Assert.That(tries.TryStart(id, Home), Is.True);
+            Assert.That(tries.TryStart(id, Home, out _), Is.True);
         }
-        Assert.That(tries.TryStart(id, Home), Is.False);
-        Assert.That(tries.TryStart(id + "y", Home), Is.True);
+        Assert.That(tries.TryStart(id, Home, out _), Is.False);
+        Assert.That(tries.TryStart(id + "y", Home, out _), Is.True);
     }
 
     [Test]
     public void NewAccounts_CountForADay() {
         LoginTryLimiter tries = Limiter(newAccounts: 2);
-        Assert.That(tries.TryNewAccount(Home), Is.True);
-        Assert.That(tries.TryNewAccount(Home), Is.True);
-        tries.CancelNewAccount(Home);
-        Assert.That(tries.TryNewAccount(Home), Is.True);
+        Assert.That(tries.TryNewAccount(Home, out _), Is.True);
+        Assert.That(tries.TryNewAccount(Home, out _), Is.True);
+        tries.CancelNewAccount(Home, now);
+        Assert.That(tries.TryNewAccount(Home, out _), Is.True);
 
-        Assert.That(tries.TryNewAccount(Home), Is.False);
-        Assert.That(tries.TryNewAccount(Away), Is.True);
+        Assert.That(tries.TryNewAccount(Home, out _), Is.False);
+        Assert.That(tries.TryNewAccount(Away, out _), Is.True);
         now += (long) TimeSpan.FromHours(24).TotalMilliseconds;
-        Assert.That(tries.TryNewAccount(Home), Is.True);
+        Assert.That(tries.TryNewAccount(Home, out _), Is.True);
     }
 
     [TestCase("203.0.113.7", "203.0.113.7")]

@@ -1,4 +1,5 @@
-﻿using System.Collections.Generic;
+﻿using System;
+using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Threading;
@@ -18,6 +19,8 @@ public class LoginServer : Server<LoginSession> {
     private readonly object mutex = new();
     private readonly HashSet<LoginSession> connectingSessions;
     private readonly Dictionary<long, LoginSession> sessions;
+    // When an account last left here for the game (Environment.TickCount64): one small entry for each account.
+    private readonly Dictionary<long, long> entered = [];
     private readonly IList<SystemBanner> bannerCache;
     private readonly GameStorage gameStorage;
 
@@ -63,8 +66,22 @@ public class LoginServer : Server<LoginSession> {
         }
     }
 
-    // An entry whose socket has closed is dropped, not returned: it would answer every later login of the account
-    // AlreadyLogin (its Cut does nothing on a closed socket).
+    // The account's client was sent to a game server with a character it picked.
+    public void EnteredGame(long accountId) {
+        lock (mutex) {
+            entered[accountId] = Environment.TickCount64;
+        }
+    }
+
+    // True when the account was sent into the game after the session's connection was opened: the two logins ran side
+    // by side, and the one in the game is not one that was playing when this one began.
+    public bool EnteredGameSince(LoginSession session, long accountId) {
+        lock (mutex) {
+            return entered.TryGetValue(accountId, out long time) && time >= session.OpenedMs;
+        }
+    }
+
+    // An entry whose socket has closed is dropped, not returned: nobody is on the character list any more.
     public bool GetSession(long accountId, [NotNullWhen(true)] out LoginSession? session) {
         lock (mutex) {
             if (sessions.TryGetValue(accountId, out session) && session.Closed) {
