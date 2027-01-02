@@ -22,6 +22,12 @@ public class AccountPermissionsTests {
     [TestCase("debug", AdminPermissions.Debug)]
     [TestCase("Warp, Ban", AdminPermissions.Warp | AdminPermissions.Ban)]
     [TestCase("Admin", AdminPermissions.Admin)]
+    [TestCase("GameMaster, Debug", AdminPermissions.GameMaster | AdminPermissions.Debug)]
+    [TestCase("80", AdminPermissions.SpawnItem | AdminPermissions.Debug)]
+    [TestCase("-1", AdminPermissions.None)]
+    [TestCase("2048", AdminPermissions.None)]
+    [TestCase("9999", AdminPermissions.None)]
+    [TestCase("2147483646", AdminPermissions.None)]
     public void AStoredValue_IsReadTheSameWay_ForTheAccountAndItsCharacters(string? stored, AdminPermissions expected) {
         Assert.That(AccountRow.PermissionsOf(stored), Is.EqualTo(expected));
 

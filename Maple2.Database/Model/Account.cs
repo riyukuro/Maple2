@@ -161,9 +161,18 @@ internal class Account {
 
     // A row written by hand, or before the column existed, can have an empty value, or one that is no permission (any
     // more): that account has none, and its characters can still be played.
+    // The parse also takes a number, with any bits: "-1" would be every permission there is. A value with a bit that is no
+    // permission is not one of ours, so none of its bits count.
     public static AdminPermissions PermissionsOf(string? stored) {
-        return Enum.TryParse(stored, true, out AdminPermissions permissions) ? permissions : AdminPermissions.None;
+        if (!Enum.TryParse(stored, true, out AdminPermissions permissions)) {
+            return AdminPermissions.None;
+        }
+        return permissions == AdminPermissions.Admin || (permissions & ~SinglePermissions) == 0 ? permissions : AdminPermissions.None;
     }
+
+    private static readonly AdminPermissions SinglePermissions = Enum.GetValues<AdminPermissions>()
+        .Where(permission => permission != AdminPermissions.Admin)
+        .Aggregate(AdminPermissions.None, (all, permission) => all | permission);
 
     public static void Configure(EntityTypeBuilder<Account> builder) {
         builder.ToTable("account");
