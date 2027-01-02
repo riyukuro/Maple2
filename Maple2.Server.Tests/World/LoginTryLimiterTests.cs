@@ -117,7 +117,7 @@ public class LoginTryLimiterTests {
     // The same for the new accounts of a day.
     [Test]
     public void AnAccountNotMadeInAnEarlierWindow_LeavesTheNextOnesCount() {
-        LoginTryLimiter tries = Limiter();
+        LoginTryLimiter tries = Limiter(newAccounts: 2);
         Assert.That(tries.TryNewAccount(Home, out long at), Is.True);
         now += (long) LoginTryLimiter.NewAccountWindow.TotalMilliseconds;
         Assert.That(tries.TryNewAccount(Home, out _), Is.True);
@@ -144,7 +144,7 @@ public class LoginTryLimiterTests {
     public void NoLimitPerAddress_WhenZero() {
         LoginTryLimiter tries = Limiter(perAddress: 0);
         Assert.That(Enumerable.Range(0, 200).All(i => tries.TryStart("id" + i, Home, out _)), Is.True);
-        Assert.That(Enumerable.Range(0, 200).All(_ => tries.TryNewAccount(Home, out _)), Is.True);
+        Assert.That(Enumerable.Range(0, 200).All(i => tries.TryNewAccount(Home, out _)), Is.True);
     }
 
     // Notes and passwords do not use up each other's tries.
