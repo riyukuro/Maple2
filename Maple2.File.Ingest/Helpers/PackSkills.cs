@@ -1,13 +1,11 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
-using System.Text.Json;
 using System.Xml;
 using System.Xml.Serialization;
 using M2dXmlGenerator;
 using Maple2.File.Ingest.Utils;
 using Maple2.File.IO;
 using Maple2.File.IO.Crypto.Common;
-using Maple2.File.IO.Crypto.Stream;
 using Maple2.File.Parser.Tools;
 using Maple2.File.Parser.Xml.Skill;
 using Maple2.Model.Metadata;
@@ -15,15 +13,12 @@ using Maple2.Model.Metadata;
 namespace Maple2.File.Ingest.Helpers;
 
 // The skills a server pack changes or adds, found by comparing the data that is imported with the game's own: the packs
-// the tool's merge left as links beside the one it wrote, or the ones the settings below name. Every one of them is
-// checked before a database is touched (PackSkillRules).
+// the tool's merge left as links beside the one it wrote, or the ones the settings name (UnchangedPack). Every one of
+// them is checked before a database is touched (PackSkillRules).
 // The data folder's skill files are mapped whole, so a change there needs nothing more. Of the played client's the
 // mapper takes only what it is known to have other than the data folder; what a pack changed there is laid over the rows
 // (Lay), so that the server casts the skill its players see.
 public sealed class PackSkills {
-    public const string DataOption = "MS2_DATA_FOLDER_UNCHANGED";
-    public const string PlayedOption = "MS2_PLAYED_CLIENT_XML_UNCHANGED";
-    private const string PackOption = "DATA_PACK";
     private const string SkillFiles = "skill/", PlayedFiles = "skilldata/";
     private const int MaxFile = 64 << 20, MaxDepth = 64, MaxProblems = 20;
 
@@ -37,20 +32,10 @@ public sealed class PackSkills {
     private PackSkills() { }
 
     // Null when no skill of the data is another than the game's, or nothing tells so. With problems nothing may be imported.
-    public static PackSkills? Read(string dataXml, string? playedXml, IReadOnlyCollection<string> replaced, string locale, string env, Func<string, string?> setting, List<string> problems, TextWriter? log = null) {
-        string? stockFolder = Set(setting(DataOption)), stockPlayed = Set(setting(PlayedOption)), pack = Set(setting(PackOption));
+    public static PackSkills? Read(string dataXml, string? playedXml, IReadOnlyCollection<string> replaced, string locale, string env, Func<string, string?> setting, List<string> problems) {
         bool onePack = playedXml == null || PlayedClientOverlay.SameFile(playedXml, dataXml);
-        string? dataStock = Stock(dataXml, stockFolder == null ? null : Path.Combine(stockFolder, Path.GetFileName(dataXml)), DataOption,
-            onePack ? [SkillFiles, PlayedFiles] : [SkillFiles], pack, problems);
-        string? playedStock = onePack ? null : Stock(playedXml!, stockPlayed, PlayedOption, [PlayedFiles], pack, problems);
-        if (problems.Count == 0 && pack == null) {
-            if (stockFolder == null) {
-                WarnOfCopy(dataXml, DataOption, onePack ? [SkillFiles, PlayedFiles] : [SkillFiles], log);
-            }
-            if (!onePack && stockPlayed == null) {
-                WarnOfCopy(playedXml!, PlayedOption, [PlayedFiles], log);
-            }
-        }
+        string? dataStock = UnchangedPack.OfData(dataXml, "skill", onePack ? [SkillFiles, PlayedFiles] : [SkillFiles], setting, problems);
+        string? playedStock = onePack ? null : UnchangedPack.OfPlayed(playedXml!, "skill", [PlayedFiles], setting, problems);
         if (problems.Count > 0 || (dataStock == null && playedStock == null)) {
             return null;
         }
@@ -61,10 +46,10 @@ public sealed class PackSkills {
         using M2dReader? dataBefore = dataStock == null ? null : new M2dReader(dataStock);
         using M2dReader? client = playedStock == null ? null : new M2dReader(playedXml!);
         using M2dReader? clientBefore = playedStock == null ? null : new M2dReader(playedStock);
-        List<PackFileEntry> files = data == null ? [] : Changed(data, dataXml, dataBefore!, dataStock!, SkillFiles, []);
+        List<PackFileEntry> files = data == null ? [] : UnchangedPack.Changed(data, dataXml, dataBefore!, dataStock!, SkillFiles, []);
         (M2dReader? now, M2dReader? before) = onePack ? (data, dataBefore) : (client, clientBefore);
         HashSet<string> own = replaced.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        List<PackFileEntry> playedFiles = now == null ? [] : Changed(now, onePack ? dataXml : playedXml!, before!, onePack ? dataStock! : playedStock!, PlayedFiles, own);
+        List<PackFileEntry> playedFiles = now == null ? [] : UnchangedPack.Changed(now, onePack ? dataXml : playedXml!, before!, onePack ? dataStock! : playedStock!, PlayedFiles, own);
         HashSet<string> names = now == null ? [] : now.Files.Select(file => file.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
         bool gone = now != null && before!.Files.Any(file => IsPlayed(file.Name) && !own.Contains(file.Name) && !names.Contains(file.Name));
         if (files.Count == 0 && playedFiles.Count == 0 && !gone) {
@@ -86,123 +71,7 @@ public sealed class PackSkills {
         return found.dataSkills + found.played.Count > 0 ? found : null;
     }
 
-    private static string? Set(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
-
     private static bool IsPlayed(string name) => name.StartsWith(PlayedFiles, StringComparison.OrdinalIgnoreCase);
-
-    // The game's own file for one that is imported; null when it is the game's own, or when nothing says it is not.
-    private static string? Stock(string path, string? named, string option, string[] folders, string? pack, List<string> problems) {
-        if (named != null) {
-            if (!System.IO.File.Exists(named)) {
-                problems.Add($"{option}: there is no file at path: {named}");
-                return null;
-            }
-            return PlayedClientOverlay.SameFile(named, path) ? null : named;
-        }
-        if (pack == null) {
-            return null;
-        }
-        string[]? candidates = Beside(path);
-        if (candidates == null) {
-            return null;
-        }
-        if (candidates.Length == 1) {
-            return candidates[0];
-        }
-        if (PackChanges(pack, folders, out string? problem)) {
-            problems.Add($"{PackOption} changes skills, and nothing tells which of {path} are the game's own: " +
-                         $"import the folder that the tool's merge wrote, or name the unchanged one in {option}");
-        } else if (problem != null) {
-            problems.Add(problem);
-        }
-        return null;
-    }
-
-    // The packs of this name in the folders that the files beside it are linked to; null when it is a link itself: merge
-    // writes only the packs that it changed, the others are links to the game's.
-    private static string[]? Beside(string path) {
-        if (new FileInfo(path).LinkTarget != null) {
-            return null;
-        }
-        string folder = Path.GetDirectoryName(Path.GetFullPath(path))!;
-        return new DirectoryInfo(folder).EnumerateFileSystemInfos()
-            .Where(entry => entry.LinkTarget != null)
-            .Select(entry => Path.Combine(Path.GetDirectoryName(Path.GetFullPath(entry.LinkTarget!, folder))!, Path.GetFileName(path)))
-            .Where(candidate => System.IO.File.Exists(candidate) && !PlayedClientOverlay.SameFile(candidate, path))
-            .Distinct().ToArray();
-    }
-
-    // Links alone do not make a folder one that merge wrote: somebody may keep the packs of two versions that way. So
-    // without the pack nothing is compared, but it is said.
-    private static void WarnOfCopy(string path, string option, string[] folders, TextWriter? log) {
-        if (log == null || Beside(path) is not [string other]) {
-            return;
-        }
-        using var now = new M2dReader(path);
-        using var before = new M2dReader(other);
-        int files = folders.Sum(folder => Changed(now, path, before, other, folder, []).Count);
-        if (files > 0) {
-            log.WriteLine($"{path} has {files} skill files that {other} has not, or not the same. If a server pack was merged into it, its skills are " +
-                          $"neither checked nor all taken over: set {PackOption}, or name the folder or file without the pack in {option}, and import again.");
-        }
-    }
-
-    // Whether the built pack changes a file of one of the folders.
-    private static bool PackChanges(string pack, string[] folders, out string? problem) {
-        problem = null;
-        string list = Path.Combine(pack, "list.json");
-        try {
-            using JsonDocument document = JsonDocument.Parse(System.IO.File.ReadAllText(list));
-            foreach (JsonElement file in document.RootElement.GetProperty("files").EnumerateArray()) {
-                if (!file.TryGetProperty("rows", out JsonElement isRows) || isRows.ValueKind != JsonValueKind.True) {
-                    continue;
-                }
-                string hash = file.GetProperty("sha256").GetString() ?? string.Empty;
-                if (hash.Length != 64 || !hash.All(char.IsAsciiHexDigitLower)) {
-                    throw new FormatException($"file {hash} has no hash in small letters");
-                }
-                using JsonDocument rows = JsonDocument.Parse(System.IO.File.ReadAllText(Path.Combine(pack, "files", hash)));
-                if (rows.RootElement.GetProperty("changes").EnumerateArray().Any(change => change.GetProperty("file").GetString() is { } name
-                        && folders.Any(folder => name.StartsWith(folder, StringComparison.OrdinalIgnoreCase)))) {
-                    return true;
-                }
-            }
-        } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or FormatException or InvalidOperationException or KeyNotFoundException) {
-            problem = $"{PackOption}: {list} is no list of a built pack: {ex.Message}";
-        }
-        return false;
-    }
-
-    // The files of a folder that are new or say something else than the game's. Those the pack did not touch are stored the same.
-    private static List<PackFileEntry> Changed(M2dReader now, string nowPath, M2dReader before, string beforePath, string folder, HashSet<string> leftOut) {
-        using var nowFile = System.IO.File.OpenHandle(nowPath, share: FileShare.ReadWrite);
-        using var beforeFile = System.IO.File.OpenHandle(beforePath, share: FileShare.ReadWrite);
-        Dictionary<string, PackFileEntry> stock = before.Files.Where(file => file.Name.StartsWith(folder, StringComparison.OrdinalIgnoreCase))
-            .GroupBy(file => file.Name, StringComparer.OrdinalIgnoreCase).ToDictionary(same => same.Key, same => same.Last(), StringComparer.OrdinalIgnoreCase);
-        return now.Files.Where(file => file.Name.StartsWith(folder, StringComparison.OrdinalIgnoreCase) && !leftOut.Contains(file.Name))
-            .Where(file => !stock.TryGetValue(file.Name, out PackFileEntry? old) || (!SameStored(nowFile, file.FileHeader, beforeFile, old.FileHeader)
-                && !now.GetBytes(file).AsSpan().SequenceEqual(before.GetBytes(old))))
-            .ToList();
-    }
-
-    private static bool SameStored(Microsoft.Win32.SafeHandles.SafeFileHandle a, IPackFileHeader left, Microsoft.Win32.SafeHandles.SafeFileHandle b, IPackFileHeader right) {
-        if (left.EncodedFileSize != right.EncodedFileSize || left.FileSize != right.FileSize || left.BufferFlag != right.BufferFlag) {
-            return false;
-        }
-        return Stored(a, left).AsSpan().SequenceEqual(Stored(b, right));
-    }
-
-    private static byte[] Stored(Microsoft.Win32.SafeHandles.SafeFileHandle pack, IPackFileHeader header) {
-        var bytes = new byte[header.EncodedFileSize];
-        for (int read = 0; read < bytes.Length;) {
-            int count = RandomAccess.Read(pack, bytes.AsSpan(read), (long) header.Offset + read);
-            if (count == 0) {
-                throw new EndOfStreamException("The pack ends inside one of its files");
-            }
-            read += count;
-        }
-        return bytes;
-    }
 
     // The features and the locale that decide which levels are read, as the import itself sets them.
     private static void LoadFilter(M2dReader? data, string dataXml, string? playedXml, M2dReader? client, string locale, string env) {

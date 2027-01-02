@@ -74,12 +74,12 @@ public class PackSkillsTests {
 
     private (PackSkills? Skills, string Problems) ReadData(params (string Name, string Text)[] files) {
         string stock = Stock();
-        return Read(Pack("changed", files), new Dictionary<string, string> { [PackSkills.DataOption] = Path.GetDirectoryName(stock)! });
+        return Read(Pack("changed", files), new Dictionary<string, string> { [UnchangedPack.DataOption] = Path.GetDirectoryName(stock)! });
     }
 
     private (PackSkills? Skills, string Problems) ReadPlayed(string changed, params string[] replaced) {
         string played = Pack("played-stock", ("skilldata/000.xml", Played));
-        return Read(Stock(), new Dictionary<string, string> { [PackSkills.PlayedOption] = played }, Pack("played", ("skilldata/000.xml", changed)), replaced);
+        return Read(Stock(), new Dictionary<string, string> { [UnchangedPack.PlayedOption] = played }, Pack("played", ("skilldata/000.xml", changed)), replaced);
     }
 
     [Test]
@@ -150,7 +150,7 @@ public class PackSkillsTests {
         string stock = Stands.Replace("<motion>", throwing + "<motion>").Replace("1200", "800");
         Pack("stock", ("skill/0/1.xml", stock), ("skill/0/2.xml", Leaps));
         string changed = Pack("changed", ("skill/0/1.xml", stock.Replace("150", "100")), ("skill/0/2.xml", Leaps), ("skill/0/3.xml", stock));
-        (PackSkills? skills, string problems) = Read(changed, new() { [PackSkills.DataOption] = Path.Combine(root, "stock") });
+        (PackSkills? skills, string problems) = Read(changed, new() { [UnchangedPack.DataOption] = Path.Combine(root, "stock") });
         Assert.That(problems, Is.Empty);
         Assert.That(skills!.ToString(), Does.Contain("2 in the data folder (1 new)"));
     }
@@ -240,41 +240,85 @@ public class PackSkillsTests {
         Assert.That(skills.Lay(101, ref property, ref state, []), Is.True);
     }
 
-    [Test]
-    public void WithAPack_TheGamesFileIsFoundByTheLinksBesideIt() {
+    // A folder as the tool's merge writes it: its own Xml.m2d, all else links to the game's folder.
+    private string Merged(string rate) {
         if (OperatingSystem.IsWindows()) {
             Assert.Ignore("links need rights there");
         }
-        string stock = Stock();
-        string merged = Pack("merged", ("skill/0/1.xml", Stands.Replace("rate=\"2.5\"", "rate=\"9\"")), ("skill/0/2.xml", Leaps));
+        string merged = Pack("merged", ("skill/0/1.xml", Stands.Replace("rate=\"2.5\"", $"rate=\"{rate}\"")), ("skill/0/2.xml", Leaps));
         System.IO.File.WriteAllText(Path.Combine(root, "stock", "Server.m2d"), "");
         System.IO.File.CreateSymbolicLink(Path.Combine(root, "merged", "Server.m2d"), Path.Combine(root, "stock", "Server.m2d"));
-        var settings = new Dictionary<string, string> { ["DATA_PACK"] = BuiltPack("skill/0/1.xml") };
+        return merged;
+    }
+
+    private static Dictionary<string, string> With(string option, string value) => new() { [option] = value };
+
+    [Test]
+    public void WithAPack_TheGamesFileIsFoundByTheLinksBesideIt() {
+        string stock = Stock(), merged = Merged("9");
+        Dictionary<string, string> settings = With("DATA_PACK", BuiltPack("skill/0/1.xml"));
         Assert.That(Read(merged, settings).Problems, Does.Contain("the game's skills have 0 to 2.5 there"));
-        Assert.That(Read(stock, settings).Problems, Does.Contain("DATA_PACK changes skills, and nothing tells which of"));
-        Assert.That(Read(stock, new Dictionary<string, string> { ["DATA_PACK"] = BuiltPack("itemdata/1.xml") }).Problems, Is.Empty);
+        Assert.That(Read(stock, settings).Problems, Does.Contain("DATA_PACK changes skill files, and nothing leads from")
+            .And.Contain("import the folder that the tool's merge wrote").And.Contain("set MS2_DATA_FOLDER_UNCHANGED to"));
+        Assert.That(Read(stock, With("DATA_PACK", BuiltPack("itemdata/1.xml"))).Problems, Is.Empty);
+    }
+
+    // A new skill goes into a pack as a whole file, not as rows.
+    [Test]
+    public void WithAPackOfWholeFiles_TheGamesOwnDataIsRefusedToo() {
+        string stock = Stock();
+        Assert.That(Read(stock, With("DATA_PACK", BuiltPack("skill/99/99990001.xml", true))).Problems, Does.Contain("DATA_PACK changes skill files"));
+        Assert.That(Read(stock, With("DATA_PACK", BuiltPack("item/99/99990001.xml", true))).Problems, Is.Empty);
     }
 
     [Test]
-    public void WithoutAPack_LinksAreNotFollowed_ButSaid() {
-        if (OperatingSystem.IsWindows()) {
-            Assert.Ignore("links need rights there");
-        }
+    public void AMergedFileBehindALink_IsCheckedLikeTheFile() {
         Stock();
-        string merged = Pack("merged", ("skill/0/1.xml", Stands.Replace("rate=\"2.5\"", "rate=\"2\"")), ("skill/0/2.xml", Leaps));
-        System.IO.File.WriteAllText(Path.Combine(root, "stock", "Server.m2d"), "");
-        System.IO.File.CreateSymbolicLink(Path.Combine(root, "merged", "Server.m2d"), Path.Combine(root, "stock", "Server.m2d"));
-        var problems = new List<string>();
-        string Log(string? pack, string? unchanged, bool expected) {
-            var log = new StringWriter();
-            PackSkills? found = PackSkills.Read(merged, null, [], "KR", "Live", name => name == "DATA_PACK" ? pack : name == PackSkills.DataOption ? unchanged : null, problems, log);
+        string merged = Merged("9");
+        string folder = Path.Combine(root, "link"), file = Path.Combine(root, "files", "Xml.m2d");
+        Directory.CreateSymbolicLink(folder, Path.Combine(root, "merged"));
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        System.IO.File.CreateSymbolicLink(file, merged);
+        System.IO.File.CreateSymbolicLink(Path.ChangeExtension(file, ".m2h"), Path.ChangeExtension(merged, ".m2h"));
+        Dictionary<string, string> settings = With("DATA_PACK", BuiltPack("skill/0/1.xml"));
+        Assert.That(Read(Path.Combine(folder, "Xml.m2d"), settings).Problems, Does.Contain("the game's skills have 0 to 2.5 there"));
+        Assert.That(Read(file, settings).Problems, Does.Contain("the game's skills have 0 to 2.5 there"));
+    }
+
+    [Test]
+    public void WithoutAPack_AChangedCopyStopsTheImport_AndEveryWayOutIsNamed() {
+        string stock = Path.GetDirectoryName(Stock())!, merged = Merged("2"), own = Path.GetDirectoryName(merged)!;
+        (PackSkills? skills, string problems) = Read(merged, []);
+        Assert.That(skills, Is.Null);
+        Assert.That(problems, Does.Contain("has 1 skill files that").And.Contain("set DATA_PACK to")
+            .And.Contain($"MS2_DATA_FOLDER_UNCHANGED={stock}.").And.EndWith($"MS2_DATA_FOLDER_UNCHANGED={own}"));
+
+        // Each way out: the pack, the folder without the changes, and the folder itself.
+        foreach ((Dictionary<string, string> settings, bool found) in new[] {
+                     (With("DATA_PACK", BuiltPack("skill/0/1.xml")), true), (With(UnchangedPack.DataOption, stock), true), (With(UnchangedPack.DataOption, own), false) }) {
+            (skills, problems) = Read(merged, settings);
             Assert.That(problems, Is.Empty);
-            Assert.That(found != null, Is.EqualTo(expected));
-            return log.ToString();
+            Assert.That(skills != null, Is.EqualTo(found));
         }
-        Assert.That(Log(null, null, false), Does.Contain("set DATA_PACK, or name").And.Contain("has 1 skill files"));
-        Assert.That(Log(BuiltPack("skill/0/1.xml"), null, true), Is.Empty);
-        Assert.That(Log(null, Path.Combine(root, "stock"), true), Is.Empty);
+    }
+
+    [Test]
+    public void WithoutAPack_LinksBesideTheSameSkills_AreNoProblem() {
+        Stock();
+        Assert.That(Read(Merged("2.5"), []).Problems, Is.Empty);
+    }
+
+    // The folder has links to two versions: with the skills of one of them nothing was changed.
+    [Test]
+    public void LinksToTwoFolders_AskWhichIsTheGames() {
+        Stock();
+        string merged = Merged("2"), other = Pack("other", ("skill/0/1.xml", Stands), ("skill/0/2.xml", Leaps));
+        System.IO.File.WriteAllText(Path.Combine(root, "other", "Exported.m2d"), "");
+        System.IO.File.CreateSymbolicLink(Path.Combine(root, "merged", "Exported.m2d"), Path.Combine(root, "other", "Exported.m2d"));
+        Assert.That(Read(merged, With("DATA_PACK", BuiltPack("skill/0/1.xml"))).Problems, Does.Contain("lead to more than one").And.Contain(other));
+        Assert.That(Read(merged, []).Problems, Does.Contain("has 1 skill files that"));
+        Pack("other", ("skill/0/1.xml", Stands.Replace("rate=\"2.5\"", "rate=\"2\"")), ("skill/0/2.xml", Leaps));
+        Assert.That(Read(merged, []).Problems, Is.Empty);
     }
 
     [Test]
@@ -282,16 +326,17 @@ public class PackSkillsTests {
         Stock();
         string changed = Pack("changed", ("skill/0/1.xml", Stands.Replace("rate=\"2.5\"", "rate=\"2\"")), ("skill/0/2.xml", Leaps));
         string played = Pack("played", ("skilldata/0.xml", Played));
-        string? Setting(string name) => name == PackSkills.DataOption ? Path.Combine(root, "stock") : name == PackSkills.PlayedOption ? played : null;
+        string? Setting(string name) => name == UnchangedPack.DataOption ? Path.Combine(root, "stock") : name == UnchangedPack.PlayedOption ? played : null;
         Assert.That(PackSkills.Read(changed, played, [], "KR", "Live", Setting, [])!.ToString(), Does.Contain("of skill 1 only the data folder's file is changed"));
         Assert.That(PackSkills.Read(changed, null, [], "KR", "Live", Setting, [])!.ToString(), Does.Not.Contain("only the data folder's file"));
     }
 
-    private string BuiltPack(string changed) {
-        string dir = Path.Combine(root, "pack-" + Path.GetFileName(Path.GetDirectoryName(changed)) + changed.Length), hash = new('a', 64);
+    private string BuiltPack(string changed, bool whole = false) {
+        string dir = Path.Combine(root, "pack-" + Path.GetFileName(Path.GetDirectoryName(changed)) + changed.Length + whole), hash = new('a', 64);
         Directory.CreateDirectory(Path.Combine(dir, "files"));
-        System.IO.File.WriteAllText(Path.Combine(dir, "list.json"), $$"""{"format":1,"files":[{"sha256":"{{hash}}","size":1,"rows":true}]}""");
-        System.IO.File.WriteAllText(Path.Combine(dir, "files", hash), $$"""{"changes":[{"file":"{{changed}}","set":{} } ] }""");
+        string file = whole ? $"\"archive\":\"Xml\",\"entry\":\"{changed}\"" : "\"rows\":true";
+        System.IO.File.WriteAllText(Path.Combine(dir, "list.json"), $$"""{"format":1,"files":[{"sha256":"{{hash}}","size":1,{{file}}}]}""");
+        System.IO.File.WriteAllText(Path.Combine(dir, "files", hash), whole ? "<ms2/>" : $$"""{"changes":[{"file":"{{changed}}","set":{} } ] }""");
         return dir;
     }
 }

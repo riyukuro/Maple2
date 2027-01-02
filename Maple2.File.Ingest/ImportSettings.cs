@@ -18,7 +18,7 @@ public static class ImportSettings {
         "MS2_PLAYED_CLIENT_XML", PlayedXBlocks.Option, PlayedClientOverlay.Option, ServerDataSet.Option, ServerOverlay.Option,
     ];
     // Where the packs are; no row depends on it. What the skills of a server pack change is compared itself (ImportFacts.PackSkills).
-    public static readonly string[] NotCompared = ["MS2_DATA_FOLDER", PackSkills.DataOption, PackSkills.PlayedOption];
+    public static readonly string[] NotCompared = ["MS2_DATA_FOLDER", UnchangedPack.DataOption, UnchangedPack.PlayedOption];
 
     public static IEnumerable<(string Name, uint Value)> Of(PackReads reads, string language, string locale, uint clientVersion) {
         yield return ("program", Program.Value);

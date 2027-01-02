@@ -95,7 +95,7 @@ public class PackSkillsDataTests {
         PlayedClientOverlay.Merge(root, new Dictionary<string, string> { [name] = changedFile, [$"skill/999/{added}.xml"] = copy }, pack);
 
         var messages = new List<string>();
-        PackSkills? found = PackSkills.Read(pack, null, [], locale, env, option => option == PackSkills.DataOption ? Path.GetDirectoryName(root) : null, messages);
+        PackSkills? found = PackSkills.Read(pack, null, [], locale, env, option => option == UnchangedPack.DataOption ? Path.GetDirectoryName(root) : null, messages);
         Assert.That(messages, Is.Empty);
         Assert.That(found!.ToString(), Does.Contain("2 in the data folder (1 new)"));
         using var packed = new M2dReader(pack);
@@ -191,7 +191,7 @@ public class PackSkillsDataTests {
         }
         PlayedClientOverlay.Merge(playedPath, overlay, pack);
         var messages = new List<string>();
-        PackSkills? found = PackSkills.Read(root, pack, [], locale, env, name => name == PackSkills.PlayedOption ? playedPath : null, messages);
+        PackSkills? found = PackSkills.Read(root, pack, [], locale, env, name => name == UnchangedPack.PlayedOption ? playedPath : null, messages);
         Assert.That(messages, Is.Empty);
         Assert.That(found!.ToString(), Does.Contain($"{changes.Count} in the played client (0 new, 0 taken out)"));
 
